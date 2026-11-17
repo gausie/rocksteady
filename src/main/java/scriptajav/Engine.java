@@ -77,6 +77,7 @@ public final class Engine {
   private record Namespace(Map<String, Host> methods) {}
 
   private static final class Cell {
+    boolean variable;
     final boolean constant;
     Object value;
 
@@ -241,15 +242,29 @@ public final class Engine {
         int d = i.dest(), a = i.left(), b = i.right();
         switch (i.op()) {
           case ENTER -> {
-            if (f.env != globals || f.pc != 1) f.env = new Env(f.env);
+            if (f.pc != 1) f.env = new Env(f.env);
             var bindings = (Map<String, Binding>) data;
-            for (String key : bindings.keySet())
-              if (f.env.cells.containsKey(key)) throw new Error("SyntaxError", "Duplicate " + key);
+            for (var entry : bindings.entrySet()) {
+              var existing = f.env.cells.get(entry.getKey());
+              if (existing != null && !(entry.getValue().function() != null && existing.variable))
+                throw new Error("SyntaxError", "Duplicate " + entry.getKey());
+            }
+            if (f.pc == 1) {
+              for (String id : f.code.vars()) {
+                var prior = f.env.cells.get(id);
+                if (f.env == globals && prior != null && !prior.variable)
+                  throw new Error("SyntaxError", "Duplicate " + id);
+              }
+              for (String id : f.code.vars())
+                f.env.cells.computeIfAbsent(id, k -> new Cell(false, UNDEFINED)).variable = true;
+            }
             for (var entry : bindings.entrySet()) {
               Binding binding = entry.getValue();
               Object v =
                   binding.function() == null ? EMPTY : new Closure(this, binding.function(), f.env);
-              f.env.cells.put(entry.getKey(), new Cell(binding.constant(), v));
+              var cell = new Cell(binding.constant(), v);
+              cell.variable = binding.function() != null;
+              f.env.cells.put(entry.getKey(), cell);
             }
           }
           case LEAVE -> {

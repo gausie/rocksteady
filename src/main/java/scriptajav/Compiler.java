@@ -33,11 +33,14 @@ final class Compiler {
 
   record Binding(boolean constant, Code function) {}
 
-  record Code(List<String> params, int registers, List<Instruction> instructions) {}
+  record Code(
+      List<String> params, Set<String> vars, int registers, List<Instruction> instructions) {}
 
   static class Builder {
     List<Instruction> instructions = new ArrayList<>();
     int registers;
+    final Deque<Set<String>> varScopes = new ArrayDeque<>();
+    final Set<String> vars = new HashSet<>();
 
     int alloc() {
       return registers++;
@@ -133,7 +136,11 @@ final class Compiler {
   }
 
   private Code finish(List<String> params) {
-    return new Code(List.copyOf(params), builder.registers, List.copyOf(builder.instructions));
+    return new Code(
+        List.copyOf(params),
+        Set.copyOf(builder.vars),
+        builder.registers,
+        List.copyOf(builder.instructions));
   }
 
   private void declare(String id, Binding binding) {
@@ -142,6 +149,7 @@ final class Compiler {
 
   private void block(boolean script) {
     var parent = scope;
+    builder.varScopes.push(new HashSet<>());
     scope = new LinkedHashMap<>();
     int start = mark();
     emit(Op.ENTER, 0, 0, 0, null);
@@ -149,6 +157,10 @@ final class Compiler {
     if (script) {
       if (!token.isEmpty()) throw syntax("Unexpected }");
     } else need("}");
+    for (String id : builder.varScopes.pop()) {
+      Binding b = scope.get(id);
+      if (b != null && (b.function == null || start != 0)) throw syntax("Conflicting var " + id);
+    }
     patch(start, Map.copyOf(scope));
     scope = parent;
     if (!script) emit(Op.LEAVE, 0, 0, 0, null);
@@ -226,13 +238,25 @@ final class Compiler {
       declare(id, new Binding(false, function()));
       return;
     }
-    if (declarations && (token.equals("let") || token.equals("const"))) {
+    if (take("var")) {
+      do {
+        String id = name();
+        builder.vars.add(id);
+        for (var names : builder.varScopes) names.add(id);
+        if (take("=")) {
+          int rhs = expression(1);
+          emit(Op.SET, 0, rhs, 0, id);
+        }
+      } while (take(","));
+    } else if (declarations && (token.equals("let") || token.equals("const"))) {
       boolean constant = advance().equals("const");
-      String id = name();
-      declare(id, new Binding(constant, null));
-      if (constant && !token.equals("=")) throw syntax("Missing initializer");
-      int r = take("=") ? expression(1) : value(Engine.UNDEFINED);
-      emit(Op.INIT, 0, r, 0, id);
+      do {
+        String id = name();
+        declare(id, new Binding(constant, null));
+        if (constant && !token.equals("=")) throw syntax("Missing initializer");
+        int r = take("=") ? expression(1) : value(Engine.UNDEFINED);
+        emit(Op.INIT, 0, r, 0, id);
+      } while (take(","));
     } else if (token.equals("return")) {
       if (scope == null || builder == root) throw syntax("Illegal return");
       int after = end;

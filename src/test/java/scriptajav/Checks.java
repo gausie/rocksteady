@@ -79,6 +79,11 @@ public class Checks {
         42d,
         nested.run(
             Engine.compile("const o={get x(){return reenter(function(){return 42;});}};o.x;")));
+    eq(Engine.UNDEFINED, eval("x; if(false){var x=2;}"));
+    eq(3d, eval("var x=1,y=2;var x;x+y;"));
+    eq(5d, eval("function f(x){var x;{var y=2;}return x+y;}f(3);"));
+    eq(7d, eval("let x=3,y=4; x+y;"));
+    fails("SyntaxError", () -> eval("let x;{var x;}"));
     eq(10d, eval("let n=0; while(n<10){ n=n+1; } n;"));
     eq(7d, eval("let x=7; {let x=3;} x;"));
     eq(3d, eval("{1+2;}"));
