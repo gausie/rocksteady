@@ -1,0 +1,33 @@
+plugins { id 'application' }
+java { toolchain { languageVersion = JavaLanguageVersion.of(25) } }
+application { mainClass = 'scriptajav.Main' }
+repositories { mavenCentral() }
+dependencies { testImplementation 'org.mozilla:rhino:1.9.3' }
+['verifyEngine','benchmark','conformance'].each { taskName ->
+    tasks.register(taskName, JavaExec) {
+        classpath = sourceSets.test.runtimeClasspath
+        mainClass = 'scriptajav.Checks'
+        args taskName
+    }
+}
+check.dependsOn verifyEngine
+test { failOnNoDiscoveredTests = false }
+
+tasks.named('conformance') {
+    def revision = providers.exec {
+        commandLine 'git', '-C', 'test262', 'rev-parse', 'HEAD'
+    }.standardOutput.asText
+    doFirst {
+        if (!file('test262/.git').exists() || revision.get().trim() != file('test262.rev').text.trim()) {
+            throw new GradleException('Check out the pinned Test262 revision as described in README.md')
+        }
+    }
+}
+run { standardInput = System.in }
+
+dependencies { testImplementation 'org.yaml:snakeyaml:2.5' }
+tasks.register('suite', JavaExec) {
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'scriptajav.Suite'
+    maxHeapSize = '768m'
+}

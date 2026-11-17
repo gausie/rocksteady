@@ -1,0 +1,2 @@
+#!/bin/sh
+tools/track || echo 'Metrics missing for this commit. Run tools/track to retry.' >&2

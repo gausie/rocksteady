@@ -1,0 +1,316 @@
+package scriptajav;
+
+import java.util.*;
+import java.util.regex.*;
+
+final class Compiler {
+  enum Op {
+    VALUE,
+    GET,
+    SET,
+    INIT,
+    ENTER,
+    LEAVE,
+    FUNCTION,
+    CALL,
+    RETURN,
+    RESULT,
+    JUMP,
+    FALSE,
+    BINARY,
+    UNARY,
+    PROPERTY
+  }
+
+  record Instruction(Op op, int dest, int left, int right, Object data, int offset) {}
+
+  record Binding(boolean constant, Code function) {}
+
+  record Code(List<String> params, int registers, List<Instruction> instructions) {}
+
+  static class Builder {
+    List<Instruction> instructions = new ArrayList<>();
+    int registers;
+
+    int alloc() {
+      return registers++;
+    }
+  }
+
+  private static final Pattern TOKEN =
+      Pattern.compile(
+          "(?s)\\s+|//[^\\r"
+              + "\\n"
+              + "]*|/\\*.*?\\*/|[a-zA-Z_$][a-zA-Z_$0-9]*|(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[Ee][+-]?[0-9]+)?|'[^'\\r"
+              + "\\n"
+              + "\\\\]*'|\"[^\"\\r"
+              + "\\n"
+              + "\\\\]*\"|===|!==|<=|>=|[(){}.,;=+*/%<>!-]");
+  private static final Set<String> RESERVED =
+      Set.of(
+          ("break case catch class const continue debugger default delete do else enum export"
+               + " extends false finally for function if import in instanceof let new null return"
+               + " super switch this throw true try typeof var void while with yield await")
+              .split(" "));
+  private final Matcher lexer;
+  private final String source;
+  private int end, pos, depth;
+  private String token;
+  private Builder builder = new Builder();
+  private Map<String, Binding> scope;
+
+  Compiler(String source) {
+    this.source = source;
+    lexer = TOKEN.matcher(source);
+    advance();
+  }
+
+  private Engine.Error syntax(String message) {
+    return new Engine.Error("SyntaxError", message + " at offset " + pos);
+  }
+
+  private String advance() {
+    String old = token;
+    do {
+      pos = end;
+      if (pos == source.length()) {
+        token = "";
+        break;
+      }
+      if (!lexer.region(pos, source.length()).lookingAt()) throw syntax("Unexpected character");
+      if (source.startsWith("++", pos) || source.startsWith("--", pos))
+        throw syntax("Unsupported update operator");
+      token = lexer.group();
+      end = lexer.end();
+    } while (token.isBlank() || token.startsWith("//") || token.startsWith("/*"));
+    return old;
+  }
+
+  private boolean take(String s) {
+    if (!token.equals(s)) return false;
+    advance();
+    return true;
+  }
+
+  private void need(String s) {
+    if (!take(s)) throw syntax("Expected " + s);
+  }
+
+  private String name() {
+    if (!token.matches("[a-zA-Z_$][a-zA-Z_$0-9]*") || RESERVED.contains(token))
+      throw syntax("Expected identifier");
+    return advance();
+  }
+
+  private int emit(Op op, int dest, int left, int right, Object data) {
+    builder.instructions.add(new Instruction(op, dest, left, right, data, pos));
+    return dest;
+  }
+
+  private int value(Object v) {
+    return emit(Op.VALUE, builder.alloc(), 0, 0, v);
+  }
+
+  private int mark() {
+    return builder.instructions.size();
+  }
+
+  private void patch(int i, Object data) {
+    var x = builder.instructions.get(i);
+    builder.instructions.set(i, new Instruction(x.op, x.dest, x.left, x.right, data, x.offset));
+  }
+
+  Code compile() {
+    block(true);
+    return finish(List.of());
+  }
+
+  private Code finish(List<String> params) {
+    return new Code(List.copyOf(params), builder.registers, List.copyOf(builder.instructions));
+  }
+
+  private void declare(String id, Binding binding) {
+    if (scope.putIfAbsent(id, binding) != null) throw syntax("Duplicate binding " + id);
+  }
+
+  private void block(boolean script) {
+    var parent = scope;
+    scope = new LinkedHashMap<>();
+    int start = mark();
+    emit(Op.ENTER, 0, 0, 0, null);
+    while (!token.isEmpty() && !token.equals("}")) statement(true);
+    if (script) {
+      if (!token.isEmpty()) throw syntax("Unexpected }");
+    } else need("}");
+    patch(start, Map.copyOf(scope));
+    scope = parent;
+    if (!script) emit(Op.LEAVE, 0, 0, 0, null);
+  }
+
+  private Code function() {
+    need("(");
+    var params = new ArrayList<String>();
+    if (!take(")")) {
+      do {
+        String id = name();
+        if (params.contains(id)) throw syntax("Duplicate parameter");
+        params.add(id);
+      } while (take(","));
+      need(")");
+    }
+    need("{");
+    var parent = builder;
+    builder = new Builder();
+    block(false);
+    var bindings = (Map<?, ?>) builder.instructions.getFirst().data;
+    for (String param : params)
+      if (bindings.containsKey(param)) throw syntax("Parameter redeclared");
+    var code = finish(params);
+    builder = parent;
+    return code;
+  }
+
+  private void enter() {
+    if (++depth > 200) throw syntax("Nesting limit");
+  }
+
+  private void statement(boolean declarations) {
+    enter();
+    statementBody(declarations);
+    depth--;
+  }
+
+  private void statementBody(boolean declarations) {
+    if (take(";")) return;
+    if (take("{")) {
+      block(false);
+      return;
+    }
+    if (take("if")) {
+      need("(");
+      int cond = expression(1);
+      need(")");
+      int branch = mark();
+      emit(Op.FALSE, 0, cond, 0, null);
+      statement(false);
+      if (take("else")) {
+        int jump = mark();
+        emit(Op.JUMP, 0, 0, 0, null);
+        patch(branch, mark());
+        statement(false);
+        patch(jump, mark());
+      } else patch(branch, mark());
+      return;
+    }
+    if (take("while")) {
+      int start = mark();
+      need("(");
+      int cond = expression(1);
+      need(")");
+      int branch = mark();
+      emit(Op.FALSE, 0, cond, 0, null);
+      statement(false);
+      emit(Op.JUMP, 0, 0, 0, start);
+      patch(branch, mark());
+      return;
+    }
+    if (declarations && take("function")) {
+      String id = name();
+      declare(id, new Binding(false, function()));
+      return;
+    }
+    if (declarations && (token.equals("let") || token.equals("const"))) {
+      boolean constant = advance().equals("const");
+      String id = name();
+      declare(id, new Binding(constant, null));
+      if (constant && !token.equals("=")) throw syntax("Missing initializer");
+      int r = take("=") ? expression(1) : value(Engine.UNDEFINED);
+      emit(Op.INIT, 0, r, 0, id);
+    } else if (token.equals("return")) {
+      if (scope == null || builder == root) throw syntax("Illegal return");
+      int after = end;
+      advance();
+      boolean newline = source.substring(after, pos).matches("(?s).*[\\r\\n].*");
+      int r =
+          newline || token.equals(";") || token.equals("}")
+              ? value(Engine.UNDEFINED)
+              : expression(1);
+      emit(Op.RETURN, 0, r, 0, null);
+      if (newline) return;
+    } else {
+      int r = expression(1);
+      emit(Op.RESULT, 0, r, 0, null);
+    }
+    if (!take(";") && !token.equals("}") && !token.isEmpty()) throw syntax("Expected ;");
+  }
+
+  private final Builder root = builder;
+
+  private int expression(int min) {
+    enter();
+    int r = primary(min);
+    while (true) {
+      int p =
+          switch (token) {
+            case "===", "!==" -> 2;
+            case "<", ">", "<=", ">=" -> 3;
+            case "+", "-" -> 4;
+            case "*", "/", "%" -> 5;
+            default -> 0;
+          };
+      if (p < min) break;
+      String op = advance();
+      int right = expression(p + 1);
+      r = emit(Op.BINARY, builder.alloc(), r, right, op);
+    }
+    depth--;
+    return r;
+  }
+
+  private int primary(int min) {
+    int r;
+    if (take("(")) {
+      r = expression(1);
+      need(")");
+    } else if (take("function")) {
+      var code = function();
+      r = emit(Op.FUNCTION, builder.alloc(), 0, 0, code);
+    } else if (token.equals("!") || token.equals("-") || token.equals("+")) {
+      String op = advance();
+      int arg = expression(6);
+      return emit(Op.UNARY, builder.alloc(), arg, 0, op);
+    } else if (take("true")) r = value(true);
+    else if (take("false")) r = value(false);
+    else if (take("null")) r = value(null);
+    else if (token.startsWith("'") || token.startsWith("\"")) {
+      String s = advance();
+      r = value(s.substring(1, s.length() - 1));
+    } else if (!token.isEmpty()
+        && (Character.isDigit(token.charAt(0)) || token.startsWith(".") && token.length() > 1))
+      r = value(Double.valueOf(advance()));
+    else {
+      String id = name();
+      if (min == 1 && take("=")) {
+        int rhs = expression(1);
+        emit(Op.SET, 0, rhs, 0, id);
+        return rhs;
+      }
+      r = emit(Op.GET, builder.alloc(), 0, 0, id);
+    }
+    while (true) {
+      if (take(".")) {
+        String key = name();
+        r = emit(Op.PROPERTY, builder.alloc(), r, 0, key);
+      } else if (take("(")) {
+        var args = new ArrayList<Integer>();
+        if (!take(")")) {
+          do {
+            args.add(expression(1));
+          } while (take(","));
+          need(")");
+        }
+        r = emit(Op.CALL, builder.alloc(), r, 0, List.copyOf(args));
+      } else return r;
+    }
+  }
+}

@@ -1,0 +1,66 @@
+#!/usr/bin/env python3
+"""Record a clean committed snapshot without adding generated files to main."""
+import collections
+import gzip
+import json
+import pathlib
+import platform
+import re
+import statistics
+import subprocess
+import tempfile
+
+Path = pathlib.Path
+def git(*args):
+    return subprocess.check_output(['git', *args], text=True).strip()
+
+sha = git('rev-parse', 'HEAD')
+pin = Path('test262.rev').read_text().strip()
+if git('-C', 'test262', 'rev-parse', 'HEAD') != pin or git('-C','test262','status','--porcelain'):
+    raise SystemExit('Expected a clean Test262 checkout at ' + pin)
+
+base = Path(git('rev-parse', '--absolute-git-dir')) / 'metrics'
+base.mkdir(exist_ok=True)
+with tempfile.TemporaryDirectory() as tmp:
+    # Partial commits can leave unrelated changes in the working tree.
+    archive = subprocess.check_output(['git','archive',sha])
+    subprocess.run(['tar','-xf','-','-C',tmp],input=archive,check=True)
+    project = Path(tmp)
+    (project/'test262').symlink_to(Path('test262').resolve())
+    log = subprocess.check_output(['./gradlew','-q','check','conformance','suite','benchmark'],cwd=tmp,text=True,timeout=300)
+    rows = (project/'build/suite.tsv').read_text()
+
+def parse(data):
+    return {tuple(fields[:2]):fields[2] for fields in (line.split('\t') for line in data.splitlines())}
+
+cases = parse(rows)
+expected = {f[5:] for f in git('-C','test262','ls-files','test').splitlines() if f.endswith('.js') and not f.endswith('_FIXTURE.js')}
+if {k[0] for k in cases} != expected:
+    raise SystemExit('Incomplete Test262 inventory')
+timings = collections.defaultdict(list)
+for engine,ns in re.findall(r'(\w+) round \d+ ns/order (\d+)',log):
+    timings[engine].append(int(ns))
+if any(len(timings[name]) != 5 for name in ('Rhino','Scriptajav')):
+    raise SystemExit('Incomplete benchmark')
+summary = dict(commit=sha,test262=pin,files=len(expected),variants=len(cases),
+    counts=collections.Counter(cases.values()),areas={},ns_per_order=timings,
+    median_after_first={k:statistics.median(v[1:]) for k,v in timings.items()},
+    system=platform.platform(),java=subprocess.run(['java','-version'],capture_output=True,text=True).stderr.splitlines()[0])
+for (path,mode),status in cases.items():
+    summary['areas'].setdefault(path.split('/')[0],collections.Counter())[status]+=1
+parents=git('show','-s','--format=%P',sha).split()
+if parents and (base/parents[0]/'summary.json').exists():
+    prev=base/parents[0]
+    if json.loads((prev/'summary.json').read_text())['test262']==pin:
+        with gzip.open(prev/'suite.tsv.gz','rt') as f:
+            old=parse(f.read())
+        for label,a,b in [('gained',cases,old),('lost',old,cases)]:
+            summary[label]=[' '.join(k) for k in a if a[k]=='proxy-pass' and b.get(k)!='proxy-pass']
+dest=base/sha
+dest.mkdir(exist_ok=True)
+with gzip.open(dest/'suite.tsv.gz','wt') as f:
+    f.write(rows)
+report=dest/'summary.json'
+report.write_text(json.dumps(summary,indent=2)+'\n')
+git('notes','--ref=metrics','add','-f','-F',str(report),sha)
+print(sha[:10],summary['counts'],summary['median_after_first'],flush=True)

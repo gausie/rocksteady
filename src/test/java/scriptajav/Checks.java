@@ -1,0 +1,169 @@
+package scriptajav;
+
+import java.nio.file.*;
+import java.util.*;
+import java.util.function.IntToDoubleFunction;
+import org.mozilla.javascript.*;
+
+public class Checks {
+  static void eq(Object expected, Object actual) {
+    if (!Objects.equals(expected, actual))
+      throw new AssertionError("Expected " + expected + " got " + actual);
+  }
+
+  static void fails(String kind, Runnable action) {
+    try {
+      action.run();
+    } catch (Engine.Error e) {
+      eq(kind, e.kind);
+      return;
+    }
+    throw new AssertionError("Missing " + kind);
+  }
+
+  static Object eval(String js) {
+    return new Engine.Realm().run(Engine.compile(js));
+  }
+
+  public static void main(String[] args) throws Exception {
+    switch (args[0]) {
+      case "conformance" -> conformance();
+      case "benchmark" -> benchmark();
+      default -> verify();
+    }
+  }
+
+  static void verify() throws Exception {
+    var script =
+        Engine.compile(
+            """
+            function counter(n) {return function () { n = n + 1; return n; };}
+            const next = counter(40);
+            record(next()); record(next()); next;
+            """);
+    for (int i = 0; i < 2; i++) {
+      var r = new Engine.Realm();
+      var log = new ArrayList<Object>();
+      r.export(
+          "record",
+          a -> {
+            log.add(a[0]);
+            return Engine.UNDEFINED;
+          });
+      var next = r.run(script);
+      eq(List.of(41d, 42d), log);
+      eq(43d, r.call(next));
+      fails("TypeError", () -> new Engine.Realm().call(next));
+    }
+    eq(10d, eval("let n=0; while(n<10){ n=n+1; } n;"));
+    eq(7d, eval("let x=7; {let x=3;} x;"));
+    eq(3d, eval("{1+2;}"));
+    eq(Engine.UNDEFINED, eval("function f(){ 42; } f();"));
+    eq(720d, eval("f(6); function f(n){ if(n<2)return 1; return n*f(n-1); }"));
+    eq(0d, eval("function f(n){if(n===0)return n; return f(n-1);} f(2000);"));
+    eq("ok3", eval("'ok'+(1+2);"));
+    eq(false, eval("NaN===NaN;"));
+    eq(true, eval("-0===0;"));
+    fails("SyntaxError", () -> eval("const x;"));
+    fails("SyntaxError", () -> eval("let y; let y;"));
+    fails("SyntaxError", () -> eval("return 3;"));
+    fails("ReferenceError", () -> eval("let x=x;"));
+    fails("TypeError", () -> eval("const x=1;x=2;"));
+    var r = new Engine.Realm(100);
+    r.export(
+        "bad",
+        a -> {
+          throw new IllegalStateException();
+        });
+    fails("HostError", () -> r.run(Engine.compile("bad();")));
+    r.export("again", a -> r.call(a[0]));
+    fails("Cancelled", () -> r.run(Engine.compile("function f(){again(f);} f();")));
+    fails("Cancelled", () -> r.run(Engine.compile("42;")));
+    fails("Cancelled", () -> new Engine.Realm(50).run(Engine.compile("while(true){}")));
+    var orders = new Engine.Realm();
+    List<Object> ids = new ArrayList<>();
+    orders.export(
+        "price",
+        a -> {
+          ids.add(a[0]);
+          return price((double) a[0]);
+        });
+    var fn = orders.run(Engine.compile(Files.readString(Path.of("examples/order.js"))));
+    eq(25d, orders.call(fn, 0, 1));
+    eq(90d, orders.call(fn, 0, 4));
+    eq(108d, orders.call(fn, 1, 3));
+    fails("HostError", () -> orders.call(fn, 2, 1));
+    eq(List.of(0d, 0d, 1d, 2d), ids);
+    System.out.println("Engine checks passed");
+  }
+
+  static double price(double id) {
+    if (id == 0) return 25;
+    if (id == 1) return 40;
+    throw new IllegalArgumentException();
+  }
+
+  static void conformance() throws Exception {
+    int count = 0;
+    for (String type : List.of("let", "const")) {
+      var dir = Path.of("test262/test/language/statements", type);
+      try (var files = Files.newDirectoryStream(dir, "block-local-*before-initialization*.js")) {
+        for (Path file : files) {
+          var r = new Engine.Realm();
+          r.export("ReferenceError", a -> null);
+          var expected = r.run(Engine.compile("ReferenceError;"));
+          int[] assertions = {0};
+          r.namespace(
+              "assert",
+              Map.of(
+                  "throws",
+                  a -> {
+                    eq(expected, a[0]);
+                    fails("ReferenceError", () -> r.call(a[1]));
+                    assertions[0]++;
+                    return Engine.UNDEFINED;
+                  }));
+          r.run(Engine.compile(Files.readString(file)));
+          eq(1, assertions[0]);
+          count++;
+        }
+      }
+    }
+    eq(7, count);
+    System.out.println(count + " Test262 TDZ cases passed");
+  }
+
+  static void measure(String name, IntToDoubleFunction call) {
+    for (int round = 0; round < 5; round++) {
+      long start = System.nanoTime();
+      double sum = 0;
+      for (int i = 0; i < 50000; i++) sum += call.applyAsDouble(i % 2);
+      long elapsed = System.nanoTime() - start;
+      eq(25000d * (75 + 108), sum);
+      System.out.println(name + " round " + round + " ns/order " + elapsed / 50000);
+    }
+  }
+
+  static void benchmark() throws Exception {
+    String source = Files.readString(Path.of("examples/order.js"));
+    var realm = new Engine.Realm();
+    realm.export("price", a -> price((double) a[0]));
+    var fn = realm.run(Engine.compile(source));
+    measure("Scriptajav", i -> (double) realm.call(fn, i, 3));
+    try (Context cx = Context.enter()) {
+      cx.setLanguageVersion(Context.VERSION_ES6);
+      var scope = cx.initStandardObjects();
+      scope.put(
+          "price",
+          scope,
+          new BaseFunction() {
+            @Override
+            public Object call(Context c, Scriptable s, Scriptable self, Object[] args) {
+              return price(Context.toNumber(args[0]));
+            }
+          });
+      var order = (Function) cx.compileString(source, "order.js", 1, null).exec(cx, scope);
+      measure("Rhino", i -> Context.toNumber(order.call(cx, scope, scope, new Object[] {i, 3})));
+    }
+  }
+}

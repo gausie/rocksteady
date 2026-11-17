@@ -1,0 +1,343 @@
+package scriptajav;
+
+import static scriptajav.Compiler.*;
+
+import java.util.*;
+import java.util.function.Supplier;
+
+public final class Engine {
+  private Engine() {}
+
+  public enum Undefined {
+    INSTANCE;
+
+    public String toString() {
+      return "undefined";
+    }
+  }
+
+  public static final Undefined UNDEFINED = Undefined.INSTANCE;
+  private static final Object EMPTY = new Object();
+
+  public static final class Error extends RuntimeException {
+    public final String kind;
+
+    Error(String kind, String message) {
+      super(kind + ": " + message);
+      this.kind = kind;
+    }
+  }
+
+  public static final class Script {
+    private final Code code;
+
+    private Script(Code code) {
+      this.code = code;
+    }
+
+    public String disassemble() {
+      return code.instructions().toString();
+    }
+  }
+
+  public static Script compile(String source) {
+    return new Script(new Compiler(source).compile());
+  }
+
+  @FunctionalInterface
+  public interface Host {
+    Object invoke(Object... args);
+  }
+
+  private record Closure(Realm owner, Code code, Env outer) {}
+
+  private record Namespace(Map<String, Host> methods) {}
+
+  private static final class Cell {
+    final boolean constant;
+    Object value;
+
+    Cell(boolean constant, Object value) {
+      this.constant = constant;
+      this.value = value;
+    }
+  }
+
+  private static final class Env {
+    final Env parent;
+    final Map<String, Cell> cells = new HashMap<>();
+
+    Env(Env parent) {
+      this.parent = parent;
+    }
+
+    Cell resolve(String id) {
+      for (Env e = this; e != null; e = e.parent) {
+        Cell c = e.cells.get(id);
+        if (c != null) {
+          if (c.value == EMPTY) throw new Error("ReferenceError", "Uninitialized " + id);
+          return c;
+        }
+      }
+      throw new Error("ReferenceError", "Unknown " + id);
+    }
+  }
+
+  private static final class Frame {
+    // Nonnegative destinations name the caller register for a JS-to-JS call.
+    static final int SCRIPT = -2;
+    static final int HOST_CALL = -1;
+    final Code code;
+    final Object[] regs;
+    final int dest;
+    Env env;
+    int pc;
+    Object result = UNDEFINED;
+
+    Frame(Code code, Env env, int dest) {
+      this.code = code;
+      this.env = env;
+      this.dest = dest;
+      regs = new Object[code.registers()];
+    }
+  }
+
+  public static final class Realm {
+    private final Thread owner = Thread.currentThread();
+    private final Env globals = new Env(null);
+    private final long budget;
+    private long remaining;
+    private int nesting;
+    private boolean retired;
+
+    public Realm() {
+      this(1_000_000);
+    }
+
+    public Realm(long budget) {
+      if (budget < 1) throw new IllegalArgumentException();
+      this.budget = budget;
+      globals.cells.put("undefined", new Cell(true, UNDEFINED));
+      globals.cells.put("NaN", new Cell(true, Double.NaN));
+      globals.cells.put("Infinity", new Cell(true, Double.POSITIVE_INFINITY));
+    }
+
+    private void check() {
+      if (owner != Thread.currentThread()) throw new IllegalStateException("Wrong owner thread");
+      if (retired) throw new Error("Cancelled", "Realm retired");
+    }
+
+    public void export(String name, Host host) {
+      bind(name, Objects.requireNonNull(host));
+    }
+
+    public void namespace(String name, Map<String, Host> methods) {
+      bind(name, new Namespace(Map.copyOf(methods)));
+    }
+
+    private void bind(String name, Object value) {
+      check();
+      if (globals.cells.putIfAbsent(name, new Cell(true, value)) != null)
+        throw new IllegalArgumentException(name);
+    }
+
+    private Object boundary(Supplier<Object> action) {
+      check();
+      if (nesting == 0) remaining = budget;
+      if (nesting >= 48) cancel();
+      nesting++;
+      try {
+        Object v = action.get();
+        check();
+        return v;
+      } finally {
+        nesting--;
+      }
+    }
+
+    private void cancel() {
+      retired = true;
+      throw new Error("Cancelled", "Execution limit exceeded");
+    }
+
+    public Object run(Script script) {
+      return boundary(() -> execute(new Frame(script.code, globals, Frame.SCRIPT)));
+    }
+
+    public Object call(Object function, Object... args) {
+      return boundary(
+          () -> {
+            Object[] values = Arrays.stream(args).map(this::importValue).toArray();
+            return execute(frame(function, values, Frame.HOST_CALL));
+          });
+    }
+
+    private Object importValue(Object v) {
+      if (v == null
+          || v == UNDEFINED
+          || v instanceof String
+          || v instanceof Boolean
+          || v instanceof Closure c && c.owner == this) return v;
+      if (v instanceof Number n) return n.doubleValue();
+      throw new IllegalArgumentException("Unsupported or foreign value");
+    }
+
+    private Frame frame(Object fn, Object[] args, int dest) {
+      if (!(fn instanceof Closure c) || c.owner != this)
+        throw new Error("TypeError", "Expected local function");
+      Env params = new Env(c.outer);
+      for (int i = 0; i < c.code.params().size(); i++)
+        params.cells.put(
+            c.code.params().get(i), new Cell(false, i < args.length ? args[i] : UNDEFINED));
+      return new Frame(c.code, params, dest);
+    }
+
+    @SuppressWarnings("unchecked")
+    private Object execute(Frame first) {
+      var stack = new ArrayDeque<Frame>();
+      stack.push(first);
+      while (true) {
+        if (--remaining < 0
+            || retired
+            || stack.size() > 4096
+            || Thread.currentThread().isInterrupted()) cancel();
+        Frame f = stack.peek();
+        Object[] r = f.regs;
+        if (f.pc == f.code.instructions().size()) {
+          stack.pop();
+          if (stack.isEmpty()) return f.result;
+          stack.peek().regs[f.dest] = f.result;
+          continue;
+        }
+        var i = f.code.instructions().get(f.pc++);
+        Object data = i.data();
+        int d = i.dest(), a = i.left(), b = i.right();
+        switch (i.op()) {
+          case ENTER -> {
+            if (f.env != globals || f.pc != 1) f.env = new Env(f.env);
+            var bindings = (Map<String, Binding>) data;
+            for (String key : bindings.keySet())
+              if (f.env.cells.containsKey(key)) throw new Error("SyntaxError", "Duplicate " + key);
+            for (var entry : bindings.entrySet()) {
+              Binding binding = entry.getValue();
+              Object v =
+                  binding.function() == null ? EMPTY : new Closure(this, binding.function(), f.env);
+              f.env.cells.put(entry.getKey(), new Cell(binding.constant(), v));
+            }
+          }
+          case LEAVE -> {
+            f.env = f.env.parent;
+          }
+          case VALUE -> r[d] = data;
+          case INIT -> f.env.cells.get(data).value = r[a];
+          case GET -> r[d] = f.env.resolve((String) data).value;
+          case SET -> {
+            var cell = f.env.resolve((String) data);
+            if (cell.constant) throw new Error("TypeError", "Assignment to constant " + data);
+            cell.value = r[a];
+          }
+          case PROPERTY -> {
+            if (!(r[a] instanceof Namespace ns))
+              throw new Error("TypeError", "Expected host namespace");
+            r[d] = ns.methods.get(data);
+            if (r[d] == null) r[d] = UNDEFINED;
+          }
+          case FUNCTION -> r[d] = new Closure(this, (Code) data, f.env);
+          case CALL -> {
+            var indices = (List<Integer>) data;
+            Object[] args = new Object[indices.size()];
+            for (int k = 0; k < args.length; k++) args[k] = r[indices.get(k)];
+            if (r[a] instanceof Host h) {
+              try {
+                r[d] = importValue(h.invoke(args));
+              } catch (Error e) {
+                throw e;
+              } catch (RuntimeException ex) {
+                throw new Error("HostError", ex.toString());
+              }
+            } else stack.push(frame(r[a], args, d));
+          }
+          case RESULT -> {
+            if (f.dest == Frame.SCRIPT) f.result = r[a];
+          }
+          case RETURN -> {
+            f.result = r[a];
+            f.pc = f.code.instructions().size();
+          }
+          case JUMP -> f.pc = (Integer) data;
+          case FALSE -> {
+            if (!truth(r[a])) f.pc = (Integer) data;
+          }
+          case BINARY -> r[d] = binary((String) data, r[a], r[b]);
+          case UNARY ->
+              r[d] =
+                  switch ((String) data) {
+                    case "!" -> !truth(r[a]);
+                    case "-" -> -number(r[a]);
+                    default -> number(r[a]);
+                  };
+        }
+      }
+    }
+  }
+
+  private static boolean truth(Object v) {
+    return v != null
+        && v != UNDEFINED
+        && !Boolean.FALSE.equals(v)
+        && !"".equals(v)
+        && (!(v instanceof Double n) || n != 0 && !n.isNaN());
+  }
+
+  private static double number(Object v) {
+    if (v == null) return 0;
+    if (v instanceof Double n) return n;
+    if (v instanceof Boolean b) return b ? 1 : 0;
+    if (v instanceof String s) {
+      if (s.isBlank()) return 0;
+      try {
+        return Double.parseDouble(s);
+      } catch (NumberFormatException ignored) {
+      }
+    }
+    return Double.NaN;
+  }
+
+  public static String display(Object v) {
+    if (v instanceof Double n && Math.abs(n) < 1e16 && n == n.longValue())
+      return Long.toString(n.longValue());
+    if (v instanceof Closure || v instanceof Host) return "[function]";
+    return String.valueOf(v);
+  }
+
+  private static Object binary(String op, Object x, Object y) {
+    if (op.equals("===") || op.equals("!==")) {
+      boolean same =
+          x instanceof Double a && y instanceof Double b
+              ? a.doubleValue() == b.doubleValue()
+              : x instanceof String ? x.equals(y) : x == y;
+      return same == op.equals("===");
+    }
+    if (op.equals("+") && (x instanceof String || y instanceof String))
+      return display(x) + display(y);
+    double a = number(x), b = number(y);
+    if (x instanceof String s
+        && y instanceof String t
+        && Set.of("<", ">", "<=", ">=").contains(op)) {
+      a = s.compareTo(t);
+      b = 0;
+    }
+    return switch (op) {
+      case "+" -> a + b;
+      case "-" -> a - b;
+      case "*" -> a * b;
+      case "/" -> a / b;
+      case "%" -> a % b;
+      case "<" -> a < b;
+      case "<=" -> a <= b;
+      case ">" -> a > b;
+      case ">=" -> a >= b;
+      default -> throw new AssertionError(op);
+    };
+  }
+}
