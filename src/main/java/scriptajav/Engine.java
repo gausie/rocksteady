@@ -51,6 +51,8 @@ public final class Engine {
 
   private record Closure(Realm owner, Code code, Env outer) {}
 
+  private record Accessor(Closure read, Closure write) {}
+
   private static final class Obj {
     final Realm owner;
     Obj prototype;
@@ -106,6 +108,7 @@ public final class Engine {
 
   private static final class Frame {
     // Nonnegative destinations name the caller register for a JS-to-JS call.
+    static final int DISCARD = -3;
     static final int SCRIPT = -2;
     static final int HOST_CALL = -1;
     final Code code;
@@ -230,7 +233,7 @@ public final class Engine {
         if (f.pc == f.code.instructions().size()) {
           stack.pop();
           if (stack.isEmpty()) return f.result;
-          stack.peek().regs[f.dest] = f.result;
+          if (f.dest != Frame.DISCARD) stack.peek().regs[f.dest] = f.result;
           continue;
         }
         var i = f.code.instructions().get(f.pc++);
@@ -262,16 +265,39 @@ public final class Engine {
           }
           case OBJECT -> r[d] = new Obj(this, objectPrototype);
           case THIS -> r[d] = f.receiver;
+          case DEFINE -> ((Obj) r[a]).properties.put((String) data, r[b]);
+          case GETTER, SETTER -> {
+            var props = ((Obj) r[a]).properties;
+            Accessor prior =
+                props.get(data) instanceof Accessor acc ? acc : new Accessor(null, null);
+            Closure fn = (Closure) r[b];
+            props.put(
+                (String) data,
+                i.op() == Op.GETTER ? new Accessor(fn, prior.write) : new Accessor(prior.read, fn));
+          }
           case PUT -> {
             if (!(r[a] instanceof Obj o)) throw new Error("TypeError", "Expected object");
-            o.properties.put((String) data, r[b]);
+            if (o.get((String) data) instanceof Accessor acc) {
+              if (acc.write == null) throw new Error("TypeError", "No setter");
+              Frame setter = frame(acc.write, new Object[] {r[b]}, Frame.DISCARD);
+              setter.receiver = o;
+              stack.push(setter);
+            } else o.properties.put((String) data, r[b]);
           }
           case PROTO -> {
             if (r[b] == null || r[b] instanceof Obj) ((Obj) r[a]).prototype = (Obj) r[b];
           }
           case PROPERTY -> {
             if (r[a] instanceof Obj o) {
-              r[d] = o.get((String) data);
+              Object value = o.get((String) data);
+              if (value instanceof Accessor acc) {
+                if (acc.read == null) r[d] = UNDEFINED;
+                else {
+                  Frame getter = frame(acc.read, new Object[0], d);
+                  getter.receiver = o;
+                  stack.push(getter);
+                }
+              } else r[d] = value;
               break;
             }
             if (!(r[a] instanceof Namespace ns))

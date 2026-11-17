@@ -62,6 +62,23 @@ public class Checks {
     eq(3d, eval("const x=3;const a={x};const b={a};b.a.x;"));
     eq(false, eval("({})===({});"));
     fails("SyntaxError", () -> eval("({__proto__:null,__proto__:null});"));
+    eq(
+        9d,
+        eval(
+            """
+            const base={set x(n){this.n=n;return 100;},get x(){return this.n;}};
+            const o={__proto__:base};
+            const assigned=o.x=4;
+            o.x+assigned+1;
+            """));
+    eq(3d, eval("const p={set x(v){this.n=v;}};const o={__proto__:p,x:3};o.x;"));
+    fails("SyntaxError", () -> eval("({get x(a){}});"));
+    var nested = new Engine.Realm();
+    nested.export("reenter", a -> nested.call(a[0]));
+    eq(
+        42d,
+        nested.run(
+            Engine.compile("const o={get x(){return reenter(function(){return 42;});}};o.x;")));
     eq(10d, eval("let n=0; while(n<10){ n=n+1; } n;"));
     eq(7d, eval("let x=7; {let x=3;} x;"));
     eq(3d, eval("{1+2;}"));

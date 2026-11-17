@@ -20,6 +20,9 @@ final class Compiler {
     BINARY,
     UNARY,
     OBJECT,
+    GETTER,
+    SETTER,
+    DEFINE,
     PUT,
     THIS,
     PROTO,
@@ -291,18 +294,28 @@ final class Compiler {
       boolean proto = false;
       while (!take("}")) {
         String key = key();
+        Op define = Op.DEFINE;
+        if ((key.equals("get") || key.equals("set"))
+            && !Set.of(":", ",", "}", "(").contains(token)) {
+          define = key.equals("get") ? Op.GETTER : Op.SETTER;
+          key = key();
+          if (!token.equals("(")) throw syntax("Expected accessor parameters");
+        }
         boolean colon = take(":");
         int v;
         if (colon) v = expression(1);
         else if (token.equals("(")) {
           Code method = function();
+          if (define == Op.GETTER && !method.params.isEmpty()
+              || define == Op.SETTER && method.params.size() != 1)
+            throw syntax("Invalid accessor arity");
           v = emit(Op.FUNCTION, builder.alloc(), 0, 0, method);
         } else v = emit(Op.GET, builder.alloc(), 0, 0, key);
         if (colon && key.equals("__proto__")) {
           if (proto) throw syntax("Duplicate prototype");
           proto = true;
           emit(Op.PROTO, 0, r, v, null);
-        } else emit(Op.PUT, 0, r, v, key);
+        } else emit(define, 0, r, v, key);
         if (!take(",")) {
           need("}");
           break;
