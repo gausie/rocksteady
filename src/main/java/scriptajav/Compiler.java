@@ -19,6 +19,10 @@ final class Compiler {
     FALSE,
     BINARY,
     UNARY,
+    OBJECT,
+    PUT,
+    THIS,
+    PROTO,
     PROPERTY
   }
 
@@ -45,7 +49,7 @@ final class Compiler {
               + "\\n"
               + "\\\\]*'|\"[^\"\\r"
               + "\\n"
-              + "\\\\]*\"|===|!==|<=|>=|[(){}.,;=+*/%<>!-]");
+              + "\\\\]*\"|===|!==|<=|>=|[:(){}.,;=+*/%<>!-]");
   private static final Set<String> RESERVED =
       Set.of(
           ("break case catch class const continue debugger default delete do else enum export"
@@ -267,11 +271,43 @@ final class Compiler {
     return r;
   }
 
+  private String key() {
+    if (token.startsWith("'") || token.startsWith("\"")) {
+      String s = advance();
+      return s.substring(1, s.length() - 1);
+    }
+    if (!token.matches("[a-zA-Z_$][a-zA-Z_$0-9]*")) throw syntax("Expected property name");
+    return advance();
+  }
+
   private int primary(int min) {
     int r;
     if (take("(")) {
       r = expression(1);
       need(")");
+    } else if (take("this")) r = emit(Op.THIS, builder.alloc(), 0, 0, null);
+    else if (take("{")) {
+      r = emit(Op.OBJECT, builder.alloc(), 0, 0, null);
+      boolean proto = false;
+      while (!take("}")) {
+        String key = key();
+        boolean colon = take(":");
+        int v;
+        if (colon) v = expression(1);
+        else if (token.equals("(")) {
+          Code method = function();
+          v = emit(Op.FUNCTION, builder.alloc(), 0, 0, method);
+        } else v = emit(Op.GET, builder.alloc(), 0, 0, key);
+        if (colon && key.equals("__proto__")) {
+          if (proto) throw syntax("Duplicate prototype");
+          proto = true;
+          emit(Op.PROTO, 0, r, v, null);
+        } else emit(Op.PUT, 0, r, v, key);
+        if (!take(",")) {
+          need("}");
+          break;
+        }
+      }
     } else if (take("function")) {
       var code = function();
       r = emit(Op.FUNCTION, builder.alloc(), 0, 0, code);
@@ -297,9 +333,16 @@ final class Compiler {
       }
       r = emit(Op.GET, builder.alloc(), 0, 0, id);
     }
+    int receiver = -1;
     while (true) {
       if (take(".")) {
-        String key = name();
+        String key = key();
+        if (min == 1 && take("=")) {
+          int v = expression(1);
+          emit(Op.PUT, 0, r, v, key);
+          return v;
+        }
+        receiver = r;
         r = emit(Op.PROPERTY, builder.alloc(), r, 0, key);
       } else if (take("(")) {
         var args = new ArrayList<Integer>();
@@ -309,7 +352,8 @@ final class Compiler {
           } while (take(","));
           need(")");
         }
-        r = emit(Op.CALL, builder.alloc(), r, 0, List.copyOf(args));
+        r = emit(Op.CALL, builder.alloc(), r, receiver, List.copyOf(args));
+        receiver = -1;
       } else return r;
     }
   }

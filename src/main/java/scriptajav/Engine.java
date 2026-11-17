@@ -51,6 +51,27 @@ public final class Engine {
 
   private record Closure(Realm owner, Code code, Env outer) {}
 
+  private static final class Obj {
+    final Realm owner;
+    Obj prototype;
+    final Map<String, Object> properties = new LinkedHashMap<>();
+
+    Obj(Realm owner, Obj prototype) {
+      this.owner = owner;
+      this.prototype = prototype;
+    }
+
+    Object get(String key) {
+      for (Obj current = this; current != null; current = current.prototype)
+        if (current.properties.containsKey(key)) return current.properties.get(key);
+      return UNDEFINED;
+    }
+
+    public String toString() {
+      return "[object Object]";
+    }
+  }
+
   private record Namespace(Map<String, Host> methods) {}
 
   private static final class Cell {
@@ -93,6 +114,7 @@ public final class Engine {
     Env env;
     int pc;
     Object result = UNDEFINED;
+    Object receiver = UNDEFINED;
 
     Frame(Code code, Env env, int dest) {
       this.code = code;
@@ -104,6 +126,7 @@ public final class Engine {
 
   public static final class Realm {
     private final Thread owner = Thread.currentThread();
+    private final Obj objectPrototype = new Obj(this, null);
     private final Env globals = new Env(null);
     private final long budget;
     private long remaining;
@@ -177,6 +200,7 @@ public final class Engine {
           || v == UNDEFINED
           || v instanceof String
           || v instanceof Boolean
+          || v instanceof Obj o && o.owner == this
           || v instanceof Closure c && c.owner == this) return v;
       if (v instanceof Number n) return n.doubleValue();
       throw new IllegalArgumentException("Unsupported or foreign value");
@@ -236,7 +260,20 @@ public final class Engine {
             if (cell.constant) throw new Error("TypeError", "Assignment to constant " + data);
             cell.value = r[a];
           }
+          case OBJECT -> r[d] = new Obj(this, objectPrototype);
+          case THIS -> r[d] = f.receiver;
+          case PUT -> {
+            if (!(r[a] instanceof Obj o)) throw new Error("TypeError", "Expected object");
+            o.properties.put((String) data, r[b]);
+          }
+          case PROTO -> {
+            if (r[b] == null || r[b] instanceof Obj) ((Obj) r[a]).prototype = (Obj) r[b];
+          }
           case PROPERTY -> {
+            if (r[a] instanceof Obj o) {
+              r[d] = o.get((String) data);
+              break;
+            }
             if (!(r[a] instanceof Namespace ns))
               throw new Error("TypeError", "Expected host namespace");
             r[d] = ns.methods.get(data);
@@ -255,7 +292,11 @@ public final class Engine {
               } catch (RuntimeException ex) {
                 throw new Error("HostError", ex.toString());
               }
-            } else stack.push(frame(r[a], args, d));
+            } else {
+              var called = frame(r[a], args, d);
+              if (b >= 0) called.receiver = r[b];
+              stack.push(called);
+            }
           }
           case RESULT -> {
             if (f.dest == Frame.SCRIPT) f.result = r[a];

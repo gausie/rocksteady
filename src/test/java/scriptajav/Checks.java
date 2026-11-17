@@ -55,6 +55,13 @@ public class Checks {
       eq(43d, r.call(next));
       fails("TypeError", () -> new Engine.Realm().call(next));
     }
+    eq(42d, eval("const base={read(){return this.x;}};const o={__proto__:base,x:42};o.read();"));
+    eq(7d, eval("const base={x:7};const o={__proto__:base};o.x=8;base.x;"));
+    eq(null, eval("const o={x:null};o.x;"));
+    eq(Engine.UNDEFINED, eval("const o={};o.y;"));
+    eq(3d, eval("const x=3;const a={x};const b={a};b.a.x;"));
+    eq(false, eval("({})===({});"));
+    fails("SyntaxError", () -> eval("({__proto__:null,__proto__:null});"));
     eq(10d, eval("let n=0; while(n<10){ n=n+1; } n;"));
     eq(7d, eval("let x=7; {let x=3;} x;"));
     eq(3d, eval("{1+2;}"));
