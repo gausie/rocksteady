@@ -92,6 +92,13 @@ public class Checks {
     eq(12d, eval("const o={n:12, f(){return this.n;}};o['f']();"));
     eq("b", eval("'abc'[1];"));
     fails("RangeError", () -> eval("const a=[];a.length=-1;"));
+    eq("xyxa", eval("'a'.padStart(4,'xy');"));
+    eq("a  ", eval("'a'.padEnd(3);"));
+    eq("abc", eval("'abc'.padStart(1,Symbol());"));
+    fails("TypeError", () -> eval("'abc'.padEnd(10,Symbol());"));
+    eq(false, eval("Symbol('a')===Symbol('a');"));
+    eq(42d, eval("const o={}, s=Symbol();o[s]=42;o[s];"));
+    eq(Engine.UNDEFINED, eval("const o={};o[Symbol()]=1;o[Symbol()];"));
     eq(10d, eval("let n=0; while(n<10){ n=n+1; } n;"));
     eq(7d, eval("let x=7; {let x=3;} x;"));
     eq(3d, eval("{1+2;}"));

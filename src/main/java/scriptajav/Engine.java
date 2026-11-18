@@ -51,6 +51,47 @@ public final class Engine {
 
   private record Closure(Realm owner, Code code, Env outer) {}
 
+  private static final class Symbol {
+    final String description;
+
+    Symbol(String description) {
+      this.description = description;
+    }
+
+    public String toString() {
+      return "Symbol(" + description + ")";
+    }
+  }
+
+  private static Object propertyKey(Object value) {
+    return value instanceof Symbol ? value : display(value);
+  }
+
+  private enum Padding {
+    START,
+    END;
+
+    Object apply(Object receiver, Object[] args) {
+      if (receiver == null || receiver == UNDEFINED)
+        throw new Error("TypeError", "Missing string receiver");
+      String text = string(receiver);
+      double target = args.length == 0 ? 0 : Math.floor(number(args[0]));
+      if (!(target > text.length())) return text;
+      String fill = args.length < 2 || args[1] == UNDEFINED ? " " : string(args[1]);
+      if (fill.isEmpty()) return text;
+      if (target > 16_777_216) throw new Error("RangeError", "String length limit");
+      int extra = (int) target - text.length();
+      String padding =
+          fill.repeat(extra / fill.length()) + fill.substring(0, extra % fill.length());
+      return this == START ? padding + text : text + padding;
+    }
+  }
+
+  private static String string(Object value) {
+    if (value instanceof Symbol) throw new Error("TypeError", "Cannot convert a Symbol to string");
+    return display(value);
+  }
+
   private record Accessor(Closure read, Closure write) {}
 
   private static final class Obj {
@@ -58,7 +99,8 @@ public final class Engine {
     Obj prototype;
     boolean array;
 
-    static long index(String key) {
+    static long index(Object value) {
+      if (!(value instanceof String key)) return -1;
       if (key.isEmpty() || key.length() > 10 || (key.length() > 1 && key.charAt(0) == '0'))
         return -1;
       long n = 0;
@@ -70,7 +112,7 @@ public final class Engine {
       return n < 4294967295L ? n : -1;
     }
 
-    void write(String key, Object value) {
+    void write(Object key, Object value) {
       if (array) {
         if (key.equals("length")) {
           double size = number(value);
@@ -86,14 +128,14 @@ public final class Engine {
       properties.put(key, value);
     }
 
-    final Map<String, Object> properties = new LinkedHashMap<>();
+    final Map<Object, Object> properties = new LinkedHashMap<>();
 
     Obj(Realm owner, Obj prototype) {
       this.owner = owner;
       this.prototype = prototype;
     }
 
-    Object get(String key) {
+    Object get(Object key) {
       for (Obj current = this; current != null; current = current.prototype)
         if (current.properties.containsKey(key)) return current.properties.get(key);
       return UNDEFINED;
@@ -176,6 +218,9 @@ public final class Engine {
       this.budget = budget;
       globals.cells.put("undefined", new Cell(true, UNDEFINED));
       globals.cells.put("NaN", new Cell(true, Double.NaN));
+      export(
+          "Symbol",
+          args -> new Symbol(args.length == 0 || args[0] == UNDEFINED ? "" : string(args[0])));
       globals.cells.put("Infinity", new Cell(true, Double.POSITIVE_INFINITY));
     }
 
@@ -234,6 +279,7 @@ public final class Engine {
           || v == UNDEFINED
           || v instanceof String
           || v instanceof Boolean
+          || v instanceof Symbol
           || v instanceof Obj o && o.owner == this
           || v instanceof Closure c && c.owner == this) return v;
       if (v instanceof Number n) return n.doubleValue();
@@ -327,7 +373,7 @@ public final class Engine {
                 i.op() == Op.GETTER ? new Accessor(fn, prior.write) : new Accessor(prior.read, fn));
           }
           case PUT -> {
-            String key = data instanceof Integer slot ? display(r[slot]) : (String) data;
+            Object key = data instanceof Integer slot ? propertyKey(r[slot]) : data;
             if (!(r[a] instanceof Obj o)) throw new Error("TypeError", "Expected object");
             if (o.get(key) instanceof Accessor acc) {
               if (acc.write == null) throw new Error("TypeError", "No setter");
@@ -340,10 +386,12 @@ public final class Engine {
             if (r[b] == null || r[b] instanceof Obj) ((Obj) r[a]).prototype = (Obj) r[b];
           }
           case PROPERTY -> {
-            String key = data instanceof Integer slot ? display(r[slot]) : (String) data;
+            Object key = data instanceof Integer slot ? propertyKey(r[slot]) : data;
             if (r[a] instanceof String text) {
               long index = Obj.index(key);
-              if (key.equals("length")) r[d] = (double) text.length();
+              if (key.equals("padStart")) r[d] = Padding.START;
+              else if (key.equals("padEnd")) r[d] = Padding.END;
+              else if (key.equals("length")) r[d] = (double) text.length();
               else
                 r[d] =
                     index >= 0 && index < text.length()
@@ -373,7 +421,8 @@ public final class Engine {
             var indices = (List<Integer>) data;
             Object[] args = new Object[indices.size()];
             for (int k = 0; k < args.length; k++) args[k] = r[indices.get(k)];
-            if (r[a] instanceof Host h) {
+            if (r[a] instanceof Padding pad) r[d] = pad.apply(b < 0 ? UNDEFINED : r[b], args);
+            else if (r[a] instanceof Host h) {
               try {
                 r[d] = importValue(h.invoke(args));
               } catch (Error e) {
@@ -420,6 +469,7 @@ public final class Engine {
   }
 
   private static double number(Object v) {
+    if (v instanceof Symbol) throw new Error("TypeError", "Cannot convert a Symbol to number");
     if (v == null) return 0;
     if (v instanceof Double n) return n;
     if (v instanceof Boolean b) return b ? 1 : 0;
@@ -449,7 +499,7 @@ public final class Engine {
       return same == op.equals("===");
     }
     if (op.equals("+") && (x instanceof String || y instanceof String))
-      return display(x) + display(y);
+      return string(x) + string(y);
     double a = number(x), b = number(y);
     if (x instanceof String s
         && y instanceof String t
