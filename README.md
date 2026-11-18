@@ -81,3 +81,10 @@ Read summaries with `git log --show-notes=metrics` and inspect per-variant resul
 Notes and compressed files stay local. A failed post-commit run warns without undoing the commit.
 
 ES2027 is a moving draft. We pin the complete Test262 tree including staging, Annex B and Intl, excluding fixture files. Those groups are reported separately. This is a progress indicator only. The runner uses a minimal Java assert substitute, prepends strict directives without full strict semantics, and cannot yet run modules or async tests. A proxy-pass means execution completed under those restrictions. Expected negative errors are unverified because unsupported constructs can produce the same error. Check individual cases before attributing changes to correctness. Benchmark medians discard the first of five rounds.
+
+Run `tools/history` for a chronological comparison. Each timing pair shows
+Scriptajav/Rhino median nanoseconds per invocation. The loop adds the integers
+0 through 9. The object workload creates a data property, updates it and reads
+it back. Dashes indicate workloads introduced after a commit. The pricing
+benchmark remains comparable across the entire history. Compare counts only
+within a single Test262 pin and review changes to the runner itself.

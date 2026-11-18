@@ -15,7 +15,7 @@ def git(*args):
     return subprocess.check_output(['git', *args], text=True).strip()
 
 sha = git('rev-parse', 'HEAD')
-pin = Path('test262.rev').read_text().strip()
+pin = git('show',sha+':test262.rev')
 if git('-C', 'test262', 'rev-parse', 'HEAD') != pin or git('-C','test262','status','--porcelain'):
     raise SystemExit('Expected a clean Test262 checkout at ' + pin)
 
@@ -38,12 +38,14 @@ expected = {f[5:] for f in git('-C','test262','ls-files','test').splitlines() if
 if {k[0] for k in cases} != expected:
     raise SystemExit('Incomplete Test262 inventory')
 timings = collections.defaultdict(list)
-for engine,ns in re.findall(r'(\w+) round \d+ ns/order (\d+)',log):
+for engine,workload,ns in re.findall(r'(\w+) round \d+ ns/(\w+) (\d+)',log):
+    if workload != 'order':
+        engine += '_' + workload
     timings[engine].append(int(ns))
-if any(len(timings[name]) != 5 for name in ('Rhino','Scriptajav')):
+if any(len(timings[name]) != 5 for name in ('Rhino','Scriptajav','Rhino_loop','Scriptajav_loop','Rhino_object','Scriptajav_object')):
     raise SystemExit('Incomplete benchmark')
 summary = dict(commit=sha,test262=pin,files=len(expected),variants=len(cases),
-    counts=collections.Counter(cases.values()),areas={},ns_per_order=timings,
+    counts=collections.Counter(cases.values()),areas={},ns_per_invocation=timings,
     median_after_first={k:statistics.median(v[1:]) for k,v in timings.items()},
     system=platform.platform(),java=subprocess.run(['java','-version'],capture_output=True,text=True).stderr.splitlines()[0])
 for (path,mode),status in cases.items():

@@ -318,8 +318,9 @@ public final class Engine {
         int d = i.dest(), a = i.left(), b = i.right();
         switch (i.op()) {
           case ENTER -> {
-            if (f.pc != 1) f.env = new Env(f.env);
             var bindings = (Map<String, Binding>) data;
+            if (bindings.isEmpty() && (f.pc != 1 || f.code.vars().isEmpty())) break;
+            if (f.pc != 1) f.env = new Env(f.env);
             for (var entry : bindings.entrySet()) {
               var existing = f.env.cells.get(entry.getKey());
               if (existing != null && !(entry.getValue().function() != null && existing.variable))

@@ -163,8 +163,9 @@ final class Compiler {
       if (b != null && (b.function == null || start != 0)) throw syntax("Conflicting var " + id);
     }
     patch(start, Map.copyOf(scope));
+    // Only nested blocks with lexical declarations allocate an environment.
+    if (start != 0 && !scope.isEmpty()) emit(Op.LEAVE, 0, 0, 0, null);
     scope = parent;
-    if (!script) emit(Op.LEAVE, 0, 0, 0, null);
   }
 
   private Code function() {

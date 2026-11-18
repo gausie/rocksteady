@@ -99,6 +99,12 @@ public class Checks {
     eq(false, eval("Symbol('a')===Symbol('a');"));
     eq(42d, eval("const o={}, s=Symbol();o[s]=42;o[s];"));
     eq(Engine.UNDEFINED, eval("const o={};o[Symbol()]=1;o[Symbol()];"));
+    eq(6d, eval("function f(x){{let x=3;{{x=x+1;}}}return x;} f(6);"));
+    eq(
+        3d,
+        eval(
+            "let i=0;const a=[];while(i<3){let j=i;a[i]=function(){return"
+                + " j;};i=i+1;}a[0]()+a[1]()+a[2]();"));
     eq(10d, eval("let n=0; while(n<10){ n=n+1; } n;"));
     eq(7d, eval("let x=7; {let x=3;} x;"));
     eq(3d, eval("{1+2;}"));
@@ -177,14 +183,14 @@ public class Checks {
     System.out.println(count + " Test262 TDZ cases passed");
   }
 
-  static void measure(String name, IntToDoubleFunction call) {
+  static void measure(String name, String workload, double expected, IntToDoubleFunction call) {
     for (int round = 0; round < 5; round++) {
       long start = System.nanoTime();
       double sum = 0;
       for (int i = 0; i < 50000; i++) sum += call.applyAsDouble(i % 2);
       long elapsed = System.nanoTime() - start;
-      eq(25000d * (75 + 108), sum);
-      System.out.println(name + " round " + round + " ns/order " + elapsed / 50000);
+      eq(25000d * expected, sum);
+      System.out.println(name + " round " + round + " ns/" + workload + " " + elapsed / 50000);
     }
   }
 
@@ -193,7 +199,7 @@ public class Checks {
     var realm = new Engine.Realm();
     realm.export("price", a -> price((double) a[0]));
     var fn = realm.run(Engine.compile(source));
-    measure("Scriptajav", i -> (double) realm.call(fn, i, 3));
+    measure("Scriptajav", "order", 183, i -> (double) realm.call(fn, i, 3));
     try (Context cx = Context.enter()) {
       cx.setLanguageVersion(Context.VERSION_ES6);
       var scope = cx.initStandardObjects();
@@ -207,7 +213,27 @@ public class Checks {
             }
           });
       var order = (Function) cx.compileString(source, "order.js", 1, null).exec(cx, scope);
-      measure("Rhino", i -> Context.toNumber(order.call(cx, scope, scope, new Object[] {i, 3})));
+      measure(
+          "Rhino",
+          "order",
+          183,
+          i -> Context.toNumber(order.call(cx, scope, scope, new Object[] {i, 3})));
+      record Workload(String name, String source, int pair) {}
+      for (var workload :
+          List.of(
+              new Workload(
+                  "loop", "(function(n){let i=0;while(i<10){n=n+i;i=i+1;}return n;});", 91),
+              new Workload("object", "(function(n){const o={x:n};o.x=o.x+2;return o.x;});", 5))) {
+        var jsFn = realm.run(Engine.compile(workload.source));
+        var rhinoFn =
+            (Function) cx.compileString(workload.source, workload.name, 1, null).exec(cx, scope);
+        measure("Scriptajav", workload.name, workload.pair, i -> (double) realm.call(jsFn, i));
+        measure(
+            "Rhino",
+            workload.name,
+            workload.pair,
+            i -> Context.toNumber(rhinoFn.call(cx, scope, scope, new Object[] {i})));
+      }
     }
   }
 }
