@@ -21,6 +21,14 @@ public final class Engine {
 
   public static final class Error extends RuntimeException {
     public final String kind;
+    private Object thrown = this;
+
+    private static Error guest(Object value) {
+      if (value instanceof Error e) return e;
+      Error error = new Error("Throw", display(value));
+      error.thrown = value;
+      return error;
+    }
 
     Error(String kind, String message) {
       super(kind + ": " + message);
@@ -179,7 +187,23 @@ public final class Engine {
     }
   }
 
+  private static final class ActiveTry {
+    final Handler handler;
+    final Env outer;
+    final ActiveTry parent;
+    boolean caught, cleaning;
+    Object pendingReturn = EMPTY, completion;
+    Error pendingError;
+
+    ActiveTry(Frame f, Handler h) {
+      handler = h;
+      outer = f.env;
+      parent = f.active;
+    }
+  }
+
   private static final class Frame {
+    ActiveTry active;
     // Nonnegative destinations name the caller register for a JS-to-JS call.
     static final int DISCARD = -3;
     static final int SCRIPT = -2;
@@ -296,6 +320,42 @@ public final class Engine {
       return new Frame(c.code, params, dest);
     }
 
+    // A cleanup runs once. A new abrupt completion inside it supersedes the saved one.
+    private boolean unwind(Frame f, Object returned, Error error) {
+      while (f.active != null) {
+        var t = f.active;
+        Handler h = t.handler;
+        f.env = t.outer;
+        if (error != null && !t.cleaning && !t.caught && h.catcher() >= 0) {
+          t.caught = true;
+          f.pc = h.catcher();
+          f.result = UNDEFINED;
+          if (h.name() != null) {
+            f.env = new Env(f.env);
+            f.env.cells.put(h.name(), new Cell(false, error.thrown));
+          }
+          return true;
+        }
+        if (!t.cleaning && h.cleanup() >= 0) {
+          t.cleaning = true;
+          t.pendingReturn = returned;
+          t.pendingError = error;
+          t.completion = f.result;
+          f.pc = h.cleanup();
+          return true;
+        }
+        f.active = t.parent;
+        if (returned == EMPTY && error == null) {
+          f.pc = h.end();
+          return true;
+        }
+      }
+      if (error != null) return false;
+      f.result = returned;
+      f.pc = f.code.instructions().size();
+      return true;
+    }
+
     @SuppressWarnings("unchecked")
     private Object execute(Frame first) {
       var stack = new ArrayDeque<Frame>();
@@ -316,146 +376,176 @@ public final class Engine {
         var i = f.code.instructions().get(f.pc++);
         Object data = i.data();
         int d = i.dest(), a = i.left(), b = i.right();
-        switch (i.op()) {
-          case ENTER -> {
-            var bindings = (Map<String, Binding>) data;
-            if (bindings.isEmpty() && (f.pc != 1 || f.code.vars().isEmpty())) break;
-            if (f.pc != 1) f.env = new Env(f.env);
-            for (var entry : bindings.entrySet()) {
-              var existing = f.env.cells.get(entry.getKey());
-              if (existing != null && !(entry.getValue().function() != null && existing.variable))
-                throw new Error("SyntaxError", "Duplicate " + entry.getKey());
+        try {
+          switch (i.op()) {
+            case TRY -> {
+              f.active = new ActiveTry(f, (Handler) data);
+              f.result = UNDEFINED;
             }
-            if (f.pc == 1) {
-              for (String id : f.code.vars()) {
-                var prior = f.env.cells.get(id);
-                if (f.env == globals && prior != null && !prior.variable)
-                  throw new Error("SyntaxError", "Duplicate " + id);
+            case THROW -> throw Error.guest(r[a]);
+            case COMPLETE -> unwind(f, EMPTY, null);
+            case RESUME -> {
+              var t = f.active;
+              f.active = t.parent;
+              f.result = t.completion;
+              f.env = t.outer;
+              if (t.pendingError != null) throw t.pendingError;
+              if (t.pendingReturn != EMPTY) unwind(f, t.pendingReturn, null);
+            }
+            case ENTER -> {
+              var bindings = (Map<String, Binding>) data;
+              if (bindings.isEmpty() && (f.pc != 1 || f.code.vars().isEmpty())) break;
+              if (f.pc != 1) f.env = new Env(f.env);
+              for (var entry : bindings.entrySet()) {
+                var existing = f.env.cells.get(entry.getKey());
+                if (existing != null && !(entry.getValue().function() != null && existing.variable))
+                  throw new Error("SyntaxError", "Duplicate " + entry.getKey());
               }
-              for (String id : f.code.vars())
-                f.env.cells.computeIfAbsent(id, k -> new Cell(false, UNDEFINED)).variable = true;
-            }
-            for (var entry : bindings.entrySet()) {
-              Binding binding = entry.getValue();
-              Object v =
-                  binding.function() == null ? EMPTY : new Closure(this, binding.function(), f.env);
-              var cell = new Cell(binding.constant(), v);
-              cell.variable = binding.function() != null;
-              f.env.cells.put(entry.getKey(), cell);
-            }
-          }
-          case LEAVE -> {
-            f.env = f.env.parent;
-          }
-          case VALUE -> r[d] = data;
-          case INIT -> f.env.cells.get(data).value = r[a];
-          case GET -> r[d] = f.env.resolve((String) data).value;
-          case SET -> {
-            var cell = f.env.resolve((String) data);
-            if (cell.constant) throw new Error("TypeError", "Assignment to constant " + data);
-            cell.value = r[a];
-          }
-          case ARRAY -> {
-            Obj array = new Obj(this, objectPrototype);
-            array.array = true;
-            array.properties.put("length", ((Integer) data).doubleValue());
-            r[d] = array;
-          }
-          case OBJECT -> r[d] = new Obj(this, objectPrototype);
-          case THIS -> r[d] = f.receiver;
-          case DEFINE -> ((Obj) r[a]).properties.put((String) data, r[b]);
-          case GETTER, SETTER -> {
-            var props = ((Obj) r[a]).properties;
-            Accessor prior =
-                props.get(data) instanceof Accessor acc ? acc : new Accessor(null, null);
-            Closure fn = (Closure) r[b];
-            props.put(
-                (String) data,
-                i.op() == Op.GETTER ? new Accessor(fn, prior.write) : new Accessor(prior.read, fn));
-          }
-          case PUT -> {
-            Object key = data instanceof Integer slot ? propertyKey(r[slot]) : data;
-            if (!(r[a] instanceof Obj o)) throw new Error("TypeError", "Expected object");
-            if (o.get(key) instanceof Accessor acc) {
-              if (acc.write == null) throw new Error("TypeError", "No setter");
-              Frame setter = frame(acc.write, new Object[] {r[b]}, Frame.DISCARD);
-              setter.receiver = o;
-              stack.push(setter);
-            } else o.write(key, r[b]);
-          }
-          case PROTO -> {
-            if (r[b] == null || r[b] instanceof Obj) ((Obj) r[a]).prototype = (Obj) r[b];
-          }
-          case PROPERTY -> {
-            Object key = data instanceof Integer slot ? propertyKey(r[slot]) : data;
-            if (r[a] instanceof String text) {
-              long index = Obj.index(key);
-              if (key.equals("padStart")) r[d] = Padding.START;
-              else if (key.equals("padEnd")) r[d] = Padding.END;
-              else if (key.equals("length")) r[d] = (double) text.length();
-              else
-                r[d] =
-                    index >= 0 && index < text.length()
-                        ? String.valueOf(text.charAt((int) index))
-                        : UNDEFINED;
-              break;
-            }
-            if (r[a] instanceof Obj o) {
-              Object value = o.get(key);
-              if (value instanceof Accessor acc) {
-                if (acc.read == null) r[d] = UNDEFINED;
-                else {
-                  Frame getter = frame(acc.read, new Object[0], d);
-                  getter.receiver = o;
-                  stack.push(getter);
+              if (f.pc == 1) {
+                for (String id : f.code.vars()) {
+                  var prior = f.env.cells.get(id);
+                  if (f.env == globals && prior != null && !prior.variable)
+                    throw new Error("SyntaxError", "Duplicate " + id);
                 }
-              } else r[d] = value;
-              break;
-            }
-            if (!(r[a] instanceof Namespace ns))
-              throw new Error("TypeError", "Expected host namespace");
-            r[d] = ns.methods.get(key);
-            if (r[d] == null) r[d] = UNDEFINED;
-          }
-          case FUNCTION -> r[d] = new Closure(this, (Code) data, f.env);
-          case CALL -> {
-            var indices = (List<Integer>) data;
-            Object[] args = new Object[indices.size()];
-            for (int k = 0; k < args.length; k++) args[k] = r[indices.get(k)];
-            if (r[a] instanceof Padding pad) r[d] = pad.apply(b < 0 ? UNDEFINED : r[b], args);
-            else if (r[a] instanceof Host h) {
-              try {
-                r[d] = importValue(h.invoke(args));
-              } catch (Error e) {
-                throw e;
-              } catch (RuntimeException ex) {
-                throw new Error("HostError", ex.toString());
+                for (String id : f.code.vars())
+                  f.env.cells.computeIfAbsent(id, k -> new Cell(false, UNDEFINED)).variable = true;
               }
-            } else {
-              var called = frame(r[a], args, d);
-              if (b >= 0) called.receiver = r[b];
-              stack.push(called);
+              for (var entry : bindings.entrySet()) {
+                Binding binding = entry.getValue();
+                Object v =
+                    binding.function() == null
+                        ? EMPTY
+                        : new Closure(this, binding.function(), f.env);
+                var cell = new Cell(binding.constant(), v);
+                cell.variable = binding.function() != null;
+                f.env.cells.put(entry.getKey(), cell);
+              }
             }
+            case LEAVE -> {
+              f.env = f.env.parent;
+            }
+            case VALUE -> r[d] = data;
+            case INIT -> f.env.cells.get(data).value = r[a];
+            case GET -> r[d] = f.env.resolve((String) data).value;
+            case SET -> {
+              var cell = f.env.resolve((String) data);
+              if (cell.constant) throw new Error("TypeError", "Assignment to constant " + data);
+              cell.value = r[a];
+            }
+            case ARRAY -> {
+              Obj array = new Obj(this, objectPrototype);
+              array.array = true;
+              array.properties.put("length", ((Integer) data).doubleValue());
+              r[d] = array;
+            }
+            case OBJECT -> r[d] = new Obj(this, objectPrototype);
+            case THIS -> r[d] = f.receiver;
+            case DEFINE -> ((Obj) r[a]).properties.put((String) data, r[b]);
+            case GETTER, SETTER -> {
+              var props = ((Obj) r[a]).properties;
+              Accessor prior =
+                  props.get(data) instanceof Accessor acc ? acc : new Accessor(null, null);
+              Closure fn = (Closure) r[b];
+              props.put(
+                  (String) data,
+                  i.op() == Op.GETTER
+                      ? new Accessor(fn, prior.write)
+                      : new Accessor(prior.read, fn));
+            }
+            case PUT -> {
+              Object key = data instanceof Integer slot ? propertyKey(r[slot]) : data;
+              if (!(r[a] instanceof Obj o)) throw new Error("TypeError", "Expected object");
+              if (o.get(key) instanceof Accessor acc) {
+                if (acc.write == null) throw new Error("TypeError", "No setter");
+                Frame setter = frame(acc.write, new Object[] {r[b]}, Frame.DISCARD);
+                setter.receiver = o;
+                stack.push(setter);
+              } else o.write(key, r[b]);
+            }
+            case PROTO -> {
+              if (r[b] == null || r[b] instanceof Obj) ((Obj) r[a]).prototype = (Obj) r[b];
+            }
+            case PROPERTY -> {
+              Object key = data instanceof Integer slot ? propertyKey(r[slot]) : data;
+              if (r[a] instanceof Error err) {
+                r[d] =
+                    key.equals("name")
+                        ? err.kind
+                        : key.equals("message") ? err.getMessage() : UNDEFINED;
+                break;
+              }
+              if (r[a] instanceof String text) {
+                long index = Obj.index(key);
+                if (key.equals("padStart")) r[d] = Padding.START;
+                else if (key.equals("padEnd")) r[d] = Padding.END;
+                else if (key.equals("length")) r[d] = (double) text.length();
+                else
+                  r[d] =
+                      index >= 0 && index < text.length()
+                          ? String.valueOf(text.charAt((int) index))
+                          : UNDEFINED;
+                break;
+              }
+              if (r[a] instanceof Obj o) {
+                Object value = o.get(key);
+                if (value instanceof Accessor acc) {
+                  if (acc.read == null) r[d] = UNDEFINED;
+                  else {
+                    Frame getter = frame(acc.read, new Object[0], d);
+                    getter.receiver = o;
+                    stack.push(getter);
+                  }
+                } else r[d] = value;
+                break;
+              }
+              if (!(r[a] instanceof Namespace ns))
+                throw new Error("TypeError", "Expected host namespace");
+              r[d] = ns.methods.get(key);
+              if (r[d] == null) r[d] = UNDEFINED;
+            }
+            case FUNCTION -> r[d] = new Closure(this, (Code) data, f.env);
+            case CALL -> {
+              var indices = (List<Integer>) data;
+              Object[] args = new Object[indices.size()];
+              for (int k = 0; k < args.length; k++) args[k] = r[indices.get(k)];
+              if (r[a] instanceof Padding pad) r[d] = pad.apply(b < 0 ? UNDEFINED : r[b], args);
+              else if (r[a] instanceof Host h) {
+                try {
+                  r[d] = importValue(h.invoke(args));
+                } catch (Error e) {
+                  throw e;
+                } catch (RuntimeException ex) {
+                  throw new Error("HostError", ex.toString());
+                }
+              } else {
+                var called = frame(r[a], args, d);
+                if (b >= 0) called.receiver = r[b];
+                stack.push(called);
+              }
+            }
+            case RESULT -> {
+              if (f.dest == Frame.SCRIPT) f.result = r[a];
+            }
+            case RETURN -> {
+              unwind(f, r[a], null);
+            }
+            case JUMP -> f.pc = (Integer) data;
+            case FALSE -> {
+              if (!truth(r[a])) f.pc = (Integer) data;
+            }
+            case BINARY -> r[d] = binary((String) data, r[a], r[b]);
+            case UNARY ->
+                r[d] =
+                    switch ((String) data) {
+                      case "!" -> !truth(r[a]);
+                      case "-" -> -number(r[a]);
+                      default -> number(r[a]);
+                    };
           }
-          case RESULT -> {
-            if (f.dest == Frame.SCRIPT) f.result = r[a];
-          }
-          case RETURN -> {
-            f.result = r[a];
-            f.pc = f.code.instructions().size();
-          }
-          case JUMP -> f.pc = (Integer) data;
-          case FALSE -> {
-            if (!truth(r[a])) f.pc = (Integer) data;
-          }
-          case BINARY -> r[d] = binary((String) data, r[a], r[b]);
-          case UNARY ->
-              r[d] =
-                  switch ((String) data) {
-                    case "!" -> !truth(r[a]);
-                    case "-" -> -number(r[a]);
-                    default -> number(r[a]);
-                  };
+        } catch (Error e) {
+          if (e.kind.equals("Cancelled")) throw e;
+          while (!stack.isEmpty() && !unwind(stack.peek(), EMPTY, e)) stack.pop();
+          if (stack.isEmpty()) throw e;
         }
       }
     }

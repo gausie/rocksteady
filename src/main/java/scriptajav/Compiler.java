@@ -13,6 +13,10 @@ final class Compiler {
     LEAVE,
     FUNCTION,
     CALL,
+    TRY,
+    THROW,
+    COMPLETE,
+    RESUME,
     RETURN,
     RESULT,
     JUMP,
@@ -29,6 +33,8 @@ final class Compiler {
     PROTO,
     PROPERTY
   }
+
+  record Handler(int catcher, String name, int cleanup, int end) {}
 
   record Instruction(Op op, int dest, int left, int right, Object data, int offset) {}
 
@@ -207,6 +213,37 @@ final class Compiler {
       block(false);
       return;
     }
+    if (take("try")) {
+      int start = mark();
+      emit(Op.TRY, 0, 0, 0, null);
+      need("{");
+      block(false);
+      emit(Op.COMPLETE, 0, 0, 0, null);
+      int catcher = -1, cleanup = -1;
+      String param = null;
+      if (take("catch")) {
+        if (take("(")) {
+          param = name();
+          need(")");
+        }
+        catcher = mark();
+        need("{");
+        block(false);
+        if (param != null
+            && ((Map<?, ?>) builder.instructions.get(catcher).data).containsKey(param))
+          throw syntax("Duplicate catch binding");
+        emit(Op.COMPLETE, 0, 0, 0, null);
+      }
+      if (take("finally")) {
+        cleanup = mark();
+        need("{");
+        block(false);
+        emit(Op.RESUME, 0, 0, 0, null);
+      }
+      if (catcher < 0 && cleanup < 0) throw syntax("Expected catch or finally");
+      patch(start, new Handler(catcher, param, cleanup, mark()));
+      return;
+    }
     if (take("if")) {
       need("(");
       int cond = expression(1);
@@ -240,7 +277,14 @@ final class Compiler {
       declare(id, new Binding(false, function()));
       return;
     }
-    if (take("var")) {
+    if (token.equals("throw")) {
+      int after = end;
+      advance();
+      if (source.substring(after, pos).matches("(?s).*[\\r\\n].*"))
+        throw syntax("Line break after throw");
+      int arg = expression(1);
+      emit(Op.THROW, 0, arg, 0, null);
+    } else if (take("var")) {
       do {
         String id = name();
         builder.vars.add(id);

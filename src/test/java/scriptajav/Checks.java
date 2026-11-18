@@ -105,6 +105,17 @@ public class Checks {
         eval(
             "let i=0;const a=[];while(i<3){let j=i;a[i]=function(){return"
                 + " j;};i=i+1;}a[0]()+a[1]()+a[2]();"));
+    eq(8d, eval("function f(){try{return 7;}finally{return 8;}}f();"));
+    eq(42d, eval("let n=0;function f(){try{return 40;}finally{n=2;}} f()+n;"));
+    eq(43d, eval("function f(){try{throw 42;}finally{1;}}try{f();}catch(x){x+1;}"));
+    eq("ReferenceError", eval("try{missing;}catch(e){e.name;}"));
+    eq(null, eval("try{throw null;}catch(e){e;}"));
+    eq(4d, eval("try{try{throw 1;}catch(e){throw e+1;}finally{throw 4;}}catch(e){e;}"));
+    eq(6d, eval("function f(){try{try{return 6;}finally{1;}}finally{2;}}f();"));
+    fails(
+        "Cancelled",
+        () -> new Engine.Realm(60).run(Engine.compile("try{while(true){}}catch(e){1;}")));
+    fails("SyntaxError", () -> eval("throw\n1;"));
     eq(10d, eval("let n=0; while(n<10){ n=n+1; } n;"));
     eq(7d, eval("let x=7; {let x=3;} x;"));
     eq(3d, eval("{1+2;}"));
