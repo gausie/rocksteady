@@ -84,6 +84,14 @@ public class Checks {
     eq(5d, eval("function f(x){var x;{var y=2;}return x+y;}f(3);"));
     eq(7d, eval("let x=3,y=4; x+y;"));
     fails("SyntaxError", () -> eval("let x;{var x;}"));
+    eq(4d, eval("[1,,3,,].length;"));
+    eq(Engine.UNDEFINED, eval("[,][0];"));
+    eq(8d, eval("const a=[];a[7]=2;a.length;"));
+    eq(Engine.UNDEFINED, eval("const a=[1,2];a.length=1;a[1];"));
+    eq(0d, eval("const a=[];a['01']=2;a.length;"));
+    eq(12d, eval("const o={n:12, f(){return this.n;}};o['f']();"));
+    eq("b", eval("'abc'[1];"));
+    fails("RangeError", () -> eval("const a=[];a.length=-1;"));
     eq(10d, eval("let n=0; while(n<10){ n=n+1; } n;"));
     eq(7d, eval("let x=7; {let x=3;} x;"));
     eq(3d, eval("{1+2;}"));

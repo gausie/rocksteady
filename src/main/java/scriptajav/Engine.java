@@ -56,6 +56,36 @@ public final class Engine {
   private static final class Obj {
     final Realm owner;
     Obj prototype;
+    boolean array;
+
+    static long index(String key) {
+      if (key.isEmpty() || key.length() > 10 || (key.length() > 1 && key.charAt(0) == '0'))
+        return -1;
+      long n = 0;
+      for (int i = 0; i < key.length(); i++) {
+        char c = key.charAt(i);
+        if (c < '0' || c > '9') return -1;
+        n = n * 10 + c - '0';
+      }
+      return n < 4294967295L ? n : -1;
+    }
+
+    void write(String key, Object value) {
+      if (array) {
+        if (key.equals("length")) {
+          double size = number(value);
+          if (!(size >= 0 && size <= 4294967295L && size == Math.floor(size)))
+            throw new Error("RangeError", "Invalid array length");
+          properties.keySet().removeIf(k -> index(k) >= size);
+          value = size + 0d;
+        } else {
+          long i = index(key);
+          if (i >= (double) properties.get("length")) properties.put("length", i + 1d);
+        }
+      }
+      properties.put(key, value);
+    }
+
     final Map<String, Object> properties = new LinkedHashMap<>();
 
     Obj(Realm owner, Obj prototype) {
@@ -278,6 +308,12 @@ public final class Engine {
             if (cell.constant) throw new Error("TypeError", "Assignment to constant " + data);
             cell.value = r[a];
           }
+          case ARRAY -> {
+            Obj array = new Obj(this, objectPrototype);
+            array.array = true;
+            array.properties.put("length", ((Integer) data).doubleValue());
+            r[d] = array;
+          }
           case OBJECT -> r[d] = new Obj(this, objectPrototype);
           case THIS -> r[d] = f.receiver;
           case DEFINE -> ((Obj) r[a]).properties.put((String) data, r[b]);
@@ -291,20 +327,32 @@ public final class Engine {
                 i.op() == Op.GETTER ? new Accessor(fn, prior.write) : new Accessor(prior.read, fn));
           }
           case PUT -> {
+            String key = data instanceof Integer slot ? display(r[slot]) : (String) data;
             if (!(r[a] instanceof Obj o)) throw new Error("TypeError", "Expected object");
-            if (o.get((String) data) instanceof Accessor acc) {
+            if (o.get(key) instanceof Accessor acc) {
               if (acc.write == null) throw new Error("TypeError", "No setter");
               Frame setter = frame(acc.write, new Object[] {r[b]}, Frame.DISCARD);
               setter.receiver = o;
               stack.push(setter);
-            } else o.properties.put((String) data, r[b]);
+            } else o.write(key, r[b]);
           }
           case PROTO -> {
             if (r[b] == null || r[b] instanceof Obj) ((Obj) r[a]).prototype = (Obj) r[b];
           }
           case PROPERTY -> {
+            String key = data instanceof Integer slot ? display(r[slot]) : (String) data;
+            if (r[a] instanceof String text) {
+              long index = Obj.index(key);
+              if (key.equals("length")) r[d] = (double) text.length();
+              else
+                r[d] =
+                    index >= 0 && index < text.length()
+                        ? String.valueOf(text.charAt((int) index))
+                        : UNDEFINED;
+              break;
+            }
             if (r[a] instanceof Obj o) {
-              Object value = o.get((String) data);
+              Object value = o.get(key);
               if (value instanceof Accessor acc) {
                 if (acc.read == null) r[d] = UNDEFINED;
                 else {
@@ -317,7 +365,7 @@ public final class Engine {
             }
             if (!(r[a] instanceof Namespace ns))
               throw new Error("TypeError", "Expected host namespace");
-            r[d] = ns.methods.get(data);
+            r[d] = ns.methods.get(key);
             if (r[d] == null) r[d] = UNDEFINED;
           }
           case FUNCTION -> r[d] = new Closure(this, (Code) data, f.env);

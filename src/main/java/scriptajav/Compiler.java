@@ -19,6 +19,7 @@ final class Compiler {
     FALSE,
     BINARY,
     UNARY,
+    ARRAY,
     OBJECT,
     GETTER,
     SETTER,
@@ -55,7 +56,7 @@ final class Compiler {
               + "\\n"
               + "\\\\]*'|\"[^\"\\r"
               + "\\n"
-              + "\\\\]*\"|===|!==|<=|>=|[:(){}.,;=+*/%<>!-]");
+              + "\\\\]*\"|===|!==|<=|>=|\\[|\\]|[:(){}.,;=+*/%<>!-]");
   private static final Set<String> RESERVED =
       Set.of(
           ("break case catch class const continue debugger default delete do else enum export"
@@ -313,7 +314,24 @@ final class Compiler {
       r = expression(1);
       need(")");
     } else if (take("this")) r = emit(Op.THIS, builder.alloc(), 0, 0, null);
-    else if (take("{")) {
+    else if (take("[")) {
+      int start = mark();
+      r = emit(Op.ARRAY, builder.alloc(), 0, 0, null);
+      int length = 0;
+      while (!take("]")) {
+        if (take(",")) {
+          length++;
+          continue;
+        }
+        int item = expression(1);
+        emit(Op.DEFINE, 0, r, item, Integer.toString(length++));
+        if (!take(",")) {
+          need("]");
+          break;
+        }
+      }
+      patch(start, length);
+    } else if (take("{")) {
       r = emit(Op.OBJECT, builder.alloc(), 0, 0, null);
       boolean proto = false;
       while (!take("}")) {
@@ -372,8 +390,15 @@ final class Compiler {
     }
     int receiver = -1;
     while (true) {
-      if (take(".")) {
-        String key = key();
+      if (token.equals("[") || token.equals(".")) {
+        Object key;
+        if (take("[")) {
+          key = expression(1);
+          need("]");
+        } else {
+          need(".");
+          key = key();
+        }
         if (min == 1 && take("=")) {
           int v = expression(1);
           emit(Op.PUT, 0, r, v, key);

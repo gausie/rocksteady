@@ -43,9 +43,9 @@ Each outer run or call defaults to one million interpreter steps. Pass a positiv
 
 ## MVP scope
 
-The compiler emits register bytecode for let, const, function declarations, anonymous functions, calls, assignment, lexical blocks, if/else, while, return, basic arithmetic, comparisons and strict equality. Functions capture mutable environments. Object literals support data properties, shorthand methods, dot access, assignment, method receivers and literal __proto__ inheritance.
+The compiler emits register bytecode for var, let, const, function declarations, anonymous functions, calls, assignment, lexical blocks, if/else, while, return, basic arithmetic, comparisons and strict equality. Functions capture mutable environments. Object literals support data properties, shorthand methods, accessors, dot and bracket access, assignment, method receivers and literal __proto__ inheritance. Sparse array literals support indexed writes and length changes.
 
-Use explicit semicolons, ASCII identifiers, decimal numbers and unescaped strings. This is a subset with incomplete coercion, syntax validation and completion semantics. Property descriptors, arrays, var, global this, classes, exceptions, modules, promises and the standard library remain open. Unsupported syntax may be rejected or behave differently from ECMAScript.
+Use explicit semicolons, ASCII identifiers, decimal numbers and unescaped strings. This is a subset with incomplete coercion, syntax validation and completion semantics. Full property descriptors, array methods, global this, classes, exceptions, modules, promises and the standard library remain open. Unsupported syntax may be rejected or behave differently from ECMAScript.
 
 ## Verification
 
