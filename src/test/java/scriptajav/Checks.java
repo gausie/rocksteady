@@ -125,6 +125,15 @@ public class Checks {
     eq(7d, eval("0||1&&7;"));
     eq(0d, eval("0&&missing();"));
     eq(3d, eval("true?false?2:3:missing();"));
+    eq(
+        42d,
+        eval(
+            "function C(n){this.n=n;return 0;} C.prototype.get=function(){return this.n;};new"
+                + " C(42).get();"));
+    eq(true, eval("function C(){}const c=new C; c instanceof C && c.constructor===C;"));
+    eq(false, eval("function C(){return {};}new C() instanceof C;"));
+    eq(false, eval("function C(){}const c=new C;C.prototype={};c instanceof C;"));
+    fails("TypeError", () -> eval("({}) instanceof 1;"));
     eq(10d, eval("let n=0; while(n<10){ n=n+1; } n;"));
     eq(7d, eval("let x=7; {let x=3;} x;"));
     eq(3d, eval("{1+2;}"));

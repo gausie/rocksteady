@@ -13,6 +13,7 @@ final class Compiler {
     LEAVE,
     FUNCTION,
     CALL,
+    CONSTRUCT,
     TRY,
     THROW,
     COMPLETE,
@@ -335,7 +336,7 @@ final class Compiler {
             case "||" -> 2;
             case "&&" -> 3;
             case "===", "!==" -> 4;
-            case "<", ">", "<=", ">=" -> 5;
+            case "instanceof", "<", ">", "<=", ">=" -> 5;
             case "+", "-" -> 6;
             case "*", "/", "%" -> 7;
             default -> 0;
@@ -384,6 +385,7 @@ final class Compiler {
 
   private int primary(int min) {
     int r;
+    boolean construct = take("new");
     if (take("(")) {
       r = expression(1);
       need(")");
@@ -469,7 +471,7 @@ final class Compiler {
       r = value(Double.valueOf(advance()));
     else {
       String id = name();
-      if (min == 1 && take("=")) {
+      if (!construct && min == 1 && take("=")) {
         int rhs = expression(1);
         emit(Op.SET, 0, rhs, 0, id);
         return rhs;
@@ -487,7 +489,7 @@ final class Compiler {
           need(".");
           key = key();
         }
-        if (min == 1 && take("=")) {
+        if (!construct && min == 1 && take("=")) {
           int v = expression(1);
           emit(Op.PUT, 0, r, v, key);
           return v;
@@ -502,9 +504,16 @@ final class Compiler {
           } while (take(","));
           need(")");
         }
-        r = emit(Op.CALL, builder.alloc(), r, receiver, List.copyOf(args));
+        r =
+            emit(
+                construct ? Op.CONSTRUCT : Op.CALL,
+                builder.alloc(),
+                r,
+                receiver,
+                List.copyOf(args));
+        construct = false;
         receiver = -1;
-      } else return r;
+      } else return construct ? emit(Op.CONSTRUCT, builder.alloc(), r, -1, List.of()) : r;
     }
   }
 }

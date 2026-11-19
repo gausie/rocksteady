@@ -57,7 +57,27 @@ public final class Engine {
     Object invoke(Object... args);
   }
 
-  private record Closure(Realm owner, Code code, Env outer) {}
+  private static final class Closure extends Obj {
+    final Code code;
+    final Env outer;
+
+    Closure(Realm owner, Code code, Env outer) {
+      super(owner, owner.objectPrototype);
+      this.code = code;
+      this.outer = outer;
+    }
+
+    @Override
+    Object get(Object key) {
+      if (key.equals("prototype") && !properties.containsKey(key)) {
+        Obj proto = new Obj(owner, owner.objectPrototype);
+        proto.properties.put("constructor", this);
+        properties.put(key, proto);
+      }
+      if (key.equals("length")) return (double) code.params().size();
+      return super.get(key);
+    }
+  }
 
   private static final class Symbol {
     final String description;
@@ -102,7 +122,7 @@ public final class Engine {
 
   private record Accessor(Closure read, Closure write) {}
 
-  private static final class Obj {
+  private static class Obj {
     final Realm owner;
     Obj prototype;
     boolean array;
@@ -220,6 +240,7 @@ public final class Engine {
     Env env;
     int pc;
     Object result = UNDEFINED;
+    boolean constructing;
     Object receiver = UNDEFINED;
 
     Frame(Code code, Env env, int dest) {
@@ -310,8 +331,7 @@ public final class Engine {
           || v instanceof String
           || v instanceof Boolean
           || v instanceof Symbol
-          || v instanceof Obj o && o.owner == this
-          || v instanceof Closure c && c.owner == this) return v;
+          || v instanceof Obj o && o.owner == this) return v;
       if (v instanceof Number n) return n.doubleValue();
       throw new IllegalArgumentException("Unsupported or foreign value");
     }
@@ -375,6 +395,10 @@ public final class Engine {
         Object[] r = f.regs;
         if (f.pc == f.code.instructions().size()) {
           stack.pop();
+          if (f.constructing
+              && !(f.result instanceof Obj
+                  || f.result instanceof Host
+                  || f.result instanceof Error)) f.result = f.receiver;
           if (stack.isEmpty()) return f.result;
           if (f.dest != Frame.DISCARD) stack.peek().regs[f.dest] = f.result;
           continue;
@@ -518,11 +542,18 @@ public final class Engine {
               if (r[d] == null) r[d] = UNDEFINED;
             }
             case FUNCTION -> r[d] = new Closure(this, (Code) data, f.env);
-            case CALL -> {
+            case CALL, CONSTRUCT -> {
               var indices = (List<Integer>) data;
               Object[] args = new Object[indices.size()];
               for (int k = 0; k < args.length; k++) args[k] = r[indices.get(k)];
-              if (r[a] instanceof Padding pad) r[d] = pad.apply(b < 0 ? UNDEFINED : r[b], args);
+              if (i.op() == Op.CONSTRUCT) {
+                Frame called = frame(r[a], args, d);
+                Object proto = ((Closure) r[a]).get("prototype");
+                called.receiver = new Obj(this, proto instanceof Obj o ? o : objectPrototype);
+                called.constructing = true;
+                stack.push(called);
+              } else if (r[a] instanceof Padding pad)
+                r[d] = pad.apply(b < 0 ? UNDEFINED : r[b], args);
               else if (r[a] instanceof Host h) {
                 try {
                   r[d] = importValue(h.invoke(args));
@@ -609,6 +640,14 @@ public final class Engine {
   }
 
   private static Object binary(String op, Object x, Object y) {
+    if (op.equals("instanceof")) {
+      if (!(y instanceof Closure fn)) throw new Error("TypeError", "Expected constructor");
+      if (!(x instanceof Obj o)) return false;
+      if (!(fn.get("prototype") instanceof Obj proto))
+        throw new Error("TypeError", "Invalid prototype");
+      for (Obj p = o.prototype; p != null; p = p.prototype) if (p == proto) return true;
+      return false;
+    }
     if (op.equals("===") || op.equals("!==")) {
       boolean same =
           x instanceof Double a && y instanceof Double b
