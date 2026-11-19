@@ -116,6 +116,15 @@ public class Checks {
         "Cancelled",
         () -> new Engine.Realm(60).run(Engine.compile("try{while(true){}}catch(e){1;}")));
     fails("SyntaxError", () -> eval("throw\n1;"));
+    eq("undefined", eval("typeof absent;"));
+    eq("object", eval("typeof null;"));
+    eq("symbol", eval("typeof Symbol();"));
+    fails("ReferenceError", () -> eval("typeof x;let x;"));
+    fails("ReferenceError", () -> eval("typeof absent.x;"));
+    eq(1d, eval("let i=0;void (i=1);i;"));
+    eq(7d, eval("0||1&&7;"));
+    eq(0d, eval("0&&missing();"));
+    eq(3d, eval("true?false?2:3:missing();"));
     eq(10d, eval("let n=0; while(n<10){ n=n+1; } n;"));
     eq(7d, eval("let x=7; {let x=3;} x;"));
     eq(3d, eval("{1+2;}"));

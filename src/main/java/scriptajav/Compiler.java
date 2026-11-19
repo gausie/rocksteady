@@ -20,6 +20,9 @@ final class Compiler {
     RETURN,
     RESULT,
     JUMP,
+    TRUE,
+    MOVE,
+    TYPE_NAME,
     FALSE,
     BINARY,
     UNARY,
@@ -62,7 +65,7 @@ final class Compiler {
               + "\\n"
               + "\\\\]*'|\"[^\"\\r"
               + "\\n"
-              + "\\\\]*\"|===|!==|<=|>=|\\[|\\]|[:(){}.,;=+*/%<>!-]");
+              + "\\\\]*\"|&&|[|][|]|[?]|===|!==|<=|>=|\\[|\\]|[:(){}.,;=+*/%<>!-]");
   private static final Set<String> RESERVED =
       Set.of(
           ("break case catch class const continue debugger default delete do else enum export"
@@ -329,16 +332,42 @@ final class Compiler {
     while (true) {
       int p =
           switch (token) {
-            case "===", "!==" -> 2;
-            case "<", ">", "<=", ">=" -> 3;
-            case "+", "-" -> 4;
-            case "*", "/", "%" -> 5;
+            case "||" -> 2;
+            case "&&" -> 3;
+            case "===", "!==" -> 4;
+            case "<", ">", "<=", ">=" -> 5;
+            case "+", "-" -> 6;
+            case "*", "/", "%" -> 7;
             default -> 0;
           };
       if (p < min) break;
       String op = advance();
+      if (p == 2 || p == 3) {
+        int dest = emit(Op.MOVE, builder.alloc(), r, 0, null);
+        int jump = mark();
+        emit(p == 2 ? Op.TRUE : Op.FALSE, 0, r, 0, null);
+        int right = expression(p + 1);
+        emit(Op.MOVE, dest, right, 0, null);
+        patch(jump, mark());
+        r = dest;
+        continue;
+      }
       int right = expression(p + 1);
       r = emit(Op.BINARY, builder.alloc(), r, right, op);
+    }
+    if (min == 1 && take("?")) {
+      int branch = mark();
+      emit(Op.FALSE, 0, r, 0, null);
+      int yes = expression(1);
+      need(":");
+      int dest = emit(Op.MOVE, builder.alloc(), yes, 0, null);
+      int jump = mark();
+      emit(Op.JUMP, 0, 0, 0, null);
+      patch(branch, mark());
+      int no = expression(1);
+      emit(Op.MOVE, dest, no, 0, null);
+      patch(jump, mark());
+      r = dest;
     }
     depth--;
     return r;
@@ -411,9 +440,23 @@ final class Compiler {
     } else if (take("function")) {
       var code = function();
       r = emit(Op.FUNCTION, builder.alloc(), 0, 0, code);
-    } else if (token.equals("!") || token.equals("-") || token.equals("+")) {
+    } else if (token.equals("typeof")
+        || token.equals("void")
+        || token.equals("!")
+        || token.equals("-")
+        || token.equals("+")) {
       String op = advance();
-      int arg = expression(6);
+      int start = mark();
+      int arg = expression(8);
+      // Only a bare reference may be unresolved under typeof.
+      if (op.equals("typeof") && mark() == start + 1) {
+        var ref = builder.instructions.get(start);
+        if (ref.op == Op.GET) {
+          builder.instructions.set(
+              start, new Instruction(Op.TYPE_NAME, arg, 0, 0, ref.data, ref.offset));
+          return arg;
+        }
+      }
       return emit(Op.UNARY, builder.alloc(), arg, 0, op);
     } else if (take("true")) r = value(true);
     else if (take("false")) r = value(false);

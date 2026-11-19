@@ -176,6 +176,12 @@ public final class Engine {
     }
 
     Cell resolve(String id) {
+      Cell cell = find(id);
+      if (cell == null) throw new Error("ReferenceError", "Unknown " + id);
+      return cell;
+    }
+
+    Cell find(String id) {
       for (Env e = this; e != null; e = e.parent) {
         Cell c = e.cells.get(id);
         if (c != null) {
@@ -183,7 +189,7 @@ public final class Engine {
           return c;
         }
       }
-      throw new Error("ReferenceError", "Unknown " + id);
+      return null;
     }
   }
 
@@ -426,6 +432,14 @@ public final class Engine {
             }
             case VALUE -> r[d] = data;
             case INIT -> f.env.cells.get(data).value = r[a];
+            case TYPE_NAME -> {
+              Cell cell = f.env.find((String) data);
+              r[d] = cell == null ? "undefined" : typeOf(cell.value);
+            }
+            case MOVE -> r[d] = r[a];
+            case TRUE -> {
+              if (truth(r[a])) f.pc = (Integer) data;
+            }
             case GET -> r[d] = f.env.resolve((String) data).value;
             case SET -> {
               var cell = f.env.resolve((String) data);
@@ -539,6 +553,8 @@ public final class Engine {
                     switch ((String) data) {
                       case "!" -> !truth(r[a]);
                       case "-" -> -number(r[a]);
+                      case "typeof" -> typeOf(r[a]);
+                      case "void" -> UNDEFINED;
                       default -> number(r[a]);
                     };
           }
@@ -549,6 +565,17 @@ public final class Engine {
         }
       }
     }
+  }
+
+  private static String typeOf(Object value) {
+    if (value == UNDEFINED) return "undefined";
+    if (value instanceof Double) return "number";
+    if (value instanceof String) return "string";
+    if (value instanceof Boolean) return "boolean";
+    if (value instanceof Symbol) return "symbol";
+    if (value instanceof Host || value instanceof Closure || value instanceof Padding)
+      return "function";
+    return "object";
   }
 
   private static boolean truth(Object v) {
