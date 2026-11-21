@@ -327,6 +327,7 @@ public final class Engine {
 
   public static final class Realm {
     private final Obj objectPrototype = new Obj(this, null);
+    private final Obj globalObject = new Obj(this, objectPrototype);
     private final ArrayDeque<Runnable> jobs = new ArrayDeque<>();
     private final Obj promisePrototype = new Obj(this, objectPrototype);
     private Builtin promiseConstructor;
@@ -701,6 +702,7 @@ public final class Engine {
               "URIError")) bind(name, new ErrorConstructor(this, name));
       strings();
       promises();
+      bind("globalThis", globalObject);
       globals.cells.put("undefined", new Cell(true, UNDEFINED));
       globals.cells.put("NaN", new Cell(true, Double.NaN));
       export(
@@ -749,7 +751,12 @@ public final class Engine {
     }
 
     public Object run(Script script) {
-      return boundary(() -> execute(new Frame(script.code, globals, Frame.SCRIPT)));
+      return boundary(
+          () -> {
+            Frame scriptFrame = new Frame(script.code, globals, Frame.SCRIPT);
+            scriptFrame.receiver = globalObject;
+            return execute(scriptFrame);
+          });
     }
 
     public Object call(Object function, Object... args) {
@@ -782,7 +789,20 @@ public final class Engine {
         params.cells.put(c.code.params().get(i), new Cell(false, value));
       }
       if (dest == Frame.HOST_CALL) for (int i = arity; i < args.length; i++) importValue(args[i]);
+      if (c.code.usesArguments()
+          && !params.cells.containsKey("arguments")
+          && !((Map<?, ?>) c.code.instructions().getFirst().data()).containsKey("arguments")) {
+        Obj arguments = new Obj(this, objectPrototype);
+        arguments.properties.put("length", (double) args.length);
+        for (int i = 0; i < args.length; i++) {
+          Object value = dest == Frame.HOST_CALL ? importValue(args[i]) : args[i];
+          if (!c.code.strict() && i < arity) value = params.cells.get(c.code.params().get(i));
+          arguments.properties.put(Integer.toString(i), value);
+        }
+        params.cells.put("arguments", new Cell(false, arguments));
+      }
       Frame result = new Frame(c.code, params, dest);
+      if (!c.code.strict()) result.receiver = globalObject;
       result.callee = c;
       return result;
     }
@@ -938,7 +958,12 @@ public final class Engine {
             case PUT -> {
               Object key = data instanceof Integer slot ? propertyKey(r[slot]) : data;
               if (!(r[a] instanceof Obj o)) throw new Error("TypeError", "Expected object");
-              if (o.get(key) instanceof Accessor acc) {
+              Object current = o.get(key);
+              if (current instanceof Cell mapped) {
+                mapped.value = r[b];
+                break;
+              }
+              if (current instanceof Accessor acc) {
                 if (acc.write == null) throw new Error("TypeError", "No setter");
                 Frame setter = frame(acc.write, new Object[] {r[b]}, Frame.DISCARD);
                 setter.receiver = o;
@@ -987,6 +1012,10 @@ public final class Engine {
               }
               if (r[a] instanceof Obj o) {
                 Object value = o.get(key);
+                if (value instanceof Cell mapped) {
+                  r[d] = mapped.value;
+                  break;
+                }
                 if (value instanceof Accessor acc) {
                   if (acc.read == null) r[d] = UNDEFINED;
                   else {

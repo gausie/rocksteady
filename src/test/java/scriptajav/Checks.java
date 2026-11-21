@@ -206,6 +206,12 @@ public class Checks {
     eq(List.of(1d, 2d), events);
     jobs.drainJobs();
     eq(List.of(1d, 2d, 3d, 4d, 5d, 6d), events);
+    eq(3d, eval("function f(a){arguments[0]=3;return a;}f(1);"));
+    eq(2d, eval("function f(a){a=2;return arguments[0];}f(1);"));
+    eq(1d, eval("function f(a){'use strict';a=2;return arguments[0];}f(1);"));
+    eq(2d, eval("function f(){return arguments.length;}f(1,2);"));
+    eq(true, eval("function f(){return this;}f()===globalThis;"));
+    eq(Engine.UNDEFINED, eval("function f(){'use strict';return this;}f();"));
     eq(10d, eval("let n=0; while(n<10){ n=n+1; } n;"));
     eq(7d, eval("let x=7; {let x=3;} x;"));
     eq(3d, eval("{1+2;}"));

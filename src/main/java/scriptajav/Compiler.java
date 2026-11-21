@@ -50,6 +50,7 @@ final class Compiler {
       boolean strict,
       boolean generator,
       boolean async,
+      boolean usesArguments,
       Set<String> vars,
       int registers,
       List<Instruction> instructions) {}
@@ -57,7 +58,7 @@ final class Compiler {
   static class Builder {
     List<Instruction> instructions = new ArrayList<>();
     int registers;
-    boolean strict, generator, async;
+    boolean strict, generator, async, usesArguments;
     final Deque<Set<String>> varScopes = new ArrayDeque<>();
     final Set<String> vars = new HashSet<>();
 
@@ -237,6 +238,7 @@ final class Compiler {
   }
 
   private int emit(Op op, int dest, int left, int right, Object data) {
+    if ((op == Op.GET || op == Op.SET) && "arguments".equals(data)) builder.usesArguments = true;
     builder.instructions.add(new Instruction(op, dest, left, right, data, pos));
     return dest;
   }
@@ -265,6 +267,7 @@ final class Compiler {
         builder.strict,
         builder.generator,
         builder.async,
+        builder.usesArguments,
         Set.copyOf(builder.vars),
         builder.registers,
         List.copyOf(builder.instructions));
