@@ -58,7 +58,7 @@ git -C test262 checkout --detach FETCH_HEAD
 ./gradlew conformance
 ```
 
-The runner supplies a minimal assert.throws callback for ReferenceError and runs each selected file once. It does not implement the general metadata, variant or harness protocol.
+The smoke tests run upstream assert.js and sta.js. They also verify that failed assertions and wrong exception constructors fail the run.
 
 ## Preliminary performance
 
@@ -80,7 +80,7 @@ Read summaries with `git log --show-notes=metrics` and inspect per-variant resul
 `gzip -dc "$(git rev-parse --git-dir)/metrics/$(git rev-parse HEAD)/suite.tsv.gz"`.
 Notes and compressed files stay local. A failed post-commit run warns without undoing the commit.
 
-ES2027 is a moving draft. We pin the complete Test262 tree including staging, Annex B and Intl, excluding fixture files. Those groups are reported separately. This is a progress indicator only. The runner uses a minimal Java assert substitute, prepends strict directives without full strict semantics, and cannot yet run modules or async tests. A proxy-pass means execution completed under those restrictions. Expected negative errors are unverified because unsupported constructs can produce the same error. Check individual cases before attributing changes to correctness. Benchmark medians discard the first of five rounds.
+ES2027 is a moving draft. We pin the complete Test262 tree including staging, Annex B and Intl, excluding fixture files. Those groups are reported separately. This is a progress indicator only. The upstream runner evaluates unmodified assert.js, sta.js and requested includes in fresh realms, except for raw cases. A harness-pass records successful execution. Strict semantics and host hooks remain incomplete, and modules and async tests are unsupported. Earlier proxy runs used a Java assertion substitute. Deltas reset when the runner changes. Expected negative errors are unverified because unsupported constructs can produce the same error. Check individual cases before attributing changes to correctness. Benchmark medians discard the first of five rounds.
 
 Run `tools/history` for a chronological comparison. Each timing pair shows
 Scriptajav/Rhino median nanoseconds per invocation. The loop adds the integers

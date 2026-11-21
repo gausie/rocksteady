@@ -9,6 +9,30 @@ public class Suite {
   static final Path root = Path.of("test262/test");
   static final Yaml yaml = new Yaml(new SafeConstructor(new LoaderOptions()));
 
+  private static final Map<String, Optional<Engine.Script>> harness = new HashMap<>();
+
+  static Engine.Script include(String name) {
+    return harness
+        .computeIfAbsent(
+            name,
+            key -> {
+              try {
+                return Optional.of(
+                    Engine.compile(Files.readString(Path.of("test262/harness", key))));
+              } catch (Engine.Error e) {
+                return Optional.empty();
+              } catch (java.io.IOException e) {
+                throw new java.io.UncheckedIOException(e);
+              }
+            })
+        .orElseThrow(() -> new Engine.Error("SyntaxError", "Unsupported include " + name));
+  }
+
+  static void setup(Engine.Realm realm) {
+    realm.run(include("assert.js"));
+    realm.run(include("sta.js"));
+  }
+
   static String run(String source, Map<String, Object> meta, List<?> flags) {
     Map<?, ?> negative = (Map<?, ?>) meta.getOrDefault("negative", Map.of());
     Object phase = negative.get("phase");
@@ -25,39 +49,19 @@ public class Suite {
     if (flags.contains("async")) return "unsupported-async";
     var realm = new Engine.Realm(100000);
     if (!flags.contains("raw")) {
-      for (String kind : List.of("TypeError", "ReferenceError", "SyntaxError", "RangeError"))
-        realm.export(kind, a -> kind);
-      realm.namespace(
-          "assert",
-          Map.of(
-              "throws",
-                  a -> {
-                    String kind = (String) ((Engine.Host) a[0]).invoke();
-                    Checks.fails(kind, () -> realm.call(a[1]));
-                    return Engine.UNDEFINED;
-                  },
-              "sameValue",
-                  a -> {
-                    Checks.eq(a[0], a[1]);
-                    return Engine.UNDEFINED;
-                  },
-              "notSameValue",
-                  a -> {
-                    if (Objects.equals(a[0], a[1])) throw new AssertionError();
-                    return Engine.UNDEFINED;
-                  }));
+      setup(realm);
       try {
-        for (Object include : (List<?>) meta.getOrDefault("includes", List.of()))
-          realm.run(
-              Engine.compile(Files.readString(Path.of("test262/harness", include.toString()))));
-      } catch (Exception e) {
+        for (Object name : (List<?>) meta.getOrDefault("includes", List.of()))
+          realm.run(include(name.toString()));
+      } catch (Engine.Error e) {
         return "unsupported-harness";
       }
     }
     try {
       realm.run(script);
-      return phase == null ? "proxy-pass" : "fail";
+      return phase == null ? "harness-pass" : "fail";
     } catch (Engine.Error e) {
+      if (e.kind.equals("Throw")) return "fail";
       if (e.kind.equals("Cancelled")) return "limit";
       return "runtime".equals(phase) && e.kind.equals(negative.get("type"))
           ? "unverified-negative"

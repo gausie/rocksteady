@@ -198,26 +198,17 @@ public class Checks {
       try (var files = Files.newDirectoryStream(dir, "block-local-*before-initialization*.js")) {
         for (Path file : files) {
           var r = new Engine.Realm();
-          r.export("ReferenceError", a -> null);
-          var expected = r.run(Engine.compile("ReferenceError;"));
-          int[] assertions = {0};
-          r.namespace(
-              "assert",
-              Map.of(
-                  "throws",
-                  a -> {
-                    eq(expected, a[0]);
-                    fails("ReferenceError", () -> r.call(a[1]));
-                    assertions[0]++;
-                    return Engine.UNDEFINED;
-                  }));
+          Suite.setup(r);
           r.run(Engine.compile(Files.readString(file)));
-          eq(1, assertions[0]);
           count++;
         }
       }
     }
     eq(7, count);
+    eq("harness-pass", Suite.run("assert.compareArray([1,NaN],[1,NaN]);", Map.of(), List.of()));
+    eq("fail", Suite.run("assert.sameValue(1,2);", Map.of(), List.of()));
+    eq("fail", Suite.run("assert.throws(TypeError,function(){missing;});", Map.of(), List.of()));
+    eq("fail", Suite.run("assert.throws(TypeError,function(){});", Map.of(), List.of()));
     System.out.println(count + " Test262 TDZ cases passed");
   }
 

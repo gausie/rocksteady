@@ -57,6 +57,21 @@ public final class Engine {
     Object invoke(Object... args);
   }
 
+  private static final class ErrorConstructor extends Obj implements Host {
+    final String kind;
+
+    ErrorConstructor(Realm realm, String name) {
+      super(realm, realm.objectPrototype);
+      kind = name;
+      properties.put("name", name);
+      properties.put("length", 1d);
+    }
+
+    public Object invoke(Object... args) {
+      return new Error(kind, args.length == 0 || args[0] == UNDEFINED ? "" : string(args[0]));
+    }
+  }
+
   private static final class Closure extends Obj {
     final Code code;
     final Env outer;
@@ -272,6 +287,16 @@ public final class Engine {
     public Realm(long budget) {
       if (budget < 1) throw new IllegalArgumentException();
       this.budget = budget;
+      for (String name :
+          List.of(
+              "Error",
+              "ReferenceError",
+              "SyntaxError",
+              "TypeError",
+              "RangeError",
+              "EvalError",
+              "URIError")) bind(name, new ErrorConstructor(this, name));
+      export("String", args -> args.length == 0 ? "" : display(args[0]));
       globals.cells.put("undefined", new Cell(true, UNDEFINED));
       globals.cells.put("NaN", new Cell(true, Double.NaN));
       export(
@@ -526,6 +551,11 @@ public final class Engine {
                 break;
               }
               if (r[a] instanceof Error err) {
+                if (key.equals("constructor")) {
+                  var ctor = globals.cells.get(err.kind);
+                  r[d] = ctor == null ? UNDEFINED : ctor.value;
+                  break;
+                }
                 r[d] =
                     key.equals("name")
                         ? err.kind
@@ -566,7 +596,8 @@ public final class Engine {
               var indices = (List<Integer>) data;
               Object[] args = new Object[indices.size()];
               for (int k = 0; k < args.length; k++) args[k] = r[indices.get(k)];
-              if (i.op() == Op.CONSTRUCT) {
+              if (r[a] instanceof ErrorConstructor ctor) r[d] = ctor.invoke(args);
+              else if (i.op() == Op.CONSTRUCT) {
                 Frame called = frame(r[a], args, d);
                 Object proto = ((Closure) r[a]).get("prototype");
                 called.receiver = new Obj(this, proto instanceof Obj o ? o : objectPrototype);
@@ -661,6 +692,8 @@ public final class Engine {
 
   private static Object binary(String op, Object x, Object y) {
     if (op.equals("instanceof")) {
+      if (y instanceof ErrorConstructor ctor)
+        return x instanceof Error e && (ctor.kind.equals("Error") || ctor.kind.equals(e.kind));
       if (!(y instanceof Closure fn)) throw new Error("TypeError", "Expected constructor");
       if (!(x instanceof Obj o)) return false;
       if (!(fn.get("prototype") instanceof Obj proto))
