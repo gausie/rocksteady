@@ -291,6 +291,7 @@ public final class Engine {
   }
 
   private static final class Frame {
+    Frame caller;
     ActiveTry active;
     // Nonnegative destinations name the caller register for a JS-to-JS call.
     static final int DISCARD = -3;
@@ -846,23 +847,22 @@ public final class Engine {
 
     @SuppressWarnings("unchecked")
     private Object execute(Frame first) {
-      var stack = new ArrayDeque<Frame>();
-      stack.push(first);
+      Frame top = first;
+      int depth = 1;
       while (true) {
-        if (--remaining < 0
-            || retired
-            || stack.size() > 4096
-            || Thread.currentThread().isInterrupted()) cancel();
-        Frame f = stack.peek();
+        if (--remaining < 0 || retired || depth > 4096 || Thread.currentThread().isInterrupted())
+          cancel();
+        Frame f = top;
         Object[] r = f.regs;
         if (f.pc == f.code.instructions().size()) {
-          stack.pop();
+          top = f.caller;
+          depth--;
           if (f.constructing
               && !(f.result instanceof Obj
                   || f.result instanceof Host
                   || f.result instanceof Error)) f.result = f.receiver;
-          if (stack.isEmpty()) return f.result;
-          if (f.dest != Frame.DISCARD) stack.peek().regs[f.dest] = f.result;
+          if (top == null) return f.result;
+          if (f.dest != Frame.DISCARD) top.regs[f.dest] = f.result;
           continue;
         }
         var i = f.code.instructions().get(f.pc++);
@@ -978,7 +978,11 @@ public final class Engine {
                 if (acc.write == null) throw new Error("TypeError", "No setter");
                 Frame setter = frame(acc.write, new Object[] {r[b]}, Frame.DISCARD);
                 setter.receiver = o;
-                stack.push(setter);
+                {
+                  setter.caller = f;
+                  top = setter;
+                  depth++;
+                }
               } else o.write(key, r[b]);
             }
             case PROTO -> {
@@ -988,13 +992,10 @@ public final class Engine {
               Object key = data instanceof Integer slot ? propertyKey(r[slot]) : data;
               if (key.equals("caller") && r[a] instanceof Closure target && !target.code.strict()) {
                 r[d] = null;
-                var frames = stack.iterator();
-                while (frames.hasNext()) {
-                  if (frames.next().callee != target) continue;
-                  if (frames.hasNext()) {
-                    Closure caller = frames.next().callee;
-                    if (caller != null && !caller.code.strict()) r[d] = caller;
-                  }
+                for (Frame current = f; current != null; current = current.caller) {
+                  if (current.callee != target) continue;
+                  Closure caller = current.caller == null ? null : current.caller.callee;
+                  if (caller != null && !caller.code.strict()) r[d] = caller;
                   break;
                 }
                 break;
@@ -1032,7 +1033,11 @@ public final class Engine {
                   else {
                     Frame getter = frame(acc.read, new Object[0], d);
                     getter.receiver = o;
-                    stack.push(getter);
+                    {
+                      getter.caller = f;
+                      top = getter;
+                      depth++;
+                    }
                   }
                 } else r[d] = value;
                 break;
@@ -1059,7 +1064,11 @@ public final class Engine {
                 Object proto = ((Closure) r[a]).get("prototype");
                 called.receiver = new Obj(this, proto instanceof Obj o ? o : objectPrototype);
                 called.constructing = true;
-                stack.push(called);
+                {
+                  called.caller = f;
+                  top = called;
+                  depth++;
+                }
               } else if (r[a] instanceof Padding pad)
                 r[d] = pad.apply(b < 0 ? UNDEFINED : r[b], args);
               else if (r[a] instanceof Host h) {
@@ -1075,7 +1084,11 @@ public final class Engine {
                 if (b >= 0) called.receiver = r[b];
                 if (called.code.async()) r[d] = boundary(() -> start(called));
                 else if (called.code.generator()) r[d] = generator(called);
-                else stack.push(called);
+                else {
+                  called.caller = f;
+                  top = called;
+                  depth++;
+                }
               }
             }
             case RESULT -> {
@@ -1101,8 +1114,11 @@ public final class Engine {
           }
         } catch (Error e) {
           if (e.kind.equals("Cancelled")) throw e;
-          while (!stack.isEmpty() && !unwind(stack.peek(), EMPTY, e)) stack.pop();
-          if (stack.isEmpty()) throw e;
+          while (top != null && !unwind(top, EMPTY, e)) {
+            top = top.caller;
+            depth--;
+          }
+          if (top == null) throw e;
         }
       }
     }
