@@ -244,6 +244,7 @@ public final class Engine {
     Env env;
     int pc;
     Object result = UNDEFINED;
+    Closure callee;
     boolean constructing;
     Object receiver = UNDEFINED;
 
@@ -347,7 +348,9 @@ public final class Engine {
       for (int i = 0; i < c.code.params().size(); i++)
         params.cells.put(
             c.code.params().get(i), new Cell(false, i < args.length ? args[i] : UNDEFINED));
-      return new Frame(c.code, params, dest);
+      Frame result = new Frame(c.code, params, dest);
+      result.callee = c;
+      return result;
     }
 
     // A cleanup runs once. A new abrupt completion inside it supersedes the saved one.
@@ -509,6 +512,19 @@ public final class Engine {
             }
             case PROPERTY -> {
               Object key = data instanceof Integer slot ? propertyKey(r[slot]) : data;
+              if (key.equals("caller") && r[a] instanceof Closure target && !target.code.strict()) {
+                r[d] = null;
+                var frames = stack.iterator();
+                while (frames.hasNext()) {
+                  if (frames.next().callee != target) continue;
+                  if (frames.hasNext()) {
+                    Closure caller = frames.next().callee;
+                    if (caller != null && !caller.code.strict()) r[d] = caller;
+                  }
+                  break;
+                }
+                break;
+              }
               if (r[a] instanceof Error err) {
                 r[d] =
                     key.equals("name")

@@ -45,11 +45,16 @@ final class Compiler {
   record Binding(boolean constant, Code function) {}
 
   record Code(
-      List<String> params, Set<String> vars, int registers, List<Instruction> instructions) {}
+      List<String> params,
+      boolean strict,
+      Set<String> vars,
+      int registers,
+      List<Instruction> instructions) {}
 
   static class Builder {
     List<Instruction> instructions = new ArrayList<>();
     int registers;
+    boolean strict;
     final Deque<Set<String>> varScopes = new ArrayDeque<>();
     final Set<String> vars = new HashSet<>();
 
@@ -149,6 +154,7 @@ final class Compiler {
   private Code finish(List<String> params) {
     return new Code(
         List.copyOf(params),
+        builder.strict,
         Set.copyOf(builder.vars),
         builder.registers,
         List.copyOf(builder.instructions));
@@ -164,7 +170,16 @@ final class Compiler {
     scope = new LinkedHashMap<>();
     int start = mark();
     emit(Op.ENTER, 0, 0, 0, null);
-    while (!token.isEmpty() && !token.equals("}")) statement(true);
+    boolean directives = start == 0;
+    while (!token.isEmpty() && !token.equals("}")) {
+      String first = token;
+      int before = mark();
+      statement(true);
+      directives =
+          directives && (first.startsWith("'") || first.startsWith("\"")) && mark() == before + 2;
+      if (directives && (first.equals("'use strict'") || first.equals("\"use strict\"")))
+        builder.strict = true;
+    }
     if (script) {
       if (!token.isEmpty()) throw syntax("Unexpected }");
     } else need("}");
@@ -192,6 +207,7 @@ final class Compiler {
     need("{");
     var parent = builder;
     builder = new Builder();
+    builder.strict = parent.strict;
     block(false);
     var bindings = (Map<?, ?>) builder.instructions.getFirst().data;
     for (String param : params)

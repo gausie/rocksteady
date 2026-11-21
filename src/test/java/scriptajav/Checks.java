@@ -134,9 +134,11 @@ public class Checks {
     eq(false, eval("function C(){return {};}new C() instanceof C;"));
     eq(false, eval("function C(){}const c=new C;C.prototype={};c instanceof C;"));
     fails("TypeError", () -> eval("({}) instanceof 1;"));
-    fails("TypeError", () -> eval("function f(){}f.caller;"));
+    fails("TypeError", () -> eval("'use strict';function f(){}f.caller;"));
     fails("TypeError", () -> eval("function f(){}f.arguments=42;"));
     eq(42d, eval("const o={caller:42};o.caller;"));
+    eq(true, eval("function f(){return f.caller;}function g(){return f();}g()===g;"));
+    eq(null, eval("function f(){return f.caller;}function g(){'use strict';return f();}g();"));
     eq(10d, eval("let n=0; while(n<10){ n=n+1; } n;"));
     eq(7d, eval("let x=7; {let x=3;} x;"));
     eq(3d, eval("{1+2;}"));
