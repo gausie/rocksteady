@@ -71,7 +71,7 @@ final class Compiler {
               + "\\n"
               + "\\\\]*'|\"[^\"\\r"
               + "\\n"
-              + "\\\\]*\"|&&|[|][|]|[?]|===|!==|<=|>=|\\[|\\]|[:(){}.,;=+*/%<>!-]");
+              + "\\\\]*\"|[+][+]|--|[+*/%-]=|&&|[|][|]|[?]|===|!==|<=|>=|\\[|\\]|[:(){}.,;=+*/%<>!-]");
   private static final Set<String> RESERVED =
       Set.of(
           ("break case catch class const continue debugger default delete do else enum export"
@@ -104,8 +104,7 @@ final class Compiler {
         break;
       }
       if (!lexer.region(pos, source.length()).lookingAt()) throw syntax("Unexpected character");
-      if (source.startsWith("++", pos) || source.startsWith("--", pos))
-        throw syntax("Unsupported update operator");
+
       token = lexer.group();
       end = lexer.end();
     } while (token.isBlank() || token.startsWith("//") || token.startsWith("/*"));
@@ -231,6 +230,71 @@ final class Compiler {
     if (take(";")) return;
     if (take("{")) {
       block(false);
+      return;
+    }
+    if (take("for")) {
+      need("(");
+      if (token.equals("var")) statement(false);
+      else if (!take(";")) {
+        expression(1);
+        need(";");
+      }
+      int test = mark();
+      int cond = token.equals(";") ? value(true) : expression(1);
+      need(";");
+      int done = mark();
+      emit(Op.FALSE, 0, cond, 0, null);
+      int body = mark();
+      emit(Op.JUMP, 0, 0, 0, null);
+      int step = mark();
+      if (!token.equals(")")) expression(1);
+      need(")");
+      emit(Op.JUMP, 0, 0, 0, test);
+      patch(body, mark());
+      statement(false);
+      emit(Op.JUMP, 0, 0, 0, step);
+      patch(done, mark());
+      return;
+    }
+    if (take("switch")) {
+      need("(");
+      int input = expression(1);
+      need(")");
+      need("{");
+      int mismatch = -1, fallthrough = -1, otherwise = -1;
+      var exits = new ArrayList<Integer>();
+      while (!take("}")) {
+        if (take("case")) {
+          if (mismatch >= 0) patch(mismatch, mark());
+          int candidate = expression(1);
+          need(":");
+          int equal = emit(Op.BINARY, builder.alloc(), input, candidate, "===");
+          mismatch = mark();
+          emit(Op.FALSE, 0, equal, 0, null);
+        } else {
+          need("default");
+          need(":");
+          if (otherwise >= 0) throw syntax("Duplicate default");
+          if (mismatch < 0) {
+            mismatch = mark();
+            emit(Op.JUMP, 0, 0, 0, null);
+          }
+          otherwise = mark();
+        }
+        if (fallthrough >= 0) patch(fallthrough, mark());
+        while (!Set.of("case", "default", "}").contains(token)) {
+          if (take("break")) {
+            if (!take(";") && !token.equals("}")) throw syntax("Expected ;");
+            exits.add(mark());
+            emit(Op.JUMP, 0, 0, 0, null);
+          } else statement(false);
+        }
+        fallthrough = mark();
+        emit(Op.JUMP, 0, 0, 0, null);
+      }
+      if (mismatch >= 0) patch(mismatch, otherwise >= 0 ? otherwise : mark());
+      if (fallthrough >= 0) patch(fallthrough, mark());
+      for (int jump : exits) patch(jump, mark());
       return;
     }
     if (take("try")) {
@@ -493,6 +557,20 @@ final class Compiler {
         return rhs;
       }
       r = emit(Op.GET, builder.alloc(), 0, 0, id);
+      if (token.equals("++") || token.equals("--")) {
+        String op = advance();
+        int old = emit(Op.UNARY, builder.alloc(), r, 0, "+");
+        int next = emit(Op.BINARY, builder.alloc(), old, value(1d), op.substring(0, 1));
+        emit(Op.SET, 0, next, 0, id);
+        return old;
+      }
+      if (min == 1 && Set.of("+=", "-=", "*=", "/=", "%=").contains(token)) {
+        String op = advance();
+        int rhs = expression(1);
+        int result = emit(Op.BINARY, builder.alloc(), r, rhs, op.substring(0, 1));
+        emit(Op.SET, 0, result, 0, id);
+        return result;
+      }
     }
     int receiver = -1;
     while (true) {

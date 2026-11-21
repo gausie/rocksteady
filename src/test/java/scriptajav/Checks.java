@@ -139,6 +139,10 @@ public class Checks {
     eq(42d, eval("const o={caller:42};o.caller;"));
     eq(true, eval("function f(){return f.caller;}function g(){return f();}g()===g;"));
     eq(null, eval("function f(){return f.caller;}function g(){'use strict';return f();}g();"));
+    eq(45d, eval("let total=0;for(var i=0;i<10;i++){total+=i;}total;"));
+    eq(3d, eval("let n=0;switch(1){case 1:n+=1;case missing():n+=2;break;default:n=9;}n;"));
+    eq(4d, eval("let n=0;switch(5){case 1:n=1;break;default:n=4;break;case 2:n=2;}n;"));
+    eq(1d, eval("let i='1';i++;"));
     eq(10d, eval("let n=0; while(n<10){ n=n+1; } n;"));
     eq(7d, eval("let x=7; {let x=3;} x;"));
     eq(3d, eval("{1+2;}"));
