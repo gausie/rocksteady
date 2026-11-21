@@ -69,6 +69,10 @@ public final class Engine {
 
     @Override
     Object get(Object key) {
+      // Function.prototype restricts both reading and writing these legacy properties.
+      // PUT performs the same lookup before dispatching a setter.
+      if (key.equals("caller") || key.equals("arguments"))
+        throw new Error("TypeError", "Restricted function property");
       if (key.equals("prototype") && !properties.containsKey(key)) {
         Obj proto = new Obj(owner, owner.objectPrototype);
         proto.properties.put("constructor", this);
