@@ -154,6 +154,12 @@ public class Checks {
       throw new AssertionError("Foreign argument accepted");
     } catch (IllegalArgumentException expected) {
     }
+    eq("a😀", eval("'\\x61\\u{1F600}'"));
+    eq("A", eval("'\\u0041'"));
+    fails("SyntaxError", () -> eval("'\\u{}'"));
+    eq(42d, eval("const a=0x20\nconst b=0b1010\na+b"));
+    eq(Engine.UNDEFINED, eval("function f(){return /*\\n*/ 1;}f();".replace("\\n", "\n")));
+    eq(3d, eval("1\n+2"));
     eq(10d, eval("let n=0; while(n<10){ n=n+1; } n;"));
     eq(7d, eval("let x=7; {let x=3;} x;"));
     eq(3d, eval("{1+2;}"));

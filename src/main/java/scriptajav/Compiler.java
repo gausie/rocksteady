@@ -65,13 +65,7 @@ final class Compiler {
 
   private static final Pattern TOKEN =
       Pattern.compile(
-          "(?s)\\s+|//[^\\r"
-              + "\\n"
-              + "]*|/\\*.*?\\*/|[a-zA-Z_$][a-zA-Z_$0-9]*|(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[Ee][+-]?[0-9]+)?|'[^'\\r"
-              + "\\n"
-              + "\\\\]*'|\"[^\"\\r"
-              + "\\n"
-              + "\\\\]*\"|[+][+]|--|[+*/%-]=|&&|[|][|]|[?]|===|!==|<=|>=|\\[|\\]|[:(){}.,;=+*/%<>!-]");
+          "[a-zA-Z_$][a-zA-Z_$0-9]*|0[xX][0-9a-fA-F]+|0[bB][01]+|0[oO][0-7]+|(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[Ee][+-]?[0-9]+)?|[+][+]|--|[+*/%-]=|&&|[|][|]|[?]|===|!==|<=|>=|\\[|\\]|[:(){}.,;=+*/%<>!-]");
   private static final Set<String> RESERVED =
       Set.of(
           ("break case catch class const continue debugger default delete do else enum export"
@@ -95,20 +89,132 @@ final class Compiler {
     return new Engine.Error("SyntaxError", message + " at offset " + pos);
   }
 
+  private boolean lineBefore;
+  private String decoded;
+
+  private static boolean terminator(char c) {
+    return c == '\r' || c == '\n' || c == 0x2028 || c == 0x2029;
+  }
+
+  private int hex(int count) {
+    int value = 0;
+    for (int i = 0; i < count; i++) {
+      if (end >= source.length()) throw syntax("Incomplete escape");
+      char digit = source.charAt(end++);
+      int n = Character.digit(digit, 16);
+      if (n < 0 || digit > 127) throw syntax("Invalid hexadecimal digit");
+      value = value * 16 + n;
+    }
+    return value;
+  }
+
+  private String scanString(char quote) {
+    var out = new StringBuilder();
+    end++;
+    while (end < source.length()) {
+      char c = source.charAt(end++);
+      if (c == quote) return out.toString();
+      if (c == '\r' || c == '\n') break;
+      if (c != '\\') {
+        out.append(c);
+        continue;
+      }
+      if (end == source.length()) break;
+      char escape = source.charAt(end++);
+      if (terminator(escape)) {
+        if (escape == '\r' && end < source.length() && source.charAt(end) == '\n') end++;
+        continue;
+      }
+      switch (escape) {
+        case 'b' -> out.append('\b');
+        case 't' -> out.append('\t');
+        case 'n' -> out.append('\n');
+        case 'v' -> out.append((char) 11);
+        case 'f' -> out.append('\f');
+        case 'r' -> out.append('\r');
+        case 'x' -> out.append((char) hex(2));
+        case 'u' -> {
+          if (!source.startsWith("{", end)) {
+            out.append((char) hex(4));
+            break;
+          }
+          end++;
+          int start = end, cp = 0;
+          while (end < source.length() && source.charAt(end) != '}') {
+            cp = cp * 16 + hex(1);
+            if (cp > Character.MAX_CODE_POINT) throw syntax("Invalid Unicode code point");
+          }
+          if (end == start || end == source.length()) throw syntax("Incomplete Unicode escape");
+          end++;
+          out.appendCodePoint(cp);
+        }
+        default -> {
+          if (escape >= '0' && escape <= '9') {
+            boolean decimal = end < source.length() && Character.isDigit(source.charAt(end));
+            if (builder.strict && (escape != '0' || decimal)) throw syntax("Legacy numeric escape");
+            if (escape < '8') {
+              int octal = escape - '0';
+              for (int i = 1; i < 3 && octal < 32 && end < source.length(); i++) {
+                char next = source.charAt(end);
+                if (next < '0' || next > '7') break;
+                octal = octal * 8 + next - '0';
+                end++;
+              }
+              out.append((char) octal);
+              break;
+            }
+          }
+          out.append(escape);
+        }
+      }
+    }
+    throw syntax("Unterminated string");
+  }
+
   private String advance() {
     String old = token;
-    do {
+    lineBefore = false;
+    decoded = null;
+    while (true) {
       pos = end;
-      if (pos == source.length()) {
+      if (end == source.length()) {
         token = "";
-        break;
+        return old;
+      }
+      char c = source.charAt(end);
+      if (c == '\'' || c == '"') {
+        decoded = scanString(c);
+        token = source.substring(pos, end);
+        return old;
+      }
+      if (c == 0xfeff
+          || Character.isSpaceChar(c)
+          || c == '\n'
+          || c == '\r'
+          || c == '\t'
+          || c == 11
+          || c == '\f') {
+        lineBefore |= terminator(c);
+        end++;
+        continue;
+      }
+      if (source.startsWith("//", end)) {
+        end += 2;
+        while (end < source.length() && !terminator(source.charAt(end))) end++;
+        continue;
+      }
+      if (source.startsWith("/*", end)) {
+        int stop = source.indexOf("*/", end + 2);
+        if (stop < 0) throw syntax("Unterminated comment");
+        while (end < stop) lineBefore |= terminator(source.charAt(end++));
+        end += 2;
+        continue;
       }
       if (!lexer.region(pos, source.length()).lookingAt()) throw syntax("Unexpected character");
-
       token = lexer.group();
       end = lexer.end();
-    } while (token.isBlank() || token.startsWith("//") || token.startsWith("/*"));
-    return old;
+      return old;
+    }
   }
 
   private boolean take(String s) {
@@ -362,10 +468,8 @@ final class Compiler {
       return;
     }
     if (token.equals("throw")) {
-      int after = end;
       advance();
-      if (source.substring(after, pos).matches("(?s).*[\\r\\n].*"))
-        throw syntax("Line break after throw");
+      if (lineBefore) throw syntax("Line break after throw");
       int arg = expression(1);
       emit(Op.THROW, 0, arg, 0, null);
     } else if (take("var")) {
@@ -389,9 +493,8 @@ final class Compiler {
       } while (take(","));
     } else if (token.equals("return")) {
       if (scope == null || builder == root) throw syntax("Illegal return");
-      int after = end;
       advance();
-      boolean newline = source.substring(after, pos).matches("(?s).*[\\r\\n].*");
+      boolean newline = lineBefore;
       int r =
           newline || token.equals(";") || token.equals("}")
               ? value(Engine.UNDEFINED)
@@ -402,7 +505,8 @@ final class Compiler {
       int r = expression(1);
       emit(Op.RESULT, 0, r, 0, null);
     }
-    if (!take(";") && !token.equals("}") && !token.isEmpty()) throw syntax("Expected ;");
+    if (!take(";") && !lineBefore && !token.equals("}") && !token.isEmpty())
+      throw syntax("Expected ;");
   }
 
   private final Builder root = builder;
@@ -456,8 +560,9 @@ final class Compiler {
 
   private String key() {
     if (token.startsWith("'") || token.startsWith("\"")) {
-      String s = advance();
-      return s.substring(1, s.length() - 1);
+      String key = decoded;
+      advance();
+      return key;
     }
     if (!token.matches("[a-zA-Z_$][a-zA-Z_$0-9]*")) throw syntax("Expected property name");
     return advance();
@@ -544,12 +649,26 @@ final class Compiler {
     else if (take("false")) r = value(false);
     else if (take("null")) r = value(null);
     else if (token.startsWith("'") || token.startsWith("\"")) {
-      String s = advance();
-      r = value(s.substring(1, s.length() - 1));
+      r = value(decoded);
+      advance();
     } else if (!token.isEmpty()
-        && (Character.isDigit(token.charAt(0)) || token.startsWith(".") && token.length() > 1))
-      r = value(Double.valueOf(advance()));
-    else {
+        && (Character.isDigit(token.charAt(0)) || token.startsWith(".") && token.length() > 1)) {
+      String literal = advance();
+      int radix =
+          literal.length() > 2 && literal.charAt(0) == '0'
+              ? switch (literal.charAt(1)) {
+                case 'x', 'X' -> 16;
+                case 'b', 'B' -> 2;
+                case 'o', 'O' -> 8;
+                default -> 10;
+              }
+              : 10;
+      r =
+          value(
+              radix == 10
+                  ? Double.parseDouble(literal)
+                  : new java.math.BigInteger(literal.substring(2), radix).doubleValue());
+    } else {
       String id = name();
       if (!construct && min == 1 && take("=")) {
         int rhs = expression(1);
@@ -557,7 +676,7 @@ final class Compiler {
         return rhs;
       }
       r = emit(Op.GET, builder.alloc(), 0, 0, id);
-      if (token.equals("++") || token.equals("--")) {
+      if (!lineBefore && (token.equals("++") || token.equals("--"))) {
         String op = advance();
         int old = emit(Op.UNARY, builder.alloc(), r, 0, "+");
         int next = emit(Op.BINARY, builder.alloc(), old, value(1d), op.substring(0, 1));
