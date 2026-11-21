@@ -350,8 +350,7 @@ public final class Engine {
     public Object call(Object function, Object... args) {
       return boundary(
           () -> {
-            Object[] values = Arrays.stream(args).map(this::importValue).toArray();
-            return execute(frame(function, values, Frame.HOST_CALL));
+            return execute(frame(function, args, Frame.HOST_CALL));
           });
     }
 
@@ -370,9 +369,13 @@ public final class Engine {
       if (!(fn instanceof Closure c) || c.owner != this)
         throw new Error("TypeError", "Expected local function");
       Env params = new Env(c.outer);
-      for (int i = 0; i < c.code.params().size(); i++)
-        params.cells.put(
-            c.code.params().get(i), new Cell(false, i < args.length ? args[i] : UNDEFINED));
+      int arity = c.code.params().size();
+      for (int i = 0; i < arity; i++) {
+        Object value = i < args.length ? args[i] : UNDEFINED;
+        if (dest == Frame.HOST_CALL) value = importValue(value);
+        params.cells.put(c.code.params().get(i), new Cell(false, value));
+      }
+      if (dest == Frame.HOST_CALL) for (int i = arity; i < args.length; i++) importValue(args[i]);
       Frame result = new Frame(c.code, params, dest);
       result.callee = c;
       return result;

@@ -31,3 +31,18 @@ tasks.register('suite', JavaExec) {
     mainClass = 'scriptajav.Suite'
     maxHeapSize = '768m'
 }
+
+// Keep forks sequential so the engines never compete for the same cores.
+def previousFork = tasks.named('benchmark')
+[2,3].each { index ->
+    def predecessor = previousFork
+    previousFork = tasks.register("benchmarkFork${index}", JavaExec) {
+        dependsOn predecessor
+        classpath = sourceSets.test.runtimeClasspath
+        mainClass = 'scriptajav.Checks'
+        args 'benchmark'
+        maxHeapSize = '512m'
+    }
+}
+tasks.named('benchmark') { maxHeapSize = '512m' }
+tasks.register('benchmarks') { dependsOn previousFork }

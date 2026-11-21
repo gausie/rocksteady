@@ -143,6 +143,17 @@ public class Checks {
     eq(3d, eval("let n=0;switch(1){case 1:n+=1;case missing():n+=2;break;default:n=9;}n;"));
     eq(4d, eval("let n=0;switch(5){case 1:n=1;break;default:n=4;break;case 2:n=2;}n;"));
     eq(1d, eval("let i='1';i++;"));
+    var owner = new Engine.Realm();
+    var identity = owner.run(Engine.compile("(function(x){return x;});"));
+    Object[] supplied = {123};
+    eq(123d, owner.call(identity, supplied));
+    eq(123, supplied[0]);
+    eq(Engine.UNDEFINED, owner.call(identity));
+    try {
+      owner.call(identity, 1, eval("({});"));
+      throw new AssertionError("Foreign argument accepted");
+    } catch (IllegalArgumentException expected) {
+    }
     eq(10d, eval("let n=0; while(n<10){ n=n+1; } n;"));
     eq(7d, eval("let x=7; {let x=3;} x;"));
     eq(3d, eval("{1+2;}"));
@@ -213,12 +224,18 @@ public class Checks {
   }
 
   static void measure(String name, String workload, double expected, IntToDoubleFunction call) {
-    for (int round = 0; round < 5; round++) {
+    var bean =
+        (com.sun.management.ThreadMXBean) java.lang.management.ManagementFactory.getThreadMXBean();
+    for (int round = -5; round < 5; round++) {
+      long before = bean.getCurrentThreadAllocatedBytes();
       long start = System.nanoTime();
       double sum = 0;
       for (int i = 0; i < 50000; i++) sum += call.applyAsDouble(i % 2);
       long elapsed = System.nanoTime() - start;
+      long allocated = bean.getCurrentThreadAllocatedBytes() - before;
       eq(25000d * expected, sum);
+      if (round < 0) continue;
+      System.out.println(name + " round " + round + " bytes/" + workload + " " + allocated / 50000);
       System.out.println(name + " round " + round + " ns/" + workload + " " + elapsed / 50000);
     }
   }

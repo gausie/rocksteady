@@ -80,11 +80,11 @@ Read summaries with `git log --show-notes=metrics` and inspect per-variant resul
 `gzip -dc "$(git rev-parse --git-dir)/metrics/$(git rev-parse HEAD)/suite.tsv.gz"`.
 Notes and compressed files stay local. A failed post-commit run warns without undoing the commit.
 
-ES2027 is a moving draft. We pin the complete Test262 tree including staging, Annex B and Intl, excluding fixture files. Those groups are reported separately. This is a progress indicator only. The upstream runner evaluates unmodified assert.js, sta.js and requested includes in fresh realms, except for raw cases. A harness-pass records successful execution. Strict semantics and host hooks remain incomplete, and modules and async tests are unsupported. Earlier proxy runs used a Java assertion substitute. Deltas reset when the runner changes. Expected negative errors are unverified because unsupported constructs can produce the same error. Check individual cases before attributing changes to correctness. Benchmark medians discard the first of five rounds.
+ES2027 is a moving draft. We pin the complete Test262 tree including staging, Annex B and Intl, excluding fixture files. Those groups are reported separately. This is a progress indicator only. The upstream runner evaluates unmodified assert.js, sta.js and requested includes in fresh realms, except for raw cases. A harness-pass records successful execution. Strict semantics and host hooks remain incomplete, and modules and async tests are unsupported. Earlier proxy runs used a Java assertion substitute. Deltas reset when the runner changes. Expected negative errors are unverified because unsupported constructs can produce the same error. Check individual cases before attributing changes to correctness. The original 1x4 timing series discarded the first round. The 3x5 series uses three sequential JVM forks with five warmup rounds and five measured rounds per workload in each fork. Run `./gradlew benchmarks` to repeat it. Notes include raw times and thread allocation bytes. Compare results only within a protocol.
 
 Run `tools/history` for a chronological comparison. Each timing pair shows
 Scriptajav/Rhino median nanoseconds per invocation. The loop adds the integers
 0 through 9. The object workload creates a data property, updates it and reads
 it back. Dashes indicate workloads introduced after a commit. The pricing
-benchmark remains comparable across the entire history. Compare counts only
+workload is present across the entire history. Compare counts only
 within a single Test262 pin and review changes to the runner itself.

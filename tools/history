@@ -8,7 +8,7 @@ def git(*args):
 
 notes = {commit: blob for blob, commit in
          (line.split() for line in git('notes','--ref=metrics','list').splitlines())}
-print('Commit     Suite      Runner    Pass / Total  +Gain -Lost    Order ns     Loop ns    Object ns   Subject')
+print('Commit     Suite      Runner    Pass / Total  +Gain -Lost    Forks  Order ns     Loop ns    Object ns   Subject')
 for line in git('log','--first-parent','--reverse','--format=%H %s').splitlines():
     sha, title = line.split(' ',1)
     if sha not in notes:
@@ -17,10 +17,10 @@ for line in git('log','--first-parent','--reverse','--format=%H %s').splitlines(
     data = json.loads(git('cat-file','blob',notes[sha]))
     runner=data.get('harness','proxy')
     passes=data['counts'].get('harness-pass',data['counts'].get('proxy-pass',0))
-    timing = data['median_after_first']
+    timing = data.get('median_ns') or data['median_after_first']
     cells = []
     for suffix in ['', '_loop', '_object']:
         cells.append('/'.join(str(timing.get(name+suffix,'-')) for name in ['Scriptajav','Rhino']))
     print(f"{sha[:8]}   {data['test262'][:8]}  {runner:<8} {passes:5} / {data['variants']} "
           f"{len(data.get('gained',[])):5} {len(data.get('lost',[])):5} "
-          + ''.join(f'{v:>12}' for v in cells) + '   ' + title)
+          + data.get("protocol","1x4") + "  " + ''.join(f'{v:>12}' for v in cells) + '   ' + title)

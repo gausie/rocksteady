@@ -27,7 +27,7 @@ with tempfile.TemporaryDirectory() as tmp:
     subprocess.run(['tar','-xf','-','-C',tmp],input=archive,check=True)
     project = Path(tmp)
     (project/'test262').symlink_to(Path('test262').resolve())
-    log = subprocess.check_output(['./gradlew','-q','check','conformance','suite','benchmark'],cwd=tmp,text=True,timeout=300)
+    log = subprocess.check_output(['./gradlew','-q','check','conformance','suite','benchmarks'],cwd=tmp,text=True,timeout=300)
     rows = (project/'build/suite.tsv').read_text()
 
 def parse(data):
@@ -38,15 +38,18 @@ expected = {f[5:] for f in git('-C','test262','ls-files','test').splitlines() if
 if {k[0] for k in cases} != expected:
     raise SystemExit('Incomplete Test262 inventory')
 timings = collections.defaultdict(list)
-for engine,workload,ns in re.findall(r'(\w+) round \d+ ns/(\w+) (\d+)',log):
+allocations = collections.defaultdict(list)
+for engine,unit,workload,ns in re.findall(r'(\w+) round \d+ (bytes|ns)/(\w+) (\d+)',log):
     if workload != 'order':
         engine += '_' + workload
-    timings[engine].append(int(ns))
-if any(len(timings[name]) != 5 for name in ('Rhino','Scriptajav','Rhino_loop','Scriptajav_loop','Rhino_object','Scriptajav_object')):
+    (timings if unit=="ns" else allocations)[engine].append(int(ns))
+if any(len(timings[name]) != 15 or len(allocations[name]) != 15 for name in ('Rhino','Scriptajav','Rhino_loop','Scriptajav_loop','Rhino_object','Scriptajav_object')):
     raise SystemExit('Incomplete benchmark')
 summary = dict(harness="upstream",commit=sha,test262=pin,files=len(expected),variants=len(cases),
     counts=collections.Counter(cases.values()),areas={},ns_per_invocation=timings,
-    median_after_first={k:statistics.median(v[1:]) for k,v in timings.items()},
+    protocol="3x5",bytes_per_invocation=allocations,
+    median_bytes={k:statistics.median(v) for k,v in allocations.items()},
+    median_ns={k:statistics.median(v) for k,v in timings.items()},
     system=platform.platform(),java=subprocess.run(['java','-version'],capture_output=True,text=True).stderr.splitlines()[0])
 for (path,mode),status in cases.items():
     summary['areas'].setdefault(path.split('/')[0],collections.Counter())[status]+=1
@@ -66,4 +69,4 @@ with gzip.open(dest/'suite.tsv.gz','wt') as f:
 report=dest/'summary.json'
 report.write_text(json.dumps(summary,indent=2)+'\n')
 git('notes','--ref=metrics','add','-f','-F',str(report),sha)
-print(sha[:10],summary['counts'],summary['median_after_first'],flush=True)
+print(sha[:10],summary['counts'],summary['median_ns'],summary['median_bytes'],flush=True)
