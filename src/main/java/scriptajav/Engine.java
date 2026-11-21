@@ -57,6 +57,49 @@ public final class Engine {
     Object invoke(Object... args);
   }
 
+  @FunctionalInterface
+  private interface NativeBody {
+    Object apply(Object receiver, Object[] args);
+  }
+
+  private static final class Builtin extends Obj {
+    final NativeBody body;
+
+    Builtin(Realm realm, String name, int length, NativeBody body) {
+      super(realm, realm.objectPrototype);
+      this.body = body;
+      properties.put("name", name);
+      properties.put("length", (double) length);
+    }
+  }
+
+  private static Object arg(Object[] args, int index) {
+    return index < args.length ? args[index] : UNDEFINED;
+  }
+
+  private static int integer(Object value) {
+    double n = number(value);
+    return Double.isNaN(n) ? 0 : (int) n;
+  }
+
+  private static int relative(Object value, int size) {
+    int index = integer(value);
+    return index < 0 ? Math.max(0, size + index) : Math.min(size, index);
+  }
+
+  private static String characters(Object[] args, boolean points) {
+    var result = new StringBuilder(args.length);
+    for (Object input : args) {
+      double n = number(input);
+      if (points) {
+        if (n != (int) n || !Character.isValidCodePoint((int) n))
+          throw new Error("RangeError", "Invalid code point");
+        result.appendCodePoint((int) n);
+      } else result.append((char) (int) (n % 65536));
+    }
+    return result.toString();
+  }
+
   private static final class ErrorConstructor extends Obj implements Host {
     final String kind;
 
@@ -274,6 +317,106 @@ public final class Engine {
   public static final class Realm {
     private final Thread owner = Thread.currentThread();
     private final Obj objectPrototype = new Obj(this, null);
+    private final Obj stringPrototype = new Obj(this, objectPrototype);
+
+    private void method(Obj obj, String name, int length, NativeBody body) {
+      obj.properties.put(name, new Builtin(this, name, length, body));
+    }
+
+    private void strings() {
+      var ctor =
+          new Builtin(this, "String", 1, (self, args) -> args.length == 0 ? "" : display(args[0]));
+      bind("String", ctor);
+      ctor.properties.put("prototype", stringPrototype);
+      stringPrototype.properties.put("constructor", ctor);
+      stringPrototype.properties.put("length", 0d);
+      method(ctor, "fromCharCode", 1, (self, args) -> characters(args, false));
+      method(ctor, "fromCodePoint", 1, (self, args) -> characters(args, true));
+      for (String name :
+          List.of(
+              "charAt",
+              "charCodeAt",
+              "codePointAt",
+              "at",
+              "slice",
+              "substring",
+              "includes",
+              "startsWith",
+              "endsWith",
+              "indexOf",
+              "toUpperCase",
+              "toLowerCase",
+              "padStart",
+              "padEnd",
+              "valueOf",
+              "toString")) {
+        int arity =
+            switch (name) {
+              case "slice", "substring" -> 2;
+              case "valueOf", "toString", "toUpperCase", "toLowerCase" -> 0;
+              default -> 1;
+            };
+        method(
+            stringPrototype,
+            name,
+            arity,
+            (self, args) -> {
+              if (self == null || self == UNDEFINED)
+                throw new Error("TypeError", "Missing string receiver");
+              String s = self == stringPrototype ? "" : string(self);
+              int size = s.length();
+              Object first = arg(args, 0), second = arg(args, 1);
+              return switch (name) {
+                case "charAt", "charCodeAt", "codePointAt", "at" -> {
+                  int i = integer(first);
+                  if (name.equals("at") && i < 0) i += size;
+                  if (i < 0 || i >= size)
+                    yield switch (name) {
+                      case "charAt" -> "";
+                      case "charCodeAt" -> Double.NaN;
+                      default -> UNDEFINED;
+                    };
+                  yield switch (name) {
+                    case "codePointAt" -> (double) s.codePointAt(i);
+                    case "charCodeAt" -> (double) s.charAt(i);
+                    default -> String.valueOf(s.charAt(i));
+                  };
+                }
+                case "slice" -> {
+                  int start = relative(first, size),
+                      end = second == UNDEFINED ? size : relative(second, size);
+                  yield s.substring(start, Math.max(start, end));
+                }
+                case "substring" -> {
+                  int start = Math.clamp(integer(first), 0, size),
+                      end = second == UNDEFINED ? size : Math.clamp(integer(second), 0, size);
+                  yield s.substring(Math.min(start, end), Math.max(start, end));
+                }
+                case "indexOf" ->
+                    (double) s.indexOf(string(first), Math.clamp(integer(second), 0, size));
+                case "includes" ->
+                    s.indexOf(string(first), Math.clamp(integer(second), 0, size)) >= 0;
+                case "startsWith" ->
+                    s.startsWith(string(first), Math.clamp(integer(second), 0, size));
+                case "endsWith" -> {
+                  String needle = string(first);
+                  int end = second == UNDEFINED ? size : Math.clamp(integer(second), 0, size);
+                  yield s.startsWith(needle, end - needle.length());
+                }
+                case "toUpperCase" -> s.toUpperCase(Locale.ROOT);
+                case "toLowerCase" -> s.toLowerCase(Locale.ROOT);
+                case "padStart" -> Padding.START.apply(s, args);
+                case "padEnd" -> Padding.END.apply(s, args);
+                default -> {
+                  if (!(self instanceof String) && self != stringPrototype)
+                    throw new Error("TypeError", "Expected string");
+                  yield s;
+                }
+              };
+            });
+      }
+    }
+
     private final Env globals = new Env(null);
     private final long budget;
     private long remaining;
@@ -296,7 +439,7 @@ public final class Engine {
               "RangeError",
               "EvalError",
               "URIError")) bind(name, new ErrorConstructor(this, name));
-      export("String", args -> args.length == 0 ? "" : display(args[0]));
+      strings();
       globals.cells.put("undefined", new Cell(true, UNDEFINED));
       globals.cells.put("NaN", new Cell(true, Double.NaN));
       export(
@@ -567,14 +710,12 @@ public final class Engine {
               }
               if (r[a] instanceof String text) {
                 long index = Obj.index(key);
-                if (key.equals("padStart")) r[d] = Padding.START;
-                else if (key.equals("padEnd")) r[d] = Padding.END;
-                else if (key.equals("length")) r[d] = (double) text.length();
+                if (key.equals("length")) r[d] = (double) text.length();
                 else
                   r[d] =
                       index >= 0 && index < text.length()
                           ? String.valueOf(text.charAt((int) index))
-                          : UNDEFINED;
+                          : stringPrototype.get(key);
                 break;
               }
               if (r[a] instanceof Obj o) {
@@ -599,7 +740,9 @@ public final class Engine {
               var indices = (List<Integer>) data;
               Object[] args = new Object[indices.size()];
               for (int k = 0; k < args.length; k++) args[k] = r[indices.get(k)];
-              if (r[a] instanceof ErrorConstructor ctor) r[d] = ctor.invoke(args);
+              if (r[a] instanceof Builtin nativeFn && i.op() == Op.CALL)
+                r[d] = nativeFn.body.apply(b < 0 ? UNDEFINED : r[b], args);
+              else if (r[a] instanceof ErrorConstructor ctor) r[d] = ctor.invoke(args);
               else if (i.op() == Op.CONSTRUCT) {
                 Frame called = frame(r[a], args, d);
                 Object proto = ((Closure) r[a]).get("prototype");
@@ -658,7 +801,7 @@ public final class Engine {
     if (value instanceof String) return "string";
     if (value instanceof Boolean) return "boolean";
     if (value instanceof Symbol) return "symbol";
-    if (value instanceof Host || value instanceof Closure || value instanceof Padding)
+    if (value instanceof Host || value instanceof Closure || value instanceof Builtin)
       return "function";
     return "object";
   }

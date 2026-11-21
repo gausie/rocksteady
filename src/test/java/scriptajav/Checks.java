@@ -160,6 +160,13 @@ public class Checks {
     eq(42d, eval("const a=0x20\nconst b=0b1010\na+b"));
     eq(Engine.UNDEFINED, eval("function f(){return /*\\n*/ 1;}f();".replace("\\n", "\n")));
     eq(3d, eval("1\n+2"));
+    eq("😀", eval("String.fromCodePoint(0x1F600);"));
+    eq(128512d, eval("'😀'.codePointAt(0);"));
+    eq(55357d, eval("'😀'.charCodeAt(0);"));
+    eq("a", eval("String.fromCharCode(65536+97);"));
+    eq("bc", eval("'abcd'.slice(1,-1);"));
+    eq("c", eval("'abc'.at(-1);"));
+    fails("RangeError", () -> eval("String.fromCodePoint(0x110000);"));
     eq(10d, eval("let n=0; while(n<10){ n=n+1; } n;"));
     eq(7d, eval("let x=7; {let x=3;} x;"));
     eq(3d, eval("{1+2;}"));
