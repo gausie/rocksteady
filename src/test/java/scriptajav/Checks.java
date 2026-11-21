@@ -187,6 +187,25 @@ public class Checks {
                 + " it=f();it.next();it.throw(3).value;"));
     eq(true, eval("function* f(){yield 2;}const it=f();it.return(42);it.next().done;"));
     fails("TypeError", () -> eval("function* f(){it.next();} const it=f();it.next();"));
+    var jobs = new Engine.Realm();
+    List<Object> events = new ArrayList<>();
+    jobs.export(
+        "note",
+        a -> {
+          events.add(a[0]);
+          return Engine.UNDEFINED;
+        });
+    jobs.run(
+        Engine.compile(
+            """
+            async function task(){note(1);try{await Promise.reject(3);}catch(e){note(e);}finally{await 5;note(5);}return 6;}
+            task().then(note);
+            new Promise(function(resolve,reject){resolve(4);reject(7);}).then(note);
+            note(2);
+            """));
+    eq(List.of(1d, 2d), events);
+    jobs.drainJobs();
+    eq(List.of(1d, 2d, 3d, 4d, 5d, 6d), events);
     eq(10d, eval("let n=0; while(n<10){ n=n+1; } n;"));
     eq(7d, eval("let x=7; {let x=3;} x;"));
     eq(3d, eval("{1+2;}"));
@@ -249,6 +268,10 @@ public class Checks {
       }
     }
     eq(7, count);
+    eq("harness-pass", Suite.run("Promise.resolve().then($DONE);", Map.of(), List.of("async")));
+    eq("async-incomplete", Suite.run("Promise.resolve();", Map.of(), List.of("async")));
+    eq("fail", Suite.run("$DONE();$DONE();", Map.of(), List.of("async")));
+    eq("fail", Suite.run("$DONE(new Error('failure'));", Map.of(), List.of("async")));
     eq("harness-pass", Suite.run("assert.compareArray([1,NaN],[1,NaN]);", Map.of(), List.of()));
     eq("fail", Suite.run("assert.sameValue(1,2);", Map.of(), List.of()));
     eq("fail", Suite.run("assert.throws(TypeError,function(){missing;});", Map.of(), List.of()));

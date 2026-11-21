@@ -326,6 +326,201 @@ public final class Engine {
   }
 
   public static final class Realm {
+    private final Obj objectPrototype = new Obj(this, null);
+    private final ArrayDeque<Runnable> jobs = new ArrayDeque<>();
+    private final Obj promisePrototype = new Obj(this, objectPrototype);
+    private Builtin promiseConstructor;
+
+    /** Runs a complete FIFO microtask checkpoint on the owning thread. */
+    public void drainJobs() {
+      check();
+      if (nesting != 0) throw new IllegalStateException("Checkpoint during evaluation");
+      boundary(
+          () -> {
+            while (!jobs.isEmpty()) {
+              if (--remaining < 0 || Thread.currentThread().isInterrupted()) cancel();
+              jobs.removeFirst().run();
+            }
+            return UNDEFINED;
+          });
+    }
+
+    private final class Promise extends Obj {
+      final List<Runnable> reactions = new ArrayList<>();
+      boolean settled, rejected, locked;
+      Object result;
+
+      Promise() {
+        super(Realm.this, promisePrototype);
+      }
+
+      void observe(Runnable action) {
+        if (settled) jobs.addLast(action);
+        else reactions.add(action);
+      }
+
+      void settle(Object value, boolean failed) {
+        if (settled) return;
+        settled = true;
+        result = value;
+        rejected = failed;
+        jobs.addAll(reactions);
+        reactions.clear();
+      }
+
+      void resolve(Object value, boolean failed) {
+        if (locked) return;
+        locked = true;
+        if (!failed && value == this) {
+          settle(new Error("TypeError", "Promise cycle"), true);
+          return;
+        }
+        if (!failed && value instanceof Promise other) {
+          other.observe(() -> settle(other.result, other.rejected));
+          return;
+        }
+        settle(value, failed);
+      }
+
+      Promise chain(Object yes, Object no) {
+        Promise next = new Promise();
+        observe(
+            () -> {
+              Object fn = rejected ? no : yes;
+              if (!typeOf(fn).equals("function")) {
+                next.resolve(result, rejected);
+                return;
+              }
+              try {
+                next.resolve(callback(fn, result), false);
+              } catch (Error e) {
+                reject(next, e);
+              }
+            });
+        return next;
+      }
+    }
+
+    private void reject(Promise pending, Error e) {
+      if (e.kind.equals("Cancelled")) throw e;
+      pending.resolve(e.thrown, true);
+    }
+
+    private Object callback(Object fn, Object... args) {
+      if (fn instanceof Builtin nativeFn) return nativeFn.body.apply(UNDEFINED, args);
+      if (fn instanceof Host h) return importValue(h.invoke(args));
+      return boundary(() -> start(frame(fn, args, Frame.DISCARD)));
+    }
+
+    private Promise resolved(Object value) {
+      if (value instanceof Promise p) return p;
+      Promise promise = new Promise();
+      promise.resolve(value, false);
+      return promise;
+    }
+
+    private void promises() {
+      promiseConstructor =
+          new Builtin(
+              this,
+              "Promise",
+              1,
+              (self, args) -> {
+                throw new Error("TypeError", "Promise requires new");
+              });
+      bind("Promise", promiseConstructor);
+      promiseConstructor.properties.put("prototype", promisePrototype);
+      promisePrototype.properties.put("constructor", promiseConstructor);
+      method(promiseConstructor, "resolve", 1, (self, args) -> resolved(arg(args, 0)));
+      method(
+          promiseConstructor,
+          "reject",
+          1,
+          (self, args) -> {
+            Promise rejected = new Promise();
+            rejected.resolve(arg(args, 0), true);
+            return rejected;
+          });
+      method(
+          promisePrototype,
+          "then",
+          2,
+          (self, args) -> {
+            if (!(self instanceof Promise p)) throw new Error("TypeError", "Expected promise");
+            return p.chain(arg(args, 0), arg(args, 1));
+          });
+      method(
+          promisePrototype,
+          "catch",
+          1,
+          (self, args) -> {
+            if (!(self instanceof Promise p)) throw new Error("TypeError", "Expected promise");
+            return p.chain(UNDEFINED, arg(args, 0));
+          });
+    }
+
+    private Promise constructPromise(Object executor) {
+      if (!typeOf(executor).equals("function")) throw new Error("TypeError", "Expected executor");
+      Promise p = new Promise();
+      Builtin resolve =
+          new Builtin(
+              this,
+              "",
+              1,
+              (self, args) -> {
+                p.resolve(arg(args, 0), false);
+                return UNDEFINED;
+              });
+      Builtin reject =
+          new Builtin(
+              this,
+              "",
+              1,
+              (self, args) -> {
+                p.resolve(arg(args, 0), true);
+                return UNDEFINED;
+              });
+      try {
+        callback(executor, resolve, reject);
+      } catch (Error e) {
+        reject(p, e);
+      }
+      return p;
+    }
+
+    private Object start(Frame f) {
+      if (f.code.generator()) return generator(f);
+      if (!f.code.async()) return execute(f);
+      Promise result = new Promise();
+      runAsync(f, result);
+      return result;
+    }
+
+    private void runAsync(Frame f, Promise result) {
+      try {
+        Object value = execute(f);
+        if (f.yieldSlot < 0) {
+          result.resolve(value, false);
+          return;
+        }
+        int dest = f.yieldSlot;
+        f.yieldSlot = -1;
+        Promise awaited = resolved(value);
+        awaited.observe(
+            () -> {
+              if (awaited.rejected) {
+                if (!unwind(f, EMPTY, Error.guest(awaited.result))) {
+                  result.resolve(awaited.result, true);
+                  return;
+                }
+              } else f.regs[dest] = awaited.result;
+              runAsync(f, result);
+            });
+      } catch (Error e) {
+        reject(result, e);
+      }
+    }
+
     private Obj generatorPrototype;
 
     private Generator generator(Frame frame) {
@@ -381,7 +576,7 @@ public final class Engine {
     }
 
     private final Thread owner = Thread.currentThread();
-    private final Obj objectPrototype = new Obj(this, null);
+
     private final Obj stringPrototype = new Obj(this, objectPrototype);
 
     private void method(Obj obj, String name, int length, NativeBody body) {
@@ -505,6 +700,7 @@ public final class Engine {
               "EvalError",
               "URIError")) bind(name, new ErrorConstructor(this, name));
       strings();
+      promises();
       globals.cells.put("undefined", new Cell(true, UNDEFINED));
       globals.cells.put("NaN", new Cell(true, Double.NaN));
       export(
@@ -548,6 +744,7 @@ public final class Engine {
 
     private void cancel() {
       retired = true;
+      jobs.clear();
       throw new Error("Cancelled", "Execution limit exceeded");
     }
 
@@ -559,7 +756,7 @@ public final class Engine {
       return boundary(
           () -> {
             Frame start = frame(function, args, Frame.HOST_CALL);
-            return start.code.generator() ? generator(start) : execute(start);
+            return start(start);
           });
     }
 
@@ -810,12 +1007,14 @@ public final class Engine {
               var indices = (List<Integer>) data;
               Object[] args = new Object[indices.size()];
               for (int k = 0; k < args.length; k++) args[k] = r[indices.get(k)];
-              if (r[a] instanceof Builtin nativeFn && i.op() == Op.CALL)
+              if (r[a] == promiseConstructor && i.op() == Op.CONSTRUCT)
+                r[d] = constructPromise(arg(args, 0));
+              else if (r[a] instanceof Builtin nativeFn && i.op() == Op.CALL)
                 r[d] = nativeFn.body.apply(b < 0 ? UNDEFINED : r[b], args);
               else if (r[a] instanceof ErrorConstructor ctor) r[d] = ctor.invoke(args);
               else if (i.op() == Op.CONSTRUCT) {
                 Frame called = frame(r[a], args, d);
-                if (called.code.generator())
+                if (called.code.generator() || called.code.async())
                   throw new Error("TypeError", "Generator is not constructible");
                 Object proto = ((Closure) r[a]).get("prototype");
                 called.receiver = new Obj(this, proto instanceof Obj o ? o : objectPrototype);
@@ -834,7 +1033,8 @@ public final class Engine {
               } else {
                 var called = frame(r[a], args, d);
                 if (b >= 0) called.receiver = r[b];
-                if (called.code.generator()) r[d] = generator(called);
+                if (called.code.async()) r[d] = boundary(() -> start(called));
+                else if (called.code.generator()) r[d] = generator(called);
                 else stack.push(called);
               }
             }
@@ -910,7 +1110,18 @@ public final class Engine {
   }
 
   private static Object binary(String op, Object x, Object y) {
+    if (op.equals("in")) {
+      Object key = propertyKey(x);
+      if (y instanceof Error)
+        return key.equals("name") || key.equals("message") || key.equals("constructor");
+      if (!(y instanceof Obj target)) throw new Error("TypeError", "Expected object");
+      for (Obj obj = target; obj != null; obj = obj.prototype)
+        if (obj.properties.containsKey(key)) return true;
+      return false;
+    }
     if (op.equals("instanceof")) {
+      if (y instanceof Builtin b && b == b.owner.promiseConstructor)
+        return x instanceof Realm.Promise;
       if (y instanceof ErrorConstructor ctor)
         return x instanceof Error e && (ctor.kind.equals("Error") || ctor.kind.equals(e.kind));
       if (!(y instanceof Closure fn)) throw new Error("TypeError", "Expected constructor");

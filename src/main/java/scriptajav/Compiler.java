@@ -49,6 +49,7 @@ final class Compiler {
       List<String> params,
       boolean strict,
       boolean generator,
+      boolean async,
       Set<String> vars,
       int registers,
       List<Instruction> instructions) {}
@@ -56,7 +57,7 @@ final class Compiler {
   static class Builder {
     List<Instruction> instructions = new ArrayList<>();
     int registers;
-    boolean strict, generator;
+    boolean strict, generator, async;
     final Deque<Set<String>> varScopes = new ArrayDeque<>();
     final Set<String> vars = new HashSet<>();
 
@@ -263,6 +264,7 @@ final class Compiler {
         List.copyOf(params),
         builder.strict,
         builder.generator,
+        builder.async,
         Set.copyOf(builder.vars),
         builder.registers,
         List.copyOf(builder.instructions));
@@ -301,7 +303,7 @@ final class Compiler {
     scope = parent;
   }
 
-  private Code function(boolean generator) {
+  private Code function(boolean generator, boolean async) {
     need("(");
     var params = new ArrayList<String>();
     if (!take(")")) {
@@ -317,6 +319,8 @@ final class Compiler {
     builder = new Builder();
     builder.strict = parent.strict;
     builder.generator = generator;
+    builder.async = async;
+    if (async && generator) throw syntax("Unsupported async generator");
     block(false);
     var bindings = (Map<?, ?>) builder.instructions.getFirst().data;
     for (String param : params)
@@ -466,10 +470,12 @@ final class Compiler {
       patch(branch, mark());
       return;
     }
+    boolean async = declarations && asyncFunction();
+    if (async) advance();
     if (declarations && take("function")) {
       boolean generator = take("*");
       String id = name();
-      declare(id, new Binding(false, function(generator)));
+      declare(id, new Binding(false, function(generator, async)));
       return;
     }
     if (token.equals("throw")) {
@@ -533,7 +539,7 @@ final class Compiler {
             case "||" -> 2;
             case "&&" -> 3;
             case "===", "!==" -> 4;
-            case "instanceof", "<", ">", "<=", ">=" -> 5;
+            case "in", "instanceof", "<", ">", "<=", ">=" -> 5;
             case "+", "-" -> 6;
             case "*", "/", "%" -> 7;
             default -> 0;
@@ -581,6 +587,20 @@ final class Compiler {
     return advance();
   }
 
+  private boolean asyncFunction() {
+    if (!token.equals("async")) return false;
+    int saved = end;
+    boolean previous = lineBefore;
+    advance();
+    boolean found = !lineBefore && token.equals("function");
+    token = "async";
+    end = saved;
+    pos = saved - 5;
+    lineBefore = previous;
+    decoded = null;
+    return found;
+  }
+
   private int primary(int min) {
     int r;
     boolean construct = take("new");
@@ -621,7 +641,7 @@ final class Compiler {
         int v;
         if (colon) v = expression(1);
         else if (token.equals("(")) {
-          Code method = function(false);
+          Code method = function(false, false);
           if (define == Op.GETTER && !method.params.isEmpty()
               || define == Op.SETTER && method.params.size() != 1)
             throw syntax("Invalid accessor arity");
@@ -637,8 +657,13 @@ final class Compiler {
           break;
         }
       }
-    } else if (take("function")) {
-      var code = function(take("*"));
+    } else if (builder.async && take("await")) {
+      int input = expression(8);
+      return emit(Op.YIELD, builder.alloc(), input, 0, null);
+    } else if (token.equals("function") || asyncFunction()) {
+      boolean async = take("async");
+      need("function");
+      var code = function(take("*"), async);
       r = emit(Op.FUNCTION, builder.alloc(), 0, 0, code);
     } else if (token.equals("typeof")
         || token.equals("void")

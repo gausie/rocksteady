@@ -46,10 +46,19 @@ public class Suite {
       return "compile-error";
     }
     if ("parse".equals(phase)) return "fail";
-    if (flags.contains("async")) return "unsupported-async";
+    boolean async = flags.contains("async");
+    var signals = new ArrayList<String>();
     var realm = new Engine.Realm(100000);
+    realm.export(
+        "print",
+        a -> {
+          if (a.length > 0 && a[0] instanceof String msg && msg.startsWith("Test262:AsyncTest"))
+            signals.add(msg);
+          return Engine.UNDEFINED;
+        });
     if (!flags.contains("raw")) {
       setup(realm);
+      if (async) realm.run(include("doneprintHandle.js"));
       try {
         for (Object name : (List<?>) meta.getOrDefault("includes", List.of()))
           realm.run(include(name.toString()));
@@ -59,6 +68,11 @@ public class Suite {
     }
     try {
       realm.run(script);
+      if (async) {
+        realm.drainJobs();
+        if (signals.isEmpty()) return "async-incomplete";
+        if (!signals.equals(List.of("Test262:AsyncTestComplete"))) return "fail";
+      }
       return phase == null ? "harness-pass" : "fail";
     } catch (Engine.Error e) {
       if (e.kind.equals("Throw")) return "fail";
