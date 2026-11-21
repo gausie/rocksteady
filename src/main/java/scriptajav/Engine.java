@@ -703,12 +703,12 @@ public final class Engine {
       strings();
       promises();
       bind("globalThis", globalObject);
-      globals.cells.put("undefined", new Cell(true, UNDEFINED));
-      globals.cells.put("NaN", new Cell(true, Double.NaN));
+      bind("undefined", UNDEFINED);
+      bind("NaN", Double.NaN);
       export(
           "Symbol",
           args -> new Symbol(args.length == 0 || args[0] == UNDEFINED ? "" : string(args[0])));
-      globals.cells.put("Infinity", new Cell(true, Double.POSITIVE_INFINITY));
+      bind("Infinity", Double.POSITIVE_INFINITY);
     }
 
     private void check() {
@@ -728,6 +728,7 @@ public final class Engine {
       check();
       if (globals.cells.putIfAbsent(name, new Cell(true, value)) != null)
         throw new IllegalArgumentException(name);
+      globalObject.properties.put(name, globals.cells.get(name));
     }
 
     private Object boundary(Supplier<Object> action) {
@@ -902,8 +903,11 @@ public final class Engine {
                   if (f.env == globals && prior != null && !prior.variable)
                     throw new Error("SyntaxError", "Duplicate " + id);
                 }
-                for (String id : f.code.vars())
-                  f.env.cells.computeIfAbsent(id, k -> new Cell(false, UNDEFINED)).variable = true;
+                for (String id : f.code.vars()) {
+                  Cell variable = f.env.cells.computeIfAbsent(id, k -> new Cell(false, UNDEFINED));
+                  variable.variable = true;
+                  if (f.env == globals) globalObject.properties.put(id, variable);
+                }
               }
               for (var entry : bindings.entrySet()) {
                 Binding binding = entry.getValue();
@@ -914,6 +918,8 @@ public final class Engine {
                 var cell = new Cell(binding.constant(), v);
                 cell.variable = binding.function() != null;
                 f.env.cells.put(entry.getKey(), cell);
+                if (f.env == globals && cell.variable)
+                  globalObject.properties.put(entry.getKey(), cell);
               }
             }
             case LEAVE -> {
@@ -960,7 +966,12 @@ public final class Engine {
               if (!(r[a] instanceof Obj o)) throw new Error("TypeError", "Expected object");
               Object current = o.get(key);
               if (current instanceof Cell mapped) {
-                mapped.value = r[b];
+                if (mapped.constant) {
+                  if (f.code.strict()) throw new Error("TypeError", "Read-only property");
+                  break;
+                }
+                if (o.properties.containsKey(key)) mapped.value = r[b];
+                else o.write(key, r[b]);
                 break;
               }
               if (current instanceof Accessor acc) {

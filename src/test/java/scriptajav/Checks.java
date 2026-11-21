@@ -212,6 +212,10 @@ public class Checks {
     eq(2d, eval("function f(){return arguments.length;}f(1,2);"));
     eq(true, eval("function f(){return this;}f()===globalThis;"));
     eq(Engine.UNDEFINED, eval("function f(){'use strict';return this;}f();"));
+    eq(4d, eval("var x=2;globalThis.x=4;x;"));
+    eq(Engine.UNDEFINED, eval("let x=3;globalThis.x;"));
+    eq(Engine.UNDEFINED, eval("this.undefined=42;this.undefined;"));
+    fails("TypeError", () -> eval("'use strict';this.Infinity=42;"));
     eq(10d, eval("let n=0; while(n<10){ n=n+1; } n;"));
     eq(7d, eval("let x=7; {let x=3;} x;"));
     eq(3d, eval("{1+2;}"));
