@@ -303,6 +303,7 @@ public final class Engine {
     int pc;
     Object result = UNDEFINED;
     Closure callee;
+    int yieldSlot = -1;
     boolean constructing;
     Object receiver = UNDEFINED;
 
@@ -314,7 +315,71 @@ public final class Engine {
     }
   }
 
+  private static final class Generator extends Obj {
+    Frame suspended;
+    boolean running;
+
+    Generator(Realm owner, Frame frame) {
+      super(owner, owner.generatorPrototype);
+      suspended = frame;
+    }
+  }
+
   public static final class Realm {
+    private Obj generatorPrototype;
+
+    private Generator generator(Frame frame) {
+      if (generatorPrototype == null) {
+        generatorPrototype = new Obj(this, objectPrototype);
+        for (String operation : List.of("next", "return", "throw"))
+          method(
+              generatorPrototype,
+              operation,
+              1,
+              (receiver, args) -> {
+                if (!(receiver instanceof Generator g) || g.owner != this || g.running)
+                  throw new Error("TypeError", "Invalid or executing generator");
+                return boundary(() -> resume(g, operation, arg(args, 0)));
+              });
+      }
+      return new Generator(this, frame);
+    }
+
+    private Obj iteration(Object value, boolean done) {
+      Obj result = new Obj(this, objectPrototype);
+      result.properties.put("value", value);
+      result.properties.put("done", done);
+      return result;
+    }
+
+    private Obj resume(Generator g, String operation, Object input) {
+      Frame frame = g.suspended;
+      g.suspended = null;
+      if (frame == null || frame.pc == 0 && !operation.equals("next")) {
+        if (operation.equals("throw")) throw Error.guest(input);
+        return iteration(operation.equals("return") ? input : UNDEFINED, true);
+      }
+      g.running = true;
+      try {
+        int slot = frame.yieldSlot;
+        frame.yieldSlot = -1;
+        if (slot >= 0)
+          switch (operation) {
+            case "return" -> unwind(frame, input, null);
+            case "throw" -> {
+              Error error = Error.guest(input);
+              if (!unwind(frame, EMPTY, error)) throw error;
+            }
+            default -> frame.regs[slot] = input;
+          }
+        Object result = execute(frame);
+        if (frame.yieldSlot >= 0) g.suspended = frame;
+        return iteration(result, g.suspended == null);
+      } finally {
+        g.running = false;
+      }
+    }
+
     private final Thread owner = Thread.currentThread();
     private final Obj objectPrototype = new Obj(this, null);
     private final Obj stringPrototype = new Obj(this, objectPrototype);
@@ -493,7 +558,8 @@ public final class Engine {
     public Object call(Object function, Object... args) {
       return boundary(
           () -> {
-            return execute(frame(function, args, Frame.HOST_CALL));
+            Frame start = frame(function, args, Frame.HOST_CALL);
+            return start.code.generator() ? generator(start) : execute(start);
           });
     }
 
@@ -589,6 +655,10 @@ public final class Engine {
             case TRY -> {
               f.active = new ActiveTry(f, (Handler) data);
               f.result = UNDEFINED;
+            }
+            case YIELD -> {
+              f.yieldSlot = d;
+              return r[a];
             }
             case THROW -> throw Error.guest(r[a]);
             case COMPLETE -> unwind(f, EMPTY, null);
@@ -745,6 +815,8 @@ public final class Engine {
               else if (r[a] instanceof ErrorConstructor ctor) r[d] = ctor.invoke(args);
               else if (i.op() == Op.CONSTRUCT) {
                 Frame called = frame(r[a], args, d);
+                if (called.code.generator())
+                  throw new Error("TypeError", "Generator is not constructible");
                 Object proto = ((Closure) r[a]).get("prototype");
                 called.receiver = new Obj(this, proto instanceof Obj o ? o : objectPrototype);
                 called.constructing = true;
@@ -762,7 +834,8 @@ public final class Engine {
               } else {
                 var called = frame(r[a], args, d);
                 if (b >= 0) called.receiver = r[b];
-                stack.push(called);
+                if (called.code.generator()) r[d] = generator(called);
+                else stack.push(called);
               }
             }
             case RESULT -> {

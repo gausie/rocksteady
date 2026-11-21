@@ -167,6 +167,26 @@ public class Checks {
     eq("bc", eval("'abcd'.slice(1,-1);"));
     eq("c", eval("'abc'.at(-1);"));
     fails("RangeError", () -> eval("String.fromCodePoint(0x110000);"));
+    eq(
+        42d,
+        eval(
+            """
+            function* f(){try{yield 1;}finally{yield 2;}}
+            const it=f();
+            const first=it.next(),cleanup=it.return(39),last=it.next();
+            first.value+cleanup.value+last.value;
+            """));
+    eq(
+        13d,
+        eval(
+            "function* f(){const x=yield 1;return x+1;}const it=f();it.next();it.next(12).value;"));
+    eq(
+        3d,
+        eval(
+            "function* f(){try{yield 1;}catch(x){return x;}} const"
+                + " it=f();it.next();it.throw(3).value;"));
+    eq(true, eval("function* f(){yield 2;}const it=f();it.return(42);it.next().done;"));
+    fails("TypeError", () -> eval("function* f(){it.next();} const it=f();it.next();"));
     eq(10d, eval("let n=0; while(n<10){ n=n+1; } n;"));
     eq(7d, eval("let x=7; {let x=3;} x;"));
     eq(3d, eval("{1+2;}"));

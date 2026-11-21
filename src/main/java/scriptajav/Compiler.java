@@ -18,6 +18,7 @@ final class Compiler {
     THROW,
     COMPLETE,
     RESUME,
+    YIELD,
     RETURN,
     RESULT,
     JUMP,
@@ -47,6 +48,7 @@ final class Compiler {
   record Code(
       List<String> params,
       boolean strict,
+      boolean generator,
       Set<String> vars,
       int registers,
       List<Instruction> instructions) {}
@@ -54,7 +56,7 @@ final class Compiler {
   static class Builder {
     List<Instruction> instructions = new ArrayList<>();
     int registers;
-    boolean strict;
+    boolean strict, generator;
     final Deque<Set<String>> varScopes = new ArrayDeque<>();
     final Set<String> vars = new HashSet<>();
 
@@ -260,6 +262,7 @@ final class Compiler {
     return new Code(
         List.copyOf(params),
         builder.strict,
+        builder.generator,
         Set.copyOf(builder.vars),
         builder.registers,
         List.copyOf(builder.instructions));
@@ -298,7 +301,7 @@ final class Compiler {
     scope = parent;
   }
 
-  private Code function() {
+  private Code function(boolean generator) {
     need("(");
     var params = new ArrayList<String>();
     if (!take(")")) {
@@ -313,6 +316,7 @@ final class Compiler {
     var parent = builder;
     builder = new Builder();
     builder.strict = parent.strict;
+    builder.generator = generator;
     block(false);
     var bindings = (Map<?, ?>) builder.instructions.getFirst().data;
     for (String param : params)
@@ -463,8 +467,9 @@ final class Compiler {
       return;
     }
     if (declarations && take("function")) {
+      boolean generator = take("*");
       String id = name();
-      declare(id, new Binding(false, function()));
+      declare(id, new Binding(false, function(generator)));
       return;
     }
     if (token.equals("throw")) {
@@ -513,6 +518,14 @@ final class Compiler {
 
   private int expression(int min) {
     enter();
+    if (min == 1 && builder.generator && take("yield")) {
+      int output =
+          lineBefore || Set.of("", ";", ")", "]", "}", ",", ":").contains(token)
+              ? value(Engine.UNDEFINED)
+              : expression(1);
+      depth--;
+      return emit(Op.YIELD, builder.alloc(), output, 0, null);
+    }
     int r = primary(min);
     while (true) {
       int p =
@@ -608,7 +621,7 @@ final class Compiler {
         int v;
         if (colon) v = expression(1);
         else if (token.equals("(")) {
-          Code method = function();
+          Code method = function(false);
           if (define == Op.GETTER && !method.params.isEmpty()
               || define == Op.SETTER && method.params.size() != 1)
             throw syntax("Invalid accessor arity");
@@ -625,7 +638,7 @@ final class Compiler {
         }
       }
     } else if (take("function")) {
-      var code = function();
+      var code = function(take("*"));
       r = emit(Op.FUNCTION, builder.alloc(), 0, 0, code);
     } else if (token.equals("typeof")
         || token.equals("void")
@@ -700,7 +713,9 @@ final class Compiler {
           need("]");
         } else {
           need(".");
-          key = key();
+          if (!token.matches("[a-zA-Z_$][a-zA-Z_$0-9]*"))
+            throw syntax("Expected property identifier");
+          key = advance();
         }
         if (!construct && min == 1 && take("=")) {
           int v = expression(1);
