@@ -46,3 +46,13 @@ def previousFork = tasks.named('benchmark')
 }
 tasks.named('benchmark') { maxHeapSize = '512m' }
 tasks.register('benchmarks') { dependsOn previousFork }
+
+version = '0.1.0-preview'
+distributions {
+    main {
+        contents {
+            from('README.md', 'PLAN.md', 'COVERAGE.md')
+            from('examples') { into 'examples' }
+        }
+    }
+}

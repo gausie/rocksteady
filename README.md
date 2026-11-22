@@ -41,11 +41,17 @@ Reuse compiled scripts across realms. A realm retains global bindings between ru
 
 Each outer run or call defaults to one million interpreter steps. Pass a positive limit to the Realm constructor to change it. Nested callbacks share the remaining budget. Exhaustion, excessive call depth or thread interruption retires the realm. Use a fresh realm after cancellation. Only run trusted scripts. These limits do not bound memory, compilation or blocking Java code.
 
-## MVP scope
+## Preview scope
 
 The compiler emits register bytecode for var, let, const, function declarations, anonymous functions, calls, assignment, lexical blocks, if/else, while, return, throw, try/catch/finally, basic arithmetic, comparisons and strict equality. Functions capture mutable environments. Object literals support data properties, shorthand methods, accessors, dot and bracket access, assignment, method receivers and literal __proto__ inheritance. Sparse array literals support indexed writes and length changes. Symbol keys preserve identity. String primitives support indexing and padStart/padEnd.
 
-Use explicit semicolons, ASCII identifiers, decimal numbers and unescaped strings. This is a subset with incomplete coercion, syntax validation and completion semantics. Full property descriptors, array methods, global this, classes, complete Error objects, modules, promises and the standard library remain open. Unsupported syntax may be rejected or behave differently from ECMAScript.
+The preview also supports simple arrows, async functions, generator suspension, static named imports, selected array and string methods, and numeric intrinsics. See [COVERAGE.md](COVERAGE.md) for missing semantics. Unsupported programs may fail or produce incorrect results.
+
+Run [examples/Embed.java](examples/Embed.java) with the distribution JAR on the classpath to exercise host-supplied modules. Each runModule call links a new graph and returns a snapshot of the entry exports. Imports within that graph read live bindings. Module identifiers default to exact host map keys. Call realm.drainJobs() after evaluation to process queued promise reactions. The CLI does this automatically.
+
+## Local preview and release gate
+
+After measuring HEAD, run `tools/qualify --preview` to build a local ZIP containing the CLI, library, examples, coverage checklist, and measurements. The tool smoke-tests the packaged CLI and Java embedding example. Run `tools/qualify` for a strict check. It writes a report under build/qualification and exits unsuccessfully while variants or review items remain unresolved.
 
 ## Verification
 
@@ -69,7 +75,7 @@ The smoke tests run upstream assert.js and sta.js. They also verify that failed 
 | Scriptajav | 873 | 251 | 261 | 249 | 245 |
 | Rhino 1.9.3 | 318 | 38 | 41 | 36 | 31 |
 
-Rhino was faster in this sample. Both ran sequentially in one JVM with compilation excluded. Use these numbers for initial diagnosis only. Multiple forks, startup and allocation measurements, and more workloads are still needed.
+Rhino was faster in this sample. Both ran sequentially in one JVM with compilation excluded. Use these numbers for initial diagnosis only. Current measurements use multiple forks and include allocations. Startup and retained memory remain unmeasured.
 
 ## Commit measurements
 
@@ -80,7 +86,7 @@ Read summaries with `git log --show-notes=metrics` and inspect per-variant resul
 `gzip -dc "$(git rev-parse --git-dir)/metrics/$(git rev-parse HEAD)/suite.tsv.gz"`.
 Notes and compressed files stay local. A failed post-commit run warns without undoing the commit.
 
-ES2027 is a moving draft. We pin the complete Test262 tree including staging, Annex B and Intl, excluding fixture files. Those groups are reported separately. This is a progress indicator only. The upstream runner evaluates unmodified assert.js, sta.js and requested includes in fresh realms, except for raw cases. A harness-pass records successful execution. Strict semantics and host hooks remain incomplete, and modules and async tests are unsupported. Earlier proxy runs used a Java assertion substitute. Deltas reset when the runner changes. Expected negative errors are unverified because unsupported constructs can produce the same error. Check individual cases before attributing changes to correctness. The original 1x4 timing series discarded the first round. The 3x5 series uses three sequential JVM forks with five warmup rounds and five measured rounds per workload in each fork. Run `./gradlew benchmarks` to repeat it. Notes include raw times and thread allocation bytes. Compare results only within a protocol.
+ES2027 is a moving draft. We pin the complete Test262 tree including staging, Annex B and Intl, excluding fixture files. Those groups are reported separately. This is a progress indicator only. The upstream runner evaluates unmodified assert.js, sta.js and requested includes in fresh realms, except for raw cases. A harness-pass records successful execution. Strict semantics, module support and host hooks remain incomplete. Async tests require one success signal through doneprintHandle.js. Earlier proxy runs used a Java assertion substitute. Deltas reset when the runner changes. Expected negative errors are unverified because unsupported constructs can produce the same error. Check individual cases before attributing changes to correctness. The original 1x4 timing series discarded the first round. The 3x5 series uses three sequential JVM forks with five warmup rounds and five measured rounds per workload in each fork. Run `./gradlew benchmarks` to repeat it. Notes include raw times and thread allocation bytes. Compare results only within a protocol.
 
 Run `tools/history` for a chronological comparison. Each timing pair shows
 Scriptajav/Rhino median nanoseconds per invocation. The loop adds the integers

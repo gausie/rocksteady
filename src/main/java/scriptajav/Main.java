@@ -17,6 +17,7 @@ public class Main {
             return Engine.UNDEFINED;
           });
       Object value = realm.run(Engine.compile(source));
+      realm.drainJobs();
       if (value != Engine.UNDEFINED) System.out.println(Engine.display(value));
     } catch (Engine.Error e) {
       System.err.println(e.getMessage());

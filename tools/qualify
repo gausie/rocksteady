@@ -1,0 +1,82 @@
+#!/usr/bin/env python3
+"""Audit HEAD and optionally produce a local preview from the committed sources."""
+import argparse
+from collections import Counter
+import gzip
+import json
+from pathlib import Path
+import subprocess
+import tempfile
+import zipfile
+
+parser = argparse.ArgumentParser()
+parser.add_argument('--preview', action='store_true', help='package and test the limited preview')
+args = parser.parse_args()
+
+def git(*args):
+    return subprocess.check_output(['git', *args], text=True).strip()
+
+sha = git('rev-parse', 'HEAD')
+metrics = Path(git('rev-parse','--absolute-git-dir')) / 'metrics' / sha
+if not (metrics / 'summary.json').exists():
+    raise SystemExit('Missing measurements. Run tools/track first.')
+summary = json.loads((metrics / 'summary.json').read_text())
+if summary['commit'] != sha or summary['test262'] != git('show',sha+':test262.rev'):
+    raise SystemExit('Measurements do not match HEAD')
+counts = Counter()
+by_area = {}
+variants = set()
+with gzip.open(metrics / 'suite.tsv.gz','rt') as f:
+    for row in f:
+        path, mode, status = row.rstrip().split('\t')
+        variants.add((path,mode))
+        counts[status] += 1
+        group = '/'.join(path.split('/')[:2])
+        by_area.setdefault(group,Counter())[status] += 1
+if counts != summary['counts'] or len(variants) != summary['variants'] or not variants:
+    raise SystemExit('Inconsistent suite report')
+review = git('show',sha+':COVERAGE.md')
+unresolved = sum(counts.values()) - counts['harness-pass']
+blocked = unresolved or '- [ ]' in review
+lines = ['# Scriptajav qualification', '', 'Commit `'+sha+'`', '',
+         'Test262 `'+summary['test262']+'`', '',
+         '**Conformance gate '+('blocked' if blocked else 'ready for review')+'**', '',
+         f"{counts['harness-pass']:,} successful variants and {unresolved:,} unresolved. See COVERAGE.md for applicability and review requirements.", '',
+         '| Result | Count |','| --- | ---: |']
+lines.extend(f'| {status} | {n:,} |' for status,n in counts.most_common())
+lines.extend(['', summary['system']+' · '+summary['java'],'',
+              '| Workload | Median ns | Median allocated bytes |','| --- | ---: | ---: |'])
+for key, ns in summary['median_ns'].items():
+    lines.append(f"| {key} | {ns} | {summary['median_bytes'][key]} |")
+lines.extend(['','## Inventory by directory','','| Area | Passed | Total |','| --- | ---: | ---: |'])
+for key, results in sorted(by_area.items()):
+    lines.append(f"| {key} | {results['harness-pass']} | {sum(results.values())} |")
+out = Path('build/qualification')
+out.mkdir(parents=True, exist_ok=True)
+report = out / (sha[:10]+'.md')
+report.write_text('\n'.join(lines)+'\n')
+print(lines[6], lines[8], report, flush=True)
+if not args.preview:
+    raise SystemExit(1 if blocked else 0)
+if any(key.startswith('runner-') for key in counts):
+    raise SystemExit('Investigate runner errors before packaging')
+with tempfile.TemporaryDirectory() as tmp:
+    subprocess.run(['tar','-xf','-','-C',tmp],input=subprocess.check_output(['git','archive',sha]),check=True)
+    subprocess.run(['./gradlew','-q','check','distZip'],cwd=tmp,check=True)
+    archive, = (Path(tmp)/'build/distributions').glob('*.zip')
+    with zipfile.ZipFile(archive,'a') as bundle:
+        bundle.write(report,archive.stem+'/QUALIFICATION.md')
+        bundle.write(metrics/'summary.json',archive.stem+'/metrics.json')
+        bundle.write(metrics/'suite.tsv.gz',archive.stem+'/suite.tsv.gz')
+        bundle.extractall(tmp)
+    dist = Path(tmp)/archive.stem
+    def verify(command, expected, source=None):
+        result=subprocess.run(command,cwd=dist,input=source,text=True,capture_output=True,timeout=30,check=True)
+        if result.stdout.strip()!=expected:
+            raise SystemExit(f'{command} produced {result.stdout!r}')
+    verify(['sh','bin/scriptajav','examples/counter.js'],'41\n42\n43')
+    verify(['sh','bin/scriptajav'],'42','Promise.resolve(42).then(print); undefined;')
+    verify(['java','--class-path','lib/*','examples/Embed.java'],'42')
+    target = out / (archive.stem+'-'+sha[:10]+'.zip')
+    target.write_bytes(archive.read_bytes())
+    print('Verified local preview',target)
