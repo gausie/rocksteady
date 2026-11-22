@@ -270,6 +270,13 @@ public class Checks {
     eq(3d, eval("const o={};Object.defineProperty(o,'x',{value:3});o.x=4;o.x;"));
     eq(false, eval("const o={};Object.defineProperty(o,'x',{value:3});delete o.x;"));
     eq(42d, eval("function f(a){return this.n+a;} f.bind({n:40})(2);"));
+    eq(42d, eval("const o={valueOf(){return 41;}};o+1;"));
+    eq("yes", eval("String({toString(){return 'yes';}});"));
+    fails("TypeError", () -> eval("String(Object.create(null));"));
+    fails("TypeError", () -> eval("Promise.resolve.call(1,0);"));
+    fails(
+        "TypeError",
+        () -> eval("function C(){Object.preventExtensions(this);}Array.of.call(C,1);"));
     eq(10d, eval("let n=0; while(n<10){ n=n+1; } n;"));
     eq(7d, eval("let x=7; {let x=3;} x;"));
     eq(3d, eval("{1+2;}"));

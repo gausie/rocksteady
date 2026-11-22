@@ -179,7 +179,22 @@ public final class Engine {
     }
   }
 
+  private static Object primitive(Obj obj, boolean stringFirst) {
+    for (int i = 0; i < 2; i++) {
+      String key = (i == 0) == stringFirst ? "toString" : "valueOf";
+      Object fn = obj.get(key);
+      if (fn instanceof Accessor a)
+        fn = a.read == null ? UNDEFINED : obj.owner.invokeCallback(a.read, obj);
+      if (!typeOf(fn).equals("function")) continue;
+      Object result = obj.owner.invokeCallback(fn, obj);
+      if (!(result instanceof Obj || result instanceof Host || result instanceof Error))
+        return result;
+    }
+    throw new Error("TypeError", "Cannot convert object to primitive");
+  }
+
   private static String string(Object value) {
+    if (value instanceof Obj obj) value = primitive(obj, true);
     if (value instanceof Symbol) throw new Error("TypeError", "Cannot convert a Symbol to string");
     return display(value);
   }
@@ -227,6 +242,7 @@ public final class Engine {
     final Realm owner;
     Obj prototype;
     boolean array;
+    boolean extensible = true;
 
     static long index(Object value) {
       if (!(value instanceof String key)) return -1;
@@ -521,6 +537,71 @@ public final class Engine {
       return promise;
     }
 
+    private Object constructUser(Object fn, Object... args) {
+      if (!(fn instanceof Closure c) || c.code.async() || c.code.generator() || c.code.arrow())
+        throw new Error("TypeError", "Expected constructor");
+      return boundary(
+          () -> {
+            Frame called = frame(fn, args, Frame.DISCARD);
+            Object proto = c.get("prototype");
+            called.receiver = new Obj(this, proto instanceof Obj o ? o : objectPrototype);
+            called.constructing = true;
+            return execute(called);
+          });
+    }
+
+    private Object promiseCapability(Object receiver, Object value, boolean failure) {
+      if (!(receiver instanceof Obj ctor))
+        throw new Error("TypeError", "Expected promise constructor");
+      if (!failure && value instanceof Promise p && p.get("constructor") == ctor) return p;
+      if (ctor == promiseConstructor) {
+        Promise result = new Promise();
+        result.resolve(value, failure);
+        return result;
+      }
+      Object[] callbacks = {UNDEFINED, UNDEFINED};
+      var executor =
+          new Builtin(
+              this,
+              "",
+              2,
+              (self, args) -> {
+                if (callbacks[0] != UNDEFINED || callbacks[1] != UNDEFINED)
+                  throw new Error("TypeError", "Already initialized");
+                callbacks[0] = arg(args, 0);
+                callbacks[1] = arg(args, 1);
+                return UNDEFINED;
+              });
+      Object result = constructUser(ctor, executor);
+      for (Object fn : callbacks)
+        if (!typeOf(fn).equals("function"))
+          throw new Error("TypeError", "Invalid promise callbacks");
+      callback(callbacks[failure ? 1 : 0], value);
+      return result;
+    }
+
+    private Object arrayOf(Object ctor, Object[] args) {
+      if (!(ctor instanceof Closure fn)
+          || fn.code.arrow()
+          || fn.code.async()
+          || fn.code.generator()) return elements(args);
+      Obj target = requireObject(constructUser(fn, (double) args.length));
+      for (int i = 0; i < args.length; i++) {
+        String key = Integer.toString(i);
+        if (!target.properties.containsKey(key)
+            ? !target.extensible
+            : !target.attributes(key).configurable)
+          throw new Error("TypeError", "Cannot create array element");
+        target.write(key, args[i]);
+        target.setAttributes(key, Attributes.DEFAULT);
+      }
+      if (!target.writable("length")
+          || !target.extensible && !target.properties.containsKey("length"))
+        throw new Error("TypeError", "Cannot set length");
+      target.write("length", (double) args.length);
+      return target;
+    }
+
     private void promises() {
       promiseConstructor =
           new Builtin(
@@ -533,16 +614,16 @@ public final class Engine {
       bind("Promise", promiseConstructor);
       promiseConstructor.properties.put("prototype", promisePrototype);
       promisePrototype.properties.put("constructor", promiseConstructor);
-      method(promiseConstructor, "resolve", 1, (self, args) -> resolved(arg(args, 0)));
+      method(
+          promiseConstructor,
+          "resolve",
+          1,
+          (self, args) -> promiseCapability(self, arg(args, 0), false));
       method(
           promiseConstructor,
           "reject",
           1,
-          (self, args) -> {
-            Promise rejected = new Promise();
-            rejected.resolve(arg(args, 0), true);
-            return rejected;
-          });
+          (self, args) -> promiseCapability(self, arg(args, 0), true));
       method(
           promisePrototype,
           "then",
@@ -717,6 +798,7 @@ public final class Engine {
 
     private void define(Obj target, Object key, Obj desc) {
       boolean exists = target.properties.containsKey(key);
+      if (!exists && !target.extensible) throw new Error("TypeError", "Non-extensible object");
       Object previous = target.properties.get(key);
       Attributes old = exists ? target.attributes(key) : Attributes.FIXED;
       boolean enumerable = desc.has("enumerable") ? truth(desc.get("enumerable")) : old.enumerable;
@@ -758,6 +840,20 @@ public final class Engine {
               1,
               (self, args) -> arg(args, 0) instanceof Obj o ? o : new Obj(this, objectPrototype));
       bind("Object", objectConstructor);
+      method(
+          objectConstructor,
+          "preventExtensions",
+          1,
+          (self, args) -> {
+            Object input = arg(args, 0);
+            if (input instanceof Obj obj) obj.extensible = false;
+            return input;
+          });
+      method(
+          objectConstructor,
+          "isExtensible",
+          1,
+          (self, args) -> arg(args, 0) instanceof Obj obj && obj.extensible);
       objectConstructor.properties.put("prototype", objectPrototype);
       objectPrototype.properties.put("constructor", objectConstructor);
       objectPrototype.setAttributes("constructor", Attributes.METHOD);
@@ -881,7 +977,14 @@ public final class Engine {
 
     private void strings() {
       var ctor =
-          new Builtin(this, "String", 1, (self, args) -> args.length == 0 ? "" : display(args[0]));
+          new Builtin(
+              this,
+              "String",
+              1,
+              (self, args) ->
+                  args.length == 0
+                      ? ""
+                      : args[0] instanceof Symbol ? display(args[0]) : string(args[0]));
       bind("String", ctor);
       ctor.properties.put("prototype", stringPrototype);
       stringPrototype.properties.put("constructor", ctor);
@@ -1009,7 +1112,7 @@ public final class Engine {
       arrayPrototype.setAttributes("constructor", Attributes.METHOD);
       method(
           arrayConstructor, "isArray", 1, (self, args) -> arg(args, 0) instanceof Obj o && o.array);
-      method(arrayConstructor, "of", 0, (self, args) -> elements(args));
+      method(arrayConstructor, "of", 0, this::arrayOf);
       for (String name :
           List.of(
               "map",
@@ -1680,7 +1783,8 @@ public final class Engine {
                   top = setter;
                   depth++;
                 }
-              } else if (o.writable(key)) o.write(key, r[b]);
+              } else if ((o.extensible || o.properties.containsKey(key)) && o.writable(key))
+                o.write(key, r[b]);
               else if (f.code.strict()) throw new Error("TypeError", "Read-only property");
             }
             case PROTO -> {
@@ -1881,6 +1985,7 @@ public final class Engine {
   }
 
   private static double number(Object v) {
+    if (v instanceof Obj obj) v = primitive(obj, false);
     if (v instanceof Symbol) throw new Error("TypeError", "Cannot convert a Symbol to number");
     if (v == null) return 0;
     if (v instanceof Double n) return n;
@@ -1959,6 +2064,8 @@ public final class Engine {
               : x instanceof String ? x.equals(y) : x == y;
       return same == op.equals("===");
     }
+    if (x instanceof Obj o) x = primitive(o, false);
+    if (y instanceof Obj o) y = primitive(o, false);
     if (op.equals("+") && (x instanceof String || y instanceof String))
       return string(x) + string(y);
     double a = number(x), b = number(y);
