@@ -242,6 +242,13 @@ public class Checks {
             "let calls=0;const"
                 + " a=[1];a.constructor=null;try{a.map(function(){calls++;});}catch(e){}calls;"));
     eq(1d, eval("const a=[1];a.constructor=undefined;a.slice()[0];"));
+    eq(6d, eval("[1,2,3].reduce((a,b)=>a+b);"));
+    eq(42d, eval("const o={n:40,f(){return ()=>this.n+arguments[0];}};const fn=o.f(2);fn();"));
+    eq(5d, eval("const fn=a=>b=>{return a+b;};fn(2)(3);"));
+    fails("TypeError", () -> eval("const f=()=>1;new f();"));
+    jobs.run(Engine.compile("const next=async x=>await x+1;next(6).then(note);"));
+    jobs.drainJobs();
+    eq(7d, events.getLast());
     eq(10d, eval("let n=0; while(n<10){ n=n+1; } n;"));
     eq(7d, eval("let x=7; {let x=3;} x;"));
     eq(3d, eval("{1+2;}"));

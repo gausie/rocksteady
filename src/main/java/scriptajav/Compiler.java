@@ -51,6 +51,7 @@ final class Compiler {
       boolean generator,
       boolean async,
       boolean usesArguments,
+      boolean arrow,
       Set<String> vars,
       int registers,
       List<Instruction> instructions) {}
@@ -58,7 +59,7 @@ final class Compiler {
   static class Builder {
     List<Instruction> instructions = new ArrayList<>();
     int registers;
-    boolean strict, generator, async, usesArguments;
+    boolean strict, generator, async, usesArguments, arrow;
     final Deque<Set<String>> varScopes = new ArrayDeque<>();
     final Set<String> vars = new HashSet<>();
 
@@ -69,7 +70,7 @@ final class Compiler {
 
   private static final Pattern TOKEN =
       Pattern.compile(
-          "[a-zA-Z_$][a-zA-Z_$0-9]*|0[xX][0-9a-fA-F]+|0[bB][01]+|0[oO][0-7]+|(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[Ee][+-]?[0-9]+)?|[+][+]|--|[+*/%-]=|&&|[|][|]|[?]|===|!==|<=|>=|\\[|\\]|[:(){}.,;=+*/%<>!-]");
+          "[a-zA-Z_$][a-zA-Z_$0-9]*|0[xX][0-9a-fA-F]+|0[bB][01]+|0[oO][0-7]+|(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[Ee][+-]?[0-9]+)?|[+][+]|--|[+*/%-]=|&&|[|][|]|[?]|=>|===|!==|<=|>=|\\[|\\]|[:(){}.,;=+*/%<>!-]");
   private static final Set<String> RESERVED =
       Set.of(
           ("break case catch class const continue debugger default delete do else enum export"
@@ -343,6 +344,7 @@ final class Compiler {
         builder.generator,
         builder.async,
         builder.usesArguments,
+        builder.arrow,
         Set.copyOf(builder.vars),
         builder.registers,
         List.copyOf(builder.instructions));
@@ -619,8 +621,65 @@ final class Compiler {
 
   private final Builder root = builder;
 
+  private static final String ID = "[a-zA-Z_$][a-zA-Z_$0-9]*+";
+  private static final Pattern ARROW =
+      Pattern.compile(
+          "(?:async[ \\t]++)?(?:"
+              + ID
+              + "|\\(\\s*+(?:"
+              + ID
+              + "\\s*+(?:,\\s*+"
+              + ID
+              + "\\s*+)*+,?)?\\s*+\\))[ \\t]*+=>");
+
+  private int arrow() {
+    boolean async = false;
+    var params = new ArrayList<String>();
+    if (take("async")) {
+      if (token.equals("=>")) params.add("async");
+      else async = true;
+    }
+    if (params.isEmpty()) {
+      if (take("(")) {
+        while (!take(")")) {
+          String id = name();
+          if (params.contains(id)) throw syntax("Duplicate parameter");
+          params.add(id);
+          if (!take(",")) {
+            need(")");
+            break;
+          }
+        }
+      } else params.add(name());
+    }
+    need("=>");
+    Builder parent = builder;
+    builder = new Builder();
+    builder.async = async;
+    builder.arrow = true;
+    builder.strict = parent.strict;
+    if (take("{")) {
+      block(false);
+      var declared = (Map<?, ?>) builder.instructions.getFirst().data;
+      for (String id : params) if (declared.containsKey(id)) throw syntax("Parameter redeclared");
+    } else {
+      emit(Op.ENTER, 0, 0, 0, Map.of());
+      int result = expression(1);
+      emit(Op.RETURN, 0, result, 0, null);
+    }
+    if (builder.usesArguments) parent.usesArguments = true;
+    Code code = finish(params);
+    builder = parent;
+    return emit(Op.FUNCTION, builder.alloc(), 0, 0, code);
+  }
+
   private int expression(int min) {
     enter();
+    if (min == 1 && ARROW.matcher(source).region(pos, source.length()).lookingAt()) {
+      int fn = arrow();
+      depth--;
+      return fn;
+    }
     if (min == 1 && builder.generator && take("yield")) {
       int output =
           lineBefore || Set.of("", ";", ")", "]", "}", ",", ":").contains(token)

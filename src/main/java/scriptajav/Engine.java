@@ -119,6 +119,8 @@ public final class Engine {
     final Code code;
     final Env outer;
 
+    Object lexicalThis;
+
     Closure(Realm owner, Code code, Env outer) {
       super(owner, owner.objectPrototype);
       this.code = code;
@@ -131,7 +133,7 @@ public final class Engine {
       // PUT performs the same lookup before dispatching a setter.
       if (key.equals("caller") || key.equals("arguments"))
         throw new Error("TypeError", "Restricted function property");
-      if (key.equals("prototype") && !properties.containsKey(key)) {
+      if (!code.arrow() && key.equals("prototype") && !properties.containsKey(key)) {
         Obj proto = new Obj(owner, owner.objectPrototype);
         proto.properties.put("constructor", this);
         properties.put(key, proto);
@@ -447,7 +449,8 @@ public final class Engine {
       return boundary(
           () -> {
             Frame called = frame(fn, args, Frame.DISCARD);
-            if (called.code.strict() || receiver != null && receiver != UNDEFINED)
+            if (!called.code.arrow()
+                && (called.code.strict() || receiver != null && receiver != UNDEFINED))
               called.receiver = receiver;
             return start(called);
           });
@@ -1111,7 +1114,8 @@ public final class Engine {
         params.cells.put(c.code.params().get(i), new Cell(false, value));
       }
       if (dest == Frame.HOST_CALL) for (int i = arity; i < args.length; i++) importValue(args[i]);
-      if (c.code.usesArguments()
+      if (!c.code.arrow()
+          && c.code.usesArguments()
           && !params.cells.containsKey("arguments")
           && !((Map<?, ?>) c.code.instructions().getFirst().data()).containsKey("arguments")) {
         Obj arguments = new Obj(this, objectPrototype);
@@ -1124,7 +1128,8 @@ public final class Engine {
         params.cells.put("arguments", new Cell(false, arguments));
       }
       Frame result = new Frame(c.code, params, dest);
-      if (!c.code.strict()) result.receiver = globalObject;
+      if (c.code.arrow()) result.receiver = c.lexicalThis;
+      else if (!c.code.strict()) result.receiver = globalObject;
       result.callee = c;
       return result;
     }
@@ -1329,7 +1334,11 @@ public final class Engine {
               r[d] = ns.methods.get(key);
               if (r[d] == null) r[d] = UNDEFINED;
             }
-            case FUNCTION -> r[d] = new Closure(this, (Code) data, f.env);
+            case FUNCTION -> {
+              Closure fn = new Closure(this, (Code) data, f.env);
+              if (fn.code.arrow()) fn.lexicalThis = f.receiver;
+              r[d] = fn;
+            }
             case CALL, CONSTRUCT -> {
               var indices = (List<Integer>) data;
               Object[] args = new Object[indices.size()];
@@ -1342,7 +1351,7 @@ public final class Engine {
               else if (r[a] instanceof ErrorConstructor ctor) r[d] = ctor.invoke(args);
               else if (i.op() == Op.CONSTRUCT) {
                 Frame called = frame(r[a], args, d);
-                if (called.code.generator() || called.code.async())
+                if (called.code.arrow() || called.code.generator() || called.code.async())
                   throw new Error("TypeError", "Generator is not constructible");
                 Object proto = ((Closure) r[a]).get("prototype");
                 called.receiver = new Obj(this, proto instanceof Obj o ? o : objectPrototype);
@@ -1364,7 +1373,7 @@ public final class Engine {
                 }
               } else {
                 var called = frame(r[a], args, d);
-                if (b >= 0) called.receiver = r[b];
+                if (b >= 0 && !called.code.arrow()) called.receiver = r[b];
                 if (called.code.async()) r[d] = boundary(() -> start(called));
                 else if (called.code.generator()) r[d] = generator(called);
                 else {
