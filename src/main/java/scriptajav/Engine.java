@@ -225,6 +225,12 @@ public final class Engine {
       this.prototype = prototype;
     }
 
+    boolean has(Object key) {
+      for (Obj current = this; current != null; current = current.prototype)
+        if (current.properties.containsKey(key)) return true;
+      return false;
+    }
+
     Object get(Object key) {
       for (Obj current = this; current != null; current = current.prototype)
         if (current.properties.containsKey(key)) return current.properties.get(key);
@@ -432,9 +438,19 @@ public final class Engine {
     }
 
     private Object callback(Object fn, Object... args) {
-      if (fn instanceof Builtin nativeFn) return nativeFn.body.apply(UNDEFINED, args);
+      return invokeCallback(fn, UNDEFINED, args);
+    }
+
+    private Object invokeCallback(Object fn, Object receiver, Object... args) {
+      if (fn instanceof Builtin nativeFn) return nativeFn.body.apply(receiver, args);
       if (fn instanceof Host h) return importValue(h.invoke(args));
-      return boundary(() -> start(frame(fn, args, Frame.DISCARD)));
+      return boundary(
+          () -> {
+            Frame called = frame(fn, args, Frame.DISCARD);
+            if (called.code.strict() || receiver != null && receiver != UNDEFINED)
+              called.receiver = receiver;
+            return start(called);
+          });
     }
 
     private Promise resolved(Object value) {
@@ -702,6 +718,176 @@ public final class Engine {
       }
     }
 
+    private final Obj arrayPrototype = new Obj(this, objectPrototype);
+    private Builtin arrayConstructor;
+
+    private Obj array(long size) {
+      Obj result = new Obj(this, arrayPrototype);
+      result.array = true;
+      result.properties.put("length", (double) size);
+      return result;
+    }
+
+    private Obj elements(Object[] args) {
+      Obj result = array(args.length);
+      for (int i = 0; i < args.length; i++) result.properties.put(Integer.toString(i), args[i]);
+      return result;
+    }
+
+    private void arrays() {
+      arrayPrototype.array = true;
+      arrayPrototype.properties.put("length", 0d);
+      arrayConstructor =
+          new Builtin(
+              this,
+              "Array",
+              1,
+              (receiver, args) -> {
+                if (args.length != 1 || !(args[0] instanceof Double)) return elements(args);
+                Obj result = array(0);
+                result.write("length", args[0]);
+                return result;
+              });
+      bind("Array", arrayConstructor);
+      arrayConstructor.properties.put("prototype", arrayPrototype);
+      arrayPrototype.properties.put("constructor", arrayConstructor);
+      method(
+          arrayConstructor, "isArray", 1, (self, args) -> arg(args, 0) instanceof Obj o && o.array);
+      method(arrayConstructor, "of", 0, (self, args) -> elements(args));
+      for (String name :
+          List.of(
+              "map",
+              "filter",
+              "forEach",
+              "every",
+              "some",
+              "find",
+              "findIndex",
+              "includes",
+              "indexOf",
+              "at",
+              "push",
+              "pop",
+              "join",
+              "slice",
+              "reduce")) {
+        int arity =
+            switch (name) {
+              case "pop" -> 0;
+              case "slice" -> 2;
+              default -> 1;
+            };
+        method(
+            arrayPrototype,
+            name,
+            arity,
+            (self, args) -> {
+              if (!(self instanceof Obj o) || !o.array)
+                throw new Error("TypeError", "Expected array");
+              return arrayMethod(o, name, args);
+            });
+      }
+    }
+
+    private Object arrayMethod(Obj source, String name, Object[] args) {
+      long length = ((Double) source.get("length")).longValue();
+      Object first = arg(args, 0), second = arg(args, 1);
+      if (name.equals("push")) {
+        if (length + args.length > 4294967295L) throw new Error("RangeError", "Array length");
+        for (Object value : args) source.write(Long.toString(length++), value);
+        return (double) length;
+      }
+      if (name.equals("pop")) {
+        if (length == 0) return UNDEFINED;
+        String key = Long.toString(--length);
+        Object last = source.get(key);
+        source.properties.remove(key);
+        source.properties.put("length", (double) length);
+        return last;
+      }
+      if (name.equals("at")) {
+        long i = integer(first);
+        if (i < 0) i += length;
+        return i < 0 || i >= length ? UNDEFINED : source.get(Long.toString(i));
+      }
+      boolean slice = name.equals("slice"),
+          search = name.equals("includes") || name.equals("indexOf");
+      if (!slice && !search && !name.equals("join") && !typeOf(first).equals("function"))
+        throw new Error("TypeError", "Expected callback");
+      int size = (int) Math.min(length, Integer.MAX_VALUE);
+      long from = slice ? relative(first, size) : search ? relative(second, size) : 0;
+      long end = slice && second != UNDEFINED ? relative(second, size) : length;
+      Obj output =
+          switch (name) {
+            case "slice" -> array(Math.max(0, end - from));
+            case "map" -> array(length);
+            case "filter" -> array(0);
+            default -> null;
+          };
+      StringBuilder joined = name.equals("join") ? new StringBuilder() : null;
+      String separator = joined == null || first == UNDEFINED ? "," : string(first);
+      Object acc = args.length > 1 ? second : EMPTY;
+      int kept = 0;
+      for (long i = from; i < end; i++) {
+        if (--remaining < 0 || Thread.currentThread().isInterrupted()) cancel();
+        String key = Long.toString(i);
+        if (!source.has(key) && !Set.of("includes", "find", "findIndex", "join").contains(name))
+          continue;
+        Object value = source.get(key);
+        switch (name) {
+          case "slice" -> output.properties.put(Long.toString(i - from), value);
+          case "indexOf" -> {
+            if ((boolean) binary("===", value, first)) return (double) i;
+          }
+          case "includes" -> {
+            if ((boolean) binary("===", value, first)
+                || Objects.equals(Double.NaN, value) && Objects.equals(Double.NaN, first))
+              return true;
+          }
+          case "join" -> {
+            if (i != 0) joined.append(separator);
+            if (value != null && value != UNDEFINED) joined.append(string(value));
+            if (joined.length() > 16_777_216) throw new Error("RangeError", "String length limit");
+          }
+          case "reduce" ->
+              acc = acc == EMPTY ? value : callback(first, acc, value, (double) i, source);
+          default -> {
+            Object answer = invokeCallback(first, second, value, (double) i, source);
+            switch (name) {
+              case "map" -> output.properties.put(key, answer);
+              case "filter" -> {
+                if (truth(answer)) output.write(Integer.toString(kept++), value);
+              }
+              case "every" -> {
+                if (!truth(answer)) return false;
+              }
+              case "some" -> {
+                if (truth(answer)) return true;
+              }
+              case "find" -> {
+                if (truth(answer)) return value;
+              }
+              case "findIndex" -> {
+                if (truth(answer)) return (double) i;
+              }
+            }
+          }
+        }
+      }
+      return switch (name) {
+        case "join" -> joined.toString();
+        case "slice", "map", "filter" -> output;
+        case "includes", "some" -> false;
+        case "every" -> true;
+        case "indexOf", "findIndex" -> -1d;
+        case "reduce" -> {
+          if (acc == EMPTY) throw new Error("TypeError", "Empty reduction");
+          yield acc;
+        }
+        default -> UNDEFINED;
+      };
+    }
+
     private final Env globals = new Env(null);
     private final long budget;
     private long remaining;
@@ -724,6 +910,7 @@ public final class Engine {
               "RangeError",
               "EvalError",
               "URIError")) bind(name, new ErrorConstructor(this, name));
+      arrays();
       strings();
       promises();
       bind("globalThis", globalObject);
@@ -1031,12 +1218,7 @@ public final class Engine {
               if (cell.constant) throw new Error("TypeError", "Assignment to constant " + data);
               cell.value = r[a];
             }
-            case ARRAY -> {
-              Obj array = new Obj(this, objectPrototype);
-              array.array = true;
-              array.properties.put("length", ((Integer) data).doubleValue());
-              r[d] = array;
-            }
+            case ARRAY -> r[d] = array((Integer) data);
             case OBJECT -> r[d] = new Obj(this, objectPrototype);
             case THIS -> r[d] = f.receiver;
             case DEFINE -> ((Obj) r[a]).properties.put((String) data, r[b]);
@@ -1144,7 +1326,8 @@ public final class Engine {
               for (int k = 0; k < args.length; k++) args[k] = r[indices.get(k)];
               if (r[a] == promiseConstructor && i.op() == Op.CONSTRUCT)
                 r[d] = constructPromise(arg(args, 0));
-              else if (r[a] instanceof Builtin nativeFn && i.op() == Op.CALL)
+              else if (r[a] instanceof Builtin nativeFn
+                  && (i.op() == Op.CALL || nativeFn == arrayConstructor))
                 r[d] = nativeFn.body.apply(b < 0 ? UNDEFINED : r[b], args);
               else if (r[a] instanceof ErrorConstructor ctor) r[d] = ctor.invoke(args);
               else if (i.op() == Op.CONSTRUCT) {
@@ -1266,6 +1449,8 @@ public final class Engine {
       return false;
     }
     if (op.equals("instanceof")) {
+      if (y instanceof Builtin b && b == b.owner.arrayConstructor)
+        return x instanceof Obj o && o.array;
       if (y instanceof Builtin b && b == b.owner.promiseConstructor)
         return x instanceof Realm.Promise;
       if (y instanceof ErrorConstructor ctor)

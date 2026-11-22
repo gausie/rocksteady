@@ -226,6 +226,16 @@ public class Checks {
     fails(
         "ResolutionError",
         () -> new Engine.Realm().runModule("a", Map.of("a", "import 'missing';")::get));
+    eq("2,,6", eval("[1,,3].map(function(x){return x*2;}).join();"));
+    eq(false, eval("0 in new Array(3).slice();"));
+    eq(true, eval("[,].includes(undefined);"));
+    eq(-1d, eval("[,].indexOf(undefined);"));
+    eq(6d, eval("[1,2,3].reduce(function(a,b){return a+b;});"));
+    eq(3d, eval("const a=[1];a.push(2,3);a.pop();"));
+    eq(2d, eval("[1].map(function(x){return x+this.n;},{n:1})[0];"));
+    fails(
+        "Cancelled",
+        () -> new Engine.Realm(100).run(Engine.compile("new Array(1000).indexOf(0);")));
     eq(10d, eval("let n=0; while(n<10){ n=n+1; } n;"));
     eq(7d, eval("let x=7; {let x=3;} x;"));
     eq(3d, eval("{1+2;}"));
