@@ -1171,6 +1171,10 @@ public final class Engine {
       }
       boolean slice = name.equals("slice"),
           search = name.equals("includes") || name.equals("indexOf");
+      if (search && length == 0) {
+        if (name.equals("includes")) return false;
+        return -1d;
+      }
       if (!slice && !search && !name.equals("join") && !typeOf(first).equals("function"))
         throw new Error("TypeError", "Expected callback");
       int size = (int) Math.min(length, Integer.MAX_VALUE);

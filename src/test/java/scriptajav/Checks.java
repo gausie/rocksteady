@@ -277,6 +277,11 @@ public class Checks {
     fails(
         "TypeError",
         () -> eval("function C(){Object.preventExtensions(this);}Array.of.call(C,1);"));
+    eq(
+        0d,
+        eval(
+            "let count=0;const n={valueOf(){count++;return"
+                + " 0;}};[].includes(1,n);[].indexOf(1,n);count;"));
     eq(10d, eval("let n=0; while(n<10){ n=n+1; } n;"));
     eq(7d, eval("let x=7; {let x=3;} x;"));
     eq(3d, eval("{1+2;}"));
