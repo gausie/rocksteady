@@ -258,6 +258,14 @@ public class Checks {
     eq(false, eval("Number.isFinite('1');"));
     eq(true, eval("Number.isNaN(Number('13f'));"));
     eq(16d, eval("Number('0x10');"));
+    eq(
+        "12ab",
+        eval(
+            "const p={b:2};const o={__proto__:p,a:1,'2':0,'1':1};let s='';for(var k in"
+                + " o){s+=k;}s;"));
+    eq(3d, eval("let n=0;while(true){let x=n++;if(x<2)continue;break;}n;"));
+    eq(2d, eval("const a=[1,2];delete a[1];a.length;"));
+    eq(false, eval("const a={x:1};delete a.x;'x' in a;"));
     eq(10d, eval("let n=0; while(n<10){ n=n+1; } n;"));
     eq(7d, eval("let x=7; {let x=3;} x;"));
     eq(3d, eval("{1+2;}"));

@@ -227,6 +227,25 @@ public final class Engine {
       this.prototype = prototype;
     }
 
+    List<String> ownNames() {
+      List<String> names = new ArrayList<>();
+      for (Object key : properties.keySet()) if (key instanceof String name) names.add(name);
+      names.sort(Comparator.comparingLong(k -> index(k) < 0 ? Long.MAX_VALUE : index(k)));
+      return names;
+    }
+
+    boolean enumerable(Object key) {
+      return properties.containsKey(key) && !(array && key.equals("length"));
+    }
+
+    Iterator<String> enumerate() {
+      Set<String> seen = new HashSet<>();
+      List<String> result = new ArrayList<>();
+      for (Obj o = this; o != null; o = o.prototype)
+        for (String name : o.ownNames()) if (seen.add(name) && o.enumerable(name)) result.add(name);
+      return result.iterator();
+    }
+
     boolean has(Object key) {
       for (Obj current = this; current != null; current = current.prototype)
         if (current.properties.containsKey(key)) return true;
@@ -1541,6 +1560,38 @@ public final class Engine {
             }
             case RETURN -> {
               unwind(f, r[a], null);
+            }
+            case SAVE_ENV -> r[d] = f.env;
+            case EXIT_LOOP -> {
+              f.env = (Env) r[a];
+              f.pc = (Integer) data;
+            }
+            case KEYS ->
+                r[d] =
+                    r[a] instanceof Obj target ? target.enumerate() : Collections.emptyIterator();
+            case NEXT_KEY -> {
+              Iterator<?> iterator = (Iterator<?>) r[a];
+              if (iterator.hasNext()) r[d] = iterator.next();
+              else f.pc = (Integer) data;
+            }
+            case DELETE -> {
+              if (a < 0) {
+                r[d] = f.env.find((String) data) == null;
+                break;
+              }
+              Object key = data instanceof Integer slot ? propertyKey(r[slot]) : data;
+              if (r[a] == null || r[a] == UNDEFINED)
+                throw new Error("TypeError", "Missing receiver");
+              if (r[a] instanceof Obj target) {
+                if (target.array && key.equals("length")
+                    || target == globalObject && target.properties.get(key) instanceof Cell) {
+                  if (f.code.strict()) throw new Error("TypeError", "Cannot delete property");
+                  r[d] = false;
+                } else {
+                  target.properties.remove(key);
+                  r[d] = true;
+                }
+              } else r[d] = true;
             }
             case JUMP -> f.pc = (Integer) data;
             case FALSE -> {

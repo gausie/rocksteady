@@ -21,6 +21,11 @@ final class Compiler {
     YIELD,
     RETURN,
     RESULT,
+    SAVE_ENV,
+    EXIT_LOOP,
+    KEYS,
+    NEXT_KEY,
+    DELETE,
     JUMP,
     TRUE,
     MOVE,
@@ -56,9 +61,13 @@ final class Compiler {
       int registers,
       List<Instruction> instructions) {}
 
+  private record Loop(int env, int step, int tryDepth, List<Integer> exits) {}
+
   static class Builder {
     List<Instruction> instructions = new ArrayList<>();
     int registers;
+    Loop loop;
+    int tryDepth;
     boolean strict, generator, async, usesArguments, arrow;
     final Deque<Set<String>> varScopes = new ArrayDeque<>();
     final Set<String> vars = new HashSet<>();
@@ -439,7 +448,29 @@ final class Compiler {
     depth--;
   }
 
+  private void loopBody(int step, int done) {
+    Loop parent = builder.loop;
+    int env = emit(Op.SAVE_ENV, builder.alloc(), 0, 0, null);
+    Loop loop = new Loop(env, step, builder.tryDepth, new ArrayList<>());
+    builder.loop = loop;
+    statement(false);
+    builder.loop = parent;
+    emit(Op.JUMP, 0, 0, 0, step);
+    patch(done, mark());
+    for (int exit : loop.exits) patch(exit, mark());
+  }
+
   private void statementBody(boolean declarations) {
+    if (token.equals("break") || token.equals("continue")) {
+      boolean leave = advance().equals("break");
+      Loop loop = builder.loop;
+      if (loop == null || loop.tryDepth != builder.tryDepth) throw syntax("Unsupported loop exit");
+      if (leave) loop.exits.add(mark());
+      emit(Op.EXIT_LOOP, 0, loop.env, 0, loop.step);
+      if (!take(";") && !lineBefore && !token.equals("}") && !token.isEmpty())
+        throw syntax("Expected ;");
+      return;
+    }
     if (take(";")) return;
     if (take("{")) {
       block(false);
@@ -447,6 +478,21 @@ final class Compiler {
     }
     if (take("for")) {
       need("(");
+      if (token.equals("var") && FOR_IN.matcher(source).region(end, source.length()).lookingAt()) {
+        advance();
+        String id = name();
+        need("in");
+        builder.vars.add(id);
+        for (var names : builder.varScopes) names.add(id);
+        int target = expression(1);
+        need(")");
+        int iterator = emit(Op.KEYS, builder.alloc(), target, 0, null);
+        int start = mark();
+        int key = emit(Op.NEXT_KEY, builder.alloc(), iterator, 0, null);
+        emit(Op.SET, 0, key, 0, id);
+        loopBody(start, start);
+        return;
+      }
       if (token.equals("var")) statement(false);
       else if (!take(";")) {
         expression(1);
@@ -464,9 +510,7 @@ final class Compiler {
       need(")");
       emit(Op.JUMP, 0, 0, 0, test);
       patch(body, mark());
-      statement(false);
-      emit(Op.JUMP, 0, 0, 0, step);
-      patch(done, mark());
+      loopBody(step, done);
       return;
     }
     if (take("switch")) {
@@ -511,6 +555,7 @@ final class Compiler {
       return;
     }
     if (take("try")) {
+      builder.tryDepth++;
       int start = mark();
       emit(Op.TRY, 0, 0, 0, null);
       need("{");
@@ -538,6 +583,7 @@ final class Compiler {
         emit(Op.RESUME, 0, 0, 0, null);
       }
       if (catcher < 0 && cleanup < 0) throw syntax("Expected catch or finally");
+      builder.tryDepth--;
       patch(start, new Handler(catcher, param, cleanup, mark()));
       return;
     }
@@ -564,9 +610,7 @@ final class Compiler {
       need(")");
       int branch = mark();
       emit(Op.FALSE, 0, cond, 0, null);
-      statement(false);
-      emit(Op.JUMP, 0, 0, 0, start);
-      patch(branch, mark());
+      loopBody(start, branch);
       return;
     }
     boolean async = declarations && asyncFunction();
@@ -622,6 +666,7 @@ final class Compiler {
   private final Builder root = builder;
 
   private static final String ID = "[a-zA-Z_$][a-zA-Z_$0-9]*+";
+  private static final Pattern FOR_IN = Pattern.compile("\\s+" + ID + "\\s+in\\b");
   private static final Pattern ARROW =
       Pattern.compile(
           "(?:async[ \\t]++)?(?:"
@@ -759,6 +804,22 @@ final class Compiler {
 
   private int primary(int min) {
     int r;
+    if (take("delete")) {
+      int start = mark();
+      int value = expression(8);
+      var last = builder.instructions.getLast();
+      if (last.op == Op.PROPERTY && last.dest == value) {
+        builder.instructions.set(
+            mark() - 1, new Instruction(Op.DELETE, value, last.left, 0, last.data, last.offset));
+        return value;
+      }
+      if (mark() == start + 1 && last.op == Op.GET) {
+        if (builder.strict) throw syntax("Cannot delete identifier");
+        builder.instructions.removeLast();
+        return emit(Op.DELETE, value, -1, 0, last.data);
+      }
+      return value(true);
+    }
     boolean construct = take("new");
     if (take("(")) {
       r = expression(1);
