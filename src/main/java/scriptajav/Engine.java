@@ -120,6 +120,7 @@ public final class Engine {
     final Env outer;
 
     Object lexicalThis;
+    boolean classConstructor, method;
 
     Closure(Realm owner, Code code, Env outer) {
       super(owner, owner.functionPrototype);
@@ -133,7 +134,7 @@ public final class Engine {
       // PUT performs the same lookup before dispatching a setter.
       if (key.equals("caller") || key.equals("arguments"))
         throw new Error("TypeError", "Restricted function property");
-      if (!code.arrow() && key.equals("prototype") && !properties.containsKey(key)) {
+      if (!method && !code.arrow() && key.equals("prototype") && !properties.containsKey(key)) {
         Obj proto = new Obj(owner, owner.objectPrototype);
         proto.properties.put("constructor", this);
         properties.put(key, proto);
@@ -538,9 +539,45 @@ public final class Engine {
       return promise;
     }
 
+    private Closure createClass(ClassBody body, Env outer) {
+      Env scope = new Env(outer);
+      Closure ctor = new Closure(this, body.constructor(), scope);
+      ctor.classConstructor = true;
+      if (body.name() != null) scope.cells.put(body.name(), new Cell(true, ctor));
+      ctor.properties.put("name", body.name() == null ? "" : body.name());
+      ctor.setAttributes("name", Attributes.INFO);
+      Obj prototype = (Obj) ctor.get("prototype");
+      ctor.setAttributes("prototype", Attributes.FIXED);
+      prototype.setAttributes("constructor", Attributes.METHOD);
+      for (ClassMethod spec : body.methods()) {
+        Obj target = spec.isStatic() ? ctor : prototype;
+        Closure fn = new Closure(this, spec.code(), scope);
+        fn.method = true;
+        fn.properties.put("name", spec.name());
+        fn.setAttributes("name", Attributes.INFO);
+        if (spec.kind() == Op.DEFINE) target.properties.put(spec.name(), fn);
+        else {
+          Accessor prior =
+              target.properties.get(spec.name()) instanceof Accessor acc
+                  ? acc
+                  : new Accessor(null, null);
+          target.properties.put(
+              spec.name(),
+              spec.kind() == Op.GETTER
+                  ? new Accessor(fn, prior.write)
+                  : new Accessor(prior.read, fn));
+        }
+        target.setAttributes(spec.name(), Attributes.METHOD);
+      }
+      return ctor;
+    }
+
     private Object constructUser(Object fn, Object... args) {
-      if (!(fn instanceof Closure c) || c.code.async() || c.code.generator() || c.code.arrow())
-        throw new Error("TypeError", "Expected constructor");
+      if (!(fn instanceof Closure c)
+          || c.method
+          || c.code.async()
+          || c.code.generator()
+          || c.code.arrow()) throw new Error("TypeError", "Expected constructor");
       return boundary(
           () -> {
             Frame called = frame(fn, args, Frame.DISCARD);
@@ -1739,6 +1776,8 @@ public final class Engine {
 
     @SuppressWarnings("unchecked")
     private Object execute(Frame first) {
+      if (first.callee != null && first.callee.classConstructor && !first.constructing)
+        throw new Error("TypeError", "Class requires new");
       Frame top = first;
       int depth = 1;
       while (true) {
@@ -1906,6 +1945,7 @@ public final class Engine {
               r[d] = ns.methods.get(key);
               if (r[d] == null) r[d] = UNDEFINED;
             }
+            case CLASS -> r[d] = createClass((ClassBody) data, f.env);
             case FUNCTION -> {
               Closure fn = new Closure(this, (Code) data, f.env);
               if (fn.code.arrow()) fn.lexicalThis = f.receiver;
@@ -1915,6 +1955,8 @@ public final class Engine {
               var indices = (List<Integer>) data;
               Object[] args = new Object[indices.size()];
               for (int k = 0; k < args.length; k++) args[k] = r[indices.get(k)];
+              if (r[a] instanceof Closure fn && fn.classConstructor && i.op() != Op.CONSTRUCT)
+                throw new Error("TypeError", "Class requires new");
               if (i.op() == Op.EVAL && r[a] == evalFunction) r[d] = evaluate(arg(args, 0), f);
               else if (r[a] == promiseConstructor && i.op() == Op.CONSTRUCT)
                 r[d] = constructPromise(arg(args, 0));
@@ -1926,7 +1968,10 @@ public final class Engine {
               else if (r[a] instanceof ErrorConstructor ctor) r[d] = ctor.invoke(args);
               else if (i.op() == Op.CONSTRUCT) {
                 Frame called = frame(r[a], args, d);
-                if (called.code.arrow() || called.code.generator() || called.code.async())
+                if (called.callee.method
+                    || called.code.arrow()
+                    || called.code.generator()
+                    || called.code.async())
                   throw new Error("TypeError", "Generator is not constructible");
                 Object proto = ((Closure) r[a]).get("prototype");
                 called.receiver = new Obj(this, proto instanceof Obj o ? o : objectPrototype);

@@ -11,6 +11,7 @@ final class Compiler {
     INIT,
     ENTER,
     LEAVE,
+    CLASS,
     FUNCTION,
     CALL,
     EVAL,
@@ -336,7 +337,7 @@ final class Compiler {
       endItem();
       return;
     }
-    if (!Set.of("const", "let", "function", "async").contains(token))
+    if (!Set.of("const", "let", "function", "async", "class").contains(token))
       throw syntax("Unsupported export");
     int count = scope.size();
     statement(true);
@@ -417,6 +418,58 @@ final class Compiler {
     // Only nested blocks with lexical declarations allocate an environment.
     if (start != 0 && !scope.isEmpty()) emit(Op.LEAVE, 0, 0, 0, null);
     scope = parent;
+  }
+
+  record ClassMethod(String name, boolean isStatic, Op kind, Code code) {}
+
+  record ClassBody(String name, Code constructor, List<ClassMethod> methods) {}
+
+  private int classBody(boolean declaration) {
+    String id = token.equals("{") && !declaration ? null : name();
+    if (declaration) declare(id, new Binding(false, null));
+    need("{");
+    boolean strict = builder.strict;
+    builder.strict = true;
+    var methods = new ArrayList<ClassMethod>();
+    Code constructor = null;
+    while (!take("}")) {
+      if (take(";")) continue;
+      String key = key();
+      boolean isStatic = key.equals("static") && !token.equals("(");
+      if (isStatic) key = key();
+      Op kind = Op.DEFINE;
+      if ((key.equals("get") || key.equals("set")) && !token.equals("(")) {
+        kind = key.equals("get") ? Op.GETTER : Op.SETTER;
+        key = key();
+      }
+      Code code = function(false, false);
+      if (kind == Op.GETTER && !code.params.isEmpty()
+          || kind == Op.SETTER && code.params.size() != 1) throw syntax("Invalid accessor arity");
+      if (!isStatic && key.equals("constructor")) {
+        if (constructor != null || kind != Op.DEFINE) throw syntax("Invalid class constructor");
+        constructor = code;
+      } else {
+        if (isStatic && key.equals("prototype")) throw syntax("Invalid static property");
+        methods.add(new ClassMethod(key, isStatic, kind, code));
+      }
+    }
+    builder.strict = strict;
+    if (constructor == null)
+      constructor =
+          new Code(
+              List.of(),
+              true,
+              false,
+              false,
+              false,
+              false,
+              Set.of(),
+              0,
+              List.of(new Instruction(Op.ENTER, 0, 0, 0, Map.of(), pos)));
+    int result =
+        emit(Op.CLASS, builder.alloc(), 0, 0, new ClassBody(id, constructor, List.copyOf(methods)));
+    if (declaration) emit(Op.INIT, 0, result, 0, id);
+    return result;
   }
 
   private Code function(boolean generator, boolean async) {
@@ -619,6 +672,10 @@ final class Compiler {
       int branch = mark();
       emit(Op.FALSE, 0, cond, 0, null);
       loopBody(start, branch);
+      return;
+    }
+    if (declarations && take("class")) {
+      classBody(true);
       return;
     }
     boolean async = declarations && asyncFunction();
@@ -886,7 +943,8 @@ final class Compiler {
           break;
         }
       }
-    } else if (builder.async && take("await")) {
+    } else if (take("class")) r = classBody(false);
+    else if (builder.async && take("await")) {
       int input = expression(12);
       return emit(Op.YIELD, builder.alloc(), input, 0, null);
     } else if (token.equals("function") || asyncFunction()) {

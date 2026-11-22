@@ -294,6 +294,16 @@ public class Checks {
     eq(4d, eval("var eval=x=>x+1;eval(3);"));
     fails("ReferenceError", () -> eval("eval('missing <<= 1');"));
     eq(false, eval("Object.keys(globalThis).includes('eval');"));
+    eq(
+        42d,
+        eval(
+            "class C{constructor(n){this.x=n;}get value(){return this.x;}static of(n){return new"
+                + " C(n);}} C.of(42).value;"));
+    eq(true, eval("const C=class Inner{self(){return Inner;}};new C().self()===C;"));
+    eq(Engine.UNDEFINED, eval("class C{f(){return this;}}const f=C.prototype.f;f();"));
+    fails("TypeError", () -> eval("class C{} C();"));
+    fails("ReferenceError", () -> eval("eval('typeof C; class C {}');"));
+    fails("SyntaxError", () -> eval("class C{constructor(){} constructor(){}}"));
     eq(10d, eval("let n=0; while(n<10){ n=n+1; } n;"));
     eq(7d, eval("let x=7; {let x=3;} x;"));
     eq(3d, eval("{1+2;}"));
