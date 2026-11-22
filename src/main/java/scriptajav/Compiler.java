@@ -9,6 +9,9 @@ final class Compiler {
     GET,
     SET,
     INIT,
+    LOCALS,
+    READ_LOCAL,
+    WRITE_LOCAL,
     ENTER,
     LEAVE,
     CLASS,
@@ -366,7 +369,63 @@ final class Compiler {
     return finish(List.of());
   }
 
+  // Keep addressable cells for captured and dynamic bindings. Otherwise the
+  // function's parameters and top-level lexical bindings can live in its frame.
+  @SuppressWarnings("unchecked")
+  private void lowerLocals(List<String> params) {
+    if (builder == root
+        || builder.usesArguments
+        || builder.async
+        || builder.generator
+        || !builder.vars.isEmpty()) return;
+    var code = builder.instructions;
+    var bindings = (Map<String, Binding>) code.getFirst().data;
+    for (var binding : bindings.values()) if (binding.function != null) return;
+    for (int i = 1; i < code.size(); i++) {
+      var ins = code.get(i);
+      switch (ins.op) {
+        case ENTER -> {
+          if (!((Map<?, ?>) ins.data).isEmpty()) return;
+        }
+        case EVAL, FUNCTION, CLASS, TRY, DELETE, TYPE_NAME, LEAVE -> {
+          return;
+        }
+        default -> {}
+      }
+    }
+    Map<String, Integer> locals = new HashMap<>();
+    int base = builder.registers;
+    for (String param : params) locals.put(param, builder.alloc());
+    for (String name : bindings.keySet()) locals.put(name, builder.alloc());
+    code.set(0, new Instruction(Op.LOCALS, 0, base, 0, bindings, code.getFirst().offset));
+    for (int i = 1; i < code.size(); i++) {
+      var ins = code.get(i);
+      if (!(ins.data instanceof String id)) continue;
+      Integer slot = locals.get(id);
+      if (slot == null) continue;
+      var binding = bindings.get(id);
+      Instruction replacement =
+          switch (ins.op) {
+            case GET ->
+                new Instruction(
+                    binding == null ? Op.MOVE : Op.READ_LOCAL, ins.dest, slot, 0, id, ins.offset);
+            case INIT -> new Instruction(Op.MOVE, slot, ins.left, 0, id, ins.offset);
+            case SET ->
+                new Instruction(
+                    binding == null ? Op.MOVE : Op.WRITE_LOCAL,
+                    slot,
+                    ins.left,
+                    binding != null && binding.constant ? 1 : 0,
+                    id,
+                    ins.offset);
+            default -> ins;
+          };
+      code.set(i, replacement);
+    }
+  }
+
   private Code finish(List<String> params) {
+    if (SPECIALIZE) lowerLocals(params);
     return new Code(
         List.copyOf(params),
         builder.strict,

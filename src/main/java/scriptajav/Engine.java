@@ -1708,8 +1708,20 @@ public final class Engine {
     private Frame frame(Object fn, Object[] args, int dest) {
       if (!(fn instanceof Closure c) || c.owner != this)
         throw new Error("TypeError", "Expected local function");
-      Env params = new Env(c.outer);
       int arity = c.code.params().size();
+      Instruction first = c.code.instructions().getFirst();
+      if (first.op() == Op.LOCALS) {
+        Frame result = new Frame(c.code, c.outer, dest);
+        int base = first.left();
+        Arrays.fill(result.regs, base + arity, result.regs.length, EMPTY);
+        for (int i = 0; i < arity; i++) {
+          Object value = arg(args, i);
+          result.regs[base + i] = dest == Frame.HOST_CALL ? importValue(value) : value;
+        }
+        if (dest == Frame.HOST_CALL) for (int i = arity; i < args.length; i++) importValue(args[i]);
+        return prepare(result, c);
+      }
+      Env params = new Env(c.outer);
       for (int i = 0; i < arity; i++) {
         Object value = i < args.length ? args[i] : UNDEFINED;
         if (dest == Frame.HOST_CALL) value = importValue(value);
@@ -1731,7 +1743,10 @@ public final class Engine {
         }
         params.cells.put("arguments", new Cell(false, arguments));
       }
-      Frame result = new Frame(c.code, params, dest);
+      return prepare(new Frame(c.code, params, dest), c);
+    }
+
+    private Frame prepare(Frame result, Closure c) {
       if (c.code.arrow()) result.receiver = c.lexicalThis;
       else if (!c.code.strict()) result.receiver = globalObject;
       result.callee = c;
@@ -1824,6 +1839,16 @@ public final class Engine {
               f.env = f.env.parent;
             }
             case VALUE -> r[d] = data;
+            case LOCALS -> {} // The caller initialized these slots.
+            case READ_LOCAL -> {
+              if (r[a] == EMPTY) throw new Error("ReferenceError", "Uninitialized " + data);
+              r[d] = r[a];
+            }
+            case WRITE_LOCAL -> {
+              if (r[d] == EMPTY) throw new Error("ReferenceError", "Uninitialized " + data);
+              if (b != 0) throw new Error("TypeError", "Assignment to constant " + data);
+              r[d] = r[a];
+            }
             case INIT -> f.env.cells.get(data).value = r[a];
             case TYPE_NAME -> {
               Cell cell = f.env.find((String) data);

@@ -304,6 +304,11 @@ public class Checks {
     fails("TypeError", () -> eval("class C{} C();"));
     fails("ReferenceError", () -> eval("eval('typeof C; class C {}');"));
     fails("SyntaxError", () -> eval("class C{constructor(){} constructor(){}}"));
+    eq(5d, eval("function f(a){let x=a;a=2;return a+x;}f(3);"));
+    eq(null, eval("function f(){let x=null;return x;}f();"));
+    fails("ReferenceError", () -> eval("function f(){return x;let x=2;}f();"));
+    fails("ReferenceError", () -> eval("function f(){x=1;let x;}f();"));
+    fails("TypeError", () -> eval("function f(){const x=1;x=2;}f();"));
     eq(10d, eval("let n=0; while(n<10){ n=n+1; } n;"));
     eq(7d, eval("let x=7; {let x=3;} x;"));
     eq(3d, eval("{1+2;}"));
