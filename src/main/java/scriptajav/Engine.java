@@ -66,7 +66,7 @@ public final class Engine {
     final NativeBody body;
 
     Builtin(Realm realm, String name, int length, NativeBody body) {
-      super(realm, realm.objectPrototype);
+      super(realm, realm.functionPrototype);
       this.body = body;
       properties.put("name", name);
       properties.put("length", (double) length);
@@ -104,7 +104,7 @@ public final class Engine {
     final String kind;
 
     ErrorConstructor(Realm realm, String name) {
-      super(realm, realm.objectPrototype);
+      super(realm, realm.functionPrototype);
       kind = name;
       properties.put("name", name);
       properties.put("length", 1d);
@@ -122,7 +122,7 @@ public final class Engine {
     Object lexicalThis;
 
     Closure(Realm owner, Code code, Env outer) {
-      super(owner, owner.objectPrototype);
+      super(owner, owner.functionPrototype);
       this.code = code;
       this.outer = outer;
     }
@@ -186,7 +186,44 @@ public final class Engine {
 
   private record Accessor(Closure read, Closure write) {}
 
+  private record Attributes(boolean writable, boolean enumerable, boolean configurable) {
+    static final Attributes DEFAULT = new Attributes(true, true, true);
+    static final Attributes METHOD = new Attributes(true, false, true);
+    static final Attributes INFO = new Attributes(false, false, true);
+    static final Attributes FIXED = new Attributes(false, false, false);
+    static final Attributes LENGTH = new Attributes(true, false, false);
+  }
+
   private static class Obj {
+    private Map<Object, Attributes> flags;
+
+    void setAttributes(Object key, Attributes attr) {
+      if (flags == null) flags = new HashMap<>();
+      flags.put(key, attr);
+    }
+
+    Attributes attributes(Object key) {
+      if (flags != null && flags.containsKey(key)) return flags.get(key);
+      if (array && key.equals("length")) return Attributes.LENGTH;
+      if (this instanceof Builtin || this instanceof ErrorConstructor) {
+        if (key.equals("length") || key.equals("name")) return Attributes.INFO;
+        if (key.equals("prototype")) return Attributes.FIXED;
+      }
+      if (properties.get(key) instanceof Cell c && c.constant) return Attributes.FIXED;
+      return Attributes.DEFAULT;
+    }
+
+    boolean writable(Object key) {
+      for (Obj current = this; current != null; current = current.prototype)
+        if (current.properties.containsKey(key)) return current.attributes(key).writable;
+      return true;
+    }
+
+    void remove(Object key) {
+      properties.remove(key);
+      if (flags != null) flags.remove(key);
+    }
+
     final Realm owner;
     Obj prototype;
     boolean array;
@@ -235,7 +272,7 @@ public final class Engine {
     }
 
     boolean enumerable(Object key) {
-      return properties.containsKey(key) && !(array && key.equals("length"));
+      return properties.containsKey(key) && attributes(key).enumerable;
     }
 
     Iterator<String> enumerate() {
@@ -378,6 +415,7 @@ public final class Engine {
 
   public static final class Realm {
     private final Obj objectPrototype = new Obj(this, null);
+    private final Obj functionPrototype = new Obj(this, objectPrototype);
     private final Obj globalObject = new Obj(this, objectPrototype);
     private final ArrayDeque<Runnable> jobs = new ArrayDeque<>();
     private final Obj promisePrototype = new Obj(this, objectPrototype);
@@ -463,7 +501,8 @@ public final class Engine {
     }
 
     private Object invokeCallback(Object fn, Object receiver, Object... args) {
-      if (fn instanceof Builtin nativeFn) return nativeFn.body.apply(receiver, args);
+      if (fn instanceof Builtin nativeFn)
+        return boundary(() -> nativeFn.body.apply(receiver, args));
       if (fn instanceof Host h) return importValue(h.invoke(args));
       return boundary(
           () -> {
@@ -644,6 +683,200 @@ public final class Engine {
 
     private void method(Obj obj, String name, int length, NativeBody body) {
       obj.properties.put(name, new Builtin(this, name, length, body));
+      obj.setAttributes(name, Attributes.METHOD);
+    }
+
+    private Builtin objectConstructor;
+
+    private Obj requireObject(Object value) {
+      if (!(value instanceof Obj o)) throw new Error("TypeError", "Expected object");
+      return o;
+    }
+
+    private Obj descriptor(Obj target, Object key) {
+      var desc = new Obj(this, objectPrototype);
+      Object value = target.properties.get(key);
+      Attributes flags = target.attributes(key);
+      if (value instanceof Accessor a) {
+        desc.properties.put("get", a.read == null ? UNDEFINED : a.read);
+        desc.properties.put("set", a.write == null ? UNDEFINED : a.write);
+      } else {
+        desc.properties.put("value", value instanceof Cell c ? c.value : value);
+        desc.properties.put("writable", flags.writable);
+      }
+      desc.properties.put("enumerable", flags.enumerable);
+      desc.properties.put("configurable", flags.configurable);
+      return desc;
+    }
+
+    private Closure accessor(Object value) {
+      if (value == UNDEFINED) return null;
+      if (value instanceof Closure c) return c;
+      throw new Error("TypeError", "Expected accessor function");
+    }
+
+    private void define(Obj target, Object key, Obj desc) {
+      boolean exists = target.properties.containsKey(key);
+      Object previous = target.properties.get(key);
+      Attributes old = exists ? target.attributes(key) : Attributes.FIXED;
+      boolean enumerable = desc.has("enumerable") ? truth(desc.get("enumerable")) : old.enumerable;
+      boolean configurable =
+          desc.has("configurable") ? truth(desc.get("configurable")) : old.configurable;
+      boolean writable = desc.has("writable") ? truth(desc.get("writable")) : old.writable;
+      boolean data = desc.has("value") || desc.has("writable");
+      boolean access = desc.has("get") || desc.has("set");
+      if (data && access) throw new Error("TypeError", "Mixed descriptor");
+      Object value;
+      if (access || !data && previous instanceof Accessor) {
+        Accessor prior = previous instanceof Accessor a ? a : new Accessor(null, null);
+        value =
+            new Accessor(
+                desc.has("get") ? accessor(desc.get("get")) : prior.read,
+                desc.has("set") ? accessor(desc.get("set")) : prior.write);
+        writable = false;
+      } else
+        value =
+            desc.has("value")
+                ? desc.get("value")
+                : exists && !(previous instanceof Accessor) ? previous : UNDEFINED;
+      if (exists && !old.configurable) {
+        if (configurable
+            || enumerable != old.enumerable
+            || (previous instanceof Accessor) != (value instanceof Accessor)
+            || !old.writable && (writable || !Objects.equals(previous, value)))
+          throw new Error("TypeError", "Cannot redefine property");
+      }
+      target.write(key, value);
+      target.setAttributes(key, new Attributes(writable, enumerable, configurable));
+    }
+
+    private void objects() {
+      objectConstructor =
+          new Builtin(
+              this,
+              "Object",
+              1,
+              (self, args) -> arg(args, 0) instanceof Obj o ? o : new Obj(this, objectPrototype));
+      bind("Object", objectConstructor);
+      objectConstructor.properties.put("prototype", objectPrototype);
+      objectPrototype.properties.put("constructor", objectConstructor);
+      objectPrototype.setAttributes("constructor", Attributes.METHOD);
+      method(
+          objectPrototype,
+          "hasOwnProperty",
+          1,
+          (self, args) -> requireObject(self).properties.containsKey(propertyKey(arg(args, 0))));
+      method(
+          objectPrototype,
+          "propertyIsEnumerable",
+          1,
+          (self, args) -> requireObject(self).enumerable(propertyKey(arg(args, 0))));
+      method(objectPrototype, "valueOf", 0, (self, args) -> requireObject(self));
+      method(
+          objectPrototype,
+          "toString",
+          0,
+          (self, args) ->
+              "[object "
+                  + (self == null
+                      ? "Null"
+                      : self == UNDEFINED
+                          ? "Undefined"
+                          : self instanceof Obj o && o.array ? "Array" : "Object")
+                  + "]");
+      method(
+          objectConstructor,
+          "hasOwn",
+          2,
+          (s, a) -> requireObject(arg(a, 0)).properties.containsKey(propertyKey(arg(a, 1))));
+      method(objectConstructor, "is", 2, (s, a) -> Objects.equals(arg(a, 0), arg(a, 1)));
+      method(objectConstructor, "getPrototypeOf", 1, (s, a) -> requireObject(arg(a, 0)).prototype);
+      method(
+          objectConstructor,
+          "getOwnPropertyNames",
+          1,
+          (s, a) -> elements(requireObject(arg(a, 0)).ownNames().toArray()));
+      method(
+          objectConstructor,
+          "keys",
+          1,
+          (s, a) -> {
+            Obj obj = requireObject(arg(a, 0));
+            return elements(obj.ownNames().stream().filter(obj::enumerable).toArray());
+          });
+      method(
+          objectConstructor,
+          "getOwnPropertyDescriptor",
+          2,
+          (s, a) -> {
+            Obj obj = requireObject(arg(a, 0));
+            Object key = propertyKey(arg(a, 1));
+            return obj.properties.containsKey(key) ? descriptor(obj, key) : UNDEFINED;
+          });
+      method(
+          objectConstructor,
+          "defineProperty",
+          3,
+          (s, a) -> {
+            Obj obj = requireObject(arg(a, 0));
+            define(obj, propertyKey(arg(a, 1)), requireObject(arg(a, 2)));
+            return obj;
+          });
+      method(
+          objectConstructor,
+          "create",
+          2,
+          (s, a) -> {
+            Object proto = arg(a, 0);
+            Obj obj = new Obj(this, proto == null ? null : requireObject(proto));
+            if (arg(a, 1) != UNDEFINED) {
+              Obj descriptors = requireObject(a[1]);
+              for (String key : descriptors.ownNames())
+                if (descriptors.enumerable(key))
+                  define(obj, key, requireObject(descriptors.get(key)));
+            }
+            return obj;
+          });
+      Builtin functionConstructor =
+          new Builtin(
+              this,
+              "Function",
+              1,
+              (s, a) -> {
+                throw new Error("TypeError", "Dynamic function construction unsupported");
+              });
+      bind("Function", functionConstructor);
+      functionConstructor.properties.put("prototype", functionPrototype);
+      functionPrototype.properties.put("constructor", functionConstructor);
+      functionPrototype.setAttributes("constructor", Attributes.METHOD);
+      method(
+          functionPrototype,
+          "call",
+          1,
+          (fn, args) ->
+              invokeCallback(
+                  fn,
+                  arg(args, 0),
+                  args.length < 2 ? new Object[0] : Arrays.copyOfRange(args, 1, args.length)));
+      method(
+          functionPrototype,
+          "bind",
+          1,
+          (fn, args) -> {
+            if (!typeOf(fn).equals("function")) throw new Error("TypeError", "Expected callable");
+            Object receiver = arg(args, 0);
+            int count = Math.max(0, args.length - 1);
+            return new Builtin(
+                this,
+                "bound",
+                0,
+                (ignored, rest) -> {
+                  Object[] values = new Object[count + rest.length];
+                  if (count != 0) System.arraycopy(args, 1, values, 0, count);
+                  System.arraycopy(rest, 0, values, count, rest.length);
+                  return invokeCallback(fn, receiver, values);
+                });
+          });
     }
 
     private void strings() {
@@ -773,6 +1006,7 @@ public final class Engine {
       bind("Array", arrayConstructor);
       arrayConstructor.properties.put("prototype", arrayPrototype);
       arrayPrototype.properties.put("constructor", arrayConstructor);
+      arrayPrototype.setAttributes("constructor", Attributes.METHOD);
       method(
           arrayConstructor, "isArray", 1, (self, args) -> arg(args, 0) instanceof Obj o && o.array);
       method(arrayConstructor, "of", 0, (self, args) -> elements(args));
@@ -1094,6 +1328,7 @@ public final class Engine {
               "RangeError",
               "EvalError",
               "URIError")) bind(name, new ErrorConstructor(this, name));
+      objects();
       numbers();
       arrays();
       strings();
@@ -1434,7 +1669,10 @@ public final class Engine {
                 break;
               }
               if (current instanceof Accessor acc) {
-                if (acc.write == null) throw new Error("TypeError", "No setter");
+                if (acc.write == null) {
+                  if (f.code.strict()) throw new Error("TypeError", "No setter");
+                  break;
+                }
                 Frame setter = frame(acc.write, new Object[] {r[b]}, Frame.DISCARD);
                 setter.receiver = o;
                 {
@@ -1442,7 +1680,8 @@ public final class Engine {
                   top = setter;
                   depth++;
                 }
-              } else o.write(key, r[b]);
+              } else if (o.writable(key)) o.write(key, r[b]);
+              else if (f.code.strict()) throw new Error("TypeError", "Read-only property");
             }
             case PROTO -> {
               if (r[b] == null || r[b] instanceof Obj) ((Obj) r[a]).prototype = (Obj) r[b];
@@ -1518,7 +1757,9 @@ public final class Engine {
               if (r[a] == promiseConstructor && i.op() == Op.CONSTRUCT)
                 r[d] = constructPromise(arg(args, 0));
               else if (r[a] instanceof Builtin nativeFn
-                  && (i.op() == Op.CALL || nativeFn == arrayConstructor))
+                  && (i.op() == Op.CALL
+                      || nativeFn == arrayConstructor
+                      || nativeFn == objectConstructor))
                 r[d] = nativeFn.body.apply(b < 0 ? UNDEFINED : r[b], args);
               else if (r[a] instanceof ErrorConstructor ctor) r[d] = ctor.invoke(args);
               else if (i.op() == Op.CONSTRUCT) {
@@ -1583,12 +1824,12 @@ public final class Engine {
               if (r[a] == null || r[a] == UNDEFINED)
                 throw new Error("TypeError", "Missing receiver");
               if (r[a] instanceof Obj target) {
-                if (target.array && key.equals("length")
+                if (!target.attributes(key).configurable
                     || target == globalObject && target.properties.get(key) instanceof Cell) {
                   if (f.code.strict()) throw new Error("TypeError", "Cannot delete property");
                   r[d] = false;
                 } else {
-                  target.properties.remove(key);
+                  target.remove(key);
                   r[d] = true;
                 }
               } else r[d] = true;
@@ -1692,6 +1933,12 @@ public final class Engine {
       return false;
     }
     if (op.equals("instanceof")) {
+      if (y instanceof Builtin b && b == b.owner.objectConstructor) {
+        if (!(x instanceof Obj o)) return false;
+        for (Obj p = o.prototype; p != null; p = p.prototype)
+          if (p == b.owner.objectPrototype) return true;
+        return false;
+      }
       if (y instanceof Builtin b && b == b.owner.arrayConstructor)
         return x instanceof Obj o && o.array;
       if (y instanceof Builtin b && b == b.owner.promiseConstructor)

@@ -266,6 +266,10 @@ public class Checks {
     eq(3d, eval("let n=0;while(true){let x=n++;if(x<2)continue;break;}n;"));
     eq(2d, eval("const a=[1,2];delete a[1];a.length;"));
     eq(false, eval("const a={x:1};delete a.x;'x' in a;"));
+    eq("b", eval("const o={b:1};Object.defineProperty(o,'a',{value:3});Object.keys(o).join();"));
+    eq(3d, eval("const o={};Object.defineProperty(o,'x',{value:3});o.x=4;o.x;"));
+    eq(false, eval("const o={};Object.defineProperty(o,'x',{value:3});delete o.x;"));
+    eq(42d, eval("function f(a){return this.n+a;} f.bind({n:40})(2);"));
     eq(10d, eval("let n=0; while(n<10){ n=n+1; } n;"));
     eq(7d, eval("let x=7; {let x=3;} x;"));
     eq(3d, eval("{1+2;}"));
@@ -328,6 +332,12 @@ public class Checks {
       }
     }
     eq(7, count);
+    eq(
+        "harness-pass",
+        Suite.run(
+            "verifyProperty({x:1},'x',{value:1,writable:true,enumerable:true,configurable:true});",
+            Map.of("includes", List.of("propertyHelper.js")),
+            List.of()));
     eq("harness-pass", Suite.run("Promise.resolve().then($DONE);", Map.of(), List.of("async")));
     eq("async-incomplete", Suite.run("Promise.resolve();", Map.of(), List.of("async")));
     eq("fail", Suite.run("$DONE();$DONE();", Map.of(), List.of("async")));
