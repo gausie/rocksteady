@@ -236,6 +236,12 @@ public class Checks {
     fails(
         "Cancelled",
         () -> new Engine.Realm(100).run(Engine.compile("new Array(1000).indexOf(0);")));
+    eq(
+        0d,
+        eval(
+            "let calls=0;const"
+                + " a=[1];a.constructor=null;try{a.map(function(){calls++;});}catch(e){}calls;"));
+    eq(1d, eval("const a=[1];a.constructor=undefined;a.slice()[0];"));
     eq(10d, eval("let n=0; while(n<10){ n=n+1; } n;"));
     eq(7d, eval("let x=7; {let x=3;} x;"));
     eq(3d, eval("{1+2;}"));

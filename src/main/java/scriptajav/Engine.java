@@ -817,6 +817,12 @@ public final class Engine {
       int size = (int) Math.min(length, Integer.MAX_VALUE);
       long from = slice ? relative(first, size) : search ? relative(second, size) : 0;
       long end = slice && second != UNDEFINED ? relative(second, size) : length;
+      if (slice || name.equals("map") || name.equals("filter")) {
+        Object ctor = source.get("constructor");
+        if (ctor != UNDEFINED
+            && !(ctor instanceof Obj || ctor instanceof Host || ctor instanceof Error))
+          throw new Error("TypeError", "Invalid array constructor");
+      }
       Obj output =
           switch (name) {
             case "slice" -> array(Math.max(0, end - from));
@@ -827,12 +833,16 @@ public final class Engine {
       StringBuilder joined = name.equals("join") ? new StringBuilder() : null;
       String separator = joined == null || first == UNDEFINED ? "," : string(first);
       Object acc = args.length > 1 ? second : EMPTY;
+      boolean visitHoles =
+          switch (name) {
+            case "includes", "find", "findIndex", "join" -> true;
+            default -> false;
+          };
       int kept = 0;
       for (long i = from; i < end; i++) {
         if (--remaining < 0 || Thread.currentThread().isInterrupted()) cancel();
         String key = Long.toString(i);
-        if (!source.has(key) && !Set.of("includes", "find", "findIndex", "join").contains(name))
-          continue;
+        if (!visitHoles && !source.has(key)) continue;
         Object value = source.get(key);
         switch (name) {
           case "slice" -> output.properties.put(Long.toString(i - from), value);
