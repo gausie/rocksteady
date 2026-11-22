@@ -901,6 +901,158 @@ public final class Engine {
       };
     }
 
+    private void numbers() {
+      Builtin num =
+          new Builtin(this, "Number", 1, (self, args) -> args.length == 0 ? 0d : number(args[0]));
+      bind("Number", num);
+      num.properties.put("POSITIVE_INFINITY", Double.POSITIVE_INFINITY);
+      num.properties.put("NEGATIVE_INFINITY", Double.NEGATIVE_INFINITY);
+      num.properties.put("NaN", Double.NaN);
+      num.properties.put("EPSILON", Math.ulp(1d));
+      num.properties.put("MAX_VALUE", Double.MAX_VALUE);
+      num.properties.put("MIN_VALUE", Double.MIN_VALUE);
+      num.properties.put("MAX_SAFE_INTEGER", 9007199254740991d);
+      num.properties.put("MIN_SAFE_INTEGER", -9007199254740991d);
+      method(num, "isNaN", 1, (s, a) -> arg(a, 0) instanceof Double x && x.isNaN());
+      method(num, "isFinite", 1, (s, a) -> arg(a, 0) instanceof Double x && Double.isFinite(x));
+      method(
+          num,
+          "isInteger",
+          1,
+          (s, a) -> arg(a, 0) instanceof Double x && Double.isFinite(x) && x == Math.floor(x));
+      method(
+          num,
+          "isSafeInteger",
+          1,
+          (s, a) ->
+              arg(a, 0) instanceof Double x
+                  && Math.abs(x) <= 9007199254740991d
+                  && x == Math.floor(x));
+      export("isNaN", args -> Double.isNaN(number(arg(args, 0))));
+      export("isFinite", args -> Double.isFinite(number(arg(args, 0))));
+      export("Boolean", args -> truth(arg(args, 0)));
+      Obj math = new Obj(this, objectPrototype);
+      bind("Math", math);
+      math.properties.put("E", Math.E);
+      math.properties.put("PI", Math.PI);
+      math.properties.put("LN2", Math.log(2));
+      math.properties.put("LN10", Math.log(10));
+      math.properties.put("LOG2E", 1 / Math.log(2));
+      math.properties.put("LOG10E", Math.log10(Math.E));
+      math.properties.put("SQRT1_2", Math.sqrt(.5));
+      math.properties.put("SQRT2", Math.sqrt(2));
+      for (String name :
+          List.of(
+              "abs",
+              "acos",
+              "asin",
+              "atan",
+              "cbrt",
+              "ceil",
+              "clz32",
+              "cos",
+              "cosh",
+              "exp",
+              "expm1",
+              "floor",
+              "fround",
+              "f16round",
+              "log",
+              "log10",
+              "log1p",
+              "log2",
+              "round",
+              "sign",
+              "sin",
+              "sinh",
+              "sqrt",
+              "tan",
+              "tanh",
+              "trunc")) {
+        method(
+            math,
+            name,
+            1,
+            (s, args) -> {
+              double x = number(arg(args, 0));
+              return switch (name) {
+                case "abs" -> Math.abs(x);
+                case "acos" -> Math.acos(x);
+                case "asin" -> Math.asin(x);
+                case "atan" -> Math.atan(x);
+                case "cbrt" -> Math.cbrt(x);
+                case "ceil" -> Math.ceil(x);
+                case "clz32" -> (double) Integer.numberOfLeadingZeros(int32(x));
+                case "cos" -> Math.cos(x);
+                case "cosh" -> Math.cosh(x);
+                case "exp" -> Math.exp(x);
+                case "expm1" -> Math.expm1(x);
+                case "floor" -> Math.floor(x);
+                case "fround" -> (double) (float) x;
+                case "f16round" -> half(x);
+                case "log" -> Math.log(x);
+                case "log10" -> Math.log10(x);
+                case "log1p" -> Math.log1p(x);
+                case "log2" -> Math.log(x) / Math.log(2);
+                case "round" -> {
+                  if (!Double.isFinite(x) || x == 0) yield x;
+                  if (x >= -.5 && x < 0) yield -0d;
+                  double floor = Math.floor(x);
+                  yield x - floor < .5 ? floor : floor + 1;
+                }
+                case "sign" -> Math.signum(x);
+                case "sin" -> Math.sin(x);
+                case "sinh" -> Math.sinh(x);
+                case "sqrt" -> Math.sqrt(x);
+                case "tan" -> Math.tan(x);
+                case "tanh" -> Math.tanh(x);
+                case "trunc" -> x < 0 ? Math.ceil(x) : Math.floor(x);
+                default -> throw new AssertionError(name);
+              };
+            });
+      }
+      method(math, "pow", 2, (s, a) -> Math.pow(number(arg(a, 0)), number(arg(a, 1))));
+      method(math, "atan2", 2, (s, a) -> Math.atan2(number(arg(a, 0)), number(arg(a, 1))));
+      method(
+          math,
+          "imul",
+          2,
+          (s, a) -> (double) (int32(number(arg(a, 0))) * int32(number(arg(a, 1)))));
+      for (String name : List.of("max", "min", "hypot")) {
+        method(
+            math,
+            name,
+            2,
+            (s, args) -> {
+              double result =
+                  name.equals("hypot")
+                      ? 0d
+                      : name.equals("max") ? Double.NEGATIVE_INFINITY : Double.POSITIVE_INFINITY;
+              for (Object v : args) {
+                double n = number(v);
+                result =
+                    switch (name) {
+                      case "max" -> Math.max(result, n);
+                      case "min" -> Math.min(result, n);
+                      default -> Math.hypot(result, n);
+                    };
+              }
+              return result;
+            });
+      }
+    }
+
+    private static int int32(double x) {
+      return (int) (long) (x % 4294967296d);
+    }
+
+    private static double half(double x) {
+      double magnitude = Math.abs(x);
+      if (magnitude >= 65520) return Math.copySign(Double.POSITIVE_INFINITY, x);
+      double step = Math.scalb(1d, Math.max(-14, Math.getExponent(magnitude)) - 10);
+      return Math.rint(x / step) * step;
+    }
+
     private final Env globals = new Env(null);
     private final long budget;
     private long remaining;
@@ -923,6 +1075,7 @@ public final class Engine {
               "RangeError",
               "EvalError",
               "URIError")) bind(name, new ErrorConstructor(this, name));
+      numbers();
       arrays();
       strings();
       promises();
@@ -1441,7 +1594,27 @@ public final class Engine {
     if (v instanceof Double n) return n;
     if (v instanceof Boolean b) return b ? 1 : 0;
     if (v instanceof String s) {
-      if (s.isBlank()) return 0;
+      s = s.strip();
+      if (s.isEmpty()) return 0;
+      if (s.length() > 2 && s.charAt(0) == '0') {
+        int base =
+            switch (s.charAt(1)) {
+              case 'x', 'X' -> 16;
+              case 'o', 'O' -> 8;
+              case 'b', 'B' -> 2;
+              default -> 0;
+            };
+        if (base != 0) {
+          if (s.charAt(2) == '+' || s.charAt(2) == '-') return Double.NaN;
+          try {
+            return new java.math.BigInteger(s.substring(2), base).doubleValue();
+          } catch (NumberFormatException e) {
+            return Double.NaN;
+          }
+        }
+      }
+      if (!s.endsWith("Infinity") && s.chars().anyMatch(c -> "0123456789+-.eE".indexOf(c) < 0))
+        return Double.NaN;
       try {
         return Double.parseDouble(s);
       } catch (NumberFormatException ignored) {

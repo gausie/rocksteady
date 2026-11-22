@@ -249,6 +249,15 @@ public class Checks {
     jobs.run(Engine.compile("const next=async x=>await x+1;next(6).then(note);"));
     jobs.drainJobs();
     eq(7d, events.getLast());
+    eq(-0d, eval("Math.round(-0.5);"));
+    eq(-0d, eval("Math.min(0,-0);"));
+    eq(-2d, eval("Math.imul(0xFFFFFFFF,2);"));
+    eq(32d, eval("Math.clz32(4294967296);"));
+    eq(5d, eval("Math.hypot(3,4);"));
+    eq(1d, eval("Math.f16round(1.00048828125);"));
+    eq(false, eval("Number.isFinite('1');"));
+    eq(true, eval("Number.isNaN(Number('13f'));"));
+    eq(16d, eval("Number('0x10');"));
     eq(10d, eval("let n=0; while(n<10){ n=n+1; } n;"));
     eq(7d, eval("let x=7; {let x=3;} x;"));
     eq(3d, eval("{1+2;}"));
