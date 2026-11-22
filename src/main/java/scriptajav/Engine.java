@@ -1248,10 +1248,10 @@ public final class Engine {
         switch (name) {
           case "slice" -> output.properties.put(Long.toString(i - from), value);
           case "indexOf" -> {
-            if ((boolean) binary("===", value, first)) return (double) i;
+            if (strictEqual(value, first)) return (double) i;
           }
           case "includes" -> {
-            if ((boolean) binary("===", value, first)
+            if (strictEqual(value, first)
                 || Objects.equals(Double.NaN, value) && Objects.equals(Double.NaN, first))
               return true;
           }
@@ -2164,6 +2164,27 @@ public final class Engine {
     return String.valueOf(v);
   }
 
+  private static boolean strictEqual(Object x, Object y) {
+    if (x instanceof Double a) return y instanceof Double b && a.doubleValue() == b.doubleValue();
+    return x instanceof String || x instanceof Boolean ? x.equals(y) : x == y;
+  }
+
+  private static boolean looseEqual(Object x, Object y) {
+    if (x == null || x == UNDEFINED) return y == null || y == UNDEFINED;
+    if (y == null || y == UNDEFINED) return false;
+    if (x instanceof Obj a) {
+      if (y instanceof Obj) return x == y;
+      return looseEqual(primitive(a, false), y);
+    }
+    if (y instanceof Obj b) return looseEqual(x, primitive(b, false));
+    if (x instanceof Symbol || y instanceof Symbol) return x == y;
+    if (x instanceof Boolean
+        || y instanceof Boolean
+        || x instanceof String && y instanceof Double
+        || y instanceof String && x instanceof Double) return number(x) == number(y);
+    return strictEqual(x, y);
+  }
+
   private static Object binary(String op, Object x, Object y) {
     if (op.equals("in")) {
       Object key = propertyKey(x);
@@ -2194,13 +2215,8 @@ public final class Engine {
       for (Obj p = o.prototype; p != null; p = p.prototype) if (p == proto) return true;
       return false;
     }
-    if (op.equals("===") || op.equals("!==")) {
-      boolean same =
-          x instanceof Double a && y instanceof Double b
-              ? a.doubleValue() == b.doubleValue()
-              : x instanceof String ? x.equals(y) : x == y;
-      return same == op.equals("===");
-    }
+    if (op.equals("==") || op.equals("!=")) return looseEqual(x, y) == op.equals("==");
+    if (op.equals("===") || op.equals("!==")) return strictEqual(x, y) == op.equals("===");
     if (x instanceof Obj o) x = primitive(o, false);
     if (y instanceof Obj o) y = primitive(o, false);
     if (op.equals("+") && (x instanceof String || y instanceof String))

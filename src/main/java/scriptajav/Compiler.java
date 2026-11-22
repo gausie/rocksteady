@@ -88,7 +88,7 @@ final class Compiler {
       Set.of("+=", "-=", "*=", "/=", "%=", "<<=", ">>=", ">>>=", "|=", "&=", "^=");
   private static final Pattern TOKEN =
       Pattern.compile(
-          "[a-zA-Z_$][a-zA-Z_$0-9]*|0[xX][0-9a-fA-F]+|0[bB][01]+|0[oO][0-7]+|(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[Ee][+-]?[0-9]+)?|[+][+]|--|>>>=?|>>=?|<<=?|[+*/%&|^-]=|&&|[|][|]|[~&|^]|[?]|=>|===|!==|<=|>=|\\[|\\]|[:(){}.,;=+*/%<>!-]");
+          "[a-zA-Z_$][a-zA-Z_$0-9]*|0[xX][0-9a-fA-F]+|0[bB][01]+|0[oO][0-7]+|(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[Ee][+-]?[0-9]+)?|[+][+]|--|>>>=?|>>=?|<<=?|[+*/%&|^-]=|&&|[|][|]|[~&|^]|[?]|=>|===?|!==?|<=|>=|\\[|\\]|[:(){}.,;=+*/%<>!-]");
   private static final Set<String> RESERVED =
       Set.of(
           ("break case catch class const continue debugger default delete do else enum export"
@@ -877,7 +877,7 @@ final class Compiler {
             case "|" -> 4;
             case "^" -> 5;
             case "&" -> 6;
-            case "===", "!==" -> 7;
+            case "===", "!==", "==", "!=" -> 7;
             case "in", "instanceof", "<", ">", "<=", ">=" -> 8;
             case "<<", ">>", ">>>" -> 9;
             case "+", "-" -> 10;

@@ -309,6 +309,10 @@ public class Checks {
     fails("ReferenceError", () -> eval("function f(){return x;let x=2;}f();"));
     fails("ReferenceError", () -> eval("function f(){x=1;let x;}f();"));
     fails("TypeError", () -> eval("function f(){const x=1;x=2;}f();"));
+    eq(true, eval("null==undefined && null!=0 && true=='1' && false=='';"));
+    eq(true, eval("const x={valueOf(){return 42;}};x==42&&42==x&&x!='41';"));
+    eq(0d, eval("let hits=0;const x={valueOf(){hits++;}};x==null;x=={};hits;"));
+    eq(true, eval("NaN!=NaN&&0==-0&&'01'!='1'&&Symbol()!=false;"));
     eq(10d, eval("let n=0; while(n<10){ n=n+1; } n;"));
     eq(7d, eval("let x=7; {let x=3;} x;"));
     eq(3d, eval("{1+2;}"));
