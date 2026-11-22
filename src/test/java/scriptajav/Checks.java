@@ -288,6 +288,11 @@ public class Checks {
     eq(2d, eval("const x=2;function f(){const x=4;const indirect=eval;return indirect('x');}f();"));
     eq(4d, eval("function f(eval){return eval(3);} f(x=>x+1);"));
     fails("TypeError", () -> eval("Object.preventExtensions(this);eval('var newGlobal');"));
+    eq(4294967295d, eval("let n=-1;n>>>=32;n;"));
+    eq(16d, eval("2<<1+2;"));
+    eq(-1d, eval("~NaN;"));
+    eq(4d, eval("var eval=x=>x+1;eval(3);"));
+    fails("ReferenceError", () -> eval("eval('missing <<= 1');"));
     eq(10d, eval("let n=0; while(n<10){ n=n+1; } n;"));
     eq(7d, eval("let x=7; {let x=3;} x;"));
     eq(3d, eval("{1+2;}"));

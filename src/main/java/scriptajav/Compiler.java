@@ -78,9 +78,11 @@ final class Compiler {
     }
   }
 
+  private static final Set<String> COMPOUND =
+      Set.of("+=", "-=", "*=", "/=", "%=", "<<=", ">>=", ">>>=", "|=", "&=", "^=");
   private static final Pattern TOKEN =
       Pattern.compile(
-          "[a-zA-Z_$][a-zA-Z_$0-9]*|0[xX][0-9a-fA-F]+|0[bB][01]+|0[oO][0-7]+|(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[Ee][+-]?[0-9]+)?|[+][+]|--|[+*/%-]=|&&|[|][|]|[?]|=>|===|!==|<=|>=|\\[|\\]|[:(){}.,;=+*/%<>!-]");
+          "[a-zA-Z_$][a-zA-Z_$0-9]*|0[xX][0-9a-fA-F]+|0[bB][01]+|0[oO][0-7]+|(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[Ee][+-]?[0-9]+)?|[+][+]|--|>>>=?|>>=?|<<=?|[+*/%&|^-]=|&&|[|][|]|[~&|^]|[?]|=>|===|!==|<=|>=|\\[|\\]|[:(){}.,;=+*/%<>!-]");
   private static final Set<String> RESERVED =
       Set.of(
           ("break case catch class const continue debugger default delete do else enum export"
@@ -745,10 +747,14 @@ final class Compiler {
           switch (token) {
             case "||" -> 2;
             case "&&" -> 3;
-            case "===", "!==" -> 4;
-            case "in", "instanceof", "<", ">", "<=", ">=" -> 5;
-            case "+", "-" -> 6;
-            case "*", "/", "%" -> 7;
+            case "|" -> 4;
+            case "^" -> 5;
+            case "&" -> 6;
+            case "===", "!==" -> 7;
+            case "in", "instanceof", "<", ">", "<=", ">=" -> 8;
+            case "<<", ">>", ">>>" -> 9;
+            case "+", "-" -> 10;
+            case "*", "/", "%" -> 11;
             default -> 0;
           };
       if (p < min) break;
@@ -812,7 +818,7 @@ final class Compiler {
     int r;
     if (take("delete")) {
       int start = mark();
-      int value = expression(8);
+      int value = expression(12);
       var last = builder.instructions.getLast();
       if (last.op == Op.PROPERTY && last.dest == value) {
         builder.instructions.set(
@@ -881,7 +887,7 @@ final class Compiler {
         }
       }
     } else if (builder.async && take("await")) {
-      int input = expression(8);
+      int input = expression(12);
       return emit(Op.YIELD, builder.alloc(), input, 0, null);
     } else if (token.equals("function") || asyncFunction()) {
       boolean async = take("async");
@@ -890,12 +896,13 @@ final class Compiler {
       r = emit(Op.FUNCTION, builder.alloc(), 0, 0, code);
     } else if (token.equals("typeof")
         || token.equals("void")
+        || token.equals("~")
         || token.equals("!")
         || token.equals("-")
         || token.equals("+")) {
       String op = advance();
       int start = mark();
-      int arg = expression(8);
+      int arg = expression(12);
       // Only a bare reference may be unresolved under typeof.
       if (op.equals("typeof") && mark() == start + 1) {
         var ref = builder.instructions.get(start);
@@ -944,10 +951,10 @@ final class Compiler {
         emit(Op.SET, 0, next, 0, id);
         return old;
       }
-      if (min == 1 && Set.of("+=", "-=", "*=", "/=", "%=").contains(token)) {
+      if (min == 1 && COMPOUND.contains(token)) {
         String op = advance();
         int rhs = expression(1);
-        int result = emit(Op.BINARY, builder.alloc(), r, rhs, op.substring(0, 1));
+        int result = emit(Op.BINARY, builder.alloc(), r, rhs, op.substring(0, op.length() - 1));
         emit(Op.SET, 0, result, 0, id);
         return result;
       }

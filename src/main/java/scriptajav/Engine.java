@@ -1486,7 +1486,10 @@ public final class Engine {
       strings();
       promises();
       evalFunction = new Builtin(this, "eval", 1, (self, args) -> evaluate(arg(args, 0), null));
-      bind("eval", evalFunction);
+      Cell evalCell = new Cell(false, evalFunction);
+      evalCell.variable = true;
+      globals.cells.put("eval", evalCell);
+      globalObject.properties.put("eval", evalCell);
       bind("globalThis", globalObject);
       bind("undefined", UNDEFINED);
       bind("NaN", Double.NaN);
@@ -2000,6 +2003,7 @@ public final class Engine {
             case UNARY ->
                 r[d] =
                     switch ((String) data) {
+                      case "~" -> (double) ~int32(number(r[a]));
                       case "!" -> !truth(r[a]);
                       case "-" -> -number(r[a]);
                       case "typeof" -> typeOf(r[a]);
@@ -2130,6 +2134,12 @@ public final class Engine {
       b = 0;
     }
     return switch (op) {
+      case "&" -> (double) (Realm.int32(a) & Realm.int32(b));
+      case "|" -> (double) (Realm.int32(a) | Realm.int32(b));
+      case "^" -> (double) (Realm.int32(a) ^ Realm.int32(b));
+      case "<<" -> (double) (Realm.int32(a) << Realm.int32(b));
+      case ">>" -> (double) (Realm.int32(a) >> Realm.int32(b));
+      case ">>>" -> (double) Integer.toUnsignedLong(Realm.int32(a) >>> Realm.int32(b));
       case "+" -> a + b;
       case "-" -> a - b;
       case "*" -> a * b;
