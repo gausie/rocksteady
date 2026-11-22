@@ -116,7 +116,7 @@ public class Suite {
   }
 
   public static void main(String[] args) throws Exception {
-    var output = Path.of("build/suite.tsv");
+    var output = Path.of("build", args.length == 0 ? "suite.tsv" : args[0]);
     try (var out = Files.newBufferedWriter(output);
         var files = Files.walk(root)) {
       for (var file :

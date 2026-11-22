@@ -98,3 +98,5 @@ within a single Test262 pin and review changes to the runner itself.
 ## Live local dashboard
 
 Open [dashboard/index.html](dashboard/index.html) directly in a browser. With the hook enabled it polls the local feed every three seconds. The charts default to Test262 and pricing. Choose loops or object access, switch between time and allocation, or hover to inspect a commit. Dashed lines separate harness or benchmark changes. Missing data is shown as a dash. Run `tools/dashboard` to regenerate the feed from local Git notes.
+
+For a differential check, run `./gradlew verifyGeneric` with the pinned Test262 checkout. It compares every variant status from the normal interpreter with the generic arithmetic path. Use `-Dscriptajav.generic=true` on the Java command line to disable numeric specialization.

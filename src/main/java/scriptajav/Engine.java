@@ -2045,6 +2045,14 @@ public final class Engine {
             case FALSE -> {
               if (!truth(r[a])) f.pc = (Integer) data;
             }
+            case ADD -> {
+              if (r[a] instanceof Double left && r[b] instanceof Double right) r[d] = left + right;
+              else r[d] = binary("+", r[a], r[b]);
+            }
+            case LESS -> {
+              if (r[a] instanceof Double left && r[b] instanceof Double right) r[d] = left < right;
+              else r[d] = binary("<", r[a], r[b]);
+            }
             case BINARY -> r[d] = binary((String) data, r[a], r[b]);
             case UNARY ->
                 r[d] =

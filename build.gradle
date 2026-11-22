@@ -56,3 +56,17 @@ distributions {
         }
     }
 }
+
+tasks.register('verifyGeneric', JavaExec) {
+    dependsOn suite
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'scriptajav.Suite'
+    maxHeapSize = '768m'
+    systemProperty 'scriptajav.generic', 'true'
+    args 'generic.tsv'
+    doLast {
+        if (file('build/suite.tsv').bytes != file('build/generic.tsv').bytes) {
+            throw new GradleException('Optimized and generic variant results differ')
+        }
+    }
+}

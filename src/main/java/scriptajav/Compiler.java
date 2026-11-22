@@ -33,6 +33,8 @@ final class Compiler {
     MOVE,
     TYPE_NAME,
     FALSE,
+    ADD,
+    LESS,
     BINARY,
     UNARY,
     ARRAY,
@@ -251,7 +253,16 @@ final class Compiler {
     return advance();
   }
 
+  private static final boolean SPECIALIZE = !Boolean.getBoolean("scriptajav.generic");
+
   private int emit(Op op, int dest, int left, int right, Object data) {
+    if (SPECIALIZE && op == Op.BINARY)
+      op =
+          switch ((String) data) {
+            case "+" -> Op.ADD;
+            case "<" -> Op.LESS;
+            default -> op;
+          };
     if ((op == Op.GET || op == Op.SET) && "arguments".equals(data)) builder.usesArguments = true;
     builder.instructions.add(new Instruction(op, dest, left, right, data, pos));
     return dest;
