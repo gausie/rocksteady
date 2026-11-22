@@ -2,6 +2,7 @@ package scriptajav;
 
 import static scriptajav.Compiler.*;
 
+import java.math.BigInteger;
 import java.util.*;
 import java.util.function.Supplier;
 
@@ -1299,9 +1300,53 @@ public final class Engine {
       };
     }
 
+    private final Obj bigIntPrototype = new Obj(this, objectPrototype);
+
     private void numbers() {
+      Builtin big =
+          new Builtin(
+              this,
+              "BigInt",
+              1,
+              (self, args) -> BigInts.from(numericPrimitive(arg(args, 0)), true));
+      bind("BigInt", big);
+      big.properties.put("prototype", bigIntPrototype);
+      bigIntPrototype.properties.put("constructor", big);
+      method(
+          bigIntPrototype,
+          "valueOf",
+          0,
+          (self, args) -> {
+            if (!(self instanceof BigInteger)) throw new Error("TypeError", "Expected BigInt");
+            return self;
+          });
+      method(
+          bigIntPrototype,
+          "toString",
+          0,
+          (self, args) -> {
+            if (!(self instanceof BigInteger n)) throw new Error("TypeError", "Expected BigInt");
+            int radix = arg(args, 0) == UNDEFINED ? 10 : integer(args[0]);
+            if (radix < 2 || radix > 36) throw new Error("RangeError", "Invalid radix");
+            return n.toString(radix);
+          });
+      for (String name : List.of("asIntN", "asUintN"))
+        method(
+            big,
+            name,
+            2,
+            (self, args) -> {
+              double width = number(arg(args, 0));
+              if (width <= -1 || width > 9007199254740991d)
+                throw new Error("RangeError", "Invalid width");
+              return BigInts.truncate(
+                  width,
+                  BigInts.from(numericPrimitive(arg(args, 1)), false),
+                  name.equals("asIntN"));
+            });
       Builtin num =
-          new Builtin(this, "Number", 1, (self, args) -> args.length == 0 ? 0d : number(args[0]));
+          new Builtin(
+              this, "Number", 1, (self, args) -> args.length == 0 ? 0d : explicitNumber(args[0]));
       bind("Number", num);
       num.properties.put("POSITIVE_INFINITY", Double.POSITIVE_INFINITY);
       num.properties.put("NEGATIVE_INFINITY", Double.NEGATIVE_INFINITY);
@@ -1699,6 +1744,7 @@ public final class Engine {
           || v == UNDEFINED
           || v instanceof String
           || v instanceof Boolean
+          || v instanceof BigInteger
           || v instanceof Symbol
           || v instanceof Obj o && o.owner == this) return v;
       if (v instanceof Double) return v;
@@ -1937,6 +1983,10 @@ public final class Engine {
                         : key.equals("message") ? err.getMessage() : UNDEFINED;
                 break;
               }
+              if (r[a] instanceof BigInteger) {
+                r[d] = bigIntPrototype.get(key);
+                break;
+              }
               if (r[a] instanceof String text) {
                 long index = Obj.index(key);
                 if (key.equals("length")) r[d] = (double) text.length();
@@ -2084,9 +2134,9 @@ public final class Engine {
             case UNARY ->
                 r[d] =
                     switch ((String) data) {
-                      case "~" -> (double) ~int32(number(r[a]));
+                      case "~" -> bitNot(numericPrimitive(r[a]));
                       case "!" -> !truth(r[a]);
-                      case "-" -> -number(r[a]);
+                      case "-" -> negate(numericPrimitive(r[a]));
                       case "typeof" -> typeOf(r[a]);
                       case "void" -> UNDEFINED;
                       default -> number(r[a]);
@@ -2107,6 +2157,7 @@ public final class Engine {
   private static String typeOf(Object value) {
     if (value == UNDEFINED) return "undefined";
     if (value instanceof Double) return "number";
+    if (value instanceof BigInteger) return "bigint";
     if (value instanceof String) return "string";
     if (value instanceof Boolean) return "boolean";
     if (value instanceof Symbol) return "symbol";
@@ -2127,14 +2178,35 @@ public final class Engine {
   private static boolean truth(Object v) {
     return v != null
         && v != UNDEFINED
+        && (!(v instanceof BigInteger n) || n.signum() != 0)
         && !Boolean.FALSE.equals(v)
         && !"".equals(v)
         && (!(v instanceof Double n) || n != 0 && !n.isNaN());
   }
 
+  private static Object numericPrimitive(Object value) {
+    return value instanceof Obj obj ? primitive(obj, false) : value;
+  }
+
+  private static Object negate(Object value) {
+    if (value instanceof BigInteger n) return n.negate();
+    return -number(value);
+  }
+
+  private static Object bitNot(Object value) {
+    if (value instanceof BigInteger n) return n.not();
+    return (double) ~Realm.int32(number(value));
+  }
+
+  private static double explicitNumber(Object value) {
+    Object v = numericPrimitive(value);
+    return v instanceof BigInteger n ? n.doubleValue() : number(v);
+  }
+
   private static double number(Object v) {
     if (v instanceof Obj obj) v = primitive(obj, false);
-    if (v instanceof Symbol) throw new Error("TypeError", "Cannot convert a Symbol to number");
+    if (v instanceof Symbol || v instanceof BigInteger)
+      throw new Error("TypeError", "Cannot implicitly convert to number");
     if (v == null) return 0;
     if (v instanceof Double n) return n;
     if (v instanceof Boolean b) return b ? 1 : 0;
@@ -2177,7 +2249,9 @@ public final class Engine {
 
   private static boolean strictEqual(Object x, Object y) {
     if (x instanceof Double a) return y instanceof Double b && a.doubleValue() == b.doubleValue();
-    return x instanceof String || x instanceof Boolean ? x.equals(y) : x == y;
+    return x instanceof String || x instanceof Boolean || x instanceof BigInteger
+        ? x.equals(y)
+        : x == y;
   }
 
   private static boolean looseEqual(Object x, Object y) {
@@ -2189,6 +2263,8 @@ public final class Engine {
     }
     if (y instanceof Obj b) return looseEqual(x, primitive(b, false));
     if (x instanceof Symbol || y instanceof Symbol) return x == y;
+    if (x instanceof BigInteger a) return Objects.equals(BigInts.compare(a, y), 0);
+    if (y instanceof BigInteger b) return Objects.equals(BigInts.compare(b, x), 0);
     if (x instanceof Boolean
         || y instanceof Boolean
         || x instanceof String && y instanceof Double
@@ -2232,6 +2308,7 @@ public final class Engine {
     if (y instanceof Obj o) y = primitive(o, false);
     if (op.equals("+") && (x instanceof String || y instanceof String))
       return string(x) + string(y);
+    if (x instanceof BigInteger || y instanceof BigInteger) return BigInts.binary(op, x, y);
     double a = number(x), b = number(y);
     if (x instanceof String s
         && y instanceof String t

@@ -322,6 +322,14 @@ public class Checks {
     eq(256d, eval("255+1;"));
     eq(0.25d, eval("0.125+0.125;"));
     eq(Double.NaN, eval("Infinity+-Infinity;"));
+    eq(true, eval("9007199254740993n>9007199254740992 && 9007199254740993n!='9007199254740992';"));
+    eq(true, eval("BigInt('0xff')===255n&&BigInt.asIntN(8,255n)===-1n;"));
+    eq(true, eval("!0n && 1n==true && 0n!=null;"));
+    eq("10000000000000000", eval("(1n<<64n).toString(16);"));
+    eq(true, eval("-7n/3n===-2n&&-7n%3n===-1n;"));
+    fails("TypeError", () -> eval("1n+1;"));
+    fails("RangeError", () -> eval("1n/0n;"));
+    fails("RangeError", () -> eval("1n<<99999999999n;"));
     eq(10d, eval("let n=0; while(n<10){ n=n+1; } n;"));
     eq(7d, eval("let x=7; {let x=3;} x;"));
     eq(3d, eval("{1+2;}"));

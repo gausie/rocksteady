@@ -88,7 +88,7 @@ final class Compiler {
       Set.of("+=", "-=", "*=", "/=", "%=", "<<=", ">>=", ">>>=", "|=", "&=", "^=");
   private static final Pattern TOKEN =
       Pattern.compile(
-          "[a-zA-Z_$][a-zA-Z_$0-9]*|0[xX][0-9a-fA-F]+|0[bB][01]+|0[oO][0-7]+|(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[Ee][+-]?[0-9]+)?|[+][+]|--|>>>=?|>>=?|<<=?|[+*/%&|^-]=|&&|[|][|]|[~&|^]|[?]|=>|===?|!==?|<=|>=|\\[|\\]|[:(){}.,;=+*/%<>!-]");
+          "[a-zA-Z_$][a-zA-Z_$0-9]*|(?:0[xX][0-9a-fA-F]+|0[bB][01]+|0[oO][0-7]+|0|[1-9][0-9]*)n|0[xX][0-9a-fA-F]+|0[bB][01]+|0[oO][0-7]+|(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[Ee][+-]?[0-9]+)?|[+][+]|--|>>>=?|>>=?|<<=?|[+*/%&|^-]=|&&|[|][|]|[~&|^]|[?]|=>|===?|!==?|<=|>=|\\[|\\]|[:(){}.,;=+*/%<>!-]");
   private static final Set<String> RESERVED =
       Set.of(
           ("break case catch class const continue debugger default delete do else enum export"
@@ -1050,20 +1050,24 @@ final class Compiler {
     } else if (!token.isEmpty()
         && (Character.isDigit(token.charAt(0)) || token.startsWith(".") && token.length() > 1)) {
       String literal = advance();
-      int radix =
-          literal.length() > 2 && literal.charAt(0) == '0'
-              ? switch (literal.charAt(1)) {
-                case 'x', 'X' -> 16;
-                case 'b', 'B' -> 2;
-                case 'o', 'O' -> 8;
-                default -> 10;
-              }
-              : 10;
-      r =
-          value(
-              radix == 10
-                  ? Double.parseDouble(literal)
-                  : new java.math.BigInteger(literal.substring(2), radix).doubleValue());
+      if (literal.endsWith("n"))
+        r = value(BigInts.parse(literal.substring(0, literal.length() - 1)));
+      else {
+        int radix =
+            literal.length() > 2 && literal.charAt(0) == '0'
+                ? switch (literal.charAt(1)) {
+                  case 'x', 'X' -> 16;
+                  case 'b', 'B' -> 2;
+                  case 'o', 'O' -> 8;
+                  default -> 10;
+                }
+                : 10;
+        r =
+            value(
+                radix == 10
+                    ? Double.parseDouble(literal)
+                    : new java.math.BigInteger(literal.substring(2), radix).doubleValue());
+      }
     } else {
       String id = name();
       if (!construct && min == 1 && take("=")) {
