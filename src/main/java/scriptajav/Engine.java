@@ -403,7 +403,7 @@ public final class Engine {
     final Code code;
     final Object[] regs;
     final int dest;
-    Env env;
+    Env env, variables;
     int pc;
     Object result = UNDEFINED;
     Closure callee;
@@ -414,6 +414,7 @@ public final class Engine {
     Frame(Code code, Env env, int dest) {
       this.code = code;
       this.env = env;
+      this.variables = env;
       this.dest = dest;
       regs = new Object[code.registers()];
     }
@@ -1413,6 +1414,50 @@ public final class Engine {
       return Math.rint(x / step) * step;
     }
 
+    private Builtin evalFunction;
+
+    private Object evaluate(Object source, Frame caller) {
+      if (!(source instanceof String text)) return source;
+      return boundary(
+          () -> {
+            boolean strict = caller != null && caller.code.strict();
+            Code code = new Compiler(text).evalCode(strict);
+            Env scope = new Env(caller == null ? globals : caller.env);
+            Frame frame = new Frame(code, scope, Frame.SCRIPT);
+            frame.receiver = caller == null ? globalObject : caller.receiver;
+            frame.pc = 1;
+            enter(frame, code.instructions().getFirst().data());
+            if (!code.strict()) {
+              Env target = caller == null ? globals : caller.variables;
+              for (var entry : scope.cells.entrySet()) {
+                if (!entry.getValue().variable) continue;
+                String name = entry.getKey();
+                for (Env e = scope.parent; e != target; e = e.parent)
+                  if (e.cells.containsKey(name))
+                    throw new Error("SyntaxError", "Conflicting lexical binding " + name);
+                Cell old = target.cells.get(name);
+                if (old != null && !old.variable)
+                  throw new Error("SyntaxError", "Conflicting binding " + name);
+                if (old == null && target == globals && !globalObject.extensible)
+                  throw new Error("TypeError", "Cannot add global " + name);
+              }
+              for (var entry : scope.cells.entrySet()) {
+                Cell declared = entry.getValue();
+                if (!declared.variable) continue;
+                String name = entry.getKey();
+                Cell old = target.cells.putIfAbsent(name, declared);
+                if (old != null) {
+                  if (declared.value instanceof Closure) old.value = declared.value;
+                  entry.setValue(old);
+                }
+                if (target == globals) globalObject.properties.put(name, entry.getValue());
+              }
+              frame.variables = target;
+            }
+            return execute(frame);
+          });
+    }
+
     private final Env globals = new Env(null);
     private final long budget;
     private long remaining;
@@ -1440,6 +1485,8 @@ public final class Engine {
       arrays();
       strings();
       promises();
+      evalFunction = new Builtin(this, "eval", 1, (self, args) -> evaluate(arg(args, 0), null));
+      bind("eval", evalFunction);
       bind("globalThis", globalObject);
       bind("undefined", UNDEFINED);
       bind("NaN", Double.NaN);
@@ -1625,7 +1672,9 @@ public final class Engine {
       for (int i = 0; i < arity; i++) {
         Object value = i < args.length ? args[i] : UNDEFINED;
         if (dest == Frame.HOST_CALL) value = importValue(value);
-        params.cells.put(c.code.params().get(i), new Cell(false, value));
+        Cell param = new Cell(false, value);
+        param.variable = true;
+        params.cells.put(c.code.params().get(i), param);
       }
       if (dest == Frame.HOST_CALL) for (int i = arity; i < args.length; i++) importValue(args[i]);
       if (!c.code.arrow()
@@ -1858,14 +1907,15 @@ public final class Engine {
               if (fn.code.arrow()) fn.lexicalThis = f.receiver;
               r[d] = fn;
             }
-            case CALL, CONSTRUCT -> {
+            case EVAL, CALL, CONSTRUCT -> {
               var indices = (List<Integer>) data;
               Object[] args = new Object[indices.size()];
               for (int k = 0; k < args.length; k++) args[k] = r[indices.get(k)];
-              if (r[a] == promiseConstructor && i.op() == Op.CONSTRUCT)
+              if (i.op() == Op.EVAL && r[a] == evalFunction) r[d] = evaluate(arg(args, 0), f);
+              else if (r[a] == promiseConstructor && i.op() == Op.CONSTRUCT)
                 r[d] = constructPromise(arg(args, 0));
               else if (r[a] instanceof Builtin nativeFn
-                  && (i.op() == Op.CALL
+                  && (i.op() != Op.CONSTRUCT
                       || nativeFn == arrayConstructor
                       || nativeFn == objectConstructor))
                 r[d] = nativeFn.body.apply(b < 0 ? UNDEFINED : r[b], args);

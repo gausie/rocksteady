@@ -1,3 +1,4 @@
 .gradle/
 build/
 test262/
+dashboard/history.js

@@ -282,6 +282,12 @@ public class Checks {
         eval(
             "let count=0;const n={valueOf(){count++;return"
                 + " 0;}};[].includes(1,n);[].indexOf(1,n);count;"));
+    eq(42d, eval("function f(x){eval('var y=2;x=x+y');return x;}f(40);"));
+    eq(3d, eval("function f(x){return eval('arguments[0]');}f(3);"));
+    eq("undefined", eval("function f(){'use strict';eval('var x=1');return typeof x;}f();"));
+    eq(2d, eval("const x=2;function f(){const x=4;const indirect=eval;return indirect('x');}f();"));
+    eq(4d, eval("function f(eval){return eval(3);} f(x=>x+1);"));
+    fails("TypeError", () -> eval("Object.preventExtensions(this);eval('var newGlobal');"));
     eq(10d, eval("let n=0; while(n<10){ n=n+1; } n;"));
     eq(7d, eval("let x=7; {let x=3;} x;"));
     eq(3d, eval("{1+2;}"));

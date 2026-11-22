@@ -70,3 +70,4 @@ report=dest/'summary.json'
 report.write_text(json.dumps(summary,indent=2)+'\n')
 git('notes','--ref=metrics','add','-f','-F',str(report),sha)
 print(sha[:10],summary['counts'],summary['median_ns'],summary['median_bytes'],flush=True)
+subprocess.run(['tools/dashboard'],check=True)

@@ -94,3 +94,7 @@ Scriptajav/Rhino median nanoseconds per invocation. The loop adds the integers
 it back. Dashes indicate workloads introduced after a commit. The pricing
 workload is present across the entire history. Compare counts only
 within a single Test262 pin and review changes to the runner itself.
+
+## Live local dashboard
+
+Open [dashboard/index.html](dashboard/index.html) directly in a browser. With the hook enabled it polls the local feed every three seconds. The charts default to Test262 and pricing. Choose loops or object access, switch between time and allocation, or hover to inspect a commit. Dashed lines separate harness or benchmark changes. Missing data is shown as a dash. Run `tools/dashboard` to regenerate the feed from local Git notes.

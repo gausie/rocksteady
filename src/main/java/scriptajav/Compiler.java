@@ -13,6 +13,7 @@ final class Compiler {
     LEAVE,
     FUNCTION,
     CALL,
+    EVAL,
     CONSTRUCT,
     TRY,
     THROW,
@@ -339,6 +340,11 @@ final class Compiler {
     statement(true);
     if (scope.size() == count) throw syntax("Expected export declaration");
     for (String id : scope.keySet()) if (count-- <= 0) export(id, id);
+  }
+
+  Code evalCode(boolean strict) {
+    builder.strict = strict;
+    return compile();
   }
 
   Code compile() {
@@ -967,6 +973,9 @@ final class Compiler {
         receiver = r;
         r = emit(Op.PROPERTY, builder.alloc(), r, 0, key);
       } else if (take("(")) {
+        var ref = builder.instructions.getLast();
+        boolean direct = !construct && ref.op == Op.GET && ref.dest == r && "eval".equals(ref.data);
+        if (direct) builder.usesArguments = true;
         var args = new ArrayList<Integer>();
         if (!take(")")) {
           do {
@@ -976,7 +985,7 @@ final class Compiler {
         }
         r =
             emit(
-                construct ? Op.CONSTRUCT : Op.CALL,
+                construct ? Op.CONSTRUCT : direct ? Op.EVAL : Op.CALL,
                 builder.alloc(),
                 r,
                 receiver,

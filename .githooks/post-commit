@@ -1,2 +1,6 @@
 #!/bin/sh
-tools/track || echo 'Metrics missing for this commit. Run tools/track to retry.' >&2
+tools/dashboard running
+if ! tools/track; then
+    tools/dashboard failed
+    echo 'Measurements or dashboard update missing. Run tools/track to retry.' >&2
+fi
