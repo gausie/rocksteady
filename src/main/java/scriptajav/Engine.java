@@ -1701,6 +1701,8 @@ public final class Engine {
           || v instanceof Boolean
           || v instanceof Symbol
           || v instanceof Obj o && o.owner == this) return v;
+      if (v instanceof Double) return v;
+      if (v instanceof Integer n && n >= 0 && n < 256) return SmallIntegers.values[n];
       if (v instanceof Number n) return n.doubleValue();
       throw new IllegalArgumentException("Unsupported or foreign value");
     }
@@ -2111,6 +2113,15 @@ public final class Engine {
     if (value instanceof Host || value instanceof Closure || value instanceof Builtin)
       return "function";
     return "object";
+  }
+
+  // Host Integer arguments can share immutable JS Number values across realms.
+  private static final class SmallIntegers {
+    static final Double[] values = new Double[256];
+
+    static {
+      for (int i = 0; i < values.length; i++) values[i] = (double) i;
+    }
   }
 
   private static boolean truth(Object v) {

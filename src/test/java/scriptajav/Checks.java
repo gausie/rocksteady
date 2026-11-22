@@ -148,6 +148,9 @@ public class Checks {
     Object[] supplied = {123};
     eq(123d, owner.call(identity, supplied));
     eq(123, supplied[0]);
+    for (int n : new int[] {-1, 0, 1, 255, 256, Integer.MAX_VALUE})
+      eq((double) n, owner.call(identity, n));
+    eq(-0d, owner.call(identity, -0d));
     eq(Engine.UNDEFINED, owner.call(identity));
     try {
       owner.call(identity, 1, eval("({});"));
@@ -313,6 +316,12 @@ public class Checks {
     eq(true, eval("const x={valueOf(){return 42;}};x==42&&42==x&&x!='41';"));
     eq(0d, eval("let hits=0;const x={valueOf(){hits++;}};x==null;x=={};hits;"));
     eq(true, eval("NaN!=NaN&&0==-0&&'01'!='1'&&Symbol()!=false;"));
+    eq(-0d, eval("-0+-0;"));
+    eq(0d, eval("1+-1;"));
+    eq(255d, eval("254+1;"));
+    eq(256d, eval("255+1;"));
+    eq(0.25d, eval("0.125+0.125;"));
+    eq(Double.NaN, eval("Infinity+-Infinity;"));
     eq(10d, eval("let n=0; while(n<10){ n=n+1; } n;"));
     eq(7d, eval("let x=7; {let x=3;} x;"));
     eq(3d, eval("{1+2;}"));
