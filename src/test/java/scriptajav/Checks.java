@@ -293,6 +293,7 @@ public class Checks {
     eq(-1d, eval("~NaN;"));
     eq(4d, eval("var eval=x=>x+1;eval(3);"));
     fails("ReferenceError", () -> eval("eval('missing <<= 1');"));
+    eq(false, eval("Object.keys(globalThis).includes('eval');"));
     eq(10d, eval("let n=0; while(n<10){ n=n+1; } n;"));
     eq(7d, eval("let x=7; {let x=3;} x;"));
     eq(3d, eval("{1+2;}"));

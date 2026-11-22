@@ -1490,6 +1490,7 @@ public final class Engine {
       evalCell.variable = true;
       globals.cells.put("eval", evalCell);
       globalObject.properties.put("eval", evalCell);
+      globalObject.setAttributes("eval", Attributes.METHOD);
       bind("globalThis", globalObject);
       bind("undefined", UNDEFINED);
       bind("NaN", Double.NaN);
