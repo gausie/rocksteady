@@ -216,6 +216,16 @@ public class Checks {
     eq(Engine.UNDEFINED, eval("let x=3;globalThis.x;"));
     eq(Engine.UNDEFINED, eval("this.undefined=42;this.undefined;"));
     fails("TypeError", () -> eval("'use strict';this.Infinity=42;"));
+    var graph =
+        Map.of(
+            "a", "import {bump} from 'b';export let n=41;bump();export function inc(){n=n+1;}",
+            "b", "import {inc} from 'a';export function bump(){inc();}");
+    eq(42d, new Engine.Realm().runModule("a", graph::get).get("n"));
+    var graph2 = Map.of("a", "import {x as y} from 'b'; y=3;", "b", "export let x=1;");
+    fails("TypeError", () -> new Engine.Realm().runModule("a", graph2::get));
+    fails(
+        "ResolutionError",
+        () -> new Engine.Realm().runModule("a", Map.of("a", "import 'missing';")::get));
     eq(10d, eval("let n=0; while(n<10){ n=n+1; } n;"));
     eq(7d, eval("let x=7; {let x=3;} x;"));
     eq(3d, eval("{1+2;}"));

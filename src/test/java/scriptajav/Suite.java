@@ -34,12 +34,19 @@ public class Suite {
   }
 
   static String run(String source, Map<String, Object> meta, List<?> flags) {
+    return run(source, meta, flags, root.resolve("entry.js"));
+  }
+
+  static String run(String source, Map<String, Object> meta, List<?> flags, Path file) {
     Map<?, ?> negative = (Map<?, ?>) meta.getOrDefault("negative", Map.of());
     Object phase = negative.get("phase");
-    if (flags.contains("module")) return "unsupported-module";
+    boolean module = flags.contains("module");
     Engine.Script script;
     try {
-      script = Engine.compile(source);
+      if (module) {
+        new Compiler(source).module();
+        script = null;
+      } else script = Engine.compile(source);
     } catch (Engine.Error e) {
       if ("parse".equals(phase) && e.kind.equals(negative.get("type")))
         return "unverified-negative";
@@ -67,7 +74,29 @@ public class Suite {
       }
     }
     try {
-      realm.run(script);
+      if (module) {
+        realm.runModule(
+            file.toString(),
+            new Engine.ModuleResolver() {
+              public String resolve(String from, String spec) {
+                if (!(spec.startsWith("./") || spec.startsWith("../"))) return null;
+                Path target = Path.of(from).resolveSibling(spec).normalize();
+                return target.startsWith(root) && target.toString().endsWith(".js")
+                    ? target.toString()
+                    : null;
+              }
+
+              public String source(String id) {
+                if (id.equals(file.toString())) return source;
+                try {
+                  var path = Path.of(id).toRealPath();
+                  return path.startsWith(root.toRealPath()) ? Files.readString(path) : null;
+                } catch (java.io.IOException e) {
+                  return null;
+                }
+              }
+            });
+      } else realm.run(script);
       if (async) {
         realm.drainJobs();
         if (signals.isEmpty()) return "async-incomplete";
@@ -75,6 +104,7 @@ public class Suite {
       }
       return phase == null ? "harness-pass" : "fail";
     } catch (Engine.Error e) {
+      if (e.kind.equals("ResolutionError")) return "resolution-error";
       if (e.kind.equals("Throw")) return "fail";
       if (e.kind.equals("Cancelled")) return "limit";
       return "runtime".equals(phase) && e.kind.equals(negative.get("type"))
@@ -112,7 +142,8 @@ public class Suite {
         for (String mode : modes) {
           String status;
           try {
-            status = run(mode.equals("strict") ? "'use strict';\n" + source : source, meta, flags);
+            status =
+                run(mode.equals("strict") ? "'use strict';\n" + source : source, meta, flags, file);
           } catch (RuntimeException | StackOverflowError e) {
             status = "runner-" + e.getClass().getSimpleName();
           }

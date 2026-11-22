@@ -256,6 +256,81 @@ final class Compiler {
     builder.instructions.set(i, new Instruction(x.op, x.dest, x.left, x.right, data, x.offset));
   }
 
+  record Dependency(String source, Map<String, String> imports) {}
+
+  record ModuleCode(Code code, List<Dependency> dependencies, Map<String, String> exports) {}
+
+  private List<Dependency> dependencies;
+  private Map<String, String> exports;
+
+  ModuleCode module() {
+    builder.strict = true;
+    dependencies = new ArrayList<>();
+    exports = new LinkedHashMap<>();
+    Code code = compile();
+    return new ModuleCode(code, List.copyOf(dependencies), Map.copyOf(exports));
+  }
+
+  private void export(String external, String local) {
+    if (exports.putIfAbsent(external, local) != null) throw syntax("Duplicate export " + external);
+  }
+
+  private void endItem() {
+    if (!take(";") && !lineBefore && !token.isEmpty()) throw syntax("Expected ;");
+  }
+
+  private void importItem() {
+    Map<String, String> names = new LinkedHashMap<>();
+    if (decoded == null) {
+      if (take("{")) {
+        while (!take("}")) {
+          String external = take("default") ? "default" : name();
+          String local = take("as") ? name() : external;
+          if (names.putIfAbsent(local, external) != null) throw syntax("Duplicate import");
+          if (!take(",")) {
+            need("}");
+            break;
+          }
+        }
+      } else names.put(name(), "default");
+      need("from");
+    }
+    if (decoded == null) throw syntax("Expected module specifier");
+    dependencies.add(new Dependency(decoded, Map.copyOf(names)));
+    advance();
+    endItem();
+  }
+
+  private void exportItem() {
+    if (take("{")) {
+      while (!take("}")) {
+        String local = name();
+        String external = take("as") ? (take("default") ? "default" : name()) : local;
+        export(external, local);
+        if (!take(",")) {
+          need("}");
+          break;
+        }
+      }
+      endItem();
+      return;
+    }
+    if (take("default")) {
+      declare("*default*", new Binding(true, null));
+      int value = expression(1);
+      emit(Op.INIT, 0, value, 0, "*default*");
+      export("default", "*default*");
+      endItem();
+      return;
+    }
+    if (!Set.of("const", "let", "function", "async").contains(token))
+      throw syntax("Unsupported export");
+    int count = scope.size();
+    statement(true);
+    if (scope.size() == count) throw syntax("Expected export declaration");
+    for (String id : scope.keySet()) if (count-- <= 0) export(id, id);
+  }
+
   Code compile() {
     block(true);
     return finish(List.of());
@@ -285,6 +360,16 @@ final class Compiler {
     emit(Op.ENTER, 0, 0, 0, null);
     boolean directives = start == 0;
     while (!token.isEmpty() && !token.equals("}")) {
+      if (script && dependencies != null) {
+        if (take("import")) {
+          importItem();
+          continue;
+        }
+        if (take("export")) {
+          exportItem();
+          continue;
+        }
+      }
       String first = token;
       int before = mark();
       statement(true);
@@ -295,6 +380,15 @@ final class Compiler {
     }
     if (script) {
       if (!token.isEmpty()) throw syntax("Unexpected }");
+      if (dependencies != null) {
+        Set<String> declared = new HashSet<>(scope.keySet());
+        declared.addAll(builder.vars);
+        for (Dependency d : dependencies)
+          for (String local : d.imports.keySet())
+            if (!declared.add(local)) throw syntax("Duplicate import " + local);
+        for (String id : exports.values())
+          if (!declared.contains(id)) throw syntax("Missing binding " + id);
+      }
     } else need("}");
     for (String id : builder.varScopes.pop()) {
       Binding b = scope.get(id);

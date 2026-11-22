@@ -249,12 +249,35 @@ public final class Engine {
     }
   }
 
+  private record ModuleSource(String id, String source) {}
+
+  @FunctionalInterface
+  public interface ModuleResolver {
+    String source(String id);
+
+    default String resolve(String from, String specifier) {
+      return specifier;
+    }
+  }
+
   private static final class Env {
+    Set<String> imports = Set.of();
     final Env parent;
     final Map<String, Cell> cells = new HashMap<>();
 
     Env(Env parent) {
       this.parent = parent;
+    }
+
+    Cell writable(String id) {
+      for (Env e = this; e != null; e = e.parent) {
+        Cell c = e.cells.get(id);
+        if (c == null) continue;
+        if (e.imports.contains(id)) throw new Error("TypeError", "Cannot assign import");
+        if (c.value == EMPTY) throw new Error("ReferenceError", "Uninitialized " + id);
+        return c;
+      }
+      throw new Error("ReferenceError", "Unknown " + id);
     }
 
     Cell resolve(String id) {
@@ -752,6 +775,106 @@ public final class Engine {
       throw new Error("Cancelled", "Execution limit exceeded");
     }
 
+    @SuppressWarnings("unchecked")
+    private void enter(Frame f, Object data) {
+      var bindings = (Map<String, Binding>) data;
+      if (bindings.isEmpty() && (f.pc != 1 || f.code.vars().isEmpty())) return;
+      if (f.pc != 1) f.env = new Env(f.env);
+      for (var entry : bindings.entrySet()) {
+        var existing = f.env.cells.get(entry.getKey());
+        if (existing != null && !(entry.getValue().function() != null && existing.variable))
+          throw new Error("SyntaxError", "Duplicate " + entry.getKey());
+      }
+      if (f.pc == 1) {
+        for (String id : f.code.vars()) {
+          var prior = f.env.cells.get(id);
+          if (f.env == globals && prior != null && !prior.variable)
+            throw new Error("SyntaxError", "Duplicate " + id);
+        }
+        for (String id : f.code.vars()) {
+          Cell variable = f.env.cells.computeIfAbsent(id, k -> new Cell(false, UNDEFINED));
+          variable.variable = true;
+          if (f.env == globals) globalObject.properties.put(id, variable);
+        }
+      }
+      for (var entry : bindings.entrySet()) {
+        Binding binding = entry.getValue();
+        Object v =
+            binding.function() == null ? EMPTY : new Closure(this, binding.function(), f.env);
+        var cell = new Cell(binding.constant(), v);
+        cell.variable = binding.function() != null;
+        f.env.cells.put(entry.getKey(), cell);
+        if (f.env == globals && cell.variable) globalObject.properties.put(entry.getKey(), cell);
+      }
+    }
+
+    private final class ModuleInstance {
+      final ModuleCode source;
+      final Env env = new Env(globals);
+      final Frame frame;
+
+      ModuleInstance(ModuleCode source) {
+        this.source = source;
+        env.imports = new HashSet<>();
+        frame = new Frame(source.code(), env, Frame.DISCARD);
+        frame.pc = 1;
+        enter(frame, source.code().instructions().getFirst().data());
+      }
+    }
+
+    /** Link a graph supplied by the host. No file or network access is implicit. */
+    public Map<String, Object> runModule(String entry, ModuleResolver resolver) {
+      return runGraph(entry, resolver);
+    }
+
+    private Map<String, Object> runGraph(String entry, ModuleResolver resolver) {
+      Map<String, ModuleInstance> graph = new LinkedHashMap<>();
+      List<ModuleInstance> order = new ArrayList<>();
+      boundary(
+          () -> {
+            link(new ModuleSource(entry, resolver.source(entry)), resolver, graph, order, 0);
+            for (ModuleInstance instance : order) execute(instance.frame);
+            return UNDEFINED;
+          });
+      ModuleInstance root = graph.get(entry);
+      Map<String, Object> values = new LinkedHashMap<>();
+      root.source.exports().forEach((key, id) -> values.put(key, root.env.resolve(id).value));
+      return Collections.unmodifiableMap(values);
+    }
+
+    private ModuleInstance link(
+        ModuleSource input,
+        ModuleResolver resolver,
+        Map<String, ModuleInstance> graph,
+        List<ModuleInstance> order,
+        int depth) {
+      if (depth > 128) throw new Error("RangeError", "Module depth limit");
+      if (graph.containsKey(input.id())) return graph.get(input.id());
+      if (input.source() == null)
+        throw new Error("ResolutionError", "Missing module " + input.id());
+      ModuleInstance instance = new ModuleInstance(new Compiler(input.source()).module());
+      graph.put(input.id(), instance);
+      for (Dependency dep : instance.source.dependencies()) {
+        String id = resolver.resolve(input.id(), dep.source());
+        if (id == null) throw new Error("ResolutionError", "Unknown specifier " + dep.source());
+        ModuleInstance target = graph.get(id);
+        if (target == null)
+          target =
+              link(new ModuleSource(id, resolver.source(id)), resolver, graph, order, depth + 1);
+        for (var spec : dep.imports().entrySet()) {
+          String local = target.source.exports().get(spec.getValue());
+          if (local == null)
+            throw new Error("ResolutionError", "Missing export " + spec.getValue());
+          Cell original = target.env.cells.get(local);
+          if (original == null) throw new Error("ResolutionError", "Unresolved cyclic import");
+          instance.env.cells.put(spec.getKey(), original);
+          instance.env.imports.add(spec.getKey());
+        }
+      }
+      order.add(instance);
+      return instance;
+    }
+
     public Object run(Script script) {
       return boundary(
           () -> {
@@ -888,40 +1011,7 @@ public final class Engine {
               if (t.pendingError != null) throw t.pendingError;
               if (t.pendingReturn != EMPTY) unwind(f, t.pendingReturn, null);
             }
-            case ENTER -> {
-              var bindings = (Map<String, Binding>) data;
-              if (bindings.isEmpty() && (f.pc != 1 || f.code.vars().isEmpty())) break;
-              if (f.pc != 1) f.env = new Env(f.env);
-              for (var entry : bindings.entrySet()) {
-                var existing = f.env.cells.get(entry.getKey());
-                if (existing != null && !(entry.getValue().function() != null && existing.variable))
-                  throw new Error("SyntaxError", "Duplicate " + entry.getKey());
-              }
-              if (f.pc == 1) {
-                for (String id : f.code.vars()) {
-                  var prior = f.env.cells.get(id);
-                  if (f.env == globals && prior != null && !prior.variable)
-                    throw new Error("SyntaxError", "Duplicate " + id);
-                }
-                for (String id : f.code.vars()) {
-                  Cell variable = f.env.cells.computeIfAbsent(id, k -> new Cell(false, UNDEFINED));
-                  variable.variable = true;
-                  if (f.env == globals) globalObject.properties.put(id, variable);
-                }
-              }
-              for (var entry : bindings.entrySet()) {
-                Binding binding = entry.getValue();
-                Object v =
-                    binding.function() == null
-                        ? EMPTY
-                        : new Closure(this, binding.function(), f.env);
-                var cell = new Cell(binding.constant(), v);
-                cell.variable = binding.function() != null;
-                f.env.cells.put(entry.getKey(), cell);
-                if (f.env == globals && cell.variable)
-                  globalObject.properties.put(entry.getKey(), cell);
-              }
-            }
+            case ENTER -> enter(f, data);
             case LEAVE -> {
               f.env = f.env.parent;
             }
@@ -937,7 +1027,7 @@ public final class Engine {
             }
             case GET -> r[d] = f.env.resolve((String) data).value;
             case SET -> {
-              var cell = f.env.resolve((String) data);
+              var cell = f.env.writable((String) data);
               if (cell.constant) throw new Error("TypeError", "Assignment to constant " + data);
               cell.value = r[a];
             }
