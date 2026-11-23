@@ -21,9 +21,79 @@ final class Jvm {
     if (code.registers() > 256
         || code.instructions().size() > 512
         || code.instructions().getFirst().op() != Op.LOCALS) return null;
+    if (code.instructions().stream().anyMatch(i -> i.op() == Op.OBJECT)) {
+      code = scalarize(code);
+      if (code == null) return null;
+    }
     boolean[] bool = new boolean[code.registers()];
     if (!eligible(code, bool)) return null;
     return new Jvm(code, bool);
+  }
+
+  // Straight-line numeric literals can use one JVM double per own property.
+  // Reject escapes, inherited reads, writes to absent keys and control-flow joins.
+  // Keep each original instruction position so the execution cost stays exact.
+  private static Code scalarize(Code code) {
+    var ops = new ArrayList<>(code.instructions());
+    int regs = code.registers();
+    Map<Integer, Map<String, Integer>> aliases = new HashMap<>();
+    for (int pc = 1; pc < ops.size(); pc++) {
+      var i = ops.get(pc);
+      int a = i.left(), b = i.right(), d = i.dest();
+      var fields = aliases.get(a);
+      int from = -1, to = -1;
+      switch (i.op()) {
+        case OBJECT -> aliases.put(d, new HashMap<>());
+        case MOVE, READ_LOCAL, WRITE_LOCAL -> {
+          if (aliases.containsKey(d)) return null;
+          if (fields == null) continue;
+          if (i.op() == Op.WRITE_LOCAL) return null;
+          aliases.put(d, fields);
+        }
+        case DEFINE, PUT, PROPERTY -> {
+          if (fields == null || !(i.data() instanceof String key)) return null;
+          if (i.op() == Op.DEFINE && !fields.containsKey(key)) fields.put(key, regs++);
+          if (!fields.containsKey(key)) return null;
+          if (i.op() == Op.PROPERTY) {
+            from = fields.get(key);
+            to = d;
+          } else {
+            if (aliases.containsKey(b)) return null;
+            from = b;
+            to = fields.get(key);
+          }
+        }
+        case ADD, LESS, BINARY -> {
+          if (fields != null || aliases.containsKey(b)) return null;
+          continue;
+        }
+        case RETURN -> {
+          if (fields != null) return null;
+          continue;
+        }
+        case VALUE -> {
+          continue;
+        }
+        default -> {
+          return null;
+        }
+      }
+      ops.set(
+          pc,
+          from < 0
+              ? new Compiler.Instruction(Op.LOCALS, 0, 0, 0, null, i.offset())
+              : new Compiler.Instruction(Op.MOVE, to, from, 0, null, i.offset()));
+    }
+    return new Code(
+        code.params(),
+        code.strict(),
+        false,
+        false,
+        false,
+        code.arrow(),
+        code.vars(),
+        regs,
+        List.copyOf(ops));
   }
 
   // Intersect defined slots at joins. Back edges only add definitions.

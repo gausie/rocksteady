@@ -40,6 +40,29 @@ public class Checks {
     eq(46d, eager.call(loop, 1));
     eq("x0123456789", eager.call(loop, "x"));
     eq(1L, eager.compiledCalls());
+    var literals = new Engine.Realm(1000, Engine.Execution.EAGER);
+    var local =
+        literals.run(
+            Engine.compile("(function(n){const a={x:n,y:3};const b=a;b.x=a.x+a.y;return a.x;});"));
+    eq(7d, literals.call(local, 4));
+    eq(1L, literals.compiledCalls());
+    eq("a3", literals.call(local, "a"));
+    var missing = literals.run(Engine.compile("(function(n){const a={x:n};return a.y;});"));
+    eq(Engine.UNDEFINED, literals.call(missing, 1));
+    eq(1L, literals.compiledCalls());
+    var shapes = new Engine.Realm();
+    var read = shapes.run(Engine.compile("(function(o){return o.x;});"));
+    var obj = shapes.run(Engine.compile("let item={x:1,y:2};item;"));
+    eq(1d, shapes.call(read, obj));
+    eq(1d, shapes.call(read, obj));
+    eq(true, shapes.propertyCacheHits() > 0);
+    shapes.run(Engine.compile("item.x=3;"));
+    eq(3d, shapes.call(read, obj));
+    eq(9d, shapes.call(read, shapes.run(Engine.compile("({y:0,x:9});"))));
+    shapes.run(Engine.compile("delete item.x;"));
+    eq(Engine.UNDEFINED, shapes.call(read, obj));
+    shapes.run(Engine.compile("Object.defineProperty(item,'x',{get:function(){return 7;}});"));
+    eq(7d, shapes.call(read, obj));
     var hot = new Engine.Realm();
     var square = hot.run(Engine.compile("(function(x){return x*x;});"));
     for (int k = 0; k < 63; k++) eq(9d, hot.call(square, 3));

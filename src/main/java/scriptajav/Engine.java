@@ -2,6 +2,7 @@ package scriptajav;
 
 import static scriptajav.Compiler.*;
 
+import java.lang.invoke.*;
 import java.math.BigInteger;
 import java.util.*;
 import java.util.function.Supplier;
@@ -213,6 +214,81 @@ public final class Engine {
     static final Attributes INFO = new Attributes(false, false, true);
     static final Attributes FIXED = new Attributes(false, false, false);
     static final Attributes LENGTH = new Attributes(true, false, false);
+  }
+
+  // Only literal objects participate. A shape describes ordered own string keys.
+  // The per-site cache retains no object, property value or realm.
+  private record Layout(List<String> keys, Object[] values) {}
+
+  private record Hit(List<String> keys, String key, int slot) {}
+
+  private static final class Literal extends Obj {
+    Layout layout;
+
+    Literal(Realm owner) {
+      super(owner, owner.objectPrototype);
+    }
+
+    Layout layout() {
+      if (layout != null) return layout;
+      if (properties.size() > 16) return null;
+      List<String> names = new ArrayList<>();
+      for (Object k : properties.keySet()) {
+        if (!(k instanceof String name) || name.length() > 128) return null;
+        names.add(name);
+      }
+      var keys = owner.shapes.computeIfAbsent(List.copyOf(names), x -> x);
+      if (owner.shapes.size() > 256) owner.shapes.pollFirstEntry();
+      return layout = new Layout(keys, properties.values().toArray());
+    }
+
+    @Override
+    void write(Object key, Object value) {
+      layout = null;
+      super.write(key, value);
+    }
+
+    @Override
+    void remove(Object key) {
+      layout = null;
+      super.remove(key);
+    }
+  }
+
+  static CallSite linkRead(MethodHandles.Lookup ignored, String name, MethodType type)
+      throws ReflectiveOperationException {
+    var target = MethodHandles.lookup().findVirtual(ReadSite.class, "read", type);
+    return new ConstantCallSite(target.bindTo(new ReadSite()));
+  }
+
+  private static final class ReadSite {
+    private volatile Hit last;
+
+    void read(Realm realm, Frame f) {
+      var i = f.code.instructions().get(f.pc);
+      if (i.data() instanceof String key && f.regs[i.left()] instanceof Literal obj) {
+        Layout layout = obj.layout();
+        if (layout != null) {
+          Hit hit = last;
+          int slot;
+          if (hit != null && hit.keys == layout.keys && hit.key.equals(key)) {
+            slot = hit.slot;
+            realm.cacheHits++;
+          } else {
+            slot = layout.keys.indexOf(key);
+            if (slot >= 0) last = new Hit(layout.keys, key, slot);
+          }
+          if (slot >= 0
+              && !(layout.values[slot] instanceof Accessor
+                  || layout.values[slot] instanceof Cell)) {
+            realm.next(f);
+            f.regs[i.dest()] = layout.values[slot];
+            return;
+          }
+        }
+      }
+      realm.opPROPERTY(f);
+    }
   }
 
   private static class Obj {
@@ -447,7 +523,13 @@ public final class Engine {
 
   public static final class Realm {
     private final Execution execution;
-    private long compiledCalls;
+    private long compiledCalls, cacheHits;
+    private final LinkedHashMap<List<String>, List<String>> shapes = new LinkedHashMap<>();
+
+    public long propertyCacheHits() {
+      check();
+      return cacheHits;
+    }
 
     public long compiledCalls() {
       check();
@@ -1228,6 +1310,7 @@ public final class Engine {
         if (length == 0) return UNDEFINED;
         String key = Long.toString(--length);
         Object last = source.get(key);
+        if (source instanceof Literal obj) obj.layout = null;
         source.properties.remove(key);
         source.properties.put("length", (double) length);
         return last;
@@ -2069,7 +2152,7 @@ public final class Engine {
       var i = next(f);
       var d = i.dest();
       var r = f.regs;
-      r[d] = new Obj(this, objectPrototype);
+      r[d] = new Literal(this);
     }
 
     void opTHIS(Frame f) {
@@ -2085,7 +2168,7 @@ public final class Engine {
       var b = i.right();
       var data = i.data();
       var r = f.regs;
-      ((Obj) r[a]).properties.put((String) data, r[b]);
+      ((Obj) r[a]).write((String) data, r[b]);
     }
 
     void opGETTER(Frame f) {
@@ -2095,6 +2178,7 @@ public final class Engine {
       var data = i.data();
       var r = f.regs;
 
+      if (r[a] instanceof Literal obj) obj.layout = null;
       var props = ((Obj) r[a]).properties;
       Accessor prior = props.get(data) instanceof Accessor acc ? acc : new Accessor(null, null);
       Closure fn = (Closure) r[b];

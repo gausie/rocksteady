@@ -19,6 +19,13 @@ final class Baseline {
   private static final ClassDesc FRAME = Engine.Frame.class.describeConstable().orElseThrow();
   private static final MethodTypeDesc OP = MethodTypeDesc.of(CD_void, FRAME);
   private static final MethodTypeDesc ENTRY = MethodTypeDesc.of(CD_void, REALM, FRAME, CD_int);
+  private static final DirectMethodHandleDesc LINK =
+      MethodHandleDesc.ofMethod(
+          DirectMethodHandleDesc.Kind.STATIC,
+          Engine.class.describeConstable().orElseThrow(),
+          "linkRead",
+          MethodTypeDesc.of(CD_CallSite, CD_MethodHandles_Lookup, CD_String, CD_MethodType));
+  private static final boolean CACHES = !Boolean.getBoolean("scriptajav.generic");
   // No guest literals, closures, or realm objects are retained in this cache.
   private static final SequencedMap<List<Op>, MethodHandle> cache =
       new LinkedHashMap<>(256, .75f, true);
@@ -73,10 +80,12 @@ final class Baseline {
                                   case CALL, CONSTRUCT -> "EVAL";
                                   default -> op.name();
                                 };
-                            out.labelBinding(cases.get(k).target())
-                                .aload(0)
-                                .aload(1)
-                                .invokevirtual(REALM, "op" + name, OP);
+                            out.labelBinding(cases.get(k).target()).aload(0).aload(1);
+                            if (CACHES && op == Op.PROPERTY)
+                              out.invokedynamic(
+                                  DynamicCallSiteDesc.of(
+                                      LINK, "read" + k, MethodTypeDesc.of(CD_void, REALM, FRAME)));
+                            else out.invokevirtual(REALM, "op" + name, OP);
                             // Only straight-line operations can fall through to the next
                             // instruction.
                             boolean stop =
