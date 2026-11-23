@@ -55,7 +55,12 @@ public class Suite {
     if ("parse".equals(phase)) return "fail";
     boolean async = flags.contains("async");
     var signals = new ArrayList<String>();
-    var realm = new Engine.Realm(100000);
+    var realm =
+        new Engine.Realm(
+            100000,
+            Boolean.getBoolean("scriptajav.eager")
+                ? Engine.Execution.EAGER
+                : Engine.Execution.TIERED);
     realm.export(
         "print",
         a -> {

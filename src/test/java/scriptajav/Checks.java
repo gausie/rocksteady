@@ -460,6 +460,16 @@ public class Checks {
 
   static void typedCalls() throws Exception {
     var source = Engine.compile(Files.readString(Path.of("examples/order.js")));
+    var dynamic = new Engine.Realm(1000, Engine.Execution.EAGER);
+    Object[] replies = {"25", 40d, java.math.BigInteger.ONE, null};
+    int[] index = {0};
+    dynamic.export("price", a -> replies[index[0]++]);
+    var priced = dynamic.run(source);
+    eq(90d, dynamic.call(priced, 0, 4));
+    eq(108d, dynamic.call(priced, 1, 3));
+    fails("TypeError", () -> dynamic.call(priced, 1, 3));
+    eq(0d, dynamic.call(priced, 1, 3));
+    eq(4L, dynamic.compiledCalls());
     var realm = new Engine.Realm();
     int[] calls = {0};
     realm.exportDouble(

@@ -1897,7 +1897,10 @@ public final class Engine {
               name -> {
                 if (c.outer != globals) return null;
                 var cell = globals.cells.get(name);
-                return cell != null && cell.constant && cell.value instanceof NumericHost host
+                return cell != null
+                        && cell.constant
+                        && cell.value instanceof Host host
+                        && !(host instanceof ErrorConstructor)
                     ? host
                     : null;
               });
@@ -1945,6 +1948,20 @@ public final class Engine {
       if (c.compiled == null || !c.compiled.accepts(args)) return EMPTY;
       compiledCalls++;
       return c.compiled.run(this, args);
+    }
+
+    Object invokeHost(Host h, Object... args) {
+      try {
+        return importValue(h.invoke(args));
+      } catch (Error e) {
+        throw e;
+      } catch (RuntimeException ex) {
+        throw new Error("HostError", ex.toString());
+      }
+    }
+
+    Object invokeUnary(Host host, double x) {
+      return invokeHost(host, x);
     }
 
     private Object importValue(Object v) {
@@ -2429,13 +2446,7 @@ public final class Engine {
         }
       } else if (r[a] instanceof Padding pad) r[d] = pad.apply(b < 0 ? UNDEFINED : r[b], args);
       else if (r[a] instanceof Host h) {
-        try {
-          r[d] = importValue(h.invoke(args));
-        } catch (Error e) {
-          throw e;
-        } catch (RuntimeException ex) {
-          throw new Error("HostError", ex.toString());
-        }
+        r[d] = invokeHost(h, args);
       } else {
         if (r[a] instanceof Closure fn && fn.owner == this && f.depth < 4096) {
           Object v = specialized(fn, args);
@@ -2786,6 +2797,23 @@ public final class Engine {
     return strictEqual(x, y);
   }
 
+  // A dynamic host value combined with a Number via -, *, / or % always
+  // produces a Number or throws. Keep coercion and mixed BigInt errors in one place.
+  static double hostArithmetic(Object x, double y, String op) {
+    if (x instanceof Double n) return arithmetic(n, y, op);
+    return (double) binary(op, x, y);
+  }
+
+  private static double arithmetic(double n, double y, String op) {
+    return switch (op) {
+      case "*" -> n * y;
+      case "-" -> n - y;
+      case "/" -> n / y;
+      case "%" -> n % y;
+      default -> throw new AssertionError(op);
+    };
+  }
+
   private static Object binary(String op, Object x, Object y) {
     if (op.equals("in")) {
       Object key = propertyKey(x);
@@ -2838,11 +2866,9 @@ public final class Engine {
       case ">>" -> (double) (Realm.int32(a) >> Realm.int32(b));
       case ">>>" -> (double) Integer.toUnsignedLong(Realm.int32(a) >>> Realm.int32(b));
       case "+" -> a + b;
-      case "-" -> a - b;
+      case "-", "*", "/", "%" -> arithmetic(a, b, op);
       case "**" -> Math.pow(a, b);
-      case "*" -> a * b;
-      case "/" -> a / b;
-      case "%" -> a % b;
+
       case "<" -> a < b;
       case "<=" -> a <= b;
       case ">" -> a > b;

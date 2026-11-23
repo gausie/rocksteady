@@ -1,6 +1,6 @@
 # Scriptajav
 
-An experimental JavaScript engine targeting JVM bytecode written in Java 25. The runtime has no third-party dependencies. [PLAN.md](PLAN.md) covers the longer-term ECMAScript 2026 target.
+An experimental JavaScript engine written in Java 25. All guest code runs through generated JVM bytecode. The runtime has no third-party dependencies. [PLAN.md](PLAN.md) covers the longer-term ECMAScript 2026 target.
 
 ## Run
 
@@ -41,6 +41,28 @@ Reuse compiled scripts across realms. A realm retains global bindings between ru
 
 Each outer run or call defaults to one million instruction steps. Pass a positive limit to the Realm constructor to change it. Nested callbacks share the remaining budget. Exhaustion, excessive call depth or thread interruption retires the realm. Use a fresh realm after cancellation. Only run trusted scripts. These limits do not bound memory, compilation or blocking Java code.
 
+### Numeric Java bindings
+
+For repeated numeric work you can export a Java `DoubleUnaryOperator` and bind a JavaScript function as a `DoubleUnaryOperator` or `DoubleBinaryOperator`.
+
+```java
+var realm = new Engine.Realm();
+realm.exportDouble("price", id -> id == 0 ? 25 : 40);
+var script = Engine.compile(java.nio.file.Files.readString(java.nio.file.Path.of("examples/order.js")));
+var order = realm.bindBinary(realm.run(script));
+double total = order.applyAsDouble(1, 3); // 108.0
+```
+
+Bindings retain their realm and its execution limits. The typed export converts its first argument to a number. The typed Java caller converts the JS result to a number. Ineligible functions use the general JVM implementation. Host access remains explicit through exports, namespaces and module resolvers. There is no automatic class lookup or Rhino API adapter.
+
+### Execution
+
+`Engine.compile` parses source and builds register instructions. At execution time the baseline compiler emits hidden JVM classes in chunks of up to 128 operations. They call shared runtime methods and resume through a jump table after control transfers. A bounded cache shares generated code by opcode sequence. Property reads use `invokedynamic` with a guarded slot cache for small object literals. Missing keys, accessors and inherited properties use the general lookup rules.
+
+The default `Engine.Execution.TIERED` mode attempts specialization on call 64 through `Realm.call` or ordinary JS calls. Typed bindings request it immediately. Use `new Engine.Realm(1_000_000, Engine.Execution.BASELINE)` to keep general JVM code or `EAGER` to attempt specialization on the first call. `realm.compiledCalls()` counts specialized invocations only. `realm.propertyCacheHits()` counts matching property cache guards.
+
+Specialization supports numeric locals, arithmetic, comparisons, branches, loops, some nonescaping literals and a single unary callback from an immutable global binding. Dynamic callback results can stay boxed until a numeric operation consumes them. Argument guards run before guest effects. The compiler declines functions with unsupported control flow, unresolved initialization, more than 256 input registers or more than 512 instructions. The general path handles other inputs and functions.
+
 ## Preview scope
 
 The compiler emits register instructions as an intermediate representation for var, let, const, function declarations, anonymous functions, calls, assignment, lexical blocks, if/else, while, return, throw, try/catch/finally, basic arithmetic, comparisons and strict equality. Functions capture mutable environments. Object literals support data properties, shorthand methods, accessors, dot and bracket access, assignment, method receivers and literal __proto__ inheritance. Sparse array literals support indexed writes and length changes. Symbol keys preserve identity. String primitives support indexing and padStart/padEnd.
@@ -68,22 +90,17 @@ git -C test262 checkout --detach FETCH_HEAD
 
 The smoke tests run upstream assert.js and sta.js. They also verify that failed assertions and wrong exception constructors fail the run.
 
-## Preliminary performance
+## Benchmark modes
 
-`./gradlew benchmark` runs examples/order.js on both engines with a Java price callback. Each round checks an aggregate of 50,000 orders. The first local run on an Apple M5 Pro, OpenJDK 25.0.5.1, produced these raw times in nanoseconds per order.
+`./gradlew benchmarks` measures pricing, loops and object access. Each round checks the aggregate of 50,000 invocations. The dashboard compares the dynamic API (Scriptajav), typed bindings (Typed), general JVM code (Baseline), Rhino and handwritten Java. Pricing uses the same Java price function. Typed pricing uses `exportDouble` and `bindBinary`. The dynamic and baseline cases use `export` and `call`.
 
-| Engine | Round 1 | 2 | 3 | 4 | 5 |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Scriptajav | 873 | 251 | 261 | 249 | 245 |
-| Rhino 1.9.3 | 318 | 38 | 41 | 36 | 31 |
-
-Rhino was faster in this sample. Both ran sequentially in one JVM with compilation excluded. Use these numbers for initial diagnosis only. Current measurements use multiple forks and include allocations. Startup and retained memory remain unmeasured.
+The `3x5-jvm` protocol adds the extra modes. Warm timings exclude compilation. The Git note also records one parse, run and typed bind sample per workload per fork under `bind_ns` in an already running JVM. Tiny workloads with alternating inputs are sensitive to inlining and constant folding. Startup, retained memory and general application performance remain unmeasured.
 
 ## Commit measurements
 
 After checking out Test262 as above, enable the local hook with
 `git config --local core.hooksPath .githooks`. Requires Python 3, Git, tar and JDK 25.
-Each commit runs checks, the full suite inventory and the pricing benchmark on a clean archive of HEAD. Run `tools/track` to retry or replace the current measurement.
+Each commit runs checks, the full suite inventory and all benchmarks on a clean archive of HEAD. Run `tools/track` to retry or replace the current measurement.
 Read summaries with `git log --show-notes=metrics` and inspect per-variant results with
 `gzip -dc "$(git rev-parse --git-dir)/metrics/$(git rev-parse HEAD)/suite.tsv.gz"`.
 Notes and compressed files stay local. A failed post-commit run warns without undoing the commit.
@@ -101,4 +118,4 @@ within a single Test262 pin and review changes to the runner itself.
 
 Open [dashboard/index.html](dashboard/index.html) directly in a browser. With the hook enabled it polls the local feed every three seconds. The charts default to Test262 and pricing. Choose loops or object access, switch between time and allocation, or hover to inspect a commit. Dashed lines separate harness or benchmark changes. Missing data is shown as a dash. Run `tools/dashboard` to regenerate the feed from local Git notes.
 
-For a differential check, run `./gradlew verifyGeneric` with the pinned Test262 checkout. It compares every variant status from the default JVM backend with the generic arithmetic and environment lookup paths. Use `-Dscriptajav.generic=true` on the Java command line to disable numeric specialization.
+For a differential check, run `./gradlew verifyGeneric verifyEager` with the pinned Test262 checkout. It compares every variant status from the default JVM backend with eager specialization and with generic arithmetic, property reads and environment lookup. Use `-Dscriptajav.generic=true` on the Java command line to disable numeric specialization.

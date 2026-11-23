@@ -70,3 +70,17 @@ tasks.register('verifyGeneric', JavaExec) {
         }
     }
 }
+
+tasks.register('verifyEager', JavaExec) {
+    dependsOn suite
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'scriptajav.Suite'
+    maxHeapSize = '768m'
+    systemProperty 'scriptajav.eager', 'true'
+    args 'eager.tsv'
+    doLast {
+        if (file('build/suite.tsv').bytes != file('build/eager.tsv').bytes) {
+            throw new GradleException('Tiered and eager variant results differ')
+        }
+    }
+}
