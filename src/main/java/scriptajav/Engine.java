@@ -5,7 +5,7 @@ import static scriptajav.Compiler.*;
 import java.lang.invoke.*;
 import java.math.BigInteger;
 import java.util.*;
-import java.util.function.Supplier;
+import java.util.function.*;
 
 public final class Engine {
   private Engine() {}
@@ -57,6 +57,28 @@ public final class Engine {
   @FunctionalInterface
   public interface Host {
     Object invoke(Object... args);
+  }
+
+  static final class NumericHost implements Host {
+    private final DoubleUnaryOperator body;
+
+    NumericHost(DoubleUnaryOperator body) {
+      this.body = Objects.requireNonNull(body);
+    }
+
+    public Object invoke(Object... args) {
+      return apply(number(args.length == 0 ? UNDEFINED : args[0]));
+    }
+
+    double apply(double value) {
+      try {
+        return body.applyAsDouble(value);
+      } catch (Error e) {
+        throw e;
+      } catch (RuntimeException ex) {
+        throw new Error("HostError", ex.toString());
+      }
+    }
   }
 
   @FunctionalInterface
@@ -1708,6 +1730,10 @@ public final class Engine {
       bind(name, Objects.requireNonNull(host));
     }
 
+    public void exportDouble(String name, DoubleUnaryOperator callback) {
+      bind(name, new NumericHost(callback));
+    }
+
     public void namespace(String name, Map<String, Host> methods) {
       bind(name, new Namespace(Map.copyOf(methods)));
     }
@@ -1719,11 +1745,15 @@ public final class Engine {
       globalObject.properties.put(name, globals.cells.get(name));
     }
 
-    private Object boundary(Supplier<Object> action) {
+    private void begin() {
       check();
       if (nesting == 0) remaining = budget;
       if (nesting >= 48) cancel();
       nesting++;
+    }
+
+    private Object boundary(Supplier<Object> action) {
+      begin();
       try {
         Object v = action.get();
         check();
@@ -1860,11 +1890,57 @@ public final class Engine {
           });
     }
 
+    private void promote(Closure c) {
+      c.compiled =
+          Jvm.compile(
+              c.code,
+              name -> {
+                if (c.outer != globals) return null;
+                var cell = globals.cells.get(name);
+                return cell != null && cell.constant && cell.value instanceof NumericHost host
+                    ? host
+                    : null;
+              });
+      c.attempted = true;
+    }
+
+    private Jvm bindNumeric(Object function, int arity) {
+      check();
+      if (!(function instanceof Closure c) || c.owner != this || c.classConstructor)
+        throw new Error("TypeError", "Expected local function");
+      if (execution == Execution.BASELINE || c.code.params().size() != arity) return null;
+      if (!c.attempted) promote(c);
+      return c.compiled != null && c.compiled.primitive ? c.compiled : null;
+    }
+
+    public DoubleUnaryOperator bindUnary(Object function) {
+      Jvm code = bindNumeric(function, 1);
+      return code == null ? x -> number(call(function, x)) : x -> invokeNumeric(code, x, 0);
+    }
+
+    public DoubleBinaryOperator bindBinary(Object function) {
+      Jvm code = bindNumeric(function, 2);
+      return code == null
+          ? (x, y) -> number(call(function, x, y))
+          : (x, y) -> invokeNumeric(code, x, y);
+    }
+
+    private double invokeNumeric(Jvm code, double x, double y) {
+      begin();
+      try {
+        compiledCalls++;
+        double value = code.direct(this, x, y);
+        check();
+        return value;
+      } finally {
+        nesting--;
+      }
+    }
+
     private Object specialized(Closure c, Object[] args) {
       if (execution == Execution.BASELINE) return EMPTY;
       if (!c.attempted && (execution == Execution.EAGER || ++c.calls >= 64)) {
-        c.compiled = Jvm.compile(c.code);
-        c.attempted = true;
+        promote(c);
       }
       if (c.compiled == null || !c.compiled.accepts(args)) return EMPTY;
       compiledCalls++;

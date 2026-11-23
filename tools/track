@@ -43,11 +43,19 @@ for engine,unit,workload,ns in re.findall(r'(\w+) round \d+ (bytes|ns)/(\w+) (\d
     if workload != 'order':
         engine += '_' + workload
     (timings if unit=="ns" else allocations)[engine].append(int(ns))
-if any(len(timings[name]) != 15 or len(allocations[name]) != 15 for name in ('Rhino','Scriptajav','Rhino_loop','Scriptajav_loop','Rhino_object','Scriptajav_object')):
-    raise SystemExit('Incomplete benchmark')
+bindings = collections.defaultdict(list)
+for workload,ns in re.findall(r'bind ns/(\w+) (\d+)',log):
+    bindings[workload].append(int(ns))
+for workload in ('order','loop','object'):
+    if len(bindings[workload]) != 3:
+        raise SystemExit('Incomplete binding measurement')
+    for engine in ('Scriptajav','Rhino','Typed','Baseline','Java'):
+        name = engine if workload == 'order' else engine + '_' + workload
+        if len(timings[name]) != 15 or len(allocations[name]) != 15:
+            raise SystemExit('Incomplete benchmark ' + name)
 summary = dict(harness="upstream",commit=sha,test262=pin,files=len(expected),variants=len(cases),
     counts=collections.Counter(cases.values()),areas={},ns_per_invocation=timings,
-    protocol="3x5",bytes_per_invocation=allocations,
+    protocol="3x5-jvm",bind_ns=bindings,bytes_per_invocation=allocations,
     median_bytes={k:statistics.median(v) for k,v in allocations.items()},
     median_ns={k:statistics.median(v) for k,v in timings.items()},
     system=platform.platform(),java=subprocess.run(['java','-version'],capture_output=True,text=True).stderr.splitlines()[0])

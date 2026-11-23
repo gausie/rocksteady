@@ -8,16 +8,24 @@ import java.lang.constant.*;
 import java.lang.invoke.*;
 import java.util.*;
 
-/** Numeric leaf functions. Every guard runs before the first guest instruction. */
+/**
+ * Numeric functions with optional immutable host bindings. Every guard runs before the first guest
+ * instruction.
+ */
 final class Jvm {
   private static final ClassDesc REALM = Engine.Realm.class.describeConstable().orElseThrow();
   private static final MethodTypeDesc ENTRY =
       MethodTypeDesc.of(CD_Object, REALM, CD_Object.arrayType());
+  private static final ClassDesc HOST = Engine.NumericHost.class.describeConstable().orElseThrow();
+  private static final MethodTypeDesc DIRECT =
+      MethodTypeDesc.of(CD_double, REALM, HOST, CD_double, CD_double);
+  private final Engine.NumericHost host;
+  final boolean primitive;
   private final Code code;
   private final boolean[] bool;
   private final MethodHandle entry;
 
-  static Jvm compile(Code code) {
+  static Jvm compile(Code code, java.util.function.Function<String, Engine.NumericHost> resolve) {
     if (code.registers() > 256
         || code.instructions().size() > 512
         || code.instructions().getFirst().op() != Op.LOCALS) return null;
@@ -27,7 +35,17 @@ final class Jvm {
     }
     boolean[] bool = new boolean[code.registers()];
     if (!eligible(code, bool)) return null;
-    return new Jvm(code, bool);
+    Engine.NumericHost host = null;
+    boolean primitive = code.params().size() <= 2;
+    for (var i : code.instructions()) {
+      if (i.op() == Op.GET) {
+        host = resolve.apply((String) i.data());
+        if (host == null) return null;
+      }
+      if (i.op() == Op.RETURN && bool[i.left()]) primitive = false;
+    }
+    if (host != null && !primitive) return null;
+    return new Jvm(code, bool, host, primitive);
   }
 
   // Straight-line numeric literals can use one JVM double per own property.
@@ -102,6 +120,8 @@ final class Jvm {
     var ops = code.instructions();
     BitSet[] incoming = new BitSet[ops.size() + 1];
     int base = ops.getFirst().left();
+    int hostSlot = -1;
+    boolean called = false;
     incoming[0] = new BitSet();
     incoming[0].set(base, base + code.params().size());
     for (int pc = 0; pc < ops.size(); pc++) {
@@ -110,6 +130,19 @@ final class Jvm {
       var i = ops.get(pc);
       int a = i.left(), b = i.right(), d = i.dest();
       switch (i.op()) {
+        case GET -> {
+          if (hostSlot != -1 || pc != 1 || d >= base) return false;
+          hostSlot = d;
+        }
+        case CALL -> {
+          if (hostSlot < 0 || called || a != hostSlot || b != -1) return false;
+          var args = (List<?>) i.data();
+          if (args.size() != 1) return false;
+          int arg = (int) args.getFirst();
+          if (!live.get(arg) || bool[arg]) return false;
+          called = true;
+          live.set(d);
+        }
         case LOCALS -> {}
         case VALUE -> {
           if (!(i.data() instanceof Double)) return false;
@@ -137,6 +170,7 @@ final class Jvm {
           live.set(d);
         }
         case TRUE, FALSE, JUMP -> {
+          if (hostSlot >= 0 && !called) return false;
           if (i.op() != Op.JUMP && (!live.get(a) || !bool[a])) return false;
           int target = (int) i.data();
           if (target <= pc) {
@@ -156,7 +190,7 @@ final class Jvm {
       }
       merge(incoming, pc + 1, live);
     }
-    return incoming[ops.size()] == null;
+    return (hostSlot < 0 || called) && incoming[ops.size()] == null;
   }
 
   private static void merge(BitSet[] incoming, int pc, BitSet live) {
@@ -164,21 +198,32 @@ final class Jvm {
     else incoming[pc].and(live);
   }
 
-  private Jvm(Code code, boolean[] bool) {
+  private Jvm(Code code, boolean[] bool, Engine.NumericHost host, boolean primitive) {
+    this.host = host;
+    this.primitive = primitive;
     this.code = code;
     this.bool = bool;
     var bytes =
         ClassFile.of()
             .build(
                 ClassDesc.of("scriptajav.Leaf"),
-                c -> c.withMethodBody("run", ENTRY, ClassFile.ACC_STATIC, this::emit));
+                c ->
+                    c.withMethodBody(
+                        "run", primitive ? DIRECT : ENTRY, ClassFile.ACC_STATIC, this::emit));
     try {
       var lookup = MethodHandles.lookup().defineHiddenClass(bytes, true);
       entry =
           lookup.findStatic(
               lookup.lookupClass(),
               "run",
-              MethodType.methodType(Object.class, Engine.Realm.class, Object[].class));
+              primitive
+                  ? MethodType.methodType(
+                      double.class,
+                      Engine.Realm.class,
+                      Engine.NumericHost.class,
+                      double.class,
+                      double.class)
+                  : MethodType.methodType(Object.class, Engine.Realm.class, Object[].class));
     } catch (ReflectiveOperationException e) {
       throw new AssertionError(e);
     }
@@ -190,7 +235,22 @@ final class Jvm {
     return true;
   }
 
+  double direct(Engine.Realm realm, double x, double y) {
+    try {
+      return (double) entry.invokeExact(realm, host, x, y);
+    } catch (RuntimeException | Error e) {
+      throw e;
+    } catch (Throwable e) {
+      throw new AssertionError(e);
+    }
+  }
+
   Object run(Engine.Realm realm, Object[] args) {
+    if (primitive)
+      return direct(
+          realm,
+          args.length > 0 ? ((Number) args[0]).doubleValue() : 0,
+          args.length > 1 ? ((Number) args[1]).doubleValue() : 0);
     try {
       return entry.invokeExact(realm, args);
     } catch (RuntimeException | Error e) {
@@ -201,7 +261,7 @@ final class Jvm {
   }
 
   private static int slot(int r) {
-    return 2 + 2 * r;
+    return 6 + 2 * r;
   }
 
   private void emit(CodeBuilder out) {
@@ -217,19 +277,21 @@ final class Jvm {
           starts.set((int) ins.data());
           starts.set(pc + 1);
         }
-        case RETURN -> starts.set(pc + 1);
+        case RETURN, CALL -> starts.set(pc + 1);
         default -> {}
       }
     }
     Label[] labels = new Label[ops.size()];
     Arrays.setAll(labels, k -> out.newLabel());
     for (int k = 0; k < code.params().size(); k++)
-      out.aload(1)
-          .loadConstant(k)
-          .aaload()
-          .checkcast(CD_Number)
-          .invokevirtual(CD_Number, "doubleValue", MethodTypeDesc.of(CD_double))
-          .dstore(slot(ops.getFirst().left() + k));
+      if (primitive) out.dload(2 + 2 * k).dstore(slot(ops.getFirst().left() + k));
+      else
+        out.aload(1)
+            .loadConstant(k)
+            .aaload()
+            .checkcast(CD_Number)
+            .invokevirtual(CD_Number, "doubleValue", MethodTypeDesc.of(CD_double))
+            .dstore(slot(ops.getFirst().left() + k));
     for (int pc = 0; pc < ops.size(); pc++) {
       out.labelBinding(labels[pc]);
       if (starts.get(pc)) {
@@ -242,13 +304,24 @@ final class Jvm {
       var i = ops.get(pc);
       int a = slot(i.left()), b = slot(i.right()), d = slot(i.dest());
       switch (i.op()) {
-        case LOCALS -> {}
+        case LOCALS, GET -> {}
+        case CALL -> {
+          int arg = (int) ((List<?>) i.data()).getFirst();
+          out.aload(1)
+              .dload(slot(arg))
+              .invokevirtual(HOST, "apply", MethodTypeDesc.of(CD_double, CD_double))
+              .dstore(d);
+        }
         case VALUE -> out.ldc((Double) i.data()).dstore(d);
         case MOVE, READ_LOCAL, WRITE_LOCAL -> out.dload(a).dstore(d);
         case TRUE -> out.iload(a).ifne(labels[(int) i.data()]);
         case FALSE -> out.iload(a).ifeq(labels[(int) i.data()]);
         case JUMP -> out.goto_(labels[(int) i.data()]);
         case RETURN -> {
+          if (primitive) {
+            out.dload(a).dreturn();
+            break;
+          }
           if (bool[i.left()])
             out.iload(a)
                 .invokestatic(CD_Boolean, "valueOf", MethodTypeDesc.of(CD_Boolean, CD_boolean));

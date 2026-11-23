@@ -34,6 +34,7 @@ public class Checks {
   }
 
   static void verify() throws Exception {
+    typedCalls();
     var eager = new Engine.Realm(1000, Engine.Execution.EAGER);
     var loop =
         eager.run(Engine.compile("(function(n){let i=0;while(i<10){n=n+i;i=i+1;}return n;});"));
@@ -457,6 +458,49 @@ public class Checks {
     System.out.println("Engine checks passed");
   }
 
+  static void typedCalls() throws Exception {
+    var source = Engine.compile(Files.readString(Path.of("examples/order.js")));
+    var realm = new Engine.Realm();
+    int[] calls = {0};
+    realm.exportDouble(
+        "price",
+        x -> {
+          calls[0]++;
+          return price(x);
+        });
+    var fn = realm.run(source);
+    var order = realm.bindBinary(fn);
+    eq(108d, order.applyAsDouble(1, 3));
+    eq(90d, realm.call(fn, 0, 4));
+    eq(2L, realm.compiledCalls());
+    eq(25d, realm.call(fn, "0", 1));
+    fails("HostError", () -> order.applyAsDouble(2, 3));
+    eq(4, calls[0]);
+    var other = new Engine.Realm();
+    fails("TypeError", () -> other.bindBinary(fn));
+    other.exportDouble("price", x -> 1d);
+    eq(3d, other.bindBinary(other.run(source)).applyAsDouble(1, 3));
+    var captured = realm.run(Engine.compile("(function(k){return function(n){return k+n;};})(3);"));
+    eq(5d, realm.bindUnary(captured).applyAsDouble(2));
+    var strict = new Engine.Realm(4);
+    int[] effects = {0};
+    strict.exportDouble(
+        "hit",
+        x -> {
+          effects[0]++;
+          return x;
+        });
+    var call = strict.bindUnary(strict.run(Engine.compile("(function(x){return hit(x)+1;});")));
+    fails("Cancelled", () -> call.applyAsDouble(1));
+    eq(1, effects[0]);
+    fails("Cancelled", () -> call.applyAsDouble(1));
+    var recursive = new Engine.Realm(80);
+    var ref = new java.util.function.DoubleUnaryOperator[1];
+    recursive.exportDouble("again", x -> ref[0].applyAsDouble(x));
+    ref[0] = recursive.bindUnary(recursive.run(Engine.compile("(function(x){return again(x);});")));
+    fails("Cancelled", () -> ref[0].applyAsDouble(1));
+  }
+
   static double price(double id) {
     if (id == 0) return 25;
     if (id == 1) return 40;
@@ -517,6 +561,25 @@ public class Checks {
     realm.export("price", a -> price((double) a[0]));
     var fn = realm.run(Engine.compile(source));
     measure("Scriptajav", "order", 183, i -> (double) realm.call(fn, i, 3));
+    var baseline = new Engine.Realm(1_000_000, Engine.Execution.BASELINE);
+    baseline.export("price", a -> price((double) a[0]));
+    var cold = baseline.run(Engine.compile(source));
+    measure("Baseline", "order", 183, i -> (double) baseline.call(cold, i, 3));
+    var typed = new Engine.Realm();
+    typed.exportDouble("price", Checks::price);
+    long start = System.nanoTime();
+    var pricing = typed.bindBinary(typed.run(Engine.compile(source)));
+    System.out.println("bind ns/order " + (System.nanoTime() - start));
+    measure("Typed", "order", 183, i -> pricing.applyAsDouble(i, 3));
+    eq(500000L, typed.compiledCalls());
+    measure(
+        "Java",
+        "order",
+        183,
+        i -> {
+          double total = price(i) * 3;
+          return total >= 100 ? total * 0.9 : total;
+        });
     try (Context cx = Context.enter()) {
       cx.setLanguageVersion(Context.VERSION_ES6);
       var scope = cx.initStandardObjects();
@@ -550,6 +613,33 @@ public class Checks {
             workload.name,
             workload.pair,
             i -> Context.toNumber(rhinoFn.call(cx, scope, scope, new Object[] {i})));
+        var slow = baseline.run(Engine.compile(workload.source));
+        measure("Baseline", workload.name, workload.pair, i -> (double) baseline.call(slow, i));
+        long before = typed.compiledCalls();
+        start = System.nanoTime();
+        var fast = typed.bindUnary(typed.run(Engine.compile(workload.source)));
+        System.out.println("bind ns/" + workload.name + " " + (System.nanoTime() - start));
+        measure("Typed", workload.name, workload.pair, fast::applyAsDouble);
+        eq(before + 500000L, typed.compiledCalls());
+        measure(
+            "Java",
+            workload.name,
+            workload.pair,
+            workload.name.equals("loop")
+                ? i -> {
+                  double n = i;
+                  for (int j = 0; j < 10; j++) n += j;
+                  return n;
+                }
+                : i -> {
+                  class Item {
+                    double x;
+                  }
+                  var o = new Item();
+                  o.x = i;
+                  o.x += 2;
+                  return o.x;
+                });
       }
     }
   }
