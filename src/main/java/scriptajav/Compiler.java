@@ -107,7 +107,15 @@ final class Compiler {
   private Builder builder = new Builder();
   private Map<String, Binding> scope;
 
+  private final boolean ts;
+  boolean moduleSyntax;
+
   Compiler(String source) {
+    this(source, false);
+  }
+
+  Compiler(String source, boolean ts) {
+    this.ts = ts;
     this.source = source;
     lexer = TOKEN.matcher(source);
     advance();
@@ -245,6 +253,133 @@ final class Compiler {
     }
   }
 
+  // Type-only syntax consumes original tokens and never emits instructions.
+  // Speculation must restore positions, decoded strings and line breaks.
+  private boolean probe(java.util.function.BooleanSupplier test) {
+    int start = pos, stop = end, nesting = depth;
+    String t = token, value = decoded;
+    boolean line = lineBefore;
+    try {
+      return test.getAsBoolean();
+    } catch (Engine.Error ignored) {
+      return false;
+    } finally {
+      pos = start;
+      end = stop;
+      token = t;
+      decoded = value;
+      lineBefore = line;
+      depth = nesting;
+    }
+  }
+
+  private void group() {
+    enter();
+    String close =
+        switch (advance()) {
+          case "(" -> ")";
+          case "[" -> "]";
+          case "{" -> "}";
+          case "<" -> ">";
+          default -> throw syntax("Expected type group");
+        };
+    while (!token.equals(close)) {
+      if (close.equals(">") && token.startsWith(">")) {
+        end = pos + 1;
+        advance();
+        depth--;
+        return;
+      }
+      if (token.isEmpty() || Set.of(")", "]", "}").contains(token)) throw syntax("Unclosed type");
+      if (Set.of("(", "[", "{", "<").contains(token)) group();
+      else advance();
+    }
+    advance();
+    depth--;
+  }
+
+  private void type() {
+    enter();
+    if (token.equals("|") || token.equals("&")) advance();
+    do {
+      while (Set.of("keyof", "typeof", "readonly", "unique", "infer").contains(token)) advance();
+      if (token.equals("<")) group();
+      if (token.equals("(")) {
+        group();
+        if (take("=>")) type();
+      } else if (token.equals("[") || token.equals("{")) group();
+      else {
+        take("-");
+        if (decoded == null && !token.matches("[a-zA-Z_$0-9][a-zA-Z_$0-9.]*"))
+          throw syntax("Expected type");
+        advance();
+        while (take(".")) name();
+        if (token.equals("<")
+            && probe(
+                () -> {
+                  group();
+                  return true;
+                })) group();
+      }
+      while (token.equals("[") && !lineBefore) group();
+    } while (take("|") || take("&"));
+    depth--;
+  }
+
+  private void annotation() {
+    if (ts && take(":")) type();
+  }
+
+  private void parameterType() {
+    if (ts) {
+      take("?");
+      annotation();
+    }
+  }
+
+  private boolean typeDeclaration() {
+    if (!ts) return false;
+    if (token.equals("enum")) throw syntax("Enums require transformation");
+    if (!Set.of("type", "interface").contains(token)
+        || !probe(
+            () -> {
+              advance();
+              name();
+              return true;
+            })) return false;
+    boolean alias = advance().equals("type");
+    name();
+    if (token.equals("<")) group();
+    if (alias) {
+      need("=");
+      type();
+      endItem();
+    } else {
+      if (take("extends")) {
+        do {
+          type();
+        } while (take(","));
+      }
+      if (!token.equals("{")) throw syntax("Expected interface body");
+      group();
+      take(";");
+    }
+    return true;
+  }
+
+  private boolean typedArrow() {
+    if (!ts || !Set.of("(", "<", "async").contains(token)) return false;
+    return probe(
+        () -> {
+          take("async");
+          if (token.equals("<")) group();
+          if (!token.equals("(")) return false;
+          group();
+          annotation();
+          return !lineBefore && token.equals("=>");
+        });
+  }
+
   private boolean take(String s) {
     if (!token.equals(s)) return false;
     advance();
@@ -313,10 +448,35 @@ final class Compiler {
   }
 
   private void importItem() {
+    boolean erased =
+        ts
+            && token.equals("type")
+            && probe(
+                () -> {
+                  advance();
+                  return !token.equals("from");
+                });
+    if (erased) advance();
     Map<String, String> names = new LinkedHashMap<>();
     if (decoded == null) {
       if (take("{")) {
         while (!take("}")) {
+          if (ts
+              && token.equals("type")
+              && probe(
+                  () -> {
+                    advance();
+                    return !Set.of("as", ",", "}").contains(token);
+                  })) {
+            advance();
+            name();
+            if (take("as")) name();
+            if (!take(",")) {
+              need("}");
+              break;
+            }
+            continue;
+          }
           String external = take("default") ? "default" : name();
           String local = take("as") ? name() : external;
           if (names.putIfAbsent(local, external) != null) throw syntax("Duplicate import");
@@ -329,12 +489,23 @@ final class Compiler {
       need("from");
     }
     if (decoded == null) throw syntax("Expected module specifier");
-    dependencies.add(new Dependency(decoded, Map.copyOf(names)));
+    if (!erased) dependencies.add(new Dependency(decoded, Map.copyOf(names)));
     advance();
     endItem();
   }
 
   private void exportItem() {
+    if (typeDeclaration()) return;
+    if (ts && take("type")) {
+      if (!token.equals("{")) throw syntax("Expected type export");
+      group();
+      if (take("from")) {
+        if (decoded == null) throw syntax("Expected module specifier");
+        advance();
+      }
+      endItem();
+      return;
+    }
     if (take("{")) {
       while (!take("}")) {
         String local = name();
@@ -482,6 +653,11 @@ final class Compiler {
     emit(Op.ENTER, 0, 0, 0, null);
     boolean directives = start == 0;
     while (!token.isEmpty() && !token.equals("}")) {
+      if (typeDeclaration()) continue;
+      if (script && dependencies == null && (token.equals("import") || token.equals("export"))) {
+        moduleSyntax = true;
+        throw syntax("Module declaration in script");
+      }
       if (script && dependencies != null) {
         if (take("import")) {
           importItem();
@@ -529,6 +705,12 @@ final class Compiler {
   private int classBody(boolean declaration) {
     String id = token.equals("{") && !declaration ? null : name();
     if (declaration) declare(id, new Binding(false, null));
+    if (ts && token.equals("<")) group();
+    if (ts && take("implements")) {
+      do {
+        type();
+      } while (take(","));
+    }
     need("{");
     boolean strict = builder.strict;
     builder.strict = true;
@@ -575,6 +757,7 @@ final class Compiler {
   }
 
   private Code function(boolean generator, boolean async) {
+    if (ts && token.equals("<")) group();
     need("(");
     var params = new ArrayList<String>();
     if (!take(")")) {
@@ -582,9 +765,11 @@ final class Compiler {
         String id = name();
         if (params.contains(id)) throw syntax("Duplicate parameter");
         params.add(id);
+        parameterType();
       } while (take(","));
       need(")");
     }
+    annotation();
     need("{");
     var parent = builder;
     builder = new Builder();
@@ -729,6 +914,7 @@ final class Compiler {
       if (take("catch")) {
         if (take("(")) {
           param = name();
+          annotation();
           need(")");
         }
         catcher = mark();
@@ -796,6 +982,7 @@ final class Compiler {
     } else if (take("var")) {
       do {
         String id = name();
+        annotation();
         builder.vars.add(id);
         for (var names : builder.varScopes) names.add(id);
         if (take("=")) {
@@ -807,6 +994,7 @@ final class Compiler {
       boolean constant = advance().equals("const");
       do {
         String id = name();
+        annotation();
         declare(id, new Binding(constant, null));
         if (constant && !token.equals("=")) throw syntax("Missing initializer");
         int r = take("=") ? expression(1) : value(Engine.UNDEFINED);
@@ -851,12 +1039,14 @@ final class Compiler {
       if (token.equals("=>")) params.add("async");
       else async = true;
     }
+    if (ts && token.equals("<")) group();
     if (params.isEmpty()) {
       if (take("(")) {
         while (!take(")")) {
           String id = name();
           if (params.contains(id)) throw syntax("Duplicate parameter");
           params.add(id);
+          parameterType();
           if (!take(",")) {
             need(")");
             break;
@@ -864,6 +1054,7 @@ final class Compiler {
         }
       } else params.add(name());
     }
+    annotation();
     need("=>");
     Builder parent = builder;
     builder = new Builder();
@@ -887,7 +1078,8 @@ final class Compiler {
 
   private int expression(int min) {
     enter();
-    if (min == 1 && ARROW.matcher(source).region(pos, source.length()).lookingAt()) {
+    if (min == 1
+        && (ARROW.matcher(source).region(pos, source.length()).lookingAt() || typedArrow())) {
       int fn = arrow();
       depth--;
       return fn;
@@ -910,6 +1102,10 @@ final class Compiler {
     boolean logical = false, coalescing = false;
     if (unary && token.equals("**")) throw syntax("Unary exponent base requires parentheses");
     while (true) {
+      if (ts && min <= 8 && !lineBefore && (take("as") || take("satisfies"))) {
+        type();
+        continue;
+      }
       int p =
           switch (token) {
             case "??", "||" -> 2;
@@ -1182,6 +1378,14 @@ final class Compiler {
     int receiver = -1;
     List<Integer> guards = null;
     while (true) {
+      if (ts && !lineBefore && take("!")) continue;
+      if (ts
+          && token.equals("<")
+          && probe(
+              () -> {
+                group();
+                return token.equals("(");
+              })) group();
       boolean optional = take("?.");
       if (optional) {
         if (construct) throw syntax("Optional constructor");

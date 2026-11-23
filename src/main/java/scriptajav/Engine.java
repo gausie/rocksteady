@@ -2,8 +2,10 @@ package scriptajav;
 
 import static scriptajav.Compiler.*;
 
+import java.io.IOException;
 import java.lang.invoke.*;
 import java.math.BigInteger;
+import java.nio.file.*;
 import java.util.*;
 import java.util.function.*;
 
@@ -52,6 +54,10 @@ public final class Engine {
 
   public static Script compile(String source) {
     return new Script(new Compiler(source).compile());
+  }
+
+  public static Script compileTypeScript(String source) {
+    return new Script(new Compiler(source, true).compile());
   }
 
   @FunctionalInterface
@@ -1854,7 +1860,8 @@ public final class Engine {
       if (graph.containsKey(input.id())) return graph.get(input.id());
       if (input.source() == null)
         throw new Error("ResolutionError", "Missing module " + input.id());
-      ModuleInstance instance = new ModuleInstance(new Compiler(input.source()).module());
+      ModuleInstance instance =
+          new ModuleInstance(new Compiler(input.source(), isTypeScript(input.id())).module());
       graph.put(input.id(), instance);
       for (Dependency dep : instance.source.dependencies()) {
         String id = resolver.resolve(input.id(), dep.source());
@@ -1875,6 +1882,55 @@ public final class Engine {
       }
       order.add(instance);
       return instance;
+    }
+
+    private static boolean isTypeScript(String id) {
+      return id.endsWith(".ts") || id.endsWith(".mts") || id.endsWith(".cts");
+    }
+
+    /** Execute a file, resolving explicit relative module paths inside its directory. */
+    public Object run(Path file) throws IOException {
+      check();
+      Path path = file.toRealPath();
+      String id = path.toString();
+      String source = Files.readString(path);
+      if (id.endsWith(".tsx") || id.endsWith(".d.ts"))
+        throw new Error("SyntaxError", "Unsupported TypeScript file " + id);
+      if (!id.endsWith(".mts") && !id.endsWith(".mjs")) {
+        Compiler parser = new Compiler(source, isTypeScript(id));
+        Script script = null;
+        try {
+          script = new Script(parser.compile());
+        } catch (Error e) {
+          if (!parser.moduleSyntax) throw e;
+        }
+        if (script != null) return run(script);
+      }
+      runModule(
+          id,
+          new ModuleResolver() {
+            public String resolve(String from, String spec) {
+              if (!spec.startsWith("./") && !spec.startsWith("../")) return null;
+              try {
+                Path target = Path.of(from).resolveSibling(spec).toRealPath();
+                if (!target.startsWith(path.getParent()) || !Files.isRegularFile(target))
+                  return null;
+                return target.toString();
+              } catch (IOException | InvalidPathException e) {
+                return null;
+              }
+            }
+
+            public String source(String name) {
+              if (name.equals(id)) return source;
+              try {
+                return Files.readString(Path.of(name));
+              } catch (IOException e) {
+                return null;
+              }
+            }
+          });
+      return UNDEFINED;
     }
 
     public Object run(Script script) {

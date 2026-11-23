@@ -34,6 +34,7 @@ public class Checks {
   }
 
   static void verify() throws Exception {
+    typeStripping();
     typedCalls();
     // Exercise a jump spanning several generated methods in both directions.
     eq(200d, eval("let total=0;while(total<200){" + "total=total+1;".repeat(100) + "}total;"));
@@ -464,6 +465,59 @@ public class Checks {
     fails("HostError", () -> orders.call(fn, 2, 1));
     eq(List.of(0d, 0d, 1d, 2d), ids);
     System.out.println("Engine checks passed");
+  }
+
+  static void typeStripping() throws Exception {
+    var r = new Engine.Realm();
+    List<Object> printed = new ArrayList<>();
+    r.export(
+        "print",
+        args -> {
+          printed.add(args[0]);
+          return Engine.UNDEFINED;
+        });
+    r.run(Path.of("examples/pricing.ts"));
+    eq(List.of(108d), printed);
+    eq(
+        42d,
+        r.run(
+            Engine.compileTypeScript(
+                """
+                type Pair<T> = { value: T; extra?: string };
+                interface Box extends Pair<number> { nested?: Array<Array<number>> }
+                function id<T>(v: T): T { return v; }
+                const f = (n: number, extra?: string): number => n+1;
+                const box = {value: 41} satisfies Box;
+                f(id<number>(box!.value as number));
+                """)));
+    eq(
+        "as: number",
+        r.run(Engine.compileTypeScript("const mismatch: number='as: number'; mismatch;")));
+    eq(1d, r.run(Engine.compileTypeScript("const as = 1; as;")));
+    eq(true, r.run(Engine.compileTypeScript("1 < 2 && 5 > 3;")));
+    for (String invalid :
+        List.of(
+            "enum Color {Red}",
+            "class Foo {constructor(public x:number){}}",
+            "namespace N {let x=1;}",
+            "let x: = 1;")) fails("SyntaxError", () -> Engine.compileTypeScript(invalid));
+    fails("SyntaxError", () -> Engine.compile("const n: number=3;"));
+    var dir = Files.createTempDirectory("sj-module");
+    Path dep = dir.resolve("dep.ts"), main = dir.resolve("main.ts");
+    try {
+      Files.writeString(
+          dep, "export type N=number;export function inc(x:number):number{return x+1;}");
+      Files.writeString(
+          main,
+          "import type {Missing} from './absent.ts'; import {type N, inc} from"
+              + " './dep.ts';print(inc(41));");
+      r.run(main);
+      eq(List.of(108d, 42d), printed);
+    } finally {
+      Files.deleteIfExists(dep);
+      Files.deleteIfExists(main);
+      Files.delete(dir);
+    }
   }
 
   static void typedCalls() throws Exception {
