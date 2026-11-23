@@ -119,6 +119,7 @@ public final class Engine {
   private static final class Closure extends Obj {
     final Code code;
     final Env outer;
+    Baseline program;
     Jvm compiled;
     boolean attempted;
 
@@ -397,8 +398,10 @@ public final class Engine {
     }
   }
 
-  private static final class Frame {
-    Frame caller;
+  static final class Frame {
+    Frame caller, child;
+    Baseline program;
+    Object yielded;
     ActiveTry active;
     // Nonnegative destinations name the caller register for a JS-to-JS call.
     static final int DISCARD = -3;
@@ -435,7 +438,7 @@ public final class Engine {
   }
 
   public enum Execution {
-    INTERPRETED,
+    BASELINE,
     EAGER
   }
 
@@ -1570,7 +1573,7 @@ public final class Engine {
     }
 
     public Realm(long budget) {
-      this(budget, Execution.INTERPRETED);
+      this(budget, Execution.BASELINE);
     }
 
     public Realm(long budget, Execution execution) {
@@ -1758,7 +1761,7 @@ public final class Engine {
     public Object call(Object function, Object... args) {
       return boundary(
           () -> {
-            if (execution != Execution.INTERPRETED
+            if (execution != Execution.BASELINE
                 && function instanceof Closure c
                 && c.owner == this
                 && !c.classConstructor) {
@@ -1874,18 +1877,581 @@ public final class Engine {
       return true;
     }
 
+    private Instruction next(Frame f) {
+      tick();
+      return f.code.instructions().get(f.pc++);
+    }
+
+    void opTRY(Frame f) {
+      var i = next(f);
+      var data = i.data();
+
+      f.active = new ActiveTry(f, (Handler) data);
+      f.result = UNDEFINED;
+    }
+
+    void opYIELD(Frame f) {
+      var i = next(f);
+      var a = i.left();
+      var d = i.dest();
+      var r = f.regs;
+
+      f.yieldSlot = d;
+      f.yielded = r[a];
+    }
+
+    void opTHROW(Frame f) {
+      var i = next(f);
+      var a = i.left();
+      var r = f.regs;
+      throw Error.guest(r[a]);
+    }
+
+    void opCOMPLETE(Frame f) {
+      next(f);
+      unwind(f, EMPTY, null);
+    }
+
+    void opRESUME(Frame f) {
+      next(f);
+
+      var t = f.active;
+      f.active = t.parent;
+      f.result = t.completion;
+      f.env = t.outer;
+      if (t.pendingError != null) throw t.pendingError;
+      if (t.pendingReturn != EMPTY) unwind(f, t.pendingReturn, null);
+    }
+
+    void opENTER(Frame f) {
+      var i = next(f);
+      var data = i.data();
+      enter(f, data);
+    }
+
+    void opLEAVE(Frame f) {
+      next(f);
+
+      f.env = f.env.parent;
+    }
+
+    void opVALUE(Frame f) {
+      var i = next(f);
+      var d = i.dest();
+      var data = i.data();
+      var r = f.regs;
+      r[d] = data;
+    }
+
+    void opLOCALS(Frame f) {
+      next(f);
+    }
+
+    void opREAD_LOCAL(Frame f) {
+      var i = next(f);
+      var a = i.left();
+      var d = i.dest();
+      var data = i.data();
+      var r = f.regs;
+
+      if (r[a] == EMPTY) throw new Error("ReferenceError", "Uninitialized " + data);
+      r[d] = r[a];
+    }
+
+    void opWRITE_LOCAL(Frame f) {
+      var i = next(f);
+      var a = i.left();
+      var b = i.right();
+      var d = i.dest();
+      var data = i.data();
+      var r = f.regs;
+
+      if (r[d] == EMPTY) throw new Error("ReferenceError", "Uninitialized " + data);
+      if (b != 0) throw new Error("TypeError", "Assignment to constant " + data);
+      r[d] = r[a];
+    }
+
+    void opINIT(Frame f) {
+      var i = next(f);
+      var a = i.left();
+      var data = i.data();
+      var r = f.regs;
+      f.env.cells.get(data).value = r[a];
+    }
+
+    void opTYPE_NAME(Frame f) {
+      var i = next(f);
+      var d = i.dest();
+      var data = i.data();
+      var r = f.regs;
+
+      Cell cell = f.env.find((String) data);
+      r[d] = cell == null ? "undefined" : typeOf(cell.value);
+    }
+
+    void opMOVE(Frame f) {
+      var i = next(f);
+      var a = i.left();
+      var d = i.dest();
+      var r = f.regs;
+      r[d] = r[a];
+    }
+
+    void opOPTIONAL(Frame f) {
+      var i = next(f);
+      var a = i.left();
+      var b = i.right();
+      var d = i.dest();
+      var data = i.data();
+      var r = f.regs;
+
+      if (r[a] == null || r[a] == UNDEFINED) {
+        r[d] = b == 1 ? true : UNDEFINED;
+        f.pc = (Integer) data;
+      }
+    }
+
+    void opPRESENT(Frame f) {
+      var i = next(f);
+      var a = i.left();
+      var data = i.data();
+      var r = f.regs;
+
+      if (r[a] != null && r[a] != UNDEFINED) f.pc = (Integer) data;
+    }
+
+    void opTRUE(Frame f) {
+      var i = next(f);
+      var a = i.left();
+      var data = i.data();
+      var r = f.regs;
+
+      if (truth(r[a])) f.pc = (Integer) data;
+    }
+
+    void opGET(Frame f) {
+      var i = next(f);
+      var d = i.dest();
+      var data = i.data();
+      var r = f.regs;
+      r[d] = f.env.resolve((String) data).value;
+    }
+
+    void opSET(Frame f) {
+      var i = next(f);
+      var a = i.left();
+      var data = i.data();
+      var r = f.regs;
+
+      var cell = f.env.writable((String) data);
+      if (cell.constant) throw new Error("TypeError", "Assignment to constant " + data);
+      cell.value = r[a];
+    }
+
+    void opARRAY(Frame f) {
+      var i = next(f);
+      var d = i.dest();
+      var data = i.data();
+      var r = f.regs;
+      r[d] = array((Integer) data);
+    }
+
+    void opOBJECT(Frame f) {
+      var i = next(f);
+      var d = i.dest();
+      var r = f.regs;
+      r[d] = new Obj(this, objectPrototype);
+    }
+
+    void opTHIS(Frame f) {
+      var i = next(f);
+      var d = i.dest();
+      var r = f.regs;
+      r[d] = f.receiver;
+    }
+
+    void opDEFINE(Frame f) {
+      var i = next(f);
+      var a = i.left();
+      var b = i.right();
+      var data = i.data();
+      var r = f.regs;
+      ((Obj) r[a]).properties.put((String) data, r[b]);
+    }
+
+    void opGETTER(Frame f) {
+      var i = next(f);
+      var a = i.left();
+      var b = i.right();
+      var data = i.data();
+      var r = f.regs;
+
+      var props = ((Obj) r[a]).properties;
+      Accessor prior = props.get(data) instanceof Accessor acc ? acc : new Accessor(null, null);
+      Closure fn = (Closure) r[b];
+      props.put(
+          (String) data,
+          i.op() == Op.GETTER ? new Accessor(fn, prior.write) : new Accessor(prior.read, fn));
+    }
+
+    void opPUT(Frame f) {
+      var i = next(f);
+      var a = i.left();
+      var b = i.right();
+      var data = i.data();
+      var r = f.regs;
+
+      Object key = data instanceof Integer slot ? propertyKey(r[slot]) : data;
+      if (!(r[a] instanceof Obj o)) throw new Error("TypeError", "Expected object");
+      Object current = o.get(key);
+      if (current instanceof Cell mapped) {
+        if (mapped.constant) {
+          if (f.code.strict()) throw new Error("TypeError", "Read-only property");
+          return;
+        }
+        if (o.properties.containsKey(key)) mapped.value = r[b];
+        else o.write(key, r[b]);
+        return;
+      }
+      if (current instanceof Accessor acc) {
+        if (acc.write == null) {
+          if (f.code.strict()) throw new Error("TypeError", "No setter");
+          return;
+        }
+        Frame setter = frame(acc.write, new Object[] {r[b]}, Frame.DISCARD);
+        setter.receiver = o;
+        {
+          setter.caller = f;
+          f.child = setter;
+        }
+      } else if ((o.extensible || o.properties.containsKey(key)) && o.writable(key))
+        o.write(key, r[b]);
+      else if (f.code.strict()) throw new Error("TypeError", "Read-only property");
+    }
+
+    void opPROTO(Frame f) {
+      var i = next(f);
+      var a = i.left();
+      var b = i.right();
+      var r = f.regs;
+
+      if (r[b] == null || r[b] instanceof Obj) ((Obj) r[a]).prototype = (Obj) r[b];
+    }
+
+    void opPROPERTY(Frame f) {
+      var i = next(f);
+      var a = i.left();
+      var d = i.dest();
+      var data = i.data();
+      var r = f.regs;
+
+      Object key = data instanceof Integer slot ? propertyKey(r[slot]) : data;
+      if (key.equals("caller") && r[a] instanceof Closure target && !target.code.strict()) {
+        r[d] = null;
+        for (Frame current = f; current != null; current = current.caller) {
+          if (current.callee != target) continue;
+          Closure caller = current.caller == null ? null : current.caller.callee;
+          if (caller != null && !caller.code.strict()) r[d] = caller;
+          break;
+        }
+        return;
+      }
+      if (r[a] instanceof Error err) {
+        if (key.equals("constructor")) {
+          var ctor = globals.cells.get(err.kind);
+          r[d] = ctor == null ? UNDEFINED : ctor.value;
+          return;
+        }
+        r[d] = key.equals("name") ? err.kind : key.equals("message") ? err.getMessage() : UNDEFINED;
+        return;
+      }
+      if (r[a] instanceof BigInteger) {
+        r[d] = bigIntPrototype.get(key);
+        return;
+      }
+      if (r[a] instanceof String text) {
+        long index = Obj.index(key);
+        if (key.equals("length")) r[d] = (double) text.length();
+        else
+          r[d] =
+              index >= 0 && index < text.length()
+                  ? String.valueOf(text.charAt((int) index))
+                  : stringPrototype.get(key);
+        return;
+      }
+      if (r[a] instanceof Obj o) {
+        Object value = o.get(key);
+        if (value instanceof Cell mapped) {
+          r[d] = mapped.value;
+          return;
+        }
+        if (value instanceof Accessor acc) {
+          if (acc.read == null) r[d] = UNDEFINED;
+          else {
+            Frame getter = frame(acc.read, new Object[0], d);
+            getter.receiver = o;
+            {
+              getter.caller = f;
+              f.child = getter;
+            }
+          }
+        } else r[d] = value;
+        return;
+      }
+      if (!(r[a] instanceof Namespace ns)) throw new Error("TypeError", "Expected host namespace");
+      r[d] = ns.methods.get(key);
+      if (r[d] == null) r[d] = UNDEFINED;
+    }
+
+    void opCLASS(Frame f) {
+      var i = next(f);
+      var d = i.dest();
+      var data = i.data();
+      var r = f.regs;
+      r[d] = createClass((ClassBody) data, f.env);
+    }
+
+    void opFUNCTION(Frame f) {
+      var i = next(f);
+      var d = i.dest();
+      var data = i.data();
+      var r = f.regs;
+
+      Closure fn = new Closure(this, (Code) data, f.env);
+      if (fn.code.arrow()) fn.lexicalThis = f.receiver;
+      r[d] = fn;
+    }
+
     @SuppressWarnings("unchecked")
+    void opEVAL(Frame f) {
+      var i = next(f);
+      var a = i.left();
+      var b = i.right();
+      var d = i.dest();
+      var data = i.data();
+      var r = f.regs;
+
+      var indices = (List<Integer>) data;
+      Object[] args = new Object[indices.size()];
+      for (int k = 0; k < args.length; k++) args[k] = r[indices.get(k)];
+      if (r[a] instanceof Closure fn && fn.classConstructor && i.op() != Op.CONSTRUCT)
+        throw new Error("TypeError", "Class requires new");
+      if (i.op() == Op.EVAL && r[a] == evalFunction) r[d] = evaluate(arg(args, 0), f);
+      else if (r[a] == promiseConstructor && i.op() == Op.CONSTRUCT)
+        r[d] = constructPromise(arg(args, 0));
+      else if (r[a] instanceof Builtin nativeFn
+          && (i.op() != Op.CONSTRUCT
+              || nativeFn == arrayConstructor
+              || nativeFn == objectConstructor))
+        r[d] = nativeFn.body.apply(b < 0 ? UNDEFINED : r[b], args);
+      else if (r[a] instanceof ErrorConstructor ctor) r[d] = ctor.invoke(args);
+      else if (i.op() == Op.CONSTRUCT) {
+        Frame called = frame(r[a], args, d);
+        if (called.callee.method
+            || called.code.arrow()
+            || called.code.generator()
+            || called.code.async()) throw new Error("TypeError", "Generator is not constructible");
+        Object proto = ((Closure) r[a]).get("prototype");
+        called.receiver = new Obj(this, proto instanceof Obj o ? o : objectPrototype);
+        called.constructing = true;
+        {
+          called.caller = f;
+          f.child = called;
+        }
+      } else if (r[a] instanceof Padding pad) r[d] = pad.apply(b < 0 ? UNDEFINED : r[b], args);
+      else if (r[a] instanceof Host h) {
+        try {
+          r[d] = importValue(h.invoke(args));
+        } catch (Error e) {
+          throw e;
+        } catch (RuntimeException ex) {
+          throw new Error("HostError", ex.toString());
+        }
+      } else {
+        var called = frame(r[a], args, d);
+        if (b >= 0 && !called.code.arrow()) called.receiver = r[b];
+        if (called.code.async()) r[d] = boundary(() -> start(called));
+        else if (called.code.generator()) r[d] = generator(called);
+        else {
+          called.caller = f;
+          f.child = called;
+        }
+      }
+    }
+
+    void opRESULT(Frame f) {
+      var i = next(f);
+      var a = i.left();
+      var r = f.regs;
+
+      if (f.dest == Frame.SCRIPT) f.result = r[a];
+    }
+
+    void opRETURN(Frame f) {
+      var i = next(f);
+      var a = i.left();
+      var r = f.regs;
+
+      unwind(f, r[a], null);
+    }
+
+    void opSAVE_ENV(Frame f) {
+      var i = next(f);
+      var d = i.dest();
+      var r = f.regs;
+      r[d] = f.env;
+    }
+
+    void opEXIT_LOOP(Frame f) {
+      var i = next(f);
+      var a = i.left();
+      var data = i.data();
+      var r = f.regs;
+
+      f.env = (Env) r[a];
+      f.pc = (Integer) data;
+    }
+
+    void opKEYS(Frame f) {
+      var i = next(f);
+      var a = i.left();
+      var d = i.dest();
+      var r = f.regs;
+      r[d] = r[a] instanceof Obj target ? target.enumerate() : Collections.emptyIterator();
+    }
+
+    void opNEXT_KEY(Frame f) {
+      var i = next(f);
+      var a = i.left();
+      var d = i.dest();
+      var data = i.data();
+      var r = f.regs;
+
+      Iterator<?> iterator = (Iterator<?>) r[a];
+      if (iterator.hasNext()) r[d] = iterator.next();
+      else f.pc = (Integer) data;
+    }
+
+    void opDELETE(Frame f) {
+      var i = next(f);
+      var a = i.left();
+      var d = i.dest();
+      var data = i.data();
+      var r = f.regs;
+
+      if (a < 0) {
+        r[d] = f.env.find((String) data) == null;
+        return;
+      }
+      Object key = data instanceof Integer slot ? propertyKey(r[slot]) : data;
+      if (r[a] == null || r[a] == UNDEFINED) throw new Error("TypeError", "Missing receiver");
+      if (r[a] instanceof Obj target) {
+        if (!target.attributes(key).configurable
+            || target == globalObject && target.properties.get(key) instanceof Cell) {
+          if (f.code.strict()) throw new Error("TypeError", "Cannot delete property");
+          r[d] = false;
+        } else {
+          target.remove(key);
+          r[d] = true;
+        }
+      } else r[d] = true;
+    }
+
+    void opJUMP(Frame f) {
+      var i = next(f);
+      var data = i.data();
+      f.pc = (Integer) data;
+    }
+
+    void opFALSE(Frame f) {
+      var i = next(f);
+      var a = i.left();
+      var data = i.data();
+      var r = f.regs;
+
+      if (!truth(r[a])) f.pc = (Integer) data;
+    }
+
+    void opADD(Frame f) {
+      var i = next(f);
+      var a = i.left();
+      var b = i.right();
+      var d = i.dest();
+      var r = f.regs;
+
+      if (r[a] instanceof Double left && r[b] instanceof Double right) r[d] = left + right;
+      else r[d] = binary("+", r[a], r[b]);
+    }
+
+    void opLESS(Frame f) {
+      var i = next(f);
+      var a = i.left();
+      var b = i.right();
+      var d = i.dest();
+      var r = f.regs;
+
+      if (r[a] instanceof Double left && r[b] instanceof Double right) r[d] = left < right;
+      else r[d] = binary("<", r[a], r[b]);
+    }
+
+    void opBINARY(Frame f) {
+      var i = next(f);
+      var a = i.left();
+      var b = i.right();
+      var d = i.dest();
+      var data = i.data();
+      var r = f.regs;
+      r[d] = binary((String) data, r[a], r[b]);
+    }
+
+    void opUPDATE(Frame f) {
+      var i = next(f);
+      var a = i.left();
+      var b = i.right();
+      var d = i.dest();
+      var data = i.data();
+      var r = f.regs;
+
+      Object primitive = numericPrimitive(r[a]);
+      boolean increment = data.equals("++");
+      if (primitive instanceof BigInteger n) {
+        r[b] = n;
+        r[d] = increment ? n.add(BigInteger.ONE) : n.subtract(BigInteger.ONE);
+      } else {
+        double n = number(primitive);
+        r[b] = n;
+        r[d] = increment ? n + 1 : n - 1;
+      }
+    }
+
+    void opUNARY(Frame f) {
+      var i = next(f);
+      var a = i.left();
+      var d = i.dest();
+      var data = i.data();
+      var r = f.regs;
+      r[d] =
+          switch ((String) data) {
+            case "~" -> bitNot(numericPrimitive(r[a]));
+            case "!" -> !truth(r[a]);
+            case "-" -> negate(numericPrimitive(r[a]));
+            case "typeof" -> typeOf(r[a]);
+            case "void" -> UNDEFINED;
+            default -> number(r[a]);
+          };
+    }
+
     private Object execute(Frame first) {
       if (first.callee != null && first.callee.classConstructor && !first.constructing)
         throw new Error("TypeError", "Class requires new");
       Frame top = first;
       int depth = 1;
       while (true) {
-        if (--remaining < 0 || retired || depth > 4096 || Thread.currentThread().isInterrupted())
-          cancel();
+        if (depth > 4096) cancel();
         Frame f = top;
-        Object[] r = f.regs;
+
         if (f.pc == f.code.instructions().size()) {
+          tick();
           top = f.caller;
           depth--;
           if (f.constructing
@@ -1896,310 +2462,23 @@ public final class Engine {
           if (f.dest != Frame.DISCARD) top.regs[f.dest] = f.result;
           continue;
         }
-        var i = f.code.instructions().get(f.pc++);
-        Object data = i.data();
-        int d = i.dest(), a = i.left(), b = i.right();
+
         try {
-          switch (i.op()) {
-            case TRY -> {
-              f.active = new ActiveTry(f, (Handler) data);
-              f.result = UNDEFINED;
+          if (f.program == null) {
+            if (f.callee == null) f.program = new Baseline(f.code);
+            else {
+              if (f.callee.program == null) f.callee.program = new Baseline(f.code);
+              f.program = f.callee.program;
             }
-            case YIELD -> {
-              f.yieldSlot = d;
-              return r[a];
-            }
-            case THROW -> throw Error.guest(r[a]);
-            case COMPLETE -> unwind(f, EMPTY, null);
-            case RESUME -> {
-              var t = f.active;
-              f.active = t.parent;
-              f.result = t.completion;
-              f.env = t.outer;
-              if (t.pendingError != null) throw t.pendingError;
-              if (t.pendingReturn != EMPTY) unwind(f, t.pendingReturn, null);
-            }
-            case ENTER -> enter(f, data);
-            case LEAVE -> {
-              f.env = f.env.parent;
-            }
-            case VALUE -> r[d] = data;
-            case LOCALS -> {} // The caller initialized these slots.
-            case READ_LOCAL -> {
-              if (r[a] == EMPTY) throw new Error("ReferenceError", "Uninitialized " + data);
-              r[d] = r[a];
-            }
-            case WRITE_LOCAL -> {
-              if (r[d] == EMPTY) throw new Error("ReferenceError", "Uninitialized " + data);
-              if (b != 0) throw new Error("TypeError", "Assignment to constant " + data);
-              r[d] = r[a];
-            }
-            case INIT -> f.env.cells.get(data).value = r[a];
-            case TYPE_NAME -> {
-              Cell cell = f.env.find((String) data);
-              r[d] = cell == null ? "undefined" : typeOf(cell.value);
-            }
-            case MOVE -> r[d] = r[a];
-            case OPTIONAL -> {
-              if (r[a] == null || r[a] == UNDEFINED) {
-                r[d] = b == 1 ? true : UNDEFINED;
-                f.pc = (Integer) data;
-              }
-            }
-            case PRESENT -> {
-              if (r[a] != null && r[a] != UNDEFINED) f.pc = (Integer) data;
-            }
-            case TRUE -> {
-              if (truth(r[a])) f.pc = (Integer) data;
-            }
-            case GET -> r[d] = f.env.resolve((String) data).value;
-            case SET -> {
-              var cell = f.env.writable((String) data);
-              if (cell.constant) throw new Error("TypeError", "Assignment to constant " + data);
-              cell.value = r[a];
-            }
-            case ARRAY -> r[d] = array((Integer) data);
-            case OBJECT -> r[d] = new Obj(this, objectPrototype);
-            case THIS -> r[d] = f.receiver;
-            case DEFINE -> ((Obj) r[a]).properties.put((String) data, r[b]);
-            case GETTER, SETTER -> {
-              var props = ((Obj) r[a]).properties;
-              Accessor prior =
-                  props.get(data) instanceof Accessor acc ? acc : new Accessor(null, null);
-              Closure fn = (Closure) r[b];
-              props.put(
-                  (String) data,
-                  i.op() == Op.GETTER
-                      ? new Accessor(fn, prior.write)
-                      : new Accessor(prior.read, fn));
-            }
-            case PUT -> {
-              Object key = data instanceof Integer slot ? propertyKey(r[slot]) : data;
-              if (!(r[a] instanceof Obj o)) throw new Error("TypeError", "Expected object");
-              Object current = o.get(key);
-              if (current instanceof Cell mapped) {
-                if (mapped.constant) {
-                  if (f.code.strict()) throw new Error("TypeError", "Read-only property");
-                  break;
-                }
-                if (o.properties.containsKey(key)) mapped.value = r[b];
-                else o.write(key, r[b]);
-                break;
-              }
-              if (current instanceof Accessor acc) {
-                if (acc.write == null) {
-                  if (f.code.strict()) throw new Error("TypeError", "No setter");
-                  break;
-                }
-                Frame setter = frame(acc.write, new Object[] {r[b]}, Frame.DISCARD);
-                setter.receiver = o;
-                {
-                  setter.caller = f;
-                  top = setter;
-                  depth++;
-                }
-              } else if ((o.extensible || o.properties.containsKey(key)) && o.writable(key))
-                o.write(key, r[b]);
-              else if (f.code.strict()) throw new Error("TypeError", "Read-only property");
-            }
-            case PROTO -> {
-              if (r[b] == null || r[b] instanceof Obj) ((Obj) r[a]).prototype = (Obj) r[b];
-            }
-            case PROPERTY -> {
-              Object key = data instanceof Integer slot ? propertyKey(r[slot]) : data;
-              if (key.equals("caller") && r[a] instanceof Closure target && !target.code.strict()) {
-                r[d] = null;
-                for (Frame current = f; current != null; current = current.caller) {
-                  if (current.callee != target) continue;
-                  Closure caller = current.caller == null ? null : current.caller.callee;
-                  if (caller != null && !caller.code.strict()) r[d] = caller;
-                  break;
-                }
-                break;
-              }
-              if (r[a] instanceof Error err) {
-                if (key.equals("constructor")) {
-                  var ctor = globals.cells.get(err.kind);
-                  r[d] = ctor == null ? UNDEFINED : ctor.value;
-                  break;
-                }
-                r[d] =
-                    key.equals("name")
-                        ? err.kind
-                        : key.equals("message") ? err.getMessage() : UNDEFINED;
-                break;
-              }
-              if (r[a] instanceof BigInteger) {
-                r[d] = bigIntPrototype.get(key);
-                break;
-              }
-              if (r[a] instanceof String text) {
-                long index = Obj.index(key);
-                if (key.equals("length")) r[d] = (double) text.length();
-                else
-                  r[d] =
-                      index >= 0 && index < text.length()
-                          ? String.valueOf(text.charAt((int) index))
-                          : stringPrototype.get(key);
-                break;
-              }
-              if (r[a] instanceof Obj o) {
-                Object value = o.get(key);
-                if (value instanceof Cell mapped) {
-                  r[d] = mapped.value;
-                  break;
-                }
-                if (value instanceof Accessor acc) {
-                  if (acc.read == null) r[d] = UNDEFINED;
-                  else {
-                    Frame getter = frame(acc.read, new Object[0], d);
-                    getter.receiver = o;
-                    {
-                      getter.caller = f;
-                      top = getter;
-                      depth++;
-                    }
-                  }
-                } else r[d] = value;
-                break;
-              }
-              if (!(r[a] instanceof Namespace ns))
-                throw new Error("TypeError", "Expected host namespace");
-              r[d] = ns.methods.get(key);
-              if (r[d] == null) r[d] = UNDEFINED;
-            }
-            case CLASS -> r[d] = createClass((ClassBody) data, f.env);
-            case FUNCTION -> {
-              Closure fn = new Closure(this, (Code) data, f.env);
-              if (fn.code.arrow()) fn.lexicalThis = f.receiver;
-              r[d] = fn;
-            }
-            case EVAL, CALL, CONSTRUCT -> {
-              var indices = (List<Integer>) data;
-              Object[] args = new Object[indices.size()];
-              for (int k = 0; k < args.length; k++) args[k] = r[indices.get(k)];
-              if (r[a] instanceof Closure fn && fn.classConstructor && i.op() != Op.CONSTRUCT)
-                throw new Error("TypeError", "Class requires new");
-              if (i.op() == Op.EVAL && r[a] == evalFunction) r[d] = evaluate(arg(args, 0), f);
-              else if (r[a] == promiseConstructor && i.op() == Op.CONSTRUCT)
-                r[d] = constructPromise(arg(args, 0));
-              else if (r[a] instanceof Builtin nativeFn
-                  && (i.op() != Op.CONSTRUCT
-                      || nativeFn == arrayConstructor
-                      || nativeFn == objectConstructor))
-                r[d] = nativeFn.body.apply(b < 0 ? UNDEFINED : r[b], args);
-              else if (r[a] instanceof ErrorConstructor ctor) r[d] = ctor.invoke(args);
-              else if (i.op() == Op.CONSTRUCT) {
-                Frame called = frame(r[a], args, d);
-                if (called.callee.method
-                    || called.code.arrow()
-                    || called.code.generator()
-                    || called.code.async())
-                  throw new Error("TypeError", "Generator is not constructible");
-                Object proto = ((Closure) r[a]).get("prototype");
-                called.receiver = new Obj(this, proto instanceof Obj o ? o : objectPrototype);
-                called.constructing = true;
-                {
-                  called.caller = f;
-                  top = called;
-                  depth++;
-                }
-              } else if (r[a] instanceof Padding pad)
-                r[d] = pad.apply(b < 0 ? UNDEFINED : r[b], args);
-              else if (r[a] instanceof Host h) {
-                try {
-                  r[d] = importValue(h.invoke(args));
-                } catch (Error e) {
-                  throw e;
-                } catch (RuntimeException ex) {
-                  throw new Error("HostError", ex.toString());
-                }
-              } else {
-                var called = frame(r[a], args, d);
-                if (b >= 0 && !called.code.arrow()) called.receiver = r[b];
-                if (called.code.async()) r[d] = boundary(() -> start(called));
-                else if (called.code.generator()) r[d] = generator(called);
-                else {
-                  called.caller = f;
-                  top = called;
-                  depth++;
-                }
-              }
-            }
-            case RESULT -> {
-              if (f.dest == Frame.SCRIPT) f.result = r[a];
-            }
-            case RETURN -> {
-              unwind(f, r[a], null);
-            }
-            case SAVE_ENV -> r[d] = f.env;
-            case EXIT_LOOP -> {
-              f.env = (Env) r[a];
-              f.pc = (Integer) data;
-            }
-            case KEYS ->
-                r[d] =
-                    r[a] instanceof Obj target ? target.enumerate() : Collections.emptyIterator();
-            case NEXT_KEY -> {
-              Iterator<?> iterator = (Iterator<?>) r[a];
-              if (iterator.hasNext()) r[d] = iterator.next();
-              else f.pc = (Integer) data;
-            }
-            case DELETE -> {
-              if (a < 0) {
-                r[d] = f.env.find((String) data) == null;
-                break;
-              }
-              Object key = data instanceof Integer slot ? propertyKey(r[slot]) : data;
-              if (r[a] == null || r[a] == UNDEFINED)
-                throw new Error("TypeError", "Missing receiver");
-              if (r[a] instanceof Obj target) {
-                if (!target.attributes(key).configurable
-                    || target == globalObject && target.properties.get(key) instanceof Cell) {
-                  if (f.code.strict()) throw new Error("TypeError", "Cannot delete property");
-                  r[d] = false;
-                } else {
-                  target.remove(key);
-                  r[d] = true;
-                }
-              } else r[d] = true;
-            }
-            case JUMP -> f.pc = (Integer) data;
-            case FALSE -> {
-              if (!truth(r[a])) f.pc = (Integer) data;
-            }
-            case ADD -> {
-              if (r[a] instanceof Double left && r[b] instanceof Double right) r[d] = left + right;
-              else r[d] = binary("+", r[a], r[b]);
-            }
-            case LESS -> {
-              if (r[a] instanceof Double left && r[b] instanceof Double right) r[d] = left < right;
-              else r[d] = binary("<", r[a], r[b]);
-            }
-            case BINARY -> r[d] = binary((String) data, r[a], r[b]);
-            case UPDATE -> {
-              Object primitive = numericPrimitive(r[a]);
-              boolean increment = data.equals("++");
-              if (primitive instanceof BigInteger n) {
-                r[b] = n;
-                r[d] = increment ? n.add(BigInteger.ONE) : n.subtract(BigInteger.ONE);
-              } else {
-                double n = number(primitive);
-                r[b] = n;
-                r[d] = increment ? n + 1 : n - 1;
-              }
-            }
-            case UNARY ->
-                r[d] =
-                    switch ((String) data) {
-                      case "~" -> bitNot(numericPrimitive(r[a]));
-                      case "!" -> !truth(r[a]);
-                      case "-" -> negate(numericPrimitive(r[a]));
-                      case "typeof" -> typeOf(r[a]);
-                      case "void" -> UNDEFINED;
-                      default -> number(r[a]);
-                    };
           }
+          f.program.run(this, f);
+          if (f.yieldSlot >= 0) return f.yielded;
+          if (f.child != null) {
+            top = f.child;
+            f.child = null;
+            depth++;
+          }
+
         } catch (Error e) {
           if (e.kind.equals("Cancelled")) throw e;
           while (top != null && !unwind(top, EMPTY, e)) {

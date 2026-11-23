@@ -1,6 +1,6 @@
 # Scriptajav
 
-An experimental JavaScript interpreter written in Java 25. The runtime has no third-party dependencies. [PLAN.md](PLAN.md) covers the longer-term ECMAScript 2026 target.
+An experimental JavaScript engine targeting JVM bytecode written in Java 25. The runtime has no third-party dependencies. [PLAN.md](PLAN.md) covers the longer-term ECMAScript 2026 target.
 
 ## Run
 
@@ -39,11 +39,11 @@ Object result = realm.call(next); // Double 43.0
 
 Reuse compiled scripts across realms. A realm retains global bindings between runs and belongs to its creating thread. Invoke returned JS functions in the originating realm. Java callbacks receive boxed values. Numeric inputs become doubles. Java null and Engine.UNDEFINED are distinct. Engine.Error exposes the error kind.
 
-Each outer run or call defaults to one million interpreter steps. Pass a positive limit to the Realm constructor to change it. Nested callbacks share the remaining budget. Exhaustion, excessive call depth or thread interruption retires the realm. Use a fresh realm after cancellation. Only run trusted scripts. These limits do not bound memory, compilation or blocking Java code.
+Each outer run or call defaults to one million instruction steps. Pass a positive limit to the Realm constructor to change it. Nested callbacks share the remaining budget. Exhaustion, excessive call depth or thread interruption retires the realm. Use a fresh realm after cancellation. Only run trusted scripts. These limits do not bound memory, compilation or blocking Java code.
 
 ## Preview scope
 
-The compiler emits register bytecode for var, let, const, function declarations, anonymous functions, calls, assignment, lexical blocks, if/else, while, return, throw, try/catch/finally, basic arithmetic, comparisons and strict equality. Functions capture mutable environments. Object literals support data properties, shorthand methods, accessors, dot and bracket access, assignment, method receivers and literal __proto__ inheritance. Sparse array literals support indexed writes and length changes. Symbol keys preserve identity. String primitives support indexing and padStart/padEnd.
+The compiler emits register instructions as an intermediate representation for var, let, const, function declarations, anonymous functions, calls, assignment, lexical blocks, if/else, while, return, throw, try/catch/finally, basic arithmetic, comparisons and strict equality. Functions capture mutable environments. Object literals support data properties, shorthand methods, accessors, dot and bracket access, assignment, method receivers and literal __proto__ inheritance. Sparse array literals support indexed writes and length changes. Symbol keys preserve identity. String primitives support indexing and padStart/padEnd.
 
 The preview supports optional chaining, nullish coalescing, logical assignment, abstract equality, exponentiation and BigInt arithmetic. Java BigInteger values cross the host boundary as BigInt. The engine limits BigInt results to roughly one million bits.
 
@@ -101,4 +101,4 @@ within a single Test262 pin and review changes to the runner itself.
 
 Open [dashboard/index.html](dashboard/index.html) directly in a browser. With the hook enabled it polls the local feed every three seconds. The charts default to Test262 and pricing. Choose loops or object access, switch between time and allocation, or hover to inspect a commit. Dashed lines separate harness or benchmark changes. Missing data is shown as a dash. Run `tools/dashboard` to regenerate the feed from local Git notes.
 
-For a differential check, run `./gradlew verifyGeneric` with the pinned Test262 checkout. It compares every variant status from the normal interpreter with the generic arithmetic and environment lookup paths. Use `-Dscriptajav.generic=true` on the Java command line to disable numeric specialization.
+For a differential check, run `./gradlew verifyGeneric` with the pinned Test262 checkout. It compares every variant status from the default JVM backend with the generic arithmetic and environment lookup paths. Use `-Dscriptajav.generic=true` on the Java command line to disable numeric specialization.
