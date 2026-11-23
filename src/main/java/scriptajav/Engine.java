@@ -2131,6 +2131,18 @@ public final class Engine {
               else r[d] = binary("<", r[a], r[b]);
             }
             case BINARY -> r[d] = binary((String) data, r[a], r[b]);
+            case UPDATE -> {
+              Object primitive = numericPrimitive(r[a]);
+              boolean increment = data.equals("++");
+              if (primitive instanceof BigInteger n) {
+                r[b] = n;
+                r[d] = increment ? n.add(BigInteger.ONE) : n.subtract(BigInteger.ONE);
+              } else {
+                double n = number(primitive);
+                r[b] = n;
+                r[d] = increment ? n + 1 : n - 1;
+              }
+            }
             case UNARY ->
                 r[d] =
                     switch ((String) data) {
@@ -2325,6 +2337,7 @@ public final class Engine {
       case ">>>" -> (double) Integer.toUnsignedLong(Realm.int32(a) >>> Realm.int32(b));
       case "+" -> a + b;
       case "-" -> a - b;
+      case "**" -> Math.pow(a, b);
       case "*" -> a * b;
       case "/" -> a / b;
       case "%" -> a % b;

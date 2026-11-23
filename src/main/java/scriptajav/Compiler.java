@@ -39,6 +39,7 @@ final class Compiler {
     ADD,
     LESS,
     BINARY,
+    UPDATE,
     UNARY,
     ARRAY,
     OBJECT,
@@ -85,10 +86,10 @@ final class Compiler {
   }
 
   private static final Set<String> COMPOUND =
-      Set.of("+=", "-=", "*=", "/=", "%=", "<<=", ">>=", ">>>=", "|=", "&=", "^=");
+      Set.of("+=", "-=", "**=", "*=", "/=", "%=", "<<=", ">>=", ">>>=", "|=", "&=", "^=");
   private static final Pattern TOKEN =
       Pattern.compile(
-          "[a-zA-Z_$][a-zA-Z_$0-9]*|(?:0[xX][0-9a-fA-F]+|0[bB][01]+|0[oO][0-7]+|0|[1-9][0-9]*)n|0[xX][0-9a-fA-F]+|0[bB][01]+|0[oO][0-7]+|(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[Ee][+-]?[0-9]+)?|[+][+]|--|>>>=?|>>=?|<<=?|[+*/%&|^-]=|&&|[|][|]|[~&|^]|[?]|=>|===?|!==?|<=|>=|\\[|\\]|[:(){}.,;=+*/%<>!-]");
+          "[a-zA-Z_$][a-zA-Z_$0-9]*|(?:0[xX][0-9a-fA-F]+|0[bB][01]+|0[oO][0-7]+|0|[1-9][0-9]*)n|0[xX][0-9a-fA-F]+|0[bB][01]+|0[oO][0-7]+|(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[Ee][+-]?[0-9]+)?|[+][+]|--|>>>=?|>>=?|<<=?|[*][*]=?|[+*/%&|^-]=|&&|[|][|]|[~&|^]|[?]|=>|===?|!==?|<=|>=|\\[|\\]|[:(){}.,;=+*/%<>!-]");
   private static final Set<String> RESERVED =
       Set.of(
           ("break case catch class const continue debugger default delete do else enum export"
@@ -868,7 +869,14 @@ final class Compiler {
       depth--;
       return emit(Op.YIELD, builder.alloc(), output, 0, null);
     }
+    boolean unary =
+        switch (token) {
+          case "typeof", "void", "delete", "!", "~", "+", "-" -> true;
+          case "await" -> builder.async;
+          default -> false;
+        };
     int r = primary(min);
+    if (unary && token.equals("**")) throw syntax("Unary exponent base requires parentheses");
     while (true) {
       int p =
           switch (token) {
@@ -882,6 +890,7 @@ final class Compiler {
             case "<<", ">>", ">>>" -> 9;
             case "+", "-" -> 10;
             case "*", "/", "%" -> 11;
+            case "**" -> 12;
             default -> 0;
           };
       if (p < min) break;
@@ -896,7 +905,7 @@ final class Compiler {
         r = dest;
         continue;
       }
-      int right = expression(p + 1);
+      int right = expression(op.equals("**") ? p : p + 1);
       r = emit(Op.BINARY, builder.alloc(), r, right, op);
     }
     if (min == 1 && take("?")) {
@@ -941,11 +950,26 @@ final class Compiler {
     return found;
   }
 
+  private int update(int value, String op, boolean prefix) {
+    var ref = builder.instructions.getLast();
+    if (ref.dest != value || ref.op != Op.GET && ref.op != Op.PROPERTY)
+      throw syntax("Invalid update target");
+    int old = builder.alloc(), next = builder.alloc();
+    emit(Op.UPDATE, next, value, old, op);
+    if (ref.op == Op.GET) emit(Op.SET, 0, next, 0, ref.data);
+    else emit(Op.PUT, 0, ref.left, next, ref.data);
+    return prefix ? next : old;
+  }
+
   private int primary(int min) {
+    if (token.equals("++") || token.equals("--")) {
+      String op = advance();
+      return update(expression(13), op, true);
+    }
     int r;
     if (take("delete")) {
       int start = mark();
-      int value = expression(12);
+      int value = expression(13);
       var last = builder.instructions.getLast();
       if (last.op == Op.PROPERTY && last.dest == value) {
         builder.instructions.set(
@@ -1015,7 +1039,7 @@ final class Compiler {
       }
     } else if (take("class")) r = classBody(false);
     else if (builder.async && take("await")) {
-      int input = expression(12);
+      int input = expression(13);
       return emit(Op.YIELD, builder.alloc(), input, 0, null);
     } else if (token.equals("function") || asyncFunction()) {
       boolean async = take("async");
@@ -1030,7 +1054,7 @@ final class Compiler {
         || token.equals("+")) {
       String op = advance();
       int start = mark();
-      int arg = expression(12);
+      int arg = expression(13);
       // Only a bare reference may be unresolved under typeof.
       if (op.equals("typeof") && mark() == start + 1) {
         var ref = builder.instructions.get(start);
@@ -1076,13 +1100,6 @@ final class Compiler {
         return rhs;
       }
       r = emit(Op.GET, builder.alloc(), 0, 0, id);
-      if (!lineBefore && (token.equals("++") || token.equals("--"))) {
-        String op = advance();
-        int old = emit(Op.UNARY, builder.alloc(), r, 0, "+");
-        int next = emit(Op.BINARY, builder.alloc(), old, value(1d), op.substring(0, 1));
-        emit(Op.SET, 0, next, 0, id);
-        return old;
-      }
       if (min == 1 && COMPOUND.contains(token)) {
         String op = advance();
         int rhs = expression(1);
@@ -1111,6 +1128,8 @@ final class Compiler {
         }
         receiver = r;
         r = emit(Op.PROPERTY, builder.alloc(), r, 0, key);
+      } else if (!construct && !lineBefore && (token.equals("++") || token.equals("--"))) {
+        return update(r, advance(), false);
       } else if (take("(")) {
         var ref = builder.instructions.getLast();
         boolean direct = !construct && ref.op == Op.GET && ref.dest == r && "eval".equals(ref.data);

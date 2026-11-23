@@ -106,6 +106,15 @@ final class BigInts {
         switch (op) {
           case "+" -> a.add(b);
           case "-" -> a.subtract(b);
+          case "**" -> {
+            if (b.signum() < 0) throw range();
+            if (b.signum() == 0) yield BigInteger.ONE;
+            if (a.signum() == 0 || a.equals(BigInteger.ONE)) yield a;
+            if (a.equals(BigInteger.ONE.negate())) yield b.testBit(0) ? a : BigInteger.ONE;
+            if (b.compareTo(BigInteger.valueOf(MAX_BITS / (a.abs().bitLength() - 1))) > 0)
+              throw range();
+            yield a.pow(b.intValueExact());
+          }
           case "*" -> {
             if ((long) a.bitLength() + b.bitLength() > MAX_BITS + 1) throw range();
             yield a.multiply(b);

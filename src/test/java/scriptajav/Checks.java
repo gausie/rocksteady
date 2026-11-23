@@ -330,6 +330,14 @@ public class Checks {
     fails("TypeError", () -> eval("1n+1;"));
     fails("RangeError", () -> eval("1n/0n;"));
     fails("RangeError", () -> eval("1n<<99999999999n;"));
+    eq(512d, eval("2**3**2;"));
+    eq(0.25d, eval("2**-2;"));
+    fails("SyntaxError", () -> eval("-2**2;"));
+    eq(true, eval("let n=2n;n**=10n;n===1024n;"));
+    fails("RangeError", () -> eval("2n**(-1n);"));
+    eq(true, eval("let n=1n; n++===1n && ++n===3n;"));
+    eq(5d, eval("const o={x:2};o.x++ + o.x;"));
+    eq(1d, eval("let hits=0;const o={x:1};o[(hits=hits+1)]++;hits;"));
     eq(10d, eval("let n=0; while(n<10){ n=n+1; } n;"));
     eq(7d, eval("let x=7; {let x=3;} x;"));
     eq(3d, eval("{1+2;}"));
