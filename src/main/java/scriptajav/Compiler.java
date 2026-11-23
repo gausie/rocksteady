@@ -32,6 +32,7 @@ final class Compiler {
     NEXT_KEY,
     DELETE,
     JUMP,
+    PRESENT,
     TRUE,
     MOVE,
     TYPE_NAME,
@@ -86,10 +87,12 @@ final class Compiler {
   }
 
   private static final Set<String> COMPOUND =
-      Set.of("+=", "-=", "**=", "*=", "/=", "%=", "<<=", ">>=", ">>>=", "|=", "&=", "^=");
+      Set.of(
+          "&&=", "||=", "??=", "+=", "-=", "**=", "*=", "/=", "%=", "<<=", ">>=", ">>>=", "|=",
+          "&=", "^=");
   private static final Pattern TOKEN =
       Pattern.compile(
-          "[a-zA-Z_$][a-zA-Z_$0-9]*|(?:0[xX][0-9a-fA-F]+|0[bB][01]+|0[oO][0-7]+|0|[1-9][0-9]*)n|0[xX][0-9a-fA-F]+|0[bB][01]+|0[oO][0-7]+|(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[Ee][+-]?[0-9]+)?|[+][+]|--|>>>=?|>>=?|<<=?|[*][*]=?|[+*/%&|^-]=|&&|[|][|]|[~&|^]|[?]|=>|===?|!==?|<=|>=|\\[|\\]|[:(){}.,;=+*/%<>!-]");
+          "[a-zA-Z_$][a-zA-Z_$0-9]*|(?:0[xX][0-9a-fA-F]+|0[bB][01]+|0[oO][0-7]+|0|[1-9][0-9]*)n|0[xX][0-9a-fA-F]+|0[bB][01]+|0[oO][0-7]+|(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[Ee][+-]?[0-9]+)?|[+][+]|--|>>>=?|>>=?|<<=?|[*][*]=?|[+*/%&|^-]=|&&=?|[|][|]=?|[?][?]=?|[~&|^]|[?]|=>|===?|!==?|<=|>=|\\[|\\]|[:(){}.,;=+*/%<>!-]");
   private static final Set<String> RESERVED =
       Set.of(
           ("break case catch class const continue debugger default delete do else enum export"
@@ -446,7 +449,7 @@ final class Compiler {
     for (int i = 0; i < kept.size(); i++) {
       var ins = kept.get(i);
       switch (ins.op) {
-        case FALSE, TRUE, JUMP, NEXT_KEY -> patch(i, target[(int) ins.data]);
+        case FALSE, PRESENT, TRUE, JUMP, NEXT_KEY -> patch(i, target[(int) ins.data]);
         default -> {}
       }
     }
@@ -903,11 +906,12 @@ final class Compiler {
           default -> false;
         };
     int r = primary(min);
+    boolean logical = false, coalescing = false;
     if (unary && token.equals("**")) throw syntax("Unary exponent base requires parentheses");
     while (true) {
       int p =
           switch (token) {
-            case "||" -> 2;
+            case "??", "||" -> 2;
             case "&&" -> 3;
             case "|" -> 4;
             case "^" -> 5;
@@ -923,10 +927,14 @@ final class Compiler {
       if (p < min) break;
       String op = advance();
       if (p == 2 || p == 3) {
+        if (op.equals("??")) coalescing = true;
+        else logical = true;
+        if (coalescing && logical)
+          throw syntax("Mixing ?? and logical operators requires parentheses");
         int dest = emit(Op.MOVE, builder.alloc(), r, 0, null);
         int jump = mark();
-        emit(p == 2 ? Op.TRUE : Op.FALSE, 0, r, 0, null);
-        int right = expression(p + 1);
+        emit(shortCircuit(op), 0, r, 0, null);
+        int right = expression(coalescing ? 4 : p + 1);
         emit(Op.MOVE, dest, right, 0, null);
         patch(jump, mark());
         r = dest;
@@ -975,6 +983,35 @@ final class Compiler {
     lineBefore = previous;
     decoded = null;
     return found;
+  }
+
+  private Op shortCircuit(String op) {
+    return switch (op) {
+      case "&&" -> Op.FALSE;
+      case "||" -> Op.TRUE;
+      case "??" -> Op.PRESENT;
+      default -> null;
+    };
+  }
+
+  private int compound(int old, int receiver, Object key) {
+    String assignment = advance();
+    String op = assignment.substring(0, assignment.length() - 1);
+    Op branch = shortCircuit(op);
+    int result = builder.alloc();
+    int jump = -1;
+    if (branch != null) {
+      emit(Op.MOVE, result, old, 0, null);
+      jump = mark();
+      emit(branch, 0, old, 0, null);
+    }
+    int rhs = expression(1);
+    if (branch != null) emit(Op.MOVE, result, rhs, 0, null);
+    else emit(Op.BINARY, result, old, rhs, op);
+    if (receiver < 0) emit(Op.SET, 0, result, 0, key);
+    else emit(Op.PUT, 0, receiver, result, key);
+    if (branch != null) patch(jump, mark());
+    return result;
   }
 
   private int update(int value, String op, boolean prefix) {
@@ -1127,13 +1164,7 @@ final class Compiler {
         return rhs;
       }
       r = emit(Op.GET, builder.alloc(), 0, 0, id);
-      if (min == 1 && COMPOUND.contains(token)) {
-        String op = advance();
-        int rhs = expression(1);
-        int result = emit(Op.BINARY, builder.alloc(), r, rhs, op.substring(0, op.length() - 1));
-        emit(Op.SET, 0, result, 0, id);
-        return result;
-      }
+      if (!construct && min == 1 && COMPOUND.contains(token)) return compound(r, -1, id);
     }
     int receiver = -1;
     while (true) {
@@ -1155,6 +1186,7 @@ final class Compiler {
         }
         receiver = r;
         r = emit(Op.PROPERTY, builder.alloc(), r, 0, key);
+        if (!construct && min == 1 && COMPOUND.contains(token)) return compound(r, receiver, key);
       } else if (!construct && !lineBefore && (token.equals("++") || token.equals("--"))) {
         return update(r, advance(), false);
       } else if (take("(")) {

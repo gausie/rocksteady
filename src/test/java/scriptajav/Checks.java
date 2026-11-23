@@ -345,6 +345,17 @@ public class Checks {
                 + " i;}f(12);"));
     eq(4d, eval("function f(n){while(n<4){n++;}if(n>4)return 0;return n;}f(2);"));
     eq(Engine.UNDEFINED, eval("function f(n){if(n){n+1;}} f(true);"));
+    eq(0d, eval("null??undefined??0??missing();"));
+    eq(1d, eval("const x=1;x||=missing();"));
+    eq(4d, eval("function f(x){x??=4;return x;}f(null);"));
+    eq(3d, eval("let n=2;n&&=n+1;n;"));
+    eq(
+        12d,
+        eval(
+            "let hits=0;const o={get x(){hits++;return null;},set x(v){hits+=v;}};o.x??=11;hits;"));
+    eq(4d, eval("const a=[2];let i=0;a[i++]**=2;a[0];"));
+    fails("SyntaxError", () -> eval("1??2&&3;"));
+    fails("SyntaxError", () -> eval("1||2??3;"));
     eq(10d, eval("let n=0; while(n<10){ n=n+1; } n;"));
     eq(7d, eval("let x=7; {let x=3;} x;"));
     eq(3d, eval("{1+2;}"));
