@@ -119,6 +119,8 @@ public final class Engine {
   private static final class Closure extends Obj {
     final Code code;
     final Env outer;
+    Jvm compiled;
+    boolean attempted;
 
     Object lexicalThis;
     boolean classConstructor, method;
@@ -432,7 +434,24 @@ public final class Engine {
     }
   }
 
+  public enum Execution {
+    INTERPRETED,
+    EAGER
+  }
+
   public static final class Realm {
+    private final Execution execution;
+    private long compiledCalls;
+
+    public long compiledCalls() {
+      check();
+      return compiledCalls;
+    }
+
+    void tick() {
+      if (--remaining < 0 || retired || Thread.currentThread().isInterrupted()) cancel();
+    }
+
     private final Obj objectPrototype = new Obj(this, null);
     private final Obj functionPrototype = new Obj(this, objectPrototype);
     private final Obj globalObject = new Obj(this, objectPrototype);
@@ -1551,6 +1570,11 @@ public final class Engine {
     }
 
     public Realm(long budget) {
+      this(budget, Execution.INTERPRETED);
+    }
+
+    public Realm(long budget, Execution execution) {
+      this.execution = Objects.requireNonNull(execution);
       if (budget < 1) throw new IllegalArgumentException();
       this.budget = budget;
       for (String name :
@@ -1734,6 +1758,19 @@ public final class Engine {
     public Object call(Object function, Object... args) {
       return boundary(
           () -> {
+            if (execution != Execution.INTERPRETED
+                && function instanceof Closure c
+                && c.owner == this
+                && !c.classConstructor) {
+              if (!c.attempted) {
+                c.compiled = Jvm.compile(c.code);
+                c.attempted = true;
+              }
+              if (c.compiled != null && c.compiled.accepts(args)) {
+                compiledCalls++;
+                return c.compiled.run(this, args);
+              }
+            }
             Frame start = frame(function, args, Frame.HOST_CALL);
             return start(start);
           });

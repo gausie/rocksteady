@@ -1,0 +1,203 @@
+package scriptajav;
+
+import static java.lang.constant.ConstantDescs.*;
+import static scriptajav.Compiler.*;
+
+import java.lang.classfile.*;
+import java.lang.constant.*;
+import java.lang.invoke.*;
+import java.util.*;
+
+/** Numeric leaf functions. Every guard runs before the first guest instruction. */
+final class Jvm {
+  private static final ClassDesc REALM = Engine.Realm.class.describeConstable().orElseThrow();
+  private static final MethodTypeDesc ENTRY =
+      MethodTypeDesc.of(CD_Object, REALM, CD_Object.arrayType());
+  private final Code code;
+  private final boolean[] bool;
+  private final MethodHandle entry;
+
+  static Jvm compile(Code code) {
+    if (code.registers() > 256
+        || code.instructions().size() > 512
+        || code.instructions().getFirst().op() != Op.LOCALS) return null;
+    boolean[] bool = new boolean[code.registers()];
+    if (!eligible(code, bool)) return null;
+    return new Jvm(code, bool);
+  }
+
+  // Intersect defined slots at joins. Back edges only add definitions.
+  // Comparison results are single-use temporaries, never numeric locals.
+  private static boolean eligible(Code code, boolean[] bool) {
+    var ops = code.instructions();
+    BitSet[] incoming = new BitSet[ops.size() + 1];
+    int base = ops.getFirst().left();
+    incoming[0] = new BitSet();
+    incoming[0].set(base, base + code.params().size());
+    for (int pc = 0; pc < ops.size(); pc++) {
+      if (incoming[pc] == null) return false;
+      var live = (BitSet) incoming[pc].clone();
+      var i = ops.get(pc);
+      int a = i.left(), b = i.right(), d = i.dest();
+      switch (i.op()) {
+        case LOCALS -> {}
+        case VALUE -> {
+          if (!(i.data() instanceof Double)) return false;
+          live.set(d);
+        }
+        case MOVE, READ_LOCAL, WRITE_LOCAL -> {
+          if (!live.get(a)
+              || bool[a]
+              || bool[d]
+              || i.op() == Op.WRITE_LOCAL && (b != 0 || !live.get(d))) return false;
+          live.set(d);
+        }
+        case ADD, LESS, BINARY -> {
+          if (!live.get(a) || !live.get(b) || bool[a] || bool[b]) return false;
+          switch ((String) i.data()) {
+            case "+", "-", "*", "/", "%" -> {}
+            case "<", "<=", ">", ">=" -> {
+              if (live.get(d) || d >= base) return false;
+              bool[d] = true;
+            }
+            default -> {
+              return false;
+            }
+          }
+          live.set(d);
+        }
+        case TRUE, FALSE, JUMP -> {
+          if (i.op() != Op.JUMP && (!live.get(a) || !bool[a])) return false;
+          int target = (int) i.data();
+          if (target <= pc) {
+            var missing = (BitSet) incoming[target].clone();
+            missing.andNot(live);
+            if (!missing.isEmpty()) return false;
+          } else merge(incoming, target, live);
+          if (i.op() == Op.JUMP) continue;
+        }
+        case RETURN -> {
+          if (!live.get(a)) return false;
+          continue;
+        }
+        default -> {
+          return false;
+        }
+      }
+      merge(incoming, pc + 1, live);
+    }
+    return incoming[ops.size()] == null;
+  }
+
+  private static void merge(BitSet[] incoming, int pc, BitSet live) {
+    if (incoming[pc] == null) incoming[pc] = (BitSet) live.clone();
+    else incoming[pc].and(live);
+  }
+
+  private Jvm(Code code, boolean[] bool) {
+    this.code = code;
+    this.bool = bool;
+    var bytes =
+        ClassFile.of()
+            .build(
+                ClassDesc.of("scriptajav.Leaf"),
+                c -> c.withMethodBody("run", ENTRY, ClassFile.ACC_STATIC, this::emit));
+    try {
+      var lookup = MethodHandles.lookup().defineHiddenClass(bytes, true);
+      entry =
+          lookup.findStatic(
+              lookup.lookupClass(),
+              "run",
+              MethodType.methodType(Object.class, Engine.Realm.class, Object[].class));
+    } catch (ReflectiveOperationException e) {
+      throw new AssertionError(e);
+    }
+  }
+
+  boolean accepts(Object[] args) {
+    if (args.length != code.params().size()) return false;
+    for (Object v : args) if (!(v instanceof Double || v instanceof Integer)) return false;
+    return true;
+  }
+
+  Object run(Engine.Realm realm, Object[] args) {
+    try {
+      return entry.invokeExact(realm, args);
+    } catch (RuntimeException | Error e) {
+      throw e;
+    } catch (Throwable e) {
+      throw new AssertionError(e);
+    }
+  }
+
+  private static int slot(int r) {
+    return 2 + 2 * r;
+  }
+
+  private void emit(CodeBuilder out) {
+    var ops = code.instructions();
+    Label[] labels = new Label[ops.size()];
+    Arrays.setAll(labels, k -> out.newLabel());
+    for (int k = 0; k < code.params().size(); k++)
+      out.aload(1)
+          .loadConstant(k)
+          .aaload()
+          .checkcast(CD_Number)
+          .invokevirtual(CD_Number, "doubleValue", MethodTypeDesc.of(CD_double))
+          .dstore(slot(ops.getFirst().left() + k));
+    for (int pc = 0; pc < ops.size(); pc++) {
+      out.labelBinding(labels[pc]);
+      tick(out);
+      var i = ops.get(pc);
+      int a = slot(i.left()), b = slot(i.right()), d = slot(i.dest());
+      switch (i.op()) {
+        case LOCALS -> {}
+        case VALUE -> out.ldc((Double) i.data()).dstore(d);
+        case MOVE, READ_LOCAL, WRITE_LOCAL -> out.dload(a).dstore(d);
+        case TRUE -> out.iload(a).ifne(labels[(int) i.data()]);
+        case FALSE -> out.iload(a).ifeq(labels[(int) i.data()]);
+        case JUMP -> out.goto_(labels[(int) i.data()]);
+        case RETURN -> {
+          tick(out);
+          if (bool[i.left()])
+            out.iload(a)
+                .invokestatic(CD_Boolean, "valueOf", MethodTypeDesc.of(CD_Boolean, CD_boolean));
+          else
+            out.dload(a)
+                .invokestatic(CD_Double, "valueOf", MethodTypeDesc.of(CD_Double, CD_double));
+          out.areturn();
+        }
+        case ADD, LESS, BINARY -> {
+          out.dload(a).dload(b);
+          String op = (String) i.data();
+          if (bool[i.dest()]) {
+            if (op.startsWith("<")) out.dcmpg();
+            else out.dcmpl();
+            Opcode branch =
+                switch (op) {
+                  case "<" -> Opcode.IFLT;
+                  case "<=" -> Opcode.IFLE;
+                  case ">" -> Opcode.IFGT;
+                  default -> Opcode.IFGE;
+                };
+            out.ifThenElse(branch, t -> t.iconst_1(), f -> f.iconst_0()).istore(d);
+          } else {
+            switch (op) {
+              case "+" -> out.dadd();
+              case "-" -> out.dsub();
+              case "*" -> out.dmul();
+              case "/" -> out.ddiv();
+              default -> out.drem();
+            }
+            out.dstore(d);
+          }
+        }
+        default -> throw new AssertionError(i);
+      }
+    }
+  }
+
+  private static void tick(CodeBuilder out) {
+    out.aload(0).invokevirtual(REALM, "tick", MethodTypeDesc.of(CD_void));
+  }
+}

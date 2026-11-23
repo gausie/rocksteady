@@ -34,6 +34,15 @@ public class Checks {
   }
 
   static void verify() throws Exception {
+    var eager = new Engine.Realm(1000, Engine.Execution.EAGER);
+    var loop =
+        eager.run(Engine.compile("(function(n){let i=0;while(i<10){n=n+i;i=i+1;}return n;});"));
+    eq(46d, eager.call(loop, 1));
+    eq("x0123456789", eager.call(loop, "x"));
+    eq(1L, eager.compiledCalls());
+    var limited = new Engine.Realm(50, Engine.Execution.EAGER);
+    var slow = limited.run(Engine.compile("(function(n){while(n<100){n=n+1;}return n;});"));
+    fails("Cancelled", () -> limited.call(slow, 0));
     var script =
         Engine.compile(
             """
