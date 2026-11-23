@@ -136,6 +136,21 @@ final class Jvm {
 
   private void emit(CodeBuilder out) {
     var ops = code.instructions();
+    // Charge only executed blocks. Each return also consumes the frame-exit step.
+    BitSet starts = new BitSet();
+    starts.set(0);
+    starts.set(ops.size());
+    for (int pc = 0; pc < ops.size(); pc++) {
+      var ins = ops.get(pc);
+      switch (ins.op()) {
+        case JUMP, TRUE, FALSE -> {
+          starts.set((int) ins.data());
+          starts.set(pc + 1);
+        }
+        case RETURN -> starts.set(pc + 1);
+        default -> {}
+      }
+    }
     Label[] labels = new Label[ops.size()];
     Arrays.setAll(labels, k -> out.newLabel());
     for (int k = 0; k < code.params().size(); k++)
@@ -147,7 +162,13 @@ final class Jvm {
           .dstore(slot(ops.getFirst().left() + k));
     for (int pc = 0; pc < ops.size(); pc++) {
       out.labelBinding(labels[pc]);
-      tick(out);
+      if (starts.get(pc)) {
+        int end = starts.nextSetBit(pc + 1);
+        int count = end - pc + (ops.get(end - 1).op() == Op.RETURN ? 1 : 0);
+        out.aload(0)
+            .loadConstant(count)
+            .invokevirtual(REALM, "charge", MethodTypeDesc.of(CD_void, CD_int));
+      }
       var i = ops.get(pc);
       int a = slot(i.left()), b = slot(i.right()), d = slot(i.dest());
       switch (i.op()) {
@@ -158,7 +179,6 @@ final class Jvm {
         case FALSE -> out.iload(a).ifeq(labels[(int) i.data()]);
         case JUMP -> out.goto_(labels[(int) i.data()]);
         case RETURN -> {
-          tick(out);
           if (bool[i.left()])
             out.iload(a)
                 .invokestatic(CD_Boolean, "valueOf", MethodTypeDesc.of(CD_Boolean, CD_boolean));
@@ -195,9 +215,5 @@ final class Jvm {
         default -> throw new AssertionError(i);
       }
     }
-  }
-
-  private static void tick(CodeBuilder out) {
-    out.aload(0).invokevirtual(REALM, "tick", MethodTypeDesc.of(CD_void));
   }
 }

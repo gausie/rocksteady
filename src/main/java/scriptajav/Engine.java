@@ -122,6 +122,7 @@ public final class Engine {
     Baseline program;
     Jvm compiled;
     boolean attempted;
+    int calls;
 
     Object lexicalThis;
     boolean classConstructor, method;
@@ -412,6 +413,7 @@ public final class Engine {
     final int dest;
     Env env, variables;
     int pc;
+    int depth;
     Object result = UNDEFINED;
     Closure callee;
     int yieldSlot = -1;
@@ -439,6 +441,7 @@ public final class Engine {
 
   public enum Execution {
     BASELINE,
+    TIERED,
     EAGER
   }
 
@@ -452,7 +455,11 @@ public final class Engine {
     }
 
     void tick() {
-      if (--remaining < 0 || retired || Thread.currentThread().isInterrupted()) cancel();
+      charge(1);
+    }
+
+    void charge(int count) {
+      if ((remaining -= count) < 0 || retired || Thread.currentThread().isInterrupted()) cancel();
     }
 
     private final Obj objectPrototype = new Obj(this, null);
@@ -1573,7 +1580,7 @@ public final class Engine {
     }
 
     public Realm(long budget) {
-      this(budget, Execution.BASELINE);
+      this(budget, Execution.TIERED);
     }
 
     public Realm(long budget, Execution execution) {
@@ -1761,22 +1768,24 @@ public final class Engine {
     public Object call(Object function, Object... args) {
       return boundary(
           () -> {
-            if (execution != Execution.BASELINE
-                && function instanceof Closure c
-                && c.owner == this
-                && !c.classConstructor) {
-              if (!c.attempted) {
-                c.compiled = Jvm.compile(c.code);
-                c.attempted = true;
-              }
-              if (c.compiled != null && c.compiled.accepts(args)) {
-                compiledCalls++;
-                return c.compiled.run(this, args);
-              }
+            if (function instanceof Closure c && c.owner == this && !c.classConstructor) {
+              Object value = specialized(c, args);
+              if (value != EMPTY) return value;
             }
             Frame start = frame(function, args, Frame.HOST_CALL);
             return start(start);
           });
+    }
+
+    private Object specialized(Closure c, Object[] args) {
+      if (execution == Execution.BASELINE) return EMPTY;
+      if (!c.attempted && (execution == Execution.EAGER || ++c.calls >= 64)) {
+        c.compiled = Jvm.compile(c.code);
+        c.attempted = true;
+      }
+      if (c.compiled == null || !c.compiled.accepts(args)) return EMPTY;
+      compiledCalls++;
+      return c.compiled.run(this, args);
     }
 
     private Object importValue(Object v) {
@@ -2268,6 +2277,13 @@ public final class Engine {
           throw new Error("HostError", ex.toString());
         }
       } else {
+        if (r[a] instanceof Closure fn && fn.owner == this && f.depth < 4096) {
+          Object v = specialized(fn, args);
+          if (v != EMPTY) {
+            r[d] = v;
+            return;
+          }
+        }
         var called = frame(r[a], args, d);
         if (b >= 0 && !called.code.arrow()) called.receiver = r[b];
         if (called.code.async()) r[d] = boundary(() -> start(called));
@@ -2464,6 +2480,7 @@ public final class Engine {
         }
 
         try {
+          f.depth = depth;
           if (f.program == null) {
             if (f.callee == null) f.program = new Baseline(f.code);
             else {

@@ -40,6 +40,25 @@ public class Checks {
     eq(46d, eager.call(loop, 1));
     eq("x0123456789", eager.call(loop, "x"));
     eq(1L, eager.compiledCalls());
+    var hot = new Engine.Realm();
+    var square = hot.run(Engine.compile("(function(x){return x*x;});"));
+    for (int k = 0; k < 63; k++) eq(9d, hot.call(square, 3));
+    eq(0L, hot.compiledCalls());
+    eq(9d, hot.call(square, 3));
+    eq(1L, hot.compiledCalls());
+    var nestedCall = eager.run(Engine.compile("function twice(x){return x+x;} twice(3);"));
+    eq(6d, nestedCall);
+    eq(2L, eager.compiledCalls());
+    for (String op : List.of("+", "-", "*", "/", "%", "<", "<=", ">", ">=")) {
+      var js = Engine.compile("(function(x,y){return x" + op + "y;});");
+      var base = new Engine.Realm(1000, Engine.Execution.BASELINE);
+      var ref = base.run(js);
+      var fast = eager.run(js);
+      long before = eager.compiledCalls();
+      for (double x : new double[] {0d, -0d, Double.NaN, Double.POSITIVE_INFINITY, -2.5})
+        eq(base.call(ref, x, 0), eager.call(fast, x, 0));
+      eq(before + 5, eager.compiledCalls());
+    }
     var limited = new Engine.Realm(50, Engine.Execution.EAGER);
     var slow = limited.run(Engine.compile("(function(n){while(n<100){n=n+1;}return n;});"));
     fails("Cancelled", () -> limited.call(slow, 0));
