@@ -35,6 +35,8 @@ public class Checks {
 
   static void verify() throws Exception {
     typedCalls();
+    // Exercise a jump spanning several generated methods in both directions.
+    eq(200d, eval("let total=0;while(total<200){" + "total=total+1;".repeat(100) + "}total;"));
     var eager = new Engine.Realm(1000, Engine.Execution.EAGER);
     var loop =
         eager.run(Engine.compile("(function(n){let i=0;while(i<10){n=n+i;i=i+1;}return n;});"));
@@ -51,19 +53,25 @@ public class Checks {
     var missing = literals.run(Engine.compile("(function(n){const a={x:n};return a.y;});"));
     eq(Engine.UNDEFINED, literals.call(missing, 1));
     eq(1L, literals.compiledCalls());
+    var early = literals.run(Engine.compile("(function(n){return x;let x=n;});"));
+    fails("ReferenceError", () -> literals.call(early, 1));
+    var constant = literals.run(Engine.compile("(function(n){const x=n;x=2;return x;});"));
+    fails("TypeError", () -> literals.call(constant, 1));
     var shapes = new Engine.Realm();
     var read = shapes.run(Engine.compile("(function(o){return o.x;});"));
     var obj = shapes.run(Engine.compile("let item={x:1,y:2};item;"));
-    eq(1d, shapes.call(read, obj));
-    eq(1d, shapes.call(read, obj));
+    for (int k = 0; k < 4; k++) eq(1d, shapes.call(read, obj));
     eq(true, shapes.propertyCacheHits() > 0);
     shapes.run(Engine.compile("item.x=3;"));
+    for (int k = 0; k < 4; k++) eq(3d, shapes.call(read, obj));
+    var readY = shapes.run(Engine.compile("(function(o){return o.y;});"));
+    eq(2d, shapes.call(readY, obj));
     eq(3d, shapes.call(read, obj));
     eq(9d, shapes.call(read, shapes.run(Engine.compile("({y:0,x:9});"))));
     shapes.run(Engine.compile("delete item.x;"));
     eq(Engine.UNDEFINED, shapes.call(read, obj));
     shapes.run(Engine.compile("Object.defineProperty(item,'x',{get:function(){return 7;}});"));
-    eq(7d, shapes.call(read, obj));
+    for (int k = 0; k < 5; k++) eq(7d, shapes.call(read, obj));
     var hot = new Engine.Realm();
     var square = hot.run(Engine.compile("(function(x){return x*x;});"));
     for (int k = 0; k < 63; k++) eq(9d, hot.call(square, 3));

@@ -246,6 +246,12 @@ public final class Engine {
 
   private static final class Literal extends Obj {
     Layout layout;
+    int reads;
+
+    void invalidate() {
+      layout = null;
+      reads = 0;
+    }
 
     Literal(Realm owner) {
       super(owner, owner.objectPrototype);
@@ -253,7 +259,9 @@ public final class Engine {
 
     Layout layout() {
       if (layout != null) return layout;
-      if (properties.size() > 16) return null;
+      // A single lookup costs less than materializing the ordered slots.
+      if (properties.size() > 16 || reads > 2) return null;
+      if (reads++ < 2) return null;
       List<String> names = new ArrayList<>();
       for (Object k : properties.keySet()) {
         if (!(k instanceof String name) || name.length() > 128) return null;
@@ -266,13 +274,13 @@ public final class Engine {
 
     @Override
     void write(Object key, Object value) {
-      layout = null;
+      invalidate();
       super.write(key, value);
     }
 
     @Override
     void remove(Object key) {
-      layout = null;
+      invalidate();
       super.remove(key);
     }
   }
@@ -1332,7 +1340,7 @@ public final class Engine {
         if (length == 0) return UNDEFINED;
         String key = Long.toString(--length);
         Object last = source.get(key);
-        if (source instanceof Literal obj) obj.layout = null;
+        if (source instanceof Literal obj) obj.invalidate();
         source.properties.remove(key);
         source.properties.put("length", (double) length);
         return last;
@@ -2271,7 +2279,7 @@ public final class Engine {
       var data = i.data();
       var r = f.regs;
 
-      if (r[a] instanceof Literal obj) obj.layout = null;
+      if (r[a] instanceof Literal obj) obj.invalidate();
       var props = ((Obj) r[a]).properties;
       Accessor prior = props.get(data) instanceof Accessor acc ? acc : new Accessor(null, null);
       Closure fn = (Closure) r[b];
