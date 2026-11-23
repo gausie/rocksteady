@@ -423,6 +423,33 @@ final class Compiler {
           };
       code.set(i, replacement);
     }
+    compactLocals();
+  }
+
+  // These functions have one fixed lexical environment. Remap every branch
+  // (including the end sentinel) when discarding scope and completion bookkeeping.
+  private void compactLocals() {
+    var original = builder.instructions;
+    int[] target = new int[original.size() + 1];
+    List<Instruction> kept = new ArrayList<>(original.size());
+    for (int pc = 0; pc < original.size(); pc++) {
+      target[pc] = kept.size();
+      var ins = original.get(pc);
+      switch (ins.op) {
+        case ENTER, RESULT, SAVE_ENV -> {}
+        case EXIT_LOOP -> kept.add(new Instruction(Op.JUMP, 0, 0, 0, ins.data, ins.offset));
+        default -> kept.add(ins);
+      }
+    }
+    target[original.size()] = kept.size();
+    builder.instructions = kept;
+    for (int i = 0; i < kept.size(); i++) {
+      var ins = kept.get(i);
+      switch (ins.op) {
+        case FALSE, TRUE, JUMP, NEXT_KEY -> patch(i, target[(int) ins.data]);
+        default -> {}
+      }
+    }
   }
 
   private Code finish(List<String> params) {

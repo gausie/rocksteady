@@ -338,6 +338,13 @@ public class Checks {
     eq(true, eval("let n=1n; n++===1n && ++n===3n;"));
     eq(5d, eval("const o={x:2};o.x++ + o.x;"));
     eq(1d, eval("let hits=0;const o={x:1};o[(hits=hits+1)]++;hits;"));
+    eq(
+        8d,
+        eval(
+            "function f(n){let i=0;while(i<n){i++;if(i<3)continue;if(i===8)break;}return"
+                + " i;}f(12);"));
+    eq(4d, eval("function f(n){while(n<4){n++;}if(n>4)return 0;return n;}f(2);"));
+    eq(Engine.UNDEFINED, eval("function f(n){if(n){n+1;}} f(true);"));
     eq(10d, eval("let n=0; while(n<10){ n=n+1; } n;"));
     eq(7d, eval("let x=7; {let x=3;} x;"));
     eq(3d, eval("{1+2;}"));
