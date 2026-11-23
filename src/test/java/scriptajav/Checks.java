@@ -356,6 +356,14 @@ public class Checks {
     eq(4d, eval("const a=[2];let i=0;a[i++]**=2;a[0];"));
     fails("SyntaxError", () -> eval("1??2&&3;"));
     fails("SyntaxError", () -> eval("1||2??3;"));
+    eq(0d, eval("let n=0;null?.[n++].x(n++);n;"));
+    eq(42d, eval("const o={x:42,f(){return this.x;}};o?.f?.();"));
+    eq(true, eval("delete null?.x;"));
+    eq(Engine.UNDEFINED, eval("function f(a){return a?.b.c;} f(null);"));
+    fails("TypeError", () -> eval("(null?.a).b;"));
+    fails("SyntaxError", () -> eval("const o={};o?.x=2;"));
+    fails("SyntaxError", () -> eval("const o={};++o?.x;"));
+    eq(0.5d, eval("true?.5:0;"));
     eq(10d, eval("let n=0; while(n<10){ n=n+1; } n;"));
     eq(7d, eval("let x=7; {let x=3;} x;"));
     eq(3d, eval("{1+2;}"));

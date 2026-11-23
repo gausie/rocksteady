@@ -1903,6 +1903,12 @@ public final class Engine {
               r[d] = cell == null ? "undefined" : typeOf(cell.value);
             }
             case MOVE -> r[d] = r[a];
+            case OPTIONAL -> {
+              if (r[a] == null || r[a] == UNDEFINED) {
+                r[d] = b == 1 ? true : UNDEFINED;
+                f.pc = (Integer) data;
+              }
+            }
             case PRESENT -> {
               if (r[a] != null && r[a] != UNDEFINED) f.pc = (Integer) data;
             }

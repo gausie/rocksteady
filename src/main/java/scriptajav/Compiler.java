@@ -32,6 +32,7 @@ final class Compiler {
     NEXT_KEY,
     DELETE,
     JUMP,
+    OPTIONAL,
     PRESENT,
     TRUE,
     MOVE,
@@ -92,7 +93,7 @@ final class Compiler {
           "&=", "^=");
   private static final Pattern TOKEN =
       Pattern.compile(
-          "[a-zA-Z_$][a-zA-Z_$0-9]*|(?:0[xX][0-9a-fA-F]+|0[bB][01]+|0[oO][0-7]+|0|[1-9][0-9]*)n|0[xX][0-9a-fA-F]+|0[bB][01]+|0[oO][0-7]+|(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[Ee][+-]?[0-9]+)?|[+][+]|--|>>>=?|>>=?|<<=?|[*][*]=?|[+*/%&|^-]=|&&=?|[|][|]=?|[?][?]=?|[~&|^]|[?]|=>|===?|!==?|<=|>=|\\[|\\]|[:(){}.,;=+*/%<>!-]");
+          "[a-zA-Z_$][a-zA-Z_$0-9]*|(?:0[xX][0-9a-fA-F]+|0[bB][01]+|0[oO][0-7]+|0|[1-9][0-9]*)n|0[xX][0-9a-fA-F]+|0[bB][01]+|0[oO][0-7]+|(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[Ee][+-]?[0-9]+)?|[+][+]|--|>>>=?|>>=?|<<=?|[*][*]=?|[+*/%&|^-]=|&&=?|[|][|]=?|[?][?]=?|[~&|^]|[?][.](?![0-9])|[?]|=>|===?|!==?|<=|>=|\\[|\\]|[:(){}.,;=+*/%<>!-]");
   private static final Set<String> RESERVED =
       Set.of(
           ("break case catch class const continue debugger default delete do else enum export"
@@ -449,7 +450,7 @@ final class Compiler {
     for (int i = 0; i < kept.size(); i++) {
       var ins = kept.get(i);
       switch (ins.op) {
-        case FALSE, PRESENT, TRUE, JUMP, NEXT_KEY -> patch(i, target[(int) ins.data]);
+        case FALSE, OPTIONAL, PRESENT, TRUE, JUMP, NEXT_KEY -> patch(i, target[(int) ins.data]);
         default -> {}
       }
     }
@@ -1028,7 +1029,13 @@ final class Compiler {
   private int primary(int min) {
     if (token.equals("++") || token.equals("--")) {
       String op = advance();
-      return update(expression(13), op, true);
+      int start = mark();
+      int operand = expression(13);
+      for (int i = start; i < mark(); i++) {
+        var ins = builder.instructions.get(i);
+        if (ins.op == Op.OPTIONAL && ins.dest == operand) throw syntax("Invalid optional update");
+      }
+      return update(operand, op, true);
     }
     int r;
     if (take("delete")) {
@@ -1036,6 +1043,12 @@ final class Compiler {
       int value = expression(13);
       var last = builder.instructions.getLast();
       if (last.op == Op.PROPERTY && last.dest == value) {
+        for (int i = start; i < mark(); i++) {
+          var ins = builder.instructions.get(i);
+          if (ins.op == Op.OPTIONAL && ins.dest == value)
+            builder.instructions.set(
+                i, new Instruction(Op.OPTIONAL, value, ins.left, 1, ins.data, ins.offset));
+        }
         builder.instructions.set(
             mark() - 1, new Instruction(Op.DELETE, value, last.left, 0, last.data, last.offset));
         return value;
@@ -1167,18 +1180,28 @@ final class Compiler {
       if (!construct && min == 1 && COMPOUND.contains(token)) return compound(r, -1, id);
     }
     int receiver = -1;
+    List<Integer> guards = null;
     while (true) {
-      if (token.equals("[") || token.equals(".")) {
+      boolean optional = take("?.");
+      if (optional) {
+        if (construct) throw syntax("Optional constructor");
+        if (guards == null) guards = new ArrayList<>();
+        guards.add(mark());
+        emit(Op.OPTIONAL, 0, r, 0, null);
+      }
+      if (token.equals("[") || token.equals(".") || optional && !token.equals("(")) {
         Object key;
         if (take("[")) {
           key = expression(1);
           need("]");
         } else {
-          need(".");
+          if (!optional) need(".");
           if (!token.matches("[a-zA-Z_$][a-zA-Z_$0-9]*"))
             throw syntax("Expected property identifier");
           key = advance();
         }
+        if (guards != null && (token.equals("=") || COMPOUND.contains(token)))
+          throw syntax("Invalid optional assignment");
         if (!construct && min == 1 && take("=")) {
           int v = expression(1);
           emit(Op.PUT, 0, r, v, key);
@@ -1188,6 +1211,7 @@ final class Compiler {
         r = emit(Op.PROPERTY, builder.alloc(), r, 0, key);
         if (!construct && min == 1 && COMPOUND.contains(token)) return compound(r, receiver, key);
       } else if (!construct && !lineBefore && (token.equals("++") || token.equals("--"))) {
+        if (guards != null) throw syntax("Invalid optional update");
         return update(r, advance(), false);
       } else if (take("(")) {
         var ref = builder.instructions.getLast();
@@ -1209,7 +1233,15 @@ final class Compiler {
                 List.copyOf(args));
         construct = false;
         receiver = -1;
-      } else return construct ? emit(Op.CONSTRUCT, builder.alloc(), r, -1, List.of()) : r;
+      } else {
+        if (guards != null)
+          for (int guard : guards) {
+            var ins = builder.instructions.get(guard);
+            builder.instructions.set(
+                guard, new Instruction(Op.OPTIONAL, r, ins.left, 0, mark(), ins.offset));
+          }
+        return construct ? emit(Op.CONSTRUCT, builder.alloc(), r, -1, List.of()) : r;
+      }
     }
   }
 }

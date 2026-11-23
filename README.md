@@ -45,6 +45,8 @@ Each outer run or call defaults to one million interpreter steps. Pass a positiv
 
 The compiler emits register bytecode for var, let, const, function declarations, anonymous functions, calls, assignment, lexical blocks, if/else, while, return, throw, try/catch/finally, basic arithmetic, comparisons and strict equality. Functions capture mutable environments. Object literals support data properties, shorthand methods, accessors, dot and bracket access, assignment, method receivers and literal __proto__ inheritance. Sparse array literals support indexed writes and length changes. Symbol keys preserve identity. String primitives support indexing and padStart/padEnd.
 
+The preview supports optional chaining, nullish coalescing, logical assignment, abstract equality, exponentiation and BigInt arithmetic. Java BigInteger values cross the host boundary as BigInt. The engine limits BigInt results to roughly one million bits.
+
 The preview also supports simple arrows, async functions, generator suspension, static named imports, selected array and string methods, and numeric intrinsics. See [COVERAGE.md](COVERAGE.md) for missing semantics. Unsupported programs may fail or produce incorrect results.
 
 Run [examples/Embed.java](examples/Embed.java) with the distribution JAR on the classpath to exercise host-supplied modules. Each runModule call links a new graph and returns a snapshot of the entry exports. Imports within that graph read live bindings. Module identifiers default to exact host map keys. Call realm.drainJobs() after evaluation to process queued promise reactions. The CLI does this automatically.
@@ -99,4 +101,4 @@ within a single Test262 pin and review changes to the runner itself.
 
 Open [dashboard/index.html](dashboard/index.html) directly in a browser. With the hook enabled it polls the local feed every three seconds. The charts default to Test262 and pricing. Choose loops or object access, switch between time and allocation, or hover to inspect a commit. Dashed lines separate harness or benchmark changes. Missing data is shown as a dash. Run `tools/dashboard` to regenerate the feed from local Git notes.
 
-For a differential check, run `./gradlew verifyGeneric` with the pinned Test262 checkout. It compares every variant status from the normal interpreter with the generic arithmetic path. Use `-Dscriptajav.generic=true` on the Java command line to disable numeric specialization.
+For a differential check, run `./gradlew verifyGeneric` with the pinned Test262 checkout. It compares every variant status from the normal interpreter with the generic arithmetic and environment lookup paths. Use `-Dscriptajav.generic=true` on the Java command line to disable numeric specialization.
