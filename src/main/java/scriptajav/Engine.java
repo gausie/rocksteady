@@ -2231,13 +2231,14 @@ public final class Engine {
       int index;
       boolean done;
 
-      Cursor(Object source) {
+      Cursor(Object source, boolean async) {
         this.source = source;
         if (source instanceof String) return;
         Obj obj = requireObject(source);
-        Object method = read(obj, iteratorKey);
+        Object method = async ? read(obj, asyncIteratorKey) : UNDEFINED;
+        if (method == UNDEFINED || method == null) method = read(obj, iteratorKey);
         if (method != UNDEFINED) iterator = requireObject(invokeCallback(method, obj));
-        else if (obj instanceof Generator) iterator = obj;
+        else if (obj instanceof Generator g && (async || !g.async)) iterator = obj;
         else if (!obj.array || obj.has(iteratorKey)) throw new Error("TypeError", "Not iterable");
         if (iterator != null) advance = read(iterator, "next");
       }
@@ -2277,7 +2278,47 @@ public final class Engine {
 
     void opITER(Frame f) {
       var i = next(f);
-      f.regs[i.dest()] = new Cursor(f.regs[i.left()]);
+      f.regs[i.dest()] = new Cursor(f.regs[i.left()], i.right() != 0);
+    }
+
+    void opPULL(Frame f) {
+      var i = next(f);
+      Cursor it = (Cursor) f.regs[i.left()];
+      f.regs[i.dest()] =
+          it.iterator != null
+              ? invokeCallback(it.advance, it.iterator)
+              : iteration(it.step(false), it.done);
+    }
+
+    private record Spread(List<Object> values) {}
+
+    void opSPREAD(Frame f) {
+      var i = next(f);
+      var it = new Cursor(f.regs[i.left()], false);
+      var args = new ArrayList<Object>();
+      while (!it.done) {
+        var v = it.step(false);
+        if (!it.done) args.add(v);
+      }
+      f.regs[i.dest()] = new Spread(args);
+    }
+
+    void opAPPEND(Frame f) {
+      var i = next(f);
+      Obj array = (Obj) f.regs[i.left()];
+      Object value = f.regs[i.right()];
+      int index = integer(array.get("length"));
+      switch ((int) i.data()) {
+        case 0 -> array.write(Integer.toString(index), value);
+        case 1 -> {
+          Cursor it = new Cursor(value, false);
+          while (!it.done) {
+            Object item = it.step(false);
+            if (!it.done) array.write(Integer.toString(index++), item);
+          }
+        }
+        case 2 -> array.write("length", index + 1d);
+      }
     }
 
     void opSTEP(Frame f) {
@@ -2314,7 +2355,7 @@ public final class Engine {
       Set<Object> skip = new HashSet<>();
       for (Object key : (List<?>) i.data())
         skip.add(key instanceof Integer n ? propertyKey(r[n]) : key);
-      Obj copy = new Obj(this, objectPrototype);
+      Obj copy = i.right() == 1 ? (Obj) r[i.dest()] : new Obj(this, objectPrototype);
       if (r[i.left()] instanceof Obj src) {
         for (Object key : new ArrayList<>(src.properties.keySet()))
           if (!skip.contains(key) && src.enumerable(key)) copy.write(key, read(src, key));
@@ -2691,7 +2732,19 @@ public final class Engine {
         }
       }
       Object[] args = new Object[indices.size()];
-      for (int k = 0; k < args.length; k++) args[k] = r[indices.get(k)];
+      boolean spread = false;
+      for (int k = 0; k < args.length; k++) {
+        args[k] = r[indices.get(k)];
+        spread |= args[k] instanceof Spread;
+      }
+      if (spread) {
+        var all = new ArrayList<Object>();
+        for (Object value : args) {
+          if (value instanceof Spread list) all.addAll(list.values());
+          else all.add(value);
+        }
+        args = all.toArray();
+      }
       if (r[a] instanceof Closure fn && fn.classConstructor && i.op() != Op.CONSTRUCT)
         throw new Error("TypeError", "Class requires new");
       if (i.op() == Op.EVAL && r[a] == evalFunction) r[d] = evaluate(arg(args, 0), f);

@@ -5,6 +5,9 @@ import java.util.regex.*;
 
 final class Compiler {
   enum Op {
+    PULL,
+    APPEND,
+    SPREAD,
     ITER,
     STEP,
     REST,
@@ -987,6 +990,49 @@ final class Compiler {
     for (int exit : loop.exits) patch(exit, mark());
   }
 
+  private void forOf(boolean await) {
+    String mode = Set.of("let", "var", "const").contains(token) ? advance() : "assign";
+    int lhs = pos;
+    if (pattern()) bindingGroup();
+    else name();
+    need("of");
+    int source = expression(1);
+    need(")");
+    int body = pos;
+    int it = emit(Op.ITER, builder.alloc(), source, await ? 1 : 0, null);
+    int env = emit(Op.SAVE_ENV, builder.alloc(), 0, 0, null);
+    int start = mark();
+    int result = emit(Op.PULL, builder.alloc(), it, 0, null);
+    if (await) result = emit(Op.YIELD, builder.alloc(), result, 0, "await");
+    int done = emit(Op.PROPERTY, builder.alloc(), result, 0, "done");
+    int finish = mark();
+    emit(Op.TRUE, 0, done, 0, null);
+    int value = emit(Op.PROPERTY, builder.alloc(), result, 0, "value");
+    if (await) value = emit(Op.YIELD, builder.alloc(), value, 0, "await");
+    var outer = scope;
+    int enter = mark();
+    if (mode.equals("let") || mode.equals("const")) {
+      scope = new LinkedHashMap<>();
+      emit(Op.ENTER, 0, 0, 0, null);
+    }
+    seek(lhs);
+    binding(value, mode, false);
+    seek(body);
+    if (scope != outer) {
+      patch(enter, Map.copyOf(scope));
+      scope = outer;
+    }
+    Loop parent = builder.loop;
+    Loop loop = new Loop(env, start, builder.tryDepth, new ArrayList<>());
+    builder.loop = loop;
+    statement(false);
+    builder.loop = parent;
+    emit(Op.EXIT_LOOP, 0, env, 0, start);
+    for (int exit : loop.exits) patch(exit, mark());
+    emit(Op.CLOSE, 0, it, 0, null);
+    patch(finish, mark());
+  }
+
   private void statementBody(boolean declarations) {
     if (token.equals("break") || token.equals("continue")) {
       boolean leave = advance().equals("break");
@@ -1004,7 +1050,19 @@ final class Compiler {
       return;
     }
     if (take("for")) {
+      boolean await = builder.async && take("await");
       need("(");
+      if (probe(
+          () -> {
+            if (Set.of("let", "var", "const").contains(token)) advance();
+            if (pattern()) bindingGroup();
+            else name();
+            return take("of") && !token.equals("=>");
+          })) {
+        forOf(await);
+        return;
+      }
+      if (await) throw syntax("Expected for-await-of");
       if (token.equals("var") && FOR_IN.matcher(source).region(end, source.length()).lookingAt()) {
         advance();
         String id = name();
@@ -1262,6 +1320,19 @@ final class Compiler {
       return fn;
     }
     if (min == 1 && builder.generator && take("yield")) {
+      if (!lineBefore && take("*")) {
+        int it = emit(Op.ITER, builder.alloc(), expression(1), 0, null);
+        int start = mark(), item = emit(Op.PULL, builder.alloc(), it, 0, null);
+        int done = emit(Op.PROPERTY, builder.alloc(), item, 0, "done");
+        int value = emit(Op.PROPERTY, builder.alloc(), item, 0, "value");
+        int exit = mark();
+        emit(Op.TRUE, 0, done, 0, null);
+        emit(Op.YIELD, builder.alloc(), value, 0, null);
+        emit(Op.JUMP, 0, 0, 0, start);
+        patch(exit, mark());
+        depth--;
+        return value;
+      }
       int output =
           lineBefore || Set.of("", ";", ")", "]", "}", ",", ":").contains(token)
               ? value(Engine.UNDEFINED)
@@ -1347,8 +1418,12 @@ final class Compiler {
   }
 
   private String key() {
-    if (!token.isEmpty() && Character.isDigit(token.charAt(0)))
-      return Engine.display(Double.parseDouble(advance()));
+    if (!token.isEmpty() && Character.isDigit(token.charAt(0))) {
+      String raw = advance();
+      if (raw.endsWith("n")) return BigInts.parse(raw.substring(0, raw.length() - 1)).toString();
+      if (raw.matches("0[xXbBoO].*")) return Engine.display(BigInts.parse(raw).doubleValue());
+      return Engine.display(Double.parseDouble(raw));
+    }
     if (token.startsWith("'") || token.startsWith("\"")) {
       String key = decoded;
       advance();
@@ -1474,13 +1549,18 @@ final class Compiler {
       int start = mark();
       r = emit(Op.ARRAY, builder.alloc(), 0, 0, null);
       int length = 0;
+      boolean dynamic = false;
       while (!take("]")) {
         if (take(",")) {
-          length++;
+          if (dynamic) emit(Op.APPEND, 0, r, 0, 2);
+          else length++;
           continue;
         }
+        boolean spread = take("...");
+        dynamic |= spread;
         int item = expression(1);
-        emit(Op.DEFINE, 0, r, item, Integer.toString(length++));
+        if (dynamic) emit(Op.APPEND, 0, r, item, spread ? 1 : 0);
+        else emit(Op.DEFINE, 0, r, item, Integer.toString(length++));
         if (!take(",")) {
           need("]");
           break;
@@ -1491,6 +1571,14 @@ final class Compiler {
       r = emit(Op.OBJECT, builder.alloc(), 0, 0, null);
       boolean proto = false;
       while (!take("}")) {
+        if (take("...")) {
+          emit(Op.COPY, r, expression(1), 1, List.of());
+          if (!take(",")) {
+            need("}");
+            break;
+          }
+          continue;
+        }
         boolean async = methodAsync();
         boolean gen = take("*");
         Object key;
@@ -1560,7 +1648,8 @@ final class Compiler {
       r = value(decoded);
       advance();
     } else if (!token.isEmpty()
-        && (Character.isDigit(token.charAt(0)) || token.startsWith(".") && token.length() > 1)) {
+        && (Character.isDigit(token.charAt(0))
+            || token.startsWith(".") && token.length() > 1 && Character.isDigit(token.charAt(1)))) {
       String literal = advance();
       if (literal.endsWith("n"))
         r = value(BigInts.parse(literal.substring(0, literal.length() - 1)));
@@ -1639,7 +1728,8 @@ final class Compiler {
         var args = new ArrayList<Integer>();
         if (!take(")")) {
           do {
-            args.add(expression(1));
+            if (take("...")) args.add(emit(Op.SPREAD, builder.alloc(), expression(1), 0, null));
+            else args.add(expression(1));
           } while (take(","));
           need(")");
         }
