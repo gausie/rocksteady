@@ -216,6 +216,57 @@ final class Compiler {
     throw syntax("Unterminated string");
   }
 
+  private static boolean idStart(int c) {
+    return c == '$' || c == '_' || Character.isUnicodeIdentifierStart(c);
+  }
+
+  private static boolean idPart(int c) {
+    return idStart(c)
+        || c == 0x200c
+        || c == 0x200d
+        || Character.isUnicodeIdentifierPart(c) && !Character.isIdentifierIgnorable(c);
+  }
+
+  private static boolean identifier(String text) {
+    return !text.isEmpty() && idStart(text.codePointAt(0));
+  }
+
+  private String scanId() {
+    boolean first = true;
+    var result = new StringBuilder();
+    if (source.charAt(end) == '#') {
+      result.append('#');
+      end++;
+    }
+    while (end < source.length()) {
+      int cp = source.codePointAt(end);
+      if (cp == '\\') {
+        end++;
+        if (end >= source.length() || source.charAt(end++) != 'u')
+          throw syntax("Invalid identifier escape");
+        if (end < source.length() && source.charAt(end) == '{') {
+          end++;
+          cp = 0;
+          int start = end;
+          while (end < source.length() && source.charAt(end) != '}') {
+            cp = cp * 16 + hex(1);
+            if (cp > 0x10ffff) throw syntax("Invalid identifier escape");
+          }
+          if (start == end || end >= source.length()) throw syntax("Invalid identifier escape");
+          end++;
+        } else cp = hex(4);
+        if (first ? !idStart(cp) : !idPart(cp)) throw syntax("Invalid escaped identifier");
+      } else {
+        if (first ? !idStart(cp) : !idPart(cp)) break;
+        end += Character.charCount(cp);
+      }
+      first = false;
+      result.appendCodePoint(cp);
+    }
+    if (first) throw syntax("Invalid identifier");
+    return result.toString();
+  }
+
   private String advance() {
     String old = token;
     lineBefore = false;
@@ -255,9 +306,20 @@ final class Compiler {
         end += 2;
         continue;
       }
+      if (c == '#' || c == '\\' || c > 127 && idStart(source.codePointAt(end))) {
+        token = scanId();
+        return old;
+      }
       if (!lexer.region(pos, source.length()).lookingAt()) throw syntax("Unexpected character");
       token = lexer.group();
       end = lexer.end();
+      if (end < source.length()
+          && identifier(token)
+          && (source.charAt(end) == 92
+              || source.charAt(end) > 127 && idPart(source.codePointAt(end)))) {
+        end = pos;
+        token = scanId();
+      }
       return old;
     }
   }
@@ -400,8 +462,7 @@ final class Compiler {
   }
 
   private String name() {
-    if (!token.matches("[a-zA-Z_$][a-zA-Z_$0-9]*") || RESERVED.contains(token))
-      throw syntax("Expected identifier");
+    if (!identifier(token) || RESERVED.contains(token)) throw syntax("Expected identifier");
     return advance();
   }
 
@@ -709,7 +770,11 @@ final class Compiler {
     scope = parent;
   }
 
-  record ClassMethod(String name, boolean isStatic, Op kind, Code code) {}
+  record PrivateName(String id) {}
+
+  private final Deque<Set<String>> privateUses = new ArrayDeque<>();
+
+  record ClassMethod(Object name, boolean isStatic, Op kind, Code code) {}
 
   record ClassBody(String name, Code constructor, List<ClassMethod> methods) {}
 
@@ -726,6 +791,8 @@ final class Compiler {
     boolean strict = builder.strict;
     builder.strict = true;
     var methods = new ArrayList<ClassMethod>();
+    privateUses.push(new HashSet<>());
+    Map<String, Set<Op>> privateKeys = new HashMap<>();
     Code constructor = null;
     while (!take("}")) {
       if (take(";")) continue;
@@ -734,16 +801,61 @@ final class Compiler {
               && probe(
                   () -> {
                     advance();
-                    return !token.equals("(");
+                    return !Set.of("(", "=", ";", "}").contains(token);
                   });
       if (isStatic) advance();
-      boolean async = methodAsync();
-      boolean gen = take("*");
-      String key = key();
+      if (isStatic && take("{")) {
+        Builder parent = builder;
+        builder = new Builder();
+        builder.strict = true;
+        block(false);
+        methods.add(new ClassMethod(null, true, Op.ENTER, finish(List.of())));
+        builder = parent;
+        continue;
+      }
+      boolean async = methodAsync(), gen = take("*");
       Op kind = Op.DEFINE;
-      if ((key.equals("get") || key.equals("set")) && !token.equals("(")) {
-        kind = key.equals("get") ? Op.GETTER : Op.SETTER;
-        key = key();
+      if (!async
+          && !gen
+          && (token.equals("get") || token.equals("set"))
+          && probe(
+              () -> {
+                advance();
+                return !Set.of("(", "=", ";", "}").contains(token);
+              })) kind = advance().equals("get") ? Op.GETTER : Op.SETTER;
+      Object key;
+      if (take("[")) {
+        key = expression(1);
+        need("]");
+      } else if (token.startsWith("#")) {
+        String idKey = advance();
+        key = new PrivateName(idKey);
+        Set<Op> used = privateKeys.computeIfAbsent(idKey, n -> new HashSet<>());
+        if (idKey.equals("#constructor")
+            || !used.add(kind)
+            || used.size() > 1 && used.contains(Op.DEFINE))
+          throw syntax("Duplicate private member");
+      } else key = key();
+      if (isStatic && key.equals("prototype")) throw syntax("Invalid static name");
+      if (!token.equals("(") && !(ts && token.equals("<"))) {
+        if (kind != Op.DEFINE || gen || async || key.equals("constructor"))
+          throw syntax("Invalid field");
+        annotation();
+        Code init = null;
+        if (take("=")) {
+          Builder parent = builder;
+          builder = new Builder();
+          builder.strict = true;
+          emit(Op.ENTER, 0, 0, 0, Map.of());
+          int val = expression(1);
+          emit(Op.RETURN, 0, val, 0, null);
+          init = finish(List.of());
+          builder = parent;
+        }
+        if (!take(";") && !lineBefore && !token.equals("}"))
+          throw syntax("Expected field terminator");
+        methods.add(new ClassMethod(key, isStatic, Op.INIT, init));
+        continue;
       }
       Code code = function(gen, async);
       if (kind == Op.GETTER && !code.params.isEmpty()
@@ -756,6 +868,10 @@ final class Compiler {
         methods.add(new ClassMethod(key, isStatic, kind, code));
       }
     }
+    var uses = privateUses.pop();
+    uses.removeAll(privateKeys.keySet());
+    if (!privateUses.isEmpty()) privateUses.peek().addAll(uses);
+    else if (!uses.isEmpty()) throw syntax("Undeclared private name");
     builder.strict = strict;
     if (constructor == null)
       constructor =
@@ -1429,7 +1545,7 @@ final class Compiler {
       advance();
       return key;
     }
-    if (!token.matches("[a-zA-Z_$][a-zA-Z_$0-9]*")) throw syntax("Expected property name");
+    if (!identifier(token)) throw syntax("Expected property name");
     return advance();
   }
 
@@ -1704,9 +1820,13 @@ final class Compiler {
           need("]");
         } else {
           if (!optional) need(".");
-          if (!token.matches("[a-zA-Z_$][a-zA-Z_$0-9]*"))
-            throw syntax("Expected property identifier");
-          key = advance();
+          if (token.startsWith("#") && !privateUses.isEmpty()) {
+            privateUses.peek().add(token);
+            key = new PrivateName(advance());
+          } else {
+            if (!identifier(token)) throw syntax("Expected property identifier");
+            key = advance();
+          }
         }
         if (guards != null && (token.equals("=") || COMPOUND.contains(token)))
           throw syntax("Invalid optional assignment");

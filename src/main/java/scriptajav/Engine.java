@@ -145,6 +145,10 @@ public final class Engine {
     }
   }
 
+  private static final class Brand {}
+
+  private record Element(Object key, Op kind, Closure fn) {}
+
   private static final class Closure extends Obj {
     final Code code;
     final Env outer;
@@ -155,6 +159,7 @@ public final class Engine {
 
     Object lexicalThis;
     boolean classConstructor, method;
+    List<Element> initializers;
 
     Closure(Realm owner, Code code, Env outer) {
       super(owner, owner.functionPrototype);
@@ -688,7 +693,40 @@ public final class Engine {
       return promise;
     }
 
-    private Closure createClass(ClassBody body, Env outer) {
+    private void installMethod(Obj target, Element member) {
+      Object key = member.key;
+      Closure fn = member.fn;
+      if (member.kind == Op.DEFINE) target.properties.put(key, fn);
+      else {
+        Accessor prior =
+            target.properties.get(key) instanceof Accessor acc ? acc : new Accessor(null, null);
+        target.properties.put(
+            key,
+            member.kind == Op.GETTER
+                ? new Accessor(fn, prior.write)
+                : new Accessor(prior.read, fn));
+      }
+      target.setAttributes(
+          key,
+          key instanceof Brand && member.kind == Op.DEFINE ? Attributes.FIXED : Attributes.METHOD);
+    }
+
+    private void initialize(Obj target, List<Element> fields) {
+      if (fields == null) return;
+      for (Element e : fields)
+        if (e.kind != Op.INIT && e.kind != Op.ENTER) installMethod(target, e);
+      for (Element e : fields) {
+        if (e.kind == Op.ENTER) invokeCallback(e.fn, target);
+        if (e.kind == Op.INIT) {
+          Object v = e.fn == null ? UNDEFINED : invokeCallback(e.fn, target);
+          target.properties.put(e.key, v);
+          if (e.key instanceof Brand)
+            target.setAttributes(e.key, new Attributes(true, false, false));
+        }
+      }
+    }
+
+    private Closure createClass(ClassBody body, Env outer, Object[] registers) {
       Env scope = new Env(outer);
       Closure ctor = new Closure(this, body.constructor(), scope);
       ctor.classConstructor = true;
@@ -698,26 +736,33 @@ public final class Engine {
       Obj prototype = (Obj) ctor.get("prototype");
       ctor.setAttributes("prototype", Attributes.FIXED);
       prototype.setAttributes("constructor", Attributes.METHOD);
+      var statics = new ArrayList<Element>();
+      ctor.initializers = new ArrayList<>();
       for (ClassMethod spec : body.methods()) {
-        Obj target = spec.isStatic() ? ctor : prototype;
-        Closure fn = new Closure(this, spec.code(), scope);
-        fn.method = true;
-        fn.properties.put("name", spec.name());
-        fn.setAttributes("name", Attributes.INFO);
-        if (spec.kind() == Op.DEFINE) target.properties.put(spec.name(), fn);
-        else {
-          Accessor prior =
-              target.properties.get(spec.name()) instanceof Accessor acc
-                  ? acc
-                  : new Accessor(null, null);
-          target.properties.put(
-              spec.name(),
-              spec.kind() == Op.GETTER
-                  ? new Accessor(fn, prior.write)
-                  : new Accessor(prior.read, fn));
+        Object key = spec.name();
+        String name;
+        if (key instanceof PrivateName p) {
+          name = p.id();
+          key = scope.cells.computeIfAbsent(name, k -> new Cell(true, new Brand())).value;
+        } else {
+          if (key instanceof Integer slot) key = propertyKey(registers[slot]);
+          name =
+              key instanceof Symbol symbol ? "[" + symbol.description + "]" : String.valueOf(key);
         }
-        target.setAttributes(spec.name(), Attributes.METHOD);
+        Closure fn = spec.code() == null ? null : new Closure(this, spec.code(), scope);
+        if (fn != null) {
+          fn.method = true;
+          fn.properties.put(
+              "name",
+              (spec.kind() == Op.GETTER ? "get " : spec.kind() == Op.SETTER ? "set " : "") + name);
+          fn.setAttributes("name", Attributes.INFO);
+        }
+        Element e = new Element(key, spec.kind(), fn);
+        if (spec.kind() == Op.INIT || spec.kind() == Op.ENTER || key instanceof Brand)
+          (spec.isStatic() ? statics : ctor.initializers).add(e);
+        else installMethod(spec.isStatic() ? ctor : prototype, e);
       }
+      initialize(ctor, statics);
       return ctor;
     }
 
@@ -733,6 +778,7 @@ public final class Engine {
             Object proto = c.get("prototype");
             called.receiver = new Obj(this, proto instanceof Obj o ? o : objectPrototype);
             called.constructing = true;
+            initialize((Obj) called.receiver, called.callee.initializers);
             return execute(called);
           });
     }
@@ -2576,6 +2622,11 @@ public final class Engine {
       var r = f.regs;
 
       Object key = data instanceof Integer slot ? propertyKey(r[slot]) : data;
+      if (key instanceof PrivateName p) {
+        key = f.env.resolve(p.id()).value;
+        if (!(r[a] instanceof Obj receiver) || !receiver.properties.containsKey(key))
+          throw new Error("TypeError", "Invalid private receiver");
+      }
       if (!(r[a] instanceof Obj o)) throw new Error("TypeError", "Expected object");
       Object current = o.get(key);
       if (current instanceof Cell mapped) {
@@ -2620,6 +2671,11 @@ public final class Engine {
       var r = f.regs;
 
       Object key = data instanceof Integer slot ? propertyKey(r[slot]) : data;
+      if (key instanceof PrivateName p) {
+        key = f.env.resolve(p.id()).value;
+        if (!(r[a] instanceof Obj receiver) || !receiver.properties.containsKey(key))
+          throw new Error("TypeError", "Invalid private receiver");
+      }
       if (key.equals("caller") && r[a] instanceof Closure target && !target.code.strict()) {
         r[d] = null;
         for (Frame current = f; current != null; current = current.caller) {
@@ -2682,7 +2738,7 @@ public final class Engine {
       var d = i.dest();
       var data = i.data();
       var r = f.regs;
-      r[d] = createClass((ClassBody) data, f.env);
+      r[d] = createClass((ClassBody) data, f.env, r);
     }
 
     void opFUNCTION(Frame f) {
@@ -2765,6 +2821,7 @@ public final class Engine {
         Object proto = ((Closure) r[a]).get("prototype");
         called.receiver = new Obj(this, proto instanceof Obj o ? o : objectPrototype);
         called.constructing = true;
+        initialize((Obj) called.receiver, called.callee.initializers);
         {
           called.caller = f;
           f.child = called;
@@ -2856,6 +2913,11 @@ public final class Engine {
         return;
       }
       Object key = data instanceof Integer slot ? propertyKey(r[slot]) : data;
+      if (key instanceof PrivateName p) {
+        key = f.env.resolve(p.id()).value;
+        if (!(r[a] instanceof Obj receiver) || !receiver.properties.containsKey(key))
+          throw new Error("TypeError", "Invalid private receiver");
+      }
       if (r[a] == null || r[a] == UNDEFINED) throw new Error("TypeError", "Missing receiver");
       if (r[a] instanceof Obj target) {
         if (!target.attributes(key).configurable

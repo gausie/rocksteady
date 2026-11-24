@@ -90,6 +90,19 @@ public class Checks {
             Map.of(),
             List.of("async")));
     fails("SyntaxError", () -> Engine.compile("...a;"));
+    eq(
+        5d,
+        eval("class A{#x=2;#add(y){return this.#x+y;} get(){return this.#add(3);}}new A().get();"));
+    eq(3d, eval("class A{static a=1;static{this.a+=2;} x=A.a;[1]=this.x;}new A()[1];"));
+    eq(1d, eval("class A{static #m([x=1]=[]){return x;}static get m(){return this.#m;}} A.m();"));
+    eq(
+        7d,
+        eval(
+            "class A { #a; set #x(v){this.#a=v;} get #x(){return this.#a;} run(){this.#x=7;return"
+                + " this.#x;}}new A().run();"));
+    fails("TypeError", () -> eval("class A{#n=4;f(o){return o.#n;}} new A().f({});"));
+    fails("SyntaxError", () -> Engine.compile("class A{f(){return this.#absent;}}"));
+    fails("SyntaxError", () -> Engine.compile("class A{#n;#n;}"));
     fileChecks();
     typedCalls();
     // Exercise a jump spanning several generated methods in both directions.
