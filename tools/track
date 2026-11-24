@@ -28,6 +28,7 @@ with tempfile.TemporaryDirectory() as tmp:
     project = Path(tmp)
     (project/'test262').symlink_to(Path('test262').resolve())
     log = subprocess.check_output(['./gradlew','-q','check','conformance','suite','benchmarks'],cwd=tmp,text=True,timeout=300)
+    startup=json.loads(subprocess.check_output(['tools/file-benchmarks'],cwd=tmp,text=True,timeout=120))
     rows = (project/'build/suite.tsv').read_text()
 
 def parse(data):
@@ -53,7 +54,7 @@ for workload in ('order','loop','object'):
         name = engine if workload == 'order' else engine + '_' + workload
         if len(timings[name]) != 15 or len(allocations[name]) != 15:
             raise SystemExit('Incomplete benchmark ' + name)
-summary = dict(harness="upstream",commit=sha,test262=pin,files=len(expected),variants=len(cases),
+summary = dict(file_startup=startup,harness="upstream",commit=sha,test262=pin,files=len(expected),variants=len(cases),
     counts=collections.Counter(cases.values()),areas={},ns_per_invocation=timings,
     protocol="3x5-jvm",bind_ns=bindings,bytes_per_invocation=allocations,
     median_bytes={k:statistics.median(v) for k,v in allocations.items()},

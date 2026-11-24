@@ -74,6 +74,8 @@ with tempfile.TemporaryDirectory() as tmp:
         result=subprocess.run(command,cwd=dist,input=source,text=True,capture_output=True,timeout=30,check=True)
         if result.stdout.strip()!=expected:
             raise SystemExit(f'{command} produced {result.stdout!r}')
+    for ext in ['js','ts']:
+        verify(['sh','bin/scriptajav','examples/invoice.'+ext],'108')
     verify(['sh','bin/scriptajav','examples/counter.js'],'41\n42\n43')
     verify(['sh','bin/scriptajav'],'42','Promise.resolve(42).then(print); undefined;')
     verify(['java','--class-path','lib/*','examples/Embed.java'],'42')
