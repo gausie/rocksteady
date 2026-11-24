@@ -1891,6 +1891,28 @@ public final class Engine {
     /** Execute a file, resolving explicit relative module paths inside its directory. */
     public Object run(Path file) throws IOException {
       check();
+      var cache = ClassCache.open();
+      try {
+        return ScopedValue.where(ClassCache.ACTIVE, cache).call(() -> runFile(file));
+      } finally {
+        cacheHitsOnDisk += cache.hits;
+        cacheMissesOnDisk += cache.misses;
+      }
+    }
+
+    private long cacheHitsOnDisk, cacheMissesOnDisk;
+
+    public long diskCacheHits() {
+      check();
+      return cacheHitsOnDisk;
+    }
+
+    public long diskCacheMisses() {
+      check();
+      return cacheMissesOnDisk;
+    }
+
+    private Object runFile(Path file) throws IOException {
       Path path = file.toRealPath();
       String id = path.toString();
       String source = Files.readString(path);

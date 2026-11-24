@@ -106,60 +106,65 @@ final class Baseline {
 
   private static MethodHandle generate(List<Op> ops) {
     byte[] bytes =
-        ClassFile.of()
-            .build(
-                ClassDesc.of("scriptajav.Body"),
-                c ->
-                    c.withMethodBody(
-                        "run",
-                        ENTRY,
-                        ClassFile.ACC_STATIC,
-                        out -> {
-                          List<SwitchCase> cases = new ArrayList<>();
-                          for (int k = 0; k < ops.size(); k++)
-                            cases.add(SwitchCase.of(k, out.newLabel()));
-                          out.iload(2).tableswitch(cases.getFirst().target(), cases);
-                          for (int k = 0; k < ops.size(); k++) {
-                            Op op = ops.get(k);
-                            String name =
-                                switch (op) {
-                                  case SETTER -> "GETTER";
-                                  case CALL, CONSTRUCT -> "EVAL";
-                                  default -> op.name();
-                                };
-                            out.labelBinding(cases.get(k).target()).aload(0).aload(1);
-                            if (CACHES && op == Op.PROPERTY)
-                              out.invokedynamic(
-                                  DynamicCallSiteDesc.of(
-                                      LINK, "read" + k, MethodTypeDesc.of(CD_void, REALM, FRAME)));
-                            else out.invokevirtual(REALM, "op" + name, OP);
-                            // Only straight-line operations can fall through to the next
-                            // instruction.
-                            boolean stop =
-                                switch (op) {
-                                  case CALL,
-                                      CONSTRUCT,
-                                      EVAL,
-                                      PROPERTY,
-                                      PUT,
-                                      RETURN,
-                                      YIELD,
-                                      THROW,
-                                      COMPLETE,
-                                      RESUME,
-                                      EXIT_LOOP,
-                                      NEXT_KEY,
-                                      JUMP,
-                                      OPTIONAL,
-                                      PRESENT,
-                                      TRUE,
-                                      FALSE ->
-                                      true;
-                                  default -> false;
-                                };
-                            if (stop || k + 1 == ops.size()) out.return_();
-                          }
-                        }));
+        ClassCache.load(
+            () -> "baseline/" + CACHES + "/" + ops,
+            () ->
+                ClassFile.of()
+                    .build(
+                        ClassDesc.of("scriptajav.Body"),
+                        c ->
+                            c.withMethodBody(
+                                "run",
+                                ENTRY,
+                                ClassFile.ACC_STATIC,
+                                out -> {
+                                  List<SwitchCase> cases = new ArrayList<>();
+                                  for (int k = 0; k < ops.size(); k++)
+                                    cases.add(SwitchCase.of(k, out.newLabel()));
+                                  out.iload(2).tableswitch(cases.getFirst().target(), cases);
+                                  for (int k = 0; k < ops.size(); k++) {
+                                    Op op = ops.get(k);
+                                    String name =
+                                        switch (op) {
+                                          case SETTER -> "GETTER";
+                                          case CALL, CONSTRUCT -> "EVAL";
+                                          default -> op.name();
+                                        };
+                                    out.labelBinding(cases.get(k).target()).aload(0).aload(1);
+                                    if (CACHES && op == Op.PROPERTY)
+                                      out.invokedynamic(
+                                          DynamicCallSiteDesc.of(
+                                              LINK,
+                                              "read" + k,
+                                              MethodTypeDesc.of(CD_void, REALM, FRAME)));
+                                    else out.invokevirtual(REALM, "op" + name, OP);
+                                    // Only straight-line operations can fall through to the next
+                                    // instruction.
+                                    boolean stop =
+                                        switch (op) {
+                                          case CALL,
+                                              CONSTRUCT,
+                                              EVAL,
+                                              PROPERTY,
+                                              PUT,
+                                              RETURN,
+                                              YIELD,
+                                              THROW,
+                                              COMPLETE,
+                                              RESUME,
+                                              EXIT_LOOP,
+                                              NEXT_KEY,
+                                              JUMP,
+                                              OPTIONAL,
+                                              PRESENT,
+                                              TRUE,
+                                              FALSE ->
+                                              true;
+                                          default -> false;
+                                        };
+                                    if (stop || k + 1 == ops.size()) out.return_();
+                                  }
+                                })));
     try {
       var lookup = MethodHandles.lookup().defineHiddenClass(bytes, true);
       return lookup.findStatic(

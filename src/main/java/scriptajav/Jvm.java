@@ -260,12 +260,18 @@ final class Jvm {
     this.code = code;
     this.bool = bool;
     var bytes =
-        ClassFile.of()
-            .build(
-                ClassDesc.of("scriptajav.Leaf"),
-                c ->
-                    c.withMethodBody(
-                        "run", primitive ? DIRECT : ENTRY, ClassFile.ACC_STATIC, this::emit));
+        ClassCache.load(
+            this::cacheKey,
+            () ->
+                ClassFile.of()
+                    .build(
+                        ClassDesc.of("scriptajav.Leaf"),
+                        c ->
+                            c.withMethodBody(
+                                "run",
+                                primitive ? DIRECT : ENTRY,
+                                ClassFile.ACC_STATIC,
+                                this::emit)));
     try {
       var lookup = MethodHandles.lookup().defineHiddenClass(bytes, true);
       entry =
@@ -279,6 +285,35 @@ final class Jvm {
     } catch (ReflectiveOperationException e) {
       throw new AssertionError(e);
     }
+  }
+
+  // Only embed the operands consumed by emit. Binding names and realm values
+  // are deliberately absent so a hit cannot capture another script's globals.
+  private String cacheKey() {
+    StringBuilder key =
+        new StringBuilder("numeric/")
+            .append(primitive)
+            .append('/')
+            .append(linked())
+            .append('/')
+            .append(dynamicUse)
+            .append('/')
+            .append(code.params().size());
+    for (var i : code.instructions()) {
+      key.append(';')
+          .append(i.op())
+          .append(':')
+          .append(i.dest())
+          .append(':')
+          .append(i.left())
+          .append(':')
+          .append(i.right());
+      switch (i.op()) {
+        case VALUE, ADD, LESS, BINARY, TRUE, FALSE, JUMP, CALL -> key.append(':').append(i.data());
+        default -> {}
+      }
+    }
+    return key.toString();
   }
 
   boolean accepts(Object[] args) {

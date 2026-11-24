@@ -59,7 +59,7 @@ public class Checks {
                 cost(4);
                 """)));
     eq(1L, automatic.compiledCalls());
-    typeStripping();
+    fileChecks();
     typedCalls();
     // Exercise a jump spanning several generated methods in both directions.
     eq(200d, eval("let total=0;while(total<200){" + "total=total+1;".repeat(100) + "}total;"));
@@ -490,6 +490,40 @@ public class Checks {
     fails("HostError", () -> orders.call(fn, 2, 1));
     eq(List.of(0d, 0d, 1d, 2d), ids);
     System.out.println("Engine checks passed");
+  }
+
+  static void fileChecks() throws Exception {
+    Path dir = Files.createTempDirectory("sj-check");
+    String previous = System.getProperty("scriptajav.cacheDir");
+    Path cache = dir.resolve("cache"), file = dir.resolve("input.ts");
+    try {
+      System.setProperty("scriptajav.cacheDir", cache.toString());
+      Files.writeString(file, "function price(x:number){return x*3;} price(4);");
+      var first = new Engine.Realm();
+      eq(12d, first.run(file));
+      if (first.diskCacheMisses() > 0) {
+        var second = new Engine.Realm();
+        eq(12d, second.run(file));
+        eq(true, second.diskCacheHits() > 0);
+        Files.writeString(file, "function price(x:number){return x*5;} price(4);");
+        eq(20d, new Engine.Realm().run(file));
+        try (var entries = Files.list(cache)) {
+          for (Path entry : entries.toList()) Files.write(entry, new byte[50]);
+        }
+        var third = new Engine.Realm();
+        eq(20d, third.run(file));
+        eq(true, third.diskCacheMisses() > 0);
+      }
+      System.setProperty("scriptajav.cacheDir", "");
+      eq(20d, new Engine.Realm().run(file));
+      typeStripping();
+    } finally {
+      if (previous == null) System.clearProperty("scriptajav.cacheDir");
+      else System.setProperty("scriptajav.cacheDir", previous);
+      try (var paths = Files.walk(dir)) {
+        for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) Files.delete(path);
+      }
+    }
   }
 
   static void typeStripping() throws Exception {
