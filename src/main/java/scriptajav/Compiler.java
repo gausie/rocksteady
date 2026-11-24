@@ -5,6 +5,12 @@ import java.util.regex.*;
 
 final class Compiler {
   enum Op {
+    ITER,
+    STEP,
+    REST,
+    CLOSE,
+    COERCE,
+    COPY,
     VALUE,
     GET,
     SET,
@@ -93,7 +99,7 @@ final class Compiler {
           "&=", "^=");
   private static final Pattern TOKEN =
       Pattern.compile(
-          "[a-zA-Z_$][a-zA-Z_$0-9]*|(?:0[xX][0-9a-fA-F]+|0[bB][01]+|0[oO][0-7]+|0|[1-9][0-9]*)n|0[xX][0-9a-fA-F]+|0[bB][01]+|0[oO][0-7]+|(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[Ee][+-]?[0-9]+)?|[+][+]|--|>>>=?|>>=?|<<=?|[*][*]=?|[+*/%&|^-]=|&&=?|[|][|]=?|[?][?]=?|[~&|^]|[?][.](?![0-9])|[?]|=>|===?|!==?|<=|>=|\\[|\\]|[:(){}.,;=+*/%<>!-]");
+          "[.][.][.]|[a-zA-Z_$][a-zA-Z_$0-9]*|(?:0[xX][0-9a-fA-F]+|0[bB][01]+|0[oO][0-7]+|0|[1-9][0-9]*)n|0[xX][0-9a-fA-F]+|0[bB][01]+|0[oO][0-7]+|(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[Ee][+-]?[0-9]+)?|[+][+]|--|>>>=?|>>=?|<<=?|[*][*]=?|[+*/%&|^-]=|&&=?|[|][|]=?|[?][?]=?|[~&|^]|[?][.](?![0-9])|[?]|=>|===?|!==?|<=|>=|\\[|\\]|[:(){}.,;=+*/%<>!-]");
   private static final Set<String> RESERVED =
       Set.of(
           ("break case catch class const continue debugger default delete do else enum export"
@@ -368,13 +374,13 @@ final class Compiler {
   }
 
   private boolean typedArrow() {
-    if (!ts || !Set.of("(", "<", "async").contains(token)) return false;
+    if (!Set.of("(", "async").contains(token) && !(ts && token.equals("<"))) return false;
     return probe(
         () -> {
           take("async");
           if (token.equals("<")) group();
           if (!token.equals("(")) return false;
-          group();
+          bindingGroup();
           annotation();
           return !lineBefore && token.equals("=>");
         });
@@ -549,6 +555,8 @@ final class Compiler {
   // function's parameters and top-level lexical bindings can live in its frame.
   @SuppressWarnings("unchecked")
   private void lowerLocals(List<String> params) {
+    if (!params.isEmpty()
+        && (params.getFirst().startsWith("@") || params.getFirst().startsWith("..."))) return;
     if (builder == root
         || builder.usesArguments
         || builder.async
@@ -563,7 +571,7 @@ final class Compiler {
         case ENTER -> {
           if (!((Map<?, ?>) ins.data).isEmpty()) return;
         }
-        case EVAL, FUNCTION, CLASS, TRY, DELETE, TYPE_NAME, LEAVE -> {
+        case ITER, COERCE, EVAL, FUNCTION, CLASS, TRY, DELETE, TYPE_NAME, LEAVE -> {
           return;
         }
         default -> {}
@@ -718,15 +726,23 @@ final class Compiler {
     Code constructor = null;
     while (!take("}")) {
       if (take(";")) continue;
+      boolean isStatic =
+          token.equals("static")
+              && probe(
+                  () -> {
+                    advance();
+                    return !token.equals("(");
+                  });
+      if (isStatic) advance();
+      boolean async = methodAsync();
+      boolean gen = take("*");
       String key = key();
-      boolean isStatic = key.equals("static") && !token.equals("(");
-      if (isStatic) key = key();
       Op kind = Op.DEFINE;
       if ((key.equals("get") || key.equals("set")) && !token.equals("(")) {
         kind = key.equals("get") ? Op.GETTER : Op.SETTER;
         key = key();
       }
-      Code code = function(false, false);
+      Code code = function(gen, async);
       if (kind == Op.GETTER && !code.params.isEmpty()
           || kind == Op.SETTER && code.params.size() != 1) throw syntax("Invalid accessor arity");
       if (!isStatic && key.equals("constructor")) {
@@ -756,27 +772,190 @@ final class Compiler {
     return result;
   }
 
-  private Code function(boolean generator, boolean async) {
-    if (ts && token.equals("<")) group();
+  // Read the initializer first, then emit bindings in source order.
+  private void seek(int offset) {
+    end = offset;
+    advance();
+  }
+
+  private void bindingGroup() {
+    enter();
+    String close =
+        switch (advance()) {
+          case "[" -> "]";
+          case "{" -> "}";
+          default -> ")";
+        };
+    while (!take(close)) {
+      if (token.isEmpty() || Set.of(")", "]", "}").contains(token))
+        throw syntax("Missing " + close);
+      if (Set.of("(", "[", "{").contains(token)) bindingGroup();
+      else advance();
+    }
+    depth--;
+  }
+
+  private boolean pattern() {
+    return token.equals("[") || token.equals("{");
+  }
+
+  private int fallback(int input) {
+    if (!take("=")) return input;
+    int result = emit(Op.MOVE, builder.alloc(), input, 0, null);
+    int absent = emit(Op.BINARY, builder.alloc(), input, value(Engine.UNDEFINED), "===");
+    int skip = mark();
+    emit(Op.FALSE, 0, absent, 0, null);
+    emit(Op.MOVE, result, expression(1), 0, null);
+    patch(skip, mark());
+    return result;
+  }
+
+  private void bindValue(String id, int input, String mode) {
+    switch (mode) {
+      case "var" -> {
+        builder.vars.add(id);
+        for (var names : builder.varScopes) names.add(id);
+        emit(Op.SET, 0, input, 0, id);
+      }
+      case "assign" -> emit(Op.SET, 0, input, 0, id);
+      default -> {
+        declare(id, new Binding(mode.equals("const"), null));
+        emit(Op.INIT, 0, input, 0, id);
+      }
+    }
+  }
+
+  private void binding(int input, String mode, boolean defaults) {
+    enter();
+    if (!pattern()) {
+      String id = name();
+      if (mode.equals("param")) parameterType();
+      bindValue(id, defaults ? fallback(input) : input, mode);
+    } else {
+      int start = pos;
+      bindingGroup();
+      if (mode.equals("param")) annotation();
+      int source = defaults ? fallback(input) : input;
+      int after = pos;
+      boolean newline = lineBefore;
+      seek(start);
+      unpack(source, mode);
+      seek(after);
+      lineBefore = newline;
+    }
+    depth--;
+  }
+
+  private void unpack(int source, String mode) {
+    if (take("[")) {
+      int it = emit(Op.ITER, builder.alloc(), source, 0, null);
+      while (!take("]")) {
+        if (take("...")) {
+          binding(emit(Op.REST, builder.alloc(), it, 0, null), mode, false);
+          need("]");
+          break;
+        }
+        int item = emit(Op.STEP, builder.alloc(), it, token.equals(",") ? 1 : 0, null);
+        if (!token.equals(",")) binding(item, mode, true);
+        if (!take(",")) {
+          need("]");
+          break;
+        }
+      }
+      emit(Op.CLOSE, 0, it, 0, null);
+      return;
+    }
+    need("{");
+    emit(Op.COERCE, 0, source, 0, null);
+    var excluded = new ArrayList<Object>();
+    while (!take("}")) {
+      if (take("...")) {
+        binding(emit(Op.COPY, builder.alloc(), source, 0, List.copyOf(excluded)), mode, false);
+        need("}");
+        break;
+      }
+      Object key;
+      if (take("[")) {
+        key = expression(1);
+        need("]");
+      } else key = key();
+      excluded.add(key);
+      int item = emit(Op.PROPERTY, builder.alloc(), source, 0, key);
+      if (take(":")) binding(item, mode, true);
+      else if (key instanceof String id && id.matches(ID) && !RESERVED.contains(id))
+        bindValue(id, fallback(item), mode);
+      else throw syntax("Expected binding");
+      if (!take(",")) {
+        need("}");
+        break;
+      }
+    }
+  }
+
+  private void declarationPattern(String mode) {
+    int start = pos;
+    bindingGroup();
+    annotation();
+    need("=");
+    int rhs = expression(1);
+    int after = pos;
+    boolean newline = lineBefore;
+    seek(start);
+    unpack(rhs, mode);
+    seek(after);
+    lineBefore = newline;
+  }
+
+  private List<String> parameters() {
     need("(");
     var params = new ArrayList<String>();
-    if (!take(")")) {
-      do {
-        String id = name();
-        if (params.contains(id)) throw syntax("Duplicate parameter");
-        params.add(id);
-        parameterType();
-      } while (take(","));
-      need(")");
+    int start = pos;
+    while (!take(")")) {
+      if (pattern() || token.equals("...") || token.equals("=")) {
+        seek(start);
+        params.clear();
+        var previous = scope;
+        scope = new LinkedHashMap<>();
+        emit(Op.ENTER, 0, 0, 0, null);
+        while (!take(")")) {
+          boolean rest = take("...");
+          String id = (rest ? "..." : "@") + params.size();
+          params.add(id);
+          binding(emit(Op.GET, builder.alloc(), 0, 0, id), "param", !rest);
+          if (rest || !take(",")) {
+            need(")");
+            break;
+          }
+        }
+        patch(0, Map.copyOf(scope));
+        scope = previous;
+        if (builder.generator)
+          emit(Op.YIELD, builder.alloc(), value(Engine.UNDEFINED), 0, "parameters");
+        return params;
+      }
+      String id = name();
+      if (params.contains(id)) throw syntax("Duplicate parameter");
+      params.add(id);
+      parameterType();
+      if (token.equals("=")) continue;
+      if (!take(",")) {
+        need(")");
+        break;
+      }
     }
-    annotation();
-    need("{");
+    return params;
+  }
+
+  private Code function(boolean generator, boolean async) {
+    if (ts && token.equals("<")) group();
     var parent = builder;
     builder = new Builder();
     builder.strict = parent.strict;
     builder.generator = generator;
     builder.async = async;
-    if (async && generator) throw syntax("Unsupported async generator");
+    var params = parameters();
+    annotation();
+    need("{");
     block(false);
     var bindings = (Map<?, ?>) builder.instructions.getFirst().data;
     for (String param : params)
@@ -981,6 +1160,10 @@ final class Compiler {
       emit(Op.THROW, 0, arg, 0, null);
     } else if (take("var")) {
       do {
+        if (pattern()) {
+          declarationPattern("var");
+          continue;
+        }
         String id = name();
         annotation();
         builder.vars.add(id);
@@ -993,6 +1176,10 @@ final class Compiler {
     } else if (declarations && (token.equals("let") || token.equals("const"))) {
       boolean constant = advance().equals("const");
       do {
+        if (pattern()) {
+          declarationPattern(constant ? "const" : "let");
+          continue;
+        }
         String id = name();
         annotation();
         declare(id, new Binding(constant, null));
@@ -1040,27 +1227,17 @@ final class Compiler {
       else async = true;
     }
     if (ts && token.equals("<")) group();
-    if (params.isEmpty()) {
-      if (take("(")) {
-        while (!take(")")) {
-          String id = name();
-          if (params.contains(id)) throw syntax("Duplicate parameter");
-          params.add(id);
-          parameterType();
-          if (!take(",")) {
-            need(")");
-            break;
-          }
-        }
-      } else params.add(name());
-    }
-    annotation();
-    need("=>");
     Builder parent = builder;
     builder = new Builder();
     builder.async = async;
     builder.arrow = true;
     builder.strict = parent.strict;
+    if (params.isEmpty()) {
+      if (token.equals("(")) params.addAll(parameters());
+      else params.add(name());
+    }
+    annotation();
+    need("=>");
     if (take("{")) {
       block(false);
       var declared = (Map<?, ?>) builder.instructions.getFirst().data;
@@ -1158,7 +1335,20 @@ final class Compiler {
     return r;
   }
 
+  private boolean methodAsync() {
+    if (!token.equals("async")
+        || !probe(
+            () -> {
+              advance();
+              return !lineBefore && !Set.of(":", "(", ",", "}", "=").contains(token);
+            })) return false;
+    advance();
+    return true;
+  }
+
   private String key() {
+    if (!token.isEmpty() && Character.isDigit(token.charAt(0)))
+      return Engine.display(Double.parseDouble(advance()));
     if (token.startsWith("'") || token.startsWith("\"")) {
       String key = decoded;
       advance();
@@ -1234,6 +1424,25 @@ final class Compiler {
       return update(operand, op, true);
     }
     int r;
+    if (min == 1
+        && pattern()
+        && probe(
+            () -> {
+              bindingGroup();
+              return token.equals("=");
+            })) {
+      int start = pos;
+      bindingGroup();
+      need("=");
+      r = expression(1);
+      int after = pos;
+      boolean newline = lineBefore;
+      seek(start);
+      unpack(r, "assign");
+      seek(after);
+      lineBefore = newline;
+      return r;
+    }
     if (take("delete")) {
       int start = mark();
       int value = expression(13);
@@ -1282,7 +1491,13 @@ final class Compiler {
       r = emit(Op.OBJECT, builder.alloc(), 0, 0, null);
       boolean proto = false;
       while (!take("}")) {
-        String key = key();
+        boolean async = methodAsync();
+        boolean gen = take("*");
+        Object key;
+        if (take("[")) {
+          key = expression(1);
+          need("]");
+        } else key = key();
         Op define = Op.DEFINE;
         if ((key.equals("get") || key.equals("set"))
             && !Set.of(":", ",", "}", "(").contains(token)) {
@@ -1294,7 +1509,7 @@ final class Compiler {
         int v;
         if (colon) v = expression(1);
         else if (token.equals("(")) {
-          Code method = function(false, false);
+          Code method = function(gen, async);
           if (define == Op.GETTER && !method.params.isEmpty()
               || define == Op.SETTER && method.params.size() != 1)
             throw syntax("Invalid accessor arity");

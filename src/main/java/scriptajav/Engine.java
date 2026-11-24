@@ -543,11 +543,12 @@ public final class Engine {
 
   private static final class Generator extends Obj {
     Frame suspended;
-    boolean running;
+    boolean running, started, async;
 
     Generator(Realm owner, Frame frame) {
       super(owner, owner.generatorPrototype);
       suspended = frame;
+      async = frame.code.async();
     }
   }
 
@@ -903,8 +904,21 @@ public final class Engine {
               (receiver, args) -> {
                 if (!(receiver instanceof Generator g) || g.owner != this || g.running)
                   throw new Error("TypeError", "Invalid or executing generator");
-                return boundary(() -> resume(g, operation, arg(args, 0)));
+                if (!g.async) return boundary(() -> resume(g, operation, arg(args, 0)));
+                Promise response = new Promise();
+                try {
+                  response.resolve(boundary(() -> resume(g, operation, arg(args, 0))), false);
+                } catch (Error e) {
+                  reject(response, e);
+                }
+                return response;
               });
+      }
+      if (!frame.code.params().isEmpty()
+          && (frame.code.params().getFirst().startsWith("@")
+              || frame.code.params().getFirst().startsWith("..."))) {
+        boundary(() -> execute(frame));
+        frame.yieldSlot = -1;
       }
       return new Generator(this, frame);
     }
@@ -919,10 +933,11 @@ public final class Engine {
     private Obj resume(Generator g, String operation, Object input) {
       Frame frame = g.suspended;
       g.suspended = null;
-      if (frame == null || frame.pc == 0 && !operation.equals("next")) {
+      if (frame == null || !g.started && !operation.equals("next")) {
         if (operation.equals("throw")) throw Error.guest(input);
         return iteration(operation.equals("return") ? input : UNDEFINED, true);
       }
+      g.started = true;
       g.running = true;
       try {
         int slot = frame.yieldSlot;
@@ -1729,9 +1744,18 @@ public final class Engine {
       bind("globalThis", globalObject);
       bind("undefined", UNDEFINED);
       bind("NaN", Double.NaN);
-      export(
-          "Symbol",
-          args -> new Symbol(args.length == 0 || args[0] == UNDEFINED ? "" : string(args[0])));
+      var symbol =
+          new Builtin(
+              this,
+              "Symbol",
+              0,
+              (receiver, args) ->
+                  new Symbol(args.length == 0 || args[0] == UNDEFINED ? "" : string(args[0])));
+      bind("Symbol", symbol);
+      symbol.properties.put("iterator", iteratorKey);
+      symbol.setAttributes("iterator", Attributes.FIXED);
+      symbol.properties.put("asyncIterator", asyncIteratorKey);
+      symbol.setAttributes("asyncIterator", Attributes.FIXED);
       bind("Infinity", Double.POSITIVE_INFINITY);
     }
 
@@ -2106,6 +2130,12 @@ public final class Engine {
       for (int i = 0; i < arity; i++) {
         Object value = i < args.length ? args[i] : UNDEFINED;
         if (dest == Frame.HOST_CALL) value = importValue(value);
+        if (c.code.params().get(i).startsWith("...")) {
+          Object[] rest = new Object[Math.max(0, args.length - i)];
+          for (int k = 0; k < rest.length; k++)
+            rest[k] = dest == Frame.HOST_CALL ? importValue(args[i + k]) : args[i + k];
+          value = elements(rest);
+        }
         Cell param = new Cell(false, value);
         param.variable = true;
         params.cells.put(c.code.params().get(i), param);
@@ -2181,6 +2211,115 @@ public final class Engine {
 
       f.active = new ActiveTry(f, (Handler) data);
       f.result = UNDEFINED;
+    }
+
+    private final Symbol iteratorKey = new Symbol("Symbol.iterator"),
+        asyncIteratorKey = new Symbol("Symbol.asyncIterator");
+
+    private Object read(Obj object, Object key) {
+      Object value = object.get(key);
+      if (value instanceof Cell cell) return cell.value;
+      if (value instanceof Accessor acc)
+        return acc.read == null ? UNDEFINED : invokeCallback(acc.read, object);
+      return value;
+    }
+
+    private final class Cursor {
+      final Object source;
+      Obj iterator;
+      Object advance;
+      int index;
+      boolean done;
+
+      Cursor(Object source) {
+        this.source = source;
+        if (source instanceof String) return;
+        Obj obj = requireObject(source);
+        Object method = read(obj, iteratorKey);
+        if (method != UNDEFINED) iterator = requireObject(invokeCallback(method, obj));
+        else if (obj instanceof Generator) iterator = obj;
+        else if (!obj.array || obj.has(iteratorKey)) throw new Error("TypeError", "Not iterable");
+        if (iterator != null) advance = read(iterator, "next");
+      }
+
+      Object step(boolean skip) {
+        if (done) return UNDEFINED;
+        tick();
+        if (iterator != null) {
+          Obj item = requireObject(invokeCallback(advance, iterator));
+          done = truth(read(item, "done"));
+          return done || skip ? UNDEFINED : read(item, "value");
+        }
+        if (source instanceof String text) {
+          if (index < text.length()) {
+            int start = index;
+            index += Character.charCount(text.codePointAt(index));
+            return text.substring(start, index);
+          }
+        } else {
+          Obj array = (Obj) source;
+          if (index < number(array.get("length"))) {
+            String key = Integer.toString(index++);
+            return skip ? UNDEFINED : read(array, key);
+          }
+        }
+        done = true;
+        return UNDEFINED;
+      }
+
+      void close() {
+        if (done || iterator == null) return;
+        done = true;
+        Object method = read(iterator, "return");
+        if (method != null && method != UNDEFINED) requireObject(invokeCallback(method, iterator));
+      }
+    }
+
+    void opITER(Frame f) {
+      var i = next(f);
+      f.regs[i.dest()] = new Cursor(f.regs[i.left()]);
+    }
+
+    void opSTEP(Frame f) {
+      var i = next(f);
+      f.regs[i.dest()] = ((Cursor) f.regs[i.left()]).step(i.right() != 0);
+    }
+
+    void opREST(Frame f) {
+      var i = next(f);
+      Cursor it = (Cursor) f.regs[i.left()];
+      List<Object> values = new ArrayList<>();
+      while (!it.done) {
+        Object v = it.step(false);
+        if (!it.done) values.add(v);
+      }
+      f.regs[i.dest()] = elements(values.toArray());
+    }
+
+    void opCLOSE(Frame f) {
+      var i = next(f);
+      ((Cursor) f.regs[i.left()]).close();
+    }
+
+    void opCOERCE(Frame f) {
+      var i = next(f);
+      Object value = f.regs[i.left()];
+      if (value == null || value == UNDEFINED)
+        throw new Error("TypeError", "Missing binding source");
+    }
+
+    void opCOPY(Frame f) {
+      var i = next(f);
+      var r = f.regs;
+      Set<Object> skip = new HashSet<>();
+      for (Object key : (List<?>) i.data())
+        skip.add(key instanceof Integer n ? propertyKey(r[n]) : key);
+      Obj copy = new Obj(this, objectPrototype);
+      if (r[i.left()] instanceof Obj src) {
+        for (Object key : new ArrayList<>(src.properties.keySet()))
+          if (!skip.contains(key) && src.enumerable(key)) copy.write(key, read(src, key));
+      }
+      r[i.dest()] = copy;
     }
 
     void opYIELD(Frame f) {
@@ -2369,7 +2508,7 @@ public final class Engine {
       var b = i.right();
       var data = i.data();
       var r = f.regs;
-      ((Obj) r[a]).write((String) data, r[b]);
+      ((Obj) r[a]).write(data instanceof Integer slot ? propertyKey(r[slot]) : data, r[b]);
     }
 
     void opGETTER(Frame f) {

@@ -59,6 +59,25 @@ public class Checks {
                 cost(4);
                 """)));
     eq(1L, automatic.compiledCalls());
+    eq(7d, eval("function f([{v=5}={},...tail]=[{},1,2]){return v+tail.length;}f();"));
+    eq(8d, eval("const {a,...rest}={a:1,b:8};rest.b;"));
+    eq(7d, eval("const f=({x},...tail)=>x+tail[0];f({x:3},4);"));
+    eq(2d, eval("let x=1,y=2;[x,y]=[y,x];x;"));
+    eq(
+        1d,
+        eval(
+            "let closed=0;function* g(){try{yield 1;yield 2;}finally{closed++;}}const"
+                + " [x]=g();closed;"));
+    eq(1d, eval("let n=0;function* f([x=++n]=[]){yield x;}const it=f();n;"));
+    fails("TypeError", () -> eval("function f({x}){}f(null);"));
+    fails("SyntaxError", () -> Engine.compile("let [x,...y,z]=[];"));
+    eq(
+        "harness-pass",
+        Suite.run(
+            "class C{static async *f([x=4]=[]){yield x;}}"
+                + " C.f().next().then(v=>assert.sameValue(v.value,4)).then($DONE,$DONE);",
+            Map.of(),
+            List.of("async")));
     fileChecks();
     typedCalls();
     // Exercise a jump spanning several generated methods in both directions.
