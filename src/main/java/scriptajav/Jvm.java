@@ -9,7 +9,7 @@ import java.lang.invoke.*;
 import java.util.*;
 
 /**
- * Numeric functions with optional immutable host bindings. Every guard runs before the first guest
+ * Numeric functions with guarded numeric callees. Every guard runs before the first guest
  * instruction.
  */
 final class Jvm {
@@ -18,8 +18,25 @@ final class Jvm {
       MethodTypeDesc.of(CD_Object, REALM, CD_Object.arrayType());
   private static final ClassDesc HOST = Engine.Host.class.describeConstable().orElseThrow();
   private static final MethodTypeDesc DIRECT =
-      MethodTypeDesc.of(CD_double, REALM, HOST, CD_double, CD_double);
-  private final Engine.Host host;
+      MethodTypeDesc.of(CD_double, REALM, CD_Object, CD_double, CD_double);
+
+  record Link(Jvm target, java.util.function.BooleanSupplier valid) {}
+
+  private static final ClassDesc JVM = Jvm.class.describeConstable().orElseThrow();
+  private final Object host;
+
+  boolean linked() {
+    return host instanceof Link;
+  }
+
+  boolean valid() {
+    return !(host instanceof Link link) || link.valid.getAsBoolean();
+  }
+
+  boolean leaf() {
+    return host == null;
+  }
+
   private final int dynamicUse;
   private static final ClassDesc NUMERIC =
       Engine.NumericHost.class.describeConstable().orElseThrow();
@@ -28,7 +45,7 @@ final class Jvm {
   private final boolean[] bool;
   private final MethodHandle entry;
 
-  static Jvm compile(Code code, java.util.function.Function<String, Engine.Host> resolve) {
+  static Jvm compile(Code code, java.util.function.Function<String, Object> resolve) {
     if (code.registers() > 256
         || code.instructions().size() > 512
         || code.instructions().getFirst().op() != Op.LOCALS) return null;
@@ -38,7 +55,7 @@ final class Jvm {
     }
     boolean[] bool = new boolean[code.registers()];
 
-    Engine.Host host = null;
+    Object host = null;
     boolean primitive = code.params().size() <= 2;
     for (var i : code.instructions()) {
       if (i.op() == Op.GET) {
@@ -47,11 +64,13 @@ final class Jvm {
       }
     }
     int dynamicUse = -1;
-    if (host != null && !(host instanceof Engine.NumericHost)) {
+    if (host instanceof Engine.Host && !(host instanceof Engine.NumericHost)) {
       dynamicUse = consumer(code);
       if (dynamicUse < 0) return null;
     }
-    if (!eligible(code, bool, dynamicUse)) return null;
+    if (!eligible(
+        code, bool, dynamicUse, host instanceof Link link ? link.target.code.params().size() : 1))
+      return null;
     for (var i : code.instructions()) if (i.op() == Op.RETURN && bool[i.left()]) primitive = false;
     if (host != null && !primitive) return null;
     return new Jvm(code, bool, host, primitive, dynamicUse);
@@ -146,12 +165,13 @@ final class Jvm {
 
   // Intersect defined slots at joins. Back edges only add definitions.
   // Comparison results are single-use temporaries, never numeric locals.
-  private static boolean eligible(Code code, boolean[] bool, int dynamicUse) {
+  private static boolean eligible(Code code, boolean[] bool, int dynamicUse, int arity) {
     var ops = code.instructions();
     BitSet[] incoming = new BitSet[ops.size() + 1];
     int base = ops.getFirst().left();
     int hostSlot = -1;
     boolean called = false;
+    boolean branch = false;
     incoming[0] = new BitSet();
     incoming[0].set(base, base + code.params().size());
     for (int pc = 0; pc < ops.size(); pc++) {
@@ -161,15 +181,17 @@ final class Jvm {
       int a = i.left(), b = i.right(), d = i.dest();
       switch (i.op()) {
         case GET -> {
-          if (hostSlot != -1 || pc != 1 || d >= base) return false;
+          if (branch || hostSlot != -1 || d >= base) return false;
           hostSlot = d;
         }
         case CALL -> {
           if (hostSlot < 0 || called || a != hostSlot || b != -1) return false;
           var args = (List<?>) i.data();
-          if (args.size() != 1) return false;
-          int arg = (int) args.getFirst();
-          if (!live.get(arg) || bool[arg]) return false;
+          if (args.size() != arity) return false;
+          for (Object index : args) {
+            int arg = (int) index;
+            if (!live.get(arg) || bool[arg]) return false;
+          }
           called = true;
           if (dynamicUse < 0) live.set(d);
         }
@@ -201,6 +223,7 @@ final class Jvm {
           live.set(d);
         }
         case TRUE, FALSE, JUMP -> {
+          branch = true;
           if (hostSlot >= 0 && !called) return false;
           if (i.op() != Op.JUMP && (!live.get(a) || !bool[a])) return false;
           int target = (int) i.data();
@@ -230,7 +253,7 @@ final class Jvm {
     else incoming[pc].and(live);
   }
 
-  private Jvm(Code code, boolean[] bool, Engine.Host host, boolean primitive, int dynamicUse) {
+  private Jvm(Code code, boolean[] bool, Object host, boolean primitive, int dynamicUse) {
     this.dynamicUse = dynamicUse;
     this.host = host;
     this.primitive = primitive;
@@ -251,11 +274,7 @@ final class Jvm {
               "run",
               primitive
                   ? MethodType.methodType(
-                      double.class,
-                      Engine.Realm.class,
-                      Engine.Host.class,
-                      double.class,
-                      double.class)
+                      double.class, Engine.Realm.class, Object.class, double.class, double.class)
                   : MethodType.methodType(Object.class, Engine.Realm.class, Object[].class));
     } catch (ReflectiveOperationException e) {
       throw new AssertionError(e);
@@ -270,7 +289,8 @@ final class Jvm {
 
   double direct(Engine.Realm realm, double x, double y) {
     try {
-      return (double) entry.invokeExact(realm, host, x, y);
+      return (double)
+          entry.invokeExact(realm, host instanceof Link link ? (Object) link.target : host, x, y);
     } catch (RuntimeException | Error e) {
       throw e;
     } catch (Throwable e) {
@@ -340,10 +360,23 @@ final class Jvm {
       switch (i.op()) {
         case LOCALS, GET -> {}
         case CALL -> {
-          int arg = (int) ((List<?>) i.data()).getFirst();
+          var args = (List<?>) i.data();
+          if (linked()) {
+            out.aload(1).checkcast(JVM).aload(0);
+            for (int k = 0; k < 2; k++) {
+              if (k < args.size()) out.dload(slot((int) args.get(k)));
+              else out.dconst_0();
+            }
+            out.invokevirtual(
+                    JVM, "direct", MethodTypeDesc.of(CD_double, REALM, CD_double, CD_double))
+                .dstore(d);
+            break;
+          }
+          int arg = (int) args.getFirst();
           if (dynamicUse >= 0)
             out.aload(0)
                 .aload(1)
+                .checkcast(HOST)
                 .dload(slot(arg))
                 .invokevirtual(REALM, "invokeUnary", MethodTypeDesc.of(CD_Object, HOST, CD_double))
                 .astore(d);

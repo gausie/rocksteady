@@ -31,7 +31,54 @@ final class Baseline {
       new LinkedHashMap<>(256, .75f, true);
   private final MethodHandle[] chunks;
 
+  private final BitSet numericCalls = new BitSet();
+
+  boolean numericCall(int pc) {
+    return numericCalls.get(pc);
+  }
+
+  // Forward facts for straight-line expressions. Calls and joins invalidate
+  // local knowledge. Runtime argument guards cover dynamic global values.
+  private void infer(Code code) {
+    BitSet numbers = new BitSet();
+    Set<String> names = new HashSet<>();
+    int pc = 0;
+    for (var i : code.instructions()) {
+      int d = i.dest(), a = i.left();
+      switch (i.op()) {
+        case VALUE -> numbers.set(d, i.data() instanceof Double);
+        case MOVE, READ_LOCAL, WRITE_LOCAL -> numbers.set(d, numbers.get(a));
+        case GET -> numbers.set(d, names.contains((String) i.data()));
+        case INIT, SET -> {
+          if (numbers.get(a)) names.add((String) i.data());
+          else names.remove((String) i.data());
+        }
+        case ADD, BINARY ->
+            numbers.set(
+                d,
+                numbers.get(a)
+                    && numbers.get(i.right())
+                    && Set.of("+", "-", "*", "/", "%").contains(i.data()));
+        case CALL -> {
+          var args = (List<?>) i.data();
+          if (!args.isEmpty()
+              && args.size() <= 2
+              && args.stream().allMatch(k -> numbers.get((int) k))) numericCalls.set(pc);
+          numbers.clear();
+          names.clear();
+        }
+        case RESULT, LOCALS, FUNCTION -> {}
+        default -> {
+          numbers.clear();
+          names.clear();
+        }
+      }
+      pc++;
+    }
+  }
+
   Baseline(Code code) {
+    if (code.instructions().stream().anyMatch(i -> i.op() == Op.CALL)) infer(code);
     var ins = code.instructions();
     chunks = new MethodHandle[Math.ceilDiv(ins.size(), WIDTH)];
     for (int k = 0; k < chunks.length; k++) {

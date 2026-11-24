@@ -1959,8 +1959,30 @@ public final class Engine {
           Jvm.compile(
               c.code,
               name -> {
+                var cell = c.outer.cells.get(name);
+                // A linked leaf has no external reads or calls. Checking the binding
+                // at entry is sufficient because neither body can reenter guest code.
+                if (cell != null
+                    && cell.value instanceof Closure target
+                    && target != c
+                    && !target.classConstructor
+                    && target.owner == this) {
+                  if (!target.attempted) {
+                    var leaf = Jvm.compile(target.code, ignored -> null);
+                    if (leaf != null) {
+                      target.compiled = leaf;
+                      target.attempted = true;
+                    }
+                  }
+                  if (target.compiled != null
+                      && target.compiled.primitive
+                      && target.compiled.leaf()) {
+                    return new Jvm.Link(
+                        target.compiled,
+                        () -> c.outer.cells.get(name) == cell && cell.value == target);
+                  }
+                }
                 if (c.outer != globals) return null;
-                var cell = globals.cells.get(name);
                 return cell != null
                         && cell.constant
                         && cell.value instanceof Host host
@@ -1977,7 +1999,7 @@ public final class Engine {
         throw new Error("TypeError", "Expected local function");
       if (execution == Execution.BASELINE || c.code.params().size() != arity) return null;
       if (!c.attempted) promote(c);
-      return c.compiled != null && c.compiled.primitive ? c.compiled : null;
+      return c.compiled != null && c.compiled.primitive && !c.compiled.linked() ? c.compiled : null;
     }
 
     public DoubleUnaryOperator bindUnary(Object function) {
@@ -2009,7 +2031,7 @@ public final class Engine {
       if (!c.attempted && (execution == Execution.EAGER || ++c.calls >= 64)) {
         promote(c);
       }
-      if (c.compiled == null || !c.compiled.accepts(args)) return EMPTY;
+      if (c.compiled == null || !c.compiled.valid() || !c.compiled.accepts(args)) return EMPTY;
       compiledCalls++;
       return c.compiled.run(this, args);
     }
@@ -2482,6 +2504,31 @@ public final class Engine {
       var r = f.regs;
 
       var indices = (List<Integer>) data;
+      // Keep primitive arguments in registers, including the first call when
+      // the compiler can prove the argument expressions numeric.
+      if (i.op() == Op.CALL
+          && execution != Execution.BASELINE
+          && r[a] instanceof Closure fn
+          && fn.owner == this
+          && !fn.classConstructor
+          && f.depth < 4095
+          && indices.size() <= 2
+          && indices.size() == fn.code.params().size()) {
+        Object x = indices.isEmpty() ? 0d : r[indices.getFirst()];
+        Object y = indices.size() < 2 ? 0d : r[indices.get(1)];
+        if (x instanceof Double left && y instanceof Double right) {
+          if (!fn.attempted
+              && (execution == Execution.EAGER
+                  || fn.calls >= 63
+                  || f.program.numericCall(f.pc - 1))) promote(fn);
+          Jvm fast = fn.compiled;
+          if (fast != null && fast.primitive && fast.valid()) {
+            compiledCalls++;
+            r[d] = fast.direct(this, left, right);
+            return;
+          }
+        }
+      }
       Object[] args = new Object[indices.size()];
       for (int k = 0; k < args.length; k++) args[k] = r[indices.get(k)];
       if (r[a] instanceof Closure fn && fn.classConstructor && i.op() != Op.CONSTRUCT)
@@ -2512,7 +2559,7 @@ public final class Engine {
       else if (r[a] instanceof Host h) {
         r[d] = invokeHost(h, args);
       } else {
-        if (r[a] instanceof Closure fn && fn.owner == this && f.depth < 4096) {
+        if (r[a] instanceof Closure fn && fn.owner == this && f.depth < 4095) {
           Object v = specialized(fn, args);
           if (v != EMPTY) {
             r[d] = v;

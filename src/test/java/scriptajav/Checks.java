@@ -34,6 +34,31 @@ public class Checks {
   }
 
   static void verify() throws Exception {
+    var inferred = new Engine.Realm();
+    eq(
+        26d,
+        inferred.run(
+            Engine.compile(
+                """
+                function square(x){return x*x;}
+                function score(a,b){let n=a+b;return square(n)+1;}
+                const count=1+1;
+                score(count,3);
+                """)));
+    eq(1L, inferred.compiledCalls());
+    eq(6d, inferred.run(Engine.compile("square=function(n){return n;}; score(2,3);")));
+    eq("231", inferred.run(Engine.compile("score('2',3);")));
+    var automatic = new Engine.Realm();
+    eq(
+        13d,
+        automatic.run(
+            Engine.compileTypeScript(
+                """
+                function mul(a:number,b:number):number{return a*b;}
+                function cost(n:number):number{return mul(n,3)+1;}
+                cost(4);
+                """)));
+    eq(1L, automatic.compiledCalls());
     typeStripping();
     typedCalls();
     // Exercise a jump spanning several generated methods in both directions.
