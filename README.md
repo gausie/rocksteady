@@ -9,10 +9,34 @@ With JDK 25 installed, run the following from the project root.
 ```sh
 ./gradlew check installDist
 build/install/scriptajav/bin/scriptajav examples/counter.js
+build/install/scriptajav/bin/scriptajav examples/invoice.js
+build/install/scriptajav/bin/scriptajav examples/invoice.ts
 echo '6 * 7;' | build/install/scriptajav/bin/scriptajav
 ```
 
 The counter prints 41, 42 and 43. The CLI prints the final script value unless it is undefined.
+
+Both invoice examples print 108. No TypeScript toolchain, Node installation or generated bindings are required. File execution is also available in Java.
+
+```java
+var realm = new scriptajav.Engine.Realm();
+realm.export("print", values -> {
+    System.out.println(scriptajav.Engine.display(values[0]));
+    return scriptajav.Engine.UNDEFINED;
+});
+realm.run(java.nio.file.Path.of("examples/invoice.ts"));
+realm.drainJobs();
+```
+
+### Type stripping and files
+
+The Java parser consumes common erasable TypeScript syntax without type checking. It preserves original source offsets. Supported forms include variable, parameter and return annotations, interfaces, aliases, optional parameters, generic declarations and calls, non-null assertions, `as`, `satisfies` and explicit type-only imports. Both languages share the JVM compiler and use the same runtime checks. The type grammar is partial. Balanced type groups skip their contents, so malformed types can be accepted. Enums, parameter properties, namespaces requiring runtime code, TSX and decorators are unsupported. There is no tsconfig, Node package loader or CommonJS wrapper.
+
+Use `Engine.compileTypeScript(text)` for an in-memory script. Plain `Engine.compile(text)` and CLI stdin use JavaScript. File execution recognizes .ts, .cts and .mts as TypeScript. The .mts and .mjs extensions force module execution. Top-level imports or exports also select the module loader. File modules resolve explicit relative paths within the entry directory, including the extension. The existing host-provided module resolver remains available. Module runs through the file API return undefined.
+
+### Generated class cache
+
+File runs reuse generated class bytes under `~/.scriptajav-cache` when a private owner-only POSIX directory is available. Use `-Dscriptajav.cacheDir=/private/path` to choose a trusted directory or `-Dscriptajav.cacheDir=` to disable disk caching. Treat the cache as executable code. Checksums detect accidental damage only. The 1,024 slots hold baseline opcode sequences and numeric specializations keyed by their emitted operands, JDK feature version and compiler ABI. Parsing, linking and realm creation still run. Runtime values and Java callbacks are resolved afresh. Inspect `realm.diskCacheHits()` and `realm.diskCacheMisses()` for cumulative counts.
 
 ## Embed
 
@@ -59,7 +83,7 @@ Bindings retain their realm and its execution limits. The typed export converts 
 
 `Engine.compile` parses source and builds register instructions. At execution time the baseline compiler emits hidden JVM classes in chunks of up to 128 operations. They call shared runtime methods and resume through a jump table after control transfers. A bounded cache shares generated code by opcode sequence. Property reads use `invokedynamic` with a guarded slot cache for small object literals. Missing keys, accessors and inherited properties use the general lookup rules.
 
-The default `Engine.Execution.TIERED` mode attempts specialization on call 64 through `Realm.call` or ordinary JS calls. Typed bindings request it immediately. Use `new Engine.Realm(1_000_000, Engine.Execution.BASELINE)` to keep general JVM code or `EAGER` to attempt specialization on the first call. `realm.compiledCalls()` counts specialized invocations only. `realm.propertyCacheHits()` counts matching property cache guards.
+The default `Engine.Execution.TIERED` mode attempts specialization on call 64 or earlier for JS calls with inferred numeric arguments. The compiler tracks numeric literals, locals and arithmetic expressions. A specialized caller can directly invoke one numeric leaf function with up to two primitive arguments. A binding identity guard handles reassignment. Typed bindings request it immediately. Use `new Engine.Realm(1_000_000, Engine.Execution.BASELINE)` to keep general JVM code or `EAGER` to attempt specialization on the first call. `realm.compiledCalls()` counts specialized invocations only. `realm.propertyCacheHits()` counts matching property cache guards.
 
 Specialization supports numeric locals, arithmetic, comparisons, branches, loops, some nonescaping literals and a single unary callback from an immutable global binding. Dynamic callback results can stay boxed until a numeric operation consumes them. Argument guards run before guest effects. The compiler declines functions with unsupported control flow, unresolved initialization, more than 256 input registers or more than 512 instructions. The general path handles other inputs and functions.
 
@@ -94,7 +118,9 @@ The smoke tests run upstream assert.js and sta.js. They also verify that failed 
 
 `./gradlew benchmarks` measures pricing, loops and object access. Each round checks the aggregate of 50,000 invocations. The dashboard compares the dynamic API (Scriptajav), typed bindings (Typed), general JVM code (Baseline), Rhino and handwritten Java. Pricing uses the same Java price function. Typed pricing uses `exportDouble` and `bindBinary`. The dynamic and baseline cases use `export` and `call`.
 
-The `3x5-jvm` protocol adds the extra modes. Warm timings exclude compilation. The Git note also records one parse, run and typed bind sample per workload per fork under `bind_ns` in an already running JVM. Tiny workloads with alternating inputs are sensitive to inlining and constant folding. Startup, retained memory and general application performance remain unmeasured.
+The `3x5-jvm` protocol adds the extra modes. Warm timings exclude compilation. The Git note also records one parse, run and typed bind sample per workload per fork under `bind_ns` in an already running JVM. Tiny workloads with alternating inputs are sensitive to inlining and constant folding. Retained memory and general application performance remain unmeasured.
+
+Run `./gradlew classes && tools/file-benchmarks` to measure the two invoice files. Each commit measures six fresh Java processes per language and cache state, including process startup, file I/O, parsing, compilation, execution, output validation and exit. The dashboard shows the medians in milliseconds. The cache can cost more than regeneration on small scripts. The benchmark uses the Java executable on PATH and the compiled class directory.
 
 ## Commit measurements
 

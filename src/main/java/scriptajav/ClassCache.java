@@ -1,15 +1,16 @@
 package scriptajav;
 
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.nio.file.attribute.*;
-import java.security.*;
 import java.util.*;
 import java.util.function.Supplier;
+import java.util.zip.CRC32C;
 
 /**
- * File-run cache of generated classes. Only use a private, trusted code directory. The digest
+ * File-run cache of generated classes. Only use a private, trusted code directory. The checksum
  * detects stale entries and accidental corruption, not malicious writers.
  */
 final class ClassCache {
@@ -31,7 +32,8 @@ final class ClassCache {
     if (!location.isBlank()) {
       try {
         Path dir = Path.of(location).toAbsolutePath();
-        Files.createDirectories(dir, PosixFilePermissions.asFileAttribute(PRIVATE));
+        if (!Files.exists(dir))
+          Files.createDirectories(dir, PosixFilePermissions.asFileAttribute(PRIVATE));
         var attr = Files.readAttributes(dir, PosixFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
         if (attr.isDirectory()
             && attr.permissions().equals(PRIVATE)
@@ -50,28 +52,26 @@ final class ClassCache {
   }
 
   private byte[] read(String key, Supplier<byte[]> generate) {
-    MessageDigest hash;
+    // Compare the entire compilation key, even when two keys map to the
+    // same slot. Bump the ABI whenever generated runtime contracts change.
+    byte[] id = ("sj2/" + Runtime.version().feature() + "/" + key).getBytes(StandardCharsets.UTF_8);
+    if (id.length > LIMIT) return generate.get();
+    CRC32C crc = new CRC32C();
+    crc.update(id);
+    Path file = dir.resolve((crc.getValue() & 1023) + ".bin");
+    int header = 8 + id.length;
     try {
-      hash = MessageDigest.getInstance("SHA-256");
-    } catch (NoSuchAlgorithmException e) {
-      throw new AssertionError(e);
-    }
-    // Bump the ABI whenever code generation or the generated runtime contract changes.
-    byte[] id =
-        hash.digest(
-            ("sj1/" + Runtime.version().feature() + "/" + key).getBytes(StandardCharsets.UTF_8));
-    // Direct mapped, bounded to 1024 slots. Validate the full key on every hit.
-    int index = (((id[0] & 255) << 8) | (id[1] & 255)) & 1023;
-    Path file = dir.resolve(index + ".bin");
-    try {
-      if (Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) && Files.size(file) <= LIMIT + 32) {
-        byte[] record = Files.readAllBytes(file);
-        if (record.length > 32) {
-          hash.update(id);
-          hash.update(record, 32, record.length - 32);
-          if (Arrays.equals(hash.digest(), 0, 32, record, 0, 32)) {
+      if (Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)
+          && Files.size(file) <= LIMIT + header) {
+        byte[] data = Files.readAllBytes(file);
+        if (data.length > header
+            && ByteBuffer.wrap(data).getInt() == id.length
+            && Arrays.equals(data, 8, header, id, 0, id.length)) {
+          crc.reset();
+          crc.update(data, header, data.length - header);
+          if ((int) crc.getValue() == ByteBuffer.wrap(data).getInt(4)) {
             hits++;
-            return Arrays.copyOfRange(record, 32, record.length);
+            return Arrays.copyOfRange(data, header, data.length);
           }
         }
       }
@@ -81,11 +81,17 @@ final class ClassCache {
     byte[] bytes = generate.get();
     if (bytes.length > LIMIT) return bytes;
     try {
-      Path tmp = Files.createTempFile(dir, "write-", ".tmp");
+      // Exclusive creation makes a concurrent name collision a skipped cache write.
+      Path tmp =
+          Files.createFile(
+              dir.resolve("write-" + System.nanoTime() + ".tmp"),
+              PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")));
       try {
-        hash.update(id);
+        crc.reset();
+        crc.update(bytes);
         try (var out = Files.newOutputStream(tmp)) {
-          out.write(hash.digest(bytes));
+          out.write(ByteBuffer.allocate(8).putInt(id.length).putInt((int) crc.getValue()).array());
+          out.write(id);
           out.write(bytes);
         }
         Files.move(tmp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
