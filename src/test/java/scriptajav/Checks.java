@@ -159,6 +159,15 @@ public class Checks {
                 "let b=new ArrayBuffer(2,{maxByteLength:4});let t=new"
                     + " Uint8Array(b);Object.defineProperty(t,'length',{value:4});Array.prototype.sort.call(t,function(){b.resize(4);return"
                     + " 0;});"));
+    eq(
+        "1,3,4",
+        eval(
+            "let s=new Set([1,2,3]);let"
+                + " a=[];s.forEach(x=>{a.push(x);if(x===1){s.delete(1);s.delete(2);s.add(4);}});a.join(',');"));
+    eq(2d, eval("new Map([[NaN,1],[NaN,2],[0,3],[-0,4]]).size;"));
+    eq("1,3", eval("Array.from(new Set([1,2]).symmetricDifference(new Set([2,3]))).join(',');"));
+    fails("TypeError", () -> eval("new WeakSet([Symbol.for('key')]);"));
+    eq(4d, eval("let k=Symbol();new WeakMap([[k,4]]).get(k);"));
     fileChecks();
     typedCalls();
     // Exercise a jump spanning several generated methods in both directions.

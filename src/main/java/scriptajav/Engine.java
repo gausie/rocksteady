@@ -193,6 +193,7 @@ public final class Engine {
 
   static final class Symbol {
     final String description;
+    boolean registered;
 
     Symbol(String description) {
       this.description = description;
@@ -628,6 +629,8 @@ public final class Engine {
     }
 
     final Obj objectPrototype = new Obj(this, null);
+    final Obj iteratorPrototype = new Obj(this, objectPrototype);
+    final Symbol tagKey = new Symbol("Symbol.toStringTag");
     final Obj functionPrototype = new Obj(this, objectPrototype);
     final Obj globalObject = new Obj(this, objectPrototype);
     private final ArrayDeque<Runnable> jobs = new ArrayDeque<>();
@@ -1014,7 +1017,7 @@ public final class Engine {
       return new Generator(this, frame);
     }
 
-    private Obj iteration(Object value, boolean done) {
+    Obj iteration(Object value, boolean done) {
       Obj result = new Obj(this, objectPrototype);
       result.properties.put("value", value);
       result.properties.put("done", done);
@@ -1425,14 +1428,33 @@ public final class Engine {
           objectPrototype,
           "toString",
           0,
-          (self, args) ->
-              "[object "
-                  + (self == null
-                      ? "Null"
-                      : self == UNDEFINED
-                          ? "Undefined"
-                          : self instanceof Obj o && o.array ? "Array" : "Object")
-                  + "]");
+          (self, args) -> {
+            Object tag = self instanceof Obj o ? read(o, tagKey) : UNDEFINED;
+            Object v = self instanceof Box b ? b.value : self;
+            String name =
+                tag instanceof String text
+                    ? text
+                    : v == null
+                        ? "Null"
+                        : v == UNDEFINED
+                            ? "Undefined"
+                            : v instanceof Obj o && o.array
+                                ? "Array"
+                                : v instanceof String
+                                    ? "String"
+                                    : v instanceof Double
+                                        ? "Number"
+                                        : v instanceof Boolean
+                                            ? "Boolean"
+                                            : v instanceof BigInteger
+                                                ? "BigInt"
+                                                : v instanceof Symbol
+                                                    ? "Symbol"
+                                                    : typeOf(v).equals("function")
+                                                        ? "Function"
+                                                        : "Object";
+            return "[object " + name + "]";
+          });
       method(objectConstructor, "hasOwn", 2, (s, a) -> box(arg(a, 0)).owns(propertyKey(arg(a, 1))));
       method(objectConstructor, "is", 2, (s, a) -> Objects.equals(arg(a, 0), arg(a, 1)));
       method(objectConstructor, "getPrototypeOf", 1, (s, a) -> box(arg(a, 0)).prototype);
@@ -1691,7 +1713,7 @@ public final class Engine {
 
     Obj arrayIterator(Object self, String kind) {
       Obj source = box(self);
-      Obj it = new Obj(this, objectPrototype);
+      Obj it = new Obj(this, iteratorPrototype);
       long[] index = {0};
       method(
           it,
@@ -2494,6 +2516,45 @@ public final class Engine {
               (receiver, args) ->
                   new Symbol(args.length == 0 || args[0] == UNDEFINED ? "" : string(args[0])));
       bind("Symbol", symbol);
+      wrapper(symbol, symbolPrototype, new Symbol(""));
+      symbol.construct = null;
+      Map<String, Symbol> registry = new HashMap<>();
+      method(
+          symbol,
+          "for",
+          1,
+          (s, a) ->
+              registry.computeIfAbsent(
+                  string(arg(a, 0)),
+                  key -> {
+                    Symbol v = new Symbol(key);
+                    v.registered = true;
+                    return v;
+                  }));
+      method(
+          symbol,
+          "keyFor",
+          1,
+          (s, a) -> {
+            if (!(arg(a, 0) instanceof Symbol key)) throw new Error("TypeError", "Expected symbol");
+            return key.registered ? key.description : UNDEFINED;
+          });
+      for (String key :
+          List.of(
+              "hasInstance",
+              "match",
+              "matchAll",
+              "replace",
+              "search",
+              "split",
+              "toPrimitive",
+              "unscopables",
+              "dispose",
+              "asyncDispose")) {
+        symbol.properties.put(key, new Symbol("Symbol." + key));
+        symbol.setAttributes(key, Attributes.FIXED);
+      }
+
       symbol.properties.put("species", speciesKey);
       symbol.setAttributes("species", Attributes.FIXED);
       symbol.properties.put("isConcatSpreadable", spreadKey);
@@ -2502,6 +2563,13 @@ public final class Engine {
       symbol.setAttributes("iterator", Attributes.FIXED);
       symbol.properties.put("asyncIterator", asyncIteratorKey);
       symbol.setAttributes("asyncIterator", Attributes.FIXED);
+      symbol.properties.put("toStringTag", tagKey);
+      symbol.setAttributes("toStringTag", Attributes.FIXED);
+      iteratorPrototype.properties.put(
+          iteratorKey, new Builtin(this, "[Symbol.iterator]", 0, (s, a) -> s));
+      iteratorPrototype.setAttributes(iteratorKey, Attributes.METHOD);
+      for (String name : List.of("Map", "WeakMap", "Set", "WeakSet"))
+        defer(name, () -> Keyed.install(this, name));
       bind("Infinity", Double.POSITIVE_INFINITY);
       defer(
           "ArrayBuffer SharedArrayBuffer DataView Int8Array Uint8Array Uint8ClampedArray Int16Array"
