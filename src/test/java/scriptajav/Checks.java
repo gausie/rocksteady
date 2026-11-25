@@ -108,6 +108,18 @@ public class Checks {
     eq("", eval("const [f=(0,function(){})]=[];f.name;"));
     eq(1d, eval("function f(x,y=1,...z){}f.length;"));
     eq(42d, eval("({get ['x'](){return 42;}}).x;"));
+    eq(3d, eval("let o={};Object.defineProperties(o,{x:{value:3}});o.x;"));
+    eq(
+        true,
+        eval(
+            "let o={};try{Object.defineProperties(o,{a:{value:1},b:{get:2}});}catch(e){} !('a' in"
+                + " o);"));
+    eq(7d, eval("const o=Object.create(null,{x:{get(){return 7;}}});Object.freeze(o);o.x;"));
+    eq(true, eval("let o=Object.seal({x:1});Object.isSealed(o)&&!Object.isFrozen(o);"));
+    eq(42d, eval("new Number(41).valueOf()+1;"));
+    eq("b", eval("new String('abc')[1];"));
+    eq(true, eval("new Boolean(false) instanceof Boolean;"));
+    eq(3d, eval("Object.fromEntries([['x',3]]).x;"));
     fileChecks();
     typedCalls();
     // Exercise a jump spanning several generated methods in both directions.
