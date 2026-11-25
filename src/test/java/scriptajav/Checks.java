@@ -133,6 +133,24 @@ public class Checks {
     eq("1,3", eval("[3,1].toSorted((a,b)=>a-b).join();"));
     eq(4d, eval("const it=[4].values();it.next().value;"));
     fails("TypeError", () -> eval("delete Array.prototype[Symbol.iterator];const [n]=[1];"));
+    eq(
+        4660d,
+        eval(
+            "let b=new ArrayBuffer(4);let d=new"
+                + " DataView(b);d.setUint16(1,4660,true);d.getUint16(1,true);"));
+    eq(255d, eval("new Uint8Array([257,-1])[1];"));
+    eq("2,11,30", eval("new Int16Array([11,30,2]).sort().join(',');"));
+    eq("1,1,2", eval("let t=new Uint8Array([1,2,3]);t.set(t.subarray(0,2),1);t.join(',');"));
+    eq(
+        4d,
+        eval(
+            "let b=new ArrayBuffer(2,{maxByteLength:8});let t=new"
+                + " Uint16Array(b);b.resize(8);t.length;"));
+    eq(new java.math.BigInteger("18446744073709551615"), eval("new BigUint64Array([-1n])[0];"));
+    fails("RangeError", () -> eval("new DataView(new ArrayBuffer(1)).getInt32(0);"));
+    fails(
+        "TypeError",
+        () -> eval("let b=new ArrayBuffer(2);let v=new DataView(b);b.transfer();v.getUint8(0);"));
     fileChecks();
     typedCalls();
     // Exercise a jump spanning several generated methods in both directions.

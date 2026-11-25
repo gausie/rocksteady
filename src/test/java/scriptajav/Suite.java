@@ -61,6 +61,14 @@ public class Suite {
             Boolean.getBoolean("scriptajav.eager")
                 ? Engine.Execution.EAGER
                 : Engine.Execution.TIERED);
+    realm.namespace(
+        "$262",
+        Map.of(
+            "detachArrayBuffer",
+            a -> {
+              if (a.length == 0) throw new Engine.Error("TypeError", "Missing buffer");
+              return BinaryData.detach(a[0]);
+            }));
     realm.export(
         "print",
         a -> {

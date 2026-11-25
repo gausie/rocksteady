@@ -1,0 +1,589 @@
+package scriptajav;
+
+import static scriptajav.Engine.*;
+
+import java.math.BigInteger;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.util.*;
+import scriptajav.Engine.Error;
+
+final class BinaryData {
+  static final Object NUMERIC_SORT = new Object();
+  private static final int MAX = 16 * 1024 * 1024;
+  private final Realm r;
+  private final Obj bufferProto, sharedProto, viewProto, typedProto;
+  private final Map<Obj, Kind> constructors = new IdentityHashMap<>();
+  private final Map<Kind, Obj> prototypes = new EnumMap<>(Kind.class);
+
+  private static Error type() {
+    return new Error("TypeError", "Invalid binary data receiver or value");
+  }
+
+  private static Error range() {
+    return new Error("RangeError", "Invalid byte offset or length");
+  }
+
+  private static int indexOf(Object value) {
+    double n = number(value);
+    if (n <= -1 || n > MAX) throw range();
+    return (int) n;
+  }
+
+  private enum Kind {
+    Int8(1),
+    Uint8(1),
+    Uint8Clamped(1),
+    Int16(2),
+    Uint16(2),
+    Int32(4),
+    Uint32(4),
+    Float16(2),
+    Float32(4),
+    Float64(8),
+    BigInt64(8),
+    BigUint64(8);
+    final int bytes;
+
+    Kind(int bytes) {
+      this.bytes = bytes;
+    }
+
+    boolean big() {
+      return this == BigInt64 || this == BigUint64;
+    }
+
+    Object load(ByteBuffer data, int i) {
+      if (big()) {
+        long x = data.getLong(i);
+        BigInteger v = BigInteger.valueOf(x);
+        return this == BigUint64 && x < 0 ? v.add(BigInteger.ONE.shiftLeft(64)) : v;
+      }
+      return (double)
+          switch (this) {
+            case Int8 -> data.get(i);
+            case Uint8, Uint8Clamped -> Byte.toUnsignedInt(data.get(i));
+            case Int16 -> data.getShort(i);
+            case Uint16 -> Short.toUnsignedInt(data.getShort(i));
+            case Int32 -> data.getInt(i);
+            case Uint32 -> Integer.toUnsignedLong(data.getInt(i));
+            case Float16 -> Float.float16ToFloat(data.getShort(i));
+            case Float32 -> data.getFloat(i);
+            case Float64 -> data.getDouble(i);
+            default -> throw new AssertionError();
+          };
+    }
+
+    long encode(Object v) {
+      if (big()) return BigInts.from(numericPrimitive(v), false).longValue();
+      double n = number(v);
+      return switch (this) {
+        case Uint8Clamped -> (long) Math.rint(Math.clamp(n, 0, 255));
+        case Float16 -> Float.floatToFloat16((float) Realm.half(n));
+        case Float32 -> Float.floatToRawIntBits((float) n);
+        case Float64 -> Double.doubleToRawLongBits(n);
+        default -> Realm.int32(n);
+      };
+    }
+
+    void store(ByteBuffer data, int i, long bits) {
+      switch (bytes) {
+        case 1 -> data.put(i, (byte) bits);
+        case 2 -> data.putShort(i, (short) bits);
+        case 4 -> data.putInt(i, (int) bits);
+        case 8 -> data.putLong(i, bits);
+      }
+    }
+  }
+
+  static final class Buffer extends Obj {
+    byte[] bytes;
+    final boolean shared;
+    final int maximum;
+
+    Buffer(Realm r, Obj proto, int length, int max, boolean shared) {
+      super(r, proto);
+      if (length < 0 || length > MAX || max >= 0 && length > max) throw range();
+      bytes = new byte[length];
+      maximum = max;
+      this.shared = shared;
+    }
+
+    int size() {
+      return bytes == null ? 0 : bytes.length;
+    }
+
+    void check() {
+      if (bytes == null) throw type();
+    }
+
+    ByteBuffer access(boolean little) {
+      check();
+      return ByteBuffer.wrap(bytes).order(little ? ByteOrder.LITTLE_ENDIAN : ByteOrder.BIG_ENDIAN);
+    }
+  }
+
+  static Object detach(Object input) {
+    if (!(input instanceof Buffer buffer) || buffer.shared) throw type();
+    buffer.bytes = null;
+    return UNDEFINED;
+  }
+
+  static class View extends Obj {
+    final Buffer buffer;
+    final int offset, fixed;
+
+    View(Realm r, Obj proto, Buffer buffer, int offset, int size) {
+      super(r, proto);
+      buffer.check();
+      if (offset > buffer.size() || size > buffer.size() - offset) throw range();
+      this.buffer = buffer;
+      this.offset = offset;
+      this.fixed = size;
+    }
+
+    boolean valid() {
+      return buffer.bytes != null && offset + Math.max(0, fixed) <= buffer.size();
+    }
+
+    void check() {
+      if (!valid()) throw type();
+    }
+
+    int size() {
+      return fixed < 0 ? buffer.size() - offset : fixed;
+    }
+  }
+
+  static final class Typed extends View {
+    final Kind kind;
+
+    Typed(Realm r, Obj proto, Kind kind, Buffer buffer, int offset, int size) {
+      super(r, proto, buffer, offset, size);
+      this.kind = kind;
+    }
+
+    int count() {
+      return valid() ? size() / kind.bytes : 0;
+    }
+
+    boolean indexed(Object key) {
+      if (!(key instanceof String s) || s.isEmpty()) return false;
+      if (index(s) >= 0
+          || s.equals("-0")
+          || s.equals("NaN")
+          || s.equals("Infinity")
+          || s.equals("-Infinity")) return true;
+      if (!Character.isDigit(s.charAt(0)) && s.charAt(0) != '-') return false;
+      double n = number(s);
+      return Double.isFinite(n) && display(n).equals(s);
+    }
+
+    boolean validIndex(Object key) {
+      long i = index(key);
+      return i >= 0 && i < count();
+    }
+
+    Obj describe(Object key) {
+      Obj desc = new Obj(owner, owner.objectPrototype);
+      owner.describeNumber(desc, get(key));
+      return desc;
+    }
+
+    @Override
+    Object get(Object key) {
+      if (!indexed(key)) return super.get(key);
+      return validIndex(key)
+          ? kind.load(
+              buffer.access(ByteOrder.nativeOrder() == ByteOrder.LITTLE_ENDIAN),
+              offset + (int) index(key) * kind.bytes)
+          : UNDEFINED;
+    }
+
+    @Override
+    boolean has(Object key) {
+      return indexed(key) ? validIndex(key) : super.has(key);
+    }
+
+    @Override
+    boolean enumerable(Object key) {
+      return indexed(key) ? validIndex(key) : super.enumerable(key);
+    }
+
+    @Override
+    List<String> ownNames() {
+      List<String> result = new ArrayList<>();
+      for (int i = 0; i < count(); i++) {
+        owner.tick();
+        result.add(Integer.toString(i));
+      }
+      result.addAll(super.ownNames());
+      return result;
+    }
+
+    @Override
+    void write(Object key, Object v) {
+      if (!indexed(key)) {
+        super.write(key, v);
+        return;
+      }
+      long bits = kind.encode(v);
+      if (validIndex(key))
+        kind.store(
+            buffer.access(ByteOrder.nativeOrder() == ByteOrder.LITTLE_ENDIAN),
+            offset + (int) index(key) * kind.bytes,
+            bits);
+    }
+  }
+
+  BinaryData(Realm realm) {
+    r = realm;
+    bufferProto = proto();
+    sharedProto = proto();
+    viewProto = proto();
+    typedProto = proto();
+    buffers(false);
+    buffers(true);
+    views();
+    typedArrays();
+  }
+
+  private Obj proto() {
+    return new Obj(r, r.objectPrototype);
+  }
+
+  private Builtin constructor(String name, int arity, Obj proto, NativeBody body) {
+    Builtin ctor =
+        new Builtin(
+            r,
+            name,
+            arity,
+            (s, a) -> {
+              throw type();
+            });
+    ctor.construct = body;
+    ctor.properties.put("prototype", proto);
+    proto.properties.put("constructor", ctor);
+    proto.setAttributes("constructor", Attributes.METHOD);
+    if (!name.equals("TypedArray")) r.install(name, ctor);
+    return ctor;
+  }
+
+  private void getter(Obj obj, Object key, NativeBody fn) {
+    obj.properties.put(
+        key,
+        new Accessor(
+            new Builtin(r, key instanceof Symbol ? "get [Symbol.species]" : "get " + key, 0, fn),
+            null));
+    obj.setAttributes(key, Attributes.INFO);
+  }
+
+  private Buffer checked(Object v, boolean shared) {
+    if (!(v instanceof Buffer b) || b.shared != shared) throw type();
+    return b;
+  }
+
+  private void buffers(boolean shared) {
+    Obj proto = shared ? sharedProto : bufferProto;
+    Builtin ctor =
+        constructor(
+            shared ? "SharedArrayBuffer" : "ArrayBuffer",
+            1,
+            proto,
+            (self, args) -> {
+              int size = indexOf(arg(args, 0));
+              Object max = arg(args, 1) instanceof Obj o ? r.read(o, "maxByteLength") : UNDEFINED;
+              return new Buffer(r, proto, size, max == UNDEFINED ? -1 : indexOf(max), shared);
+            });
+    getter(ctor, r.speciesKey, (s, a) -> s);
+    getter(proto, "byteLength", (s, a) -> (double) checked(s, shared).size());
+    getter(
+        proto,
+        "maxByteLength",
+        (s, a) -> {
+          Buffer b = checked(s, shared);
+          return (double) (b.maximum < 0 || b.bytes == null ? b.size() : b.maximum);
+        });
+    getter(proto, shared ? "growable" : "resizable", (s, a) -> checked(s, shared).maximum >= 0);
+    r.method(
+        proto,
+        shared ? "grow" : "resize",
+        1,
+        (s, a) -> {
+          Buffer b = checked(s, shared);
+          if (b.maximum < 0) throw type();
+          int n = indexOf(arg(a, 0));
+          b.check();
+          if (n > b.maximum || shared && n < b.size()) throw range();
+          b.bytes = Arrays.copyOf(b.bytes, n);
+          return UNDEFINED;
+        });
+    r.method(
+        proto,
+        "slice",
+        2,
+        (s, a) -> {
+          Buffer b = checked(s, shared);
+          b.check();
+          int n = b.size();
+          int start = relative(arg(a, 0), n), end = arg(a, 1) == UNDEFINED ? n : relative(a[1], n);
+          b.check();
+          Buffer out = new Buffer(r, proto, Math.max(end - start, 0), -1, shared);
+          if (b.size() > start)
+            System.arraycopy(b.bytes, start, out.bytes, 0, Math.min(b.size() - start, out.size()));
+          return out;
+        });
+    if (shared) return;
+    getter(proto, "detached", (s, a) -> checked(s, false).bytes == null);
+    r.method(ctor, "isView", 1, (s, a) -> arg(a, 0) instanceof View);
+    for (String name : List.of("transfer", "transferToFixedLength"))
+      r.method(
+          proto,
+          name,
+          0,
+          (s, a) -> {
+            Buffer b = checked(s, false);
+            int n = arg(a, 0) == UNDEFINED ? b.size() : indexOf(a[0]);
+            b.check();
+            Buffer out = new Buffer(r, proto, n, name.equals("transfer") ? b.maximum : -1, false);
+            System.arraycopy(b.bytes, 0, out.bytes, 0, Math.min(b.size(), n));
+            b.bytes = null;
+            return out;
+          });
+  }
+
+  private View view(Object self, boolean typed) {
+    if (!(self instanceof View v) || typed != (v instanceof Typed)) throw type();
+    return v;
+  }
+
+  private void accessors(Obj proto, boolean typed) {
+    getter(proto, "buffer", (s, a) -> view(s, typed).buffer);
+    getter(
+        proto,
+        "byteOffset",
+        (s, a) -> {
+          var v = view(s, typed);
+          if (!typed) v.check();
+          return v.valid() ? (double) v.offset : 0d;
+        });
+    getter(
+        proto,
+        "byteLength",
+        (s, a) -> {
+          var v = view(s, typed);
+          if (!typed) v.check();
+          return v instanceof Typed t ? (double) t.count() * t.kind.bytes : (double) v.size();
+        });
+  }
+
+  private void views() {
+    constructor(
+        "DataView",
+        1,
+        viewProto,
+        (s, a) -> {
+          if (!(arg(a, 0) instanceof Buffer b)) throw type();
+          int offset = indexOf(arg(a, 1));
+          b.check();
+          if (offset > b.size()) throw range();
+          return new View(
+              r,
+              viewProto,
+              b,
+              offset,
+              arg(a, 2) == UNDEFINED ? (b.maximum >= 0 ? -1 : b.size() - offset) : indexOf(a[2]));
+        });
+    accessors(viewProto, false);
+    for (Kind kind : Kind.values())
+      if (kind != Kind.Uint8Clamped)
+        for (boolean write : new boolean[] {false, true}) {
+          r.method(
+              viewProto,
+              (write ? "set" : "get") + kind,
+              write ? 2 : 1,
+              (s, a) -> {
+                View v = view(s, false);
+                int index = indexOf(arg(a, 0));
+                long bits = write ? kind.encode(arg(a, 1)) : 0;
+                v.check();
+                if (index + kind.bytes > v.size()) throw range();
+                ByteBuffer bytes = v.buffer.access(truth(arg(a, write ? 2 : 1)));
+                if (!write) return kind.load(bytes, index + v.offset);
+                kind.store(bytes, index + v.offset, bits);
+                return UNDEFINED;
+              });
+        }
+  }
+
+  private Typed allocate(Kind kind, long length) {
+    if (length < 0 || length > MAX / kind.bytes) throw range();
+    int n = (int) length * kind.bytes;
+    return new Typed(r, prototypes.get(kind), kind, new Buffer(r, bufferProto, n, -1, false), 0, n);
+  }
+
+  private Typed copy(Kind kind, Obj src) {
+    long n = r.lengthOf(src);
+    Typed out = allocate(kind, n);
+    for (int i = 0; i < n; i++) {
+      r.tick();
+      String k = Integer.toString(i);
+      out.write(k, r.read(src, k));
+    }
+    return out;
+  }
+
+  private Typed make(Kind kind, Object[] args) {
+    Object first = arg(args, 0);
+    if (first instanceof Buffer b) {
+      int offset = indexOf(arg(args, 1));
+      if (offset % kind.bytes != 0) throw range();
+      int n = arg(args, 2) == UNDEFINED ? -1 : indexOf(args[2]) * kind.bytes;
+      b.check();
+      if (n < 0 && b.maximum < 0) {
+        n = b.size() - offset;
+        if (n < 0 || n % kind.bytes != 0) throw range();
+      }
+      return new Typed(r, prototypes.get(kind), kind, b, offset, n);
+    }
+    if (first instanceof Typed src) {
+      src.check();
+      if (src.kind.big() != kind.big()) throw type();
+      return copy(kind, src);
+    }
+    if (first instanceof Obj obj)
+      return copy(
+          kind, obj.has(r.iteratorKey) ? (Obj) r.arrayFrom(UNDEFINED, new Object[] {obj}) : obj);
+    return allocate(kind, indexOf(first));
+  }
+
+  private Kind ctorKind(Object self) {
+    Kind k = constructors.get(self);
+    if (k == null) throw type();
+    return k;
+  }
+
+  private void typedArrays() {
+    Builtin base =
+        constructor(
+            "TypedArray",
+            0,
+            typedProto,
+            (s, a) -> {
+              throw type();
+            });
+    getter(base, r.speciesKey, (s, a) -> s);
+    accessors(typedProto, true);
+    getter(typedProto, "length", (s, a) -> (double) ((Typed) view(s, true)).count());
+    for (Kind k : Kind.values()) {
+      Obj proto = new Obj(r, typedProto);
+      prototypes.put(k, proto);
+      Builtin ctor = constructor(k + "Array", 3, proto, (s, a) -> make(k, a));
+      ctor.prototype = base;
+      constructors.put(ctor, k);
+      for (Obj obj : List.of(proto, ctor)) {
+        obj.properties.put("BYTES_PER_ELEMENT", (double) k.bytes);
+        obj.setAttributes("BYTES_PER_ELEMENT", Attributes.FIXED);
+      }
+    }
+    r.method(base, "of", 0, (s, a) -> copy(ctorKind(s), r.elements(a)));
+    r.method(base, "from", 1, (s, a) -> copy(ctorKind(s), (Obj) r.arrayFrom(UNDEFINED, a)));
+    r.method(
+        typedProto,
+        "set",
+        1,
+        (s, a) -> {
+          Typed t = (Typed) view(s, true);
+          int offset = indexOf(arg(a, 1));
+          t.check();
+          Obj src = r.box(arg(a, 0));
+          if (src instanceof Typed other) {
+            other.check();
+            if (t.kind.big() != other.kind.big()) throw type();
+          }
+          long length = r.lengthOf(src);
+          if (offset + length > t.count()) throw range();
+          if (src instanceof Typed other && t.buffer == other.buffer) src = copy(t.kind, other);
+          for (int k = 0; k < length; k++) {
+            r.tick();
+            t.write(Integer.toString(k + offset), r.read(src, Integer.toString(k)));
+          }
+          return UNDEFINED;
+        });
+    r.method(
+        typedProto,
+        "subarray",
+        2,
+        (s, a) -> {
+          Typed t = (Typed) view(s, true);
+          int n = t.count();
+          int start = relative(arg(a, 0), n);
+          int end = arg(a, 1) == UNDEFINED ? n : relative(a[1], n);
+          return new Typed(
+              r,
+              t.prototype,
+              t.kind,
+              t.buffer,
+              t.offset + start * t.kind.bytes,
+              t.fixed < 0 && arg(a, 1) == UNDEFINED ? -1 : Math.max(0, end - start) * t.kind.bytes);
+        });
+    for (String name :
+        List.of(
+            "keys",
+            "values",
+            "entries",
+            "map",
+            "filter",
+            "forEach",
+            "every",
+            "some",
+            "find",
+            "findLast",
+            "findIndex",
+            "findLastIndex",
+            "includes",
+            "indexOf",
+            "lastIndexOf",
+            "at",
+            "join",
+            "slice",
+            "reduce",
+            "reduceRight",
+            "reverse",
+            "fill",
+            "copyWithin",
+            "with",
+            "toReversed",
+            "sort",
+            "toSorted")) {
+      int arity = ((Double) ((Obj) r.arrayPrototype.get(name)).get("length")).intValue();
+      r.method(
+          typedProto,
+          name,
+          arity,
+          (s, a) -> {
+            Typed t = (Typed) view(s, true);
+            t.check();
+            Object result =
+                switch (name) {
+                  case "keys", "values", "entries" -> r.arrayIterator(t, name);
+                  case "sort", "toSorted" ->
+                      r.arrayExtra(
+                          t,
+                          name,
+                          arg(a, 0) == UNDEFINED ? new Object[] {NUMERIC_SORT} : a,
+                          t.count());
+                  case "reverse", "fill", "copyWithin", "with", "toReversed" ->
+                      r.arrayExtra(t, name, a, t.count());
+                  default -> r.arrayMethod(t, name, a);
+                };
+            if (result instanceof Obj o && o.array) return copy(t.kind, o);
+            return result;
+          });
+    }
+    typedProto.properties.put(r.iteratorKey, typedProto.get("values"));
+    typedProto.setAttributes(r.iteratorKey, Attributes.METHOD);
+    typedProto.properties.put("toString", r.arrayPrototype.get("toString"));
+    typedProto.setAttributes("toString", Attributes.METHOD);
+  }
+}

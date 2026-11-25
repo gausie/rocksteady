@@ -88,11 +88,11 @@ public final class Engine {
   }
 
   @FunctionalInterface
-  private interface NativeBody {
+  interface NativeBody {
     Object apply(Object receiver, Object[] args);
   }
 
-  private static final class Builtin extends Obj {
+  static final class Builtin extends Obj {
     final NativeBody body;
     NativeBody construct;
 
@@ -104,16 +104,16 @@ public final class Engine {
     }
   }
 
-  private static Object arg(Object[] args, int index) {
+  static Object arg(Object[] args, int index) {
     return index < args.length ? args[index] : UNDEFINED;
   }
 
-  private static int integer(Object value) {
+  static int integer(Object value) {
     double n = number(value);
     return Double.isNaN(n) ? 0 : (int) n;
   }
 
-  private static int relative(Object value, int size) {
+  static int relative(Object value, int size) {
     int index = integer(value);
     return index < 0 ? Math.max(0, size + index) : Math.min(size, index);
   }
@@ -191,7 +191,7 @@ public final class Engine {
     }
   }
 
-  private static final class Symbol {
+  static final class Symbol {
     final String description;
 
     Symbol(String description) {
@@ -247,9 +247,9 @@ public final class Engine {
     return display(value);
   }
 
-  private record Accessor(Object read, Object write) {}
+  record Accessor(Object read, Object write) {}
 
-  private record Attributes(boolean writable, boolean enumerable, boolean configurable) {
+  record Attributes(boolean writable, boolean enumerable, boolean configurable) {
     static final Attributes DEFAULT = new Attributes(true, true, true);
     static final Attributes METHOD = new Attributes(true, false, true);
     static final Attributes INFO = new Attributes(false, false, true);
@@ -340,7 +340,7 @@ public final class Engine {
     }
   }
 
-  private static class Obj {
+  static class Obj {
     private Map<Object, Attributes> flags;
 
     void setAttributes(Object key, Attributes attr) {
@@ -469,7 +469,14 @@ public final class Engine {
 
   private record Namespace(Map<String, Host> methods) {}
 
+  private record Deferred(Runnable init) {}
+
   private static final class Cell {
+    Object get() {
+      if (value instanceof Deferred lazy) lazy.init.run();
+      return value;
+    }
+
     boolean variable;
     final boolean constant;
     Object value;
@@ -614,11 +621,11 @@ public final class Engine {
       if ((remaining -= count) < 0 || retired || Thread.currentThread().isInterrupted()) cancel();
     }
 
-    private final Obj objectPrototype = new Obj(this, null);
-    private final Obj functionPrototype = new Obj(this, objectPrototype);
-    private final Obj globalObject = new Obj(this, objectPrototype);
+    final Obj objectPrototype = new Obj(this, null);
+    final Obj functionPrototype = new Obj(this, objectPrototype);
+    final Obj globalObject = new Obj(this, objectPrototype);
     private final ArrayDeque<Runnable> jobs = new ArrayDeque<>();
-    private final Obj promisePrototype = new Obj(this, objectPrototype);
+    final Obj promisePrototype = new Obj(this, objectPrototype);
     private Builtin promiseConstructor;
 
     /** Runs a complete FIFO microtask checkpoint on the owning thread. */
@@ -700,7 +707,7 @@ public final class Engine {
       return invokeCallback(fn, UNDEFINED, args);
     }
 
-    private Object invokeCallback(Object fn, Object receiver, Object... args) {
+    Object invokeCallback(Object fn, Object receiver, Object... args) {
       if (fn instanceof Builtin nativeFn)
         return boundary(() -> nativeFn.body.apply(receiver, args));
       if (fn instanceof Host h) return importValue(h.invoke(args));
@@ -1039,16 +1046,16 @@ public final class Engine {
 
     private final Thread owner = Thread.currentThread();
 
-    private final Obj stringPrototype = new Obj(this, objectPrototype);
+    final Obj stringPrototype = new Obj(this, objectPrototype);
 
-    private void method(Obj obj, String name, int length, NativeBody body) {
+    void method(Obj obj, String name, int length, NativeBody body) {
       obj.properties.put(name, new Builtin(this, name, length, body));
       obj.setAttributes(name, Attributes.METHOD);
     }
 
     private Builtin objectConstructor;
 
-    private Obj requireObject(Object value) {
+    Obj requireObject(Object value) {
       if (!(value instanceof Obj o)) throw new Error("TypeError", "Expected object");
       return o;
     }
@@ -1061,7 +1068,7 @@ public final class Engine {
         desc.properties.put("get", a.read == null ? UNDEFINED : a.read);
         desc.properties.put("set", a.write == null ? UNDEFINED : a.write);
       } else {
-        desc.properties.put("value", value instanceof Cell c ? c.value : value);
+        desc.properties.put("value", value instanceof Cell c ? c.get() : value);
         desc.properties.put("writable", flags.writable);
       }
       desc.properties.put("enumerable", flags.enumerable);
@@ -1099,7 +1106,25 @@ public final class Engine {
       applyDescription(target, key, description(desc));
     }
 
+    void describeNumber(Obj desc, Object value) {
+      desc.write("value", value);
+      desc.write("enumerable", true);
+      desc.write("configurable", true);
+      desc.write("writable", true);
+    }
+
     private void applyDescription(Obj target, Object key, Description desc) {
+      if (target instanceof BinaryData.Typed t && t.indexed(key)) {
+        if (!t.validIndex(key)
+            || desc.getter != EMPTY
+            || desc.setter != EMPTY
+            || Boolean.FALSE.equals(desc.enumerable)
+            || Boolean.FALSE.equals(desc.configurable)
+            || Boolean.FALSE.equals(desc.writable))
+          throw new Error("TypeError", "Invalid numeric property");
+        if (desc.value != EMPTY) t.write(key, desc.value);
+        return;
+      }
       boolean exists = target.properties.containsKey(key);
       if (!exists && !target.extensible) throw new Error("TypeError", "Non-extensible object");
       Object previous = target.properties.get(key);
@@ -1308,11 +1333,11 @@ public final class Engine {
       }
     }
 
-    private final Obj numberPrototype = new Obj(this, objectPrototype),
+    final Obj numberPrototype = new Obj(this, objectPrototype),
         booleanPrototype = new Obj(this, objectPrototype),
         symbolPrototype = new Obj(this, objectPrototype);
 
-    private Obj box(Object v) {
+    Obj box(Object v) {
       if (v instanceof Obj o) return o;
       if (v == null || v == UNDEFINED) throw new Error("TypeError", "Nullish value");
       return new Box(
@@ -1429,6 +1454,9 @@ public final class Engine {
           (s, a) -> {
             Obj obj = box(arg(a, 0));
             Object key = propertyKey(arg(a, 1));
+            if (obj instanceof BinaryData.Typed t && t.indexed(key)) {
+              return t.validIndex(key) ? t.describe(key) : UNDEFINED;
+            }
             return obj.properties.containsKey(key) ? descriptor(obj, key) : UNDEFINED;
           });
       method(
@@ -1600,23 +1628,23 @@ public final class Engine {
       }
     }
 
-    private final Obj arrayPrototype = new Obj(this, objectPrototype);
+    final Obj arrayPrototype = new Obj(this, objectPrototype);
     private Builtin arrayConstructor;
 
-    private Obj array(long size) {
+    Obj array(long size) {
       Obj result = new Obj(this, arrayPrototype);
       result.array = true;
       result.properties.put("length", (double) size);
       return result;
     }
 
-    private Obj elements(Object[] args) {
+    Obj elements(Object[] args) {
       Obj result = array(args.length);
       for (int i = 0; i < args.length; i++) result.properties.put(Integer.toString(i), args[i]);
       return result;
     }
 
-    private final Symbol speciesKey = new Symbol("Symbol.species");
+    final Symbol speciesKey = new Symbol("Symbol.species");
 
     private Obj speciesArray(Obj source, long length) {
       if (source.array) {
@@ -1640,7 +1668,7 @@ public final class Engine {
       if (out.flags != null) out.flags.remove(key);
     }
 
-    private long lengthOf(Obj o) {
+    long lengthOf(Obj o) {
       return Math.clamp((long) number(read(o, "length")), 0L, 9007199254740991L);
     }
 
@@ -1658,7 +1686,7 @@ public final class Engine {
       else assign(target, Long.toString(to), read(source, key));
     }
 
-    private Obj arrayIterator(Object self, String kind) {
+    Obj arrayIterator(Object self, String kind) {
       Obj source = box(self);
       Obj it = new Obj(this, objectPrototype);
       long[] index = {0};
@@ -1682,7 +1710,7 @@ public final class Engine {
       return it;
     }
 
-    private Object arrayFrom(Object self, Object[] args) {
+    Object arrayFrom(Object self, Object[] args) {
       Object input = arg(args, 0), map = arg(args, 1);
       if (map != UNDEFINED && !typeOf(map).equals("function"))
         throw new Error("TypeError", "Invalid mapping callback");
@@ -1726,7 +1754,7 @@ public final class Engine {
       return out;
     }
 
-    private Object arrayExtra(Obj source, String name, Object[] args, long length) {
+    Object arrayExtra(Obj source, String name, Object[] args, long length) {
       Object first = arg(args, 0), second = arg(args, 1);
       int size = (int) Math.min(length, Integer.MAX_VALUE);
       switch (name) {
@@ -1804,7 +1832,9 @@ public final class Engine {
           return out;
         }
         case "sort", "toSorted" -> {
-          if (first != UNDEFINED && !typeOf(first).equals("function"))
+          if (first != UNDEFINED
+              && first != BinaryData.NUMERIC_SORT
+              && !typeOf(first).equals("function"))
             throw new Error("TypeError", "Invalid comparator");
           boolean copy = name.equals("toSorted");
           Obj out = copy ? array(length) : source;
@@ -1820,6 +1850,10 @@ public final class Engine {
                   tick();
                   if (x == UNDEFINED) return y == UNDEFINED ? 0 : 1;
                   if (y == UNDEFINED) return -1;
+                  if (first == BinaryData.NUMERIC_SORT)
+                    return x instanceof BigInteger big
+                        ? big.compareTo((BigInteger) y)
+                        : Double.compare((Double) x, (Double) y);
                   if (first == UNDEFINED) return string(x).compareTo(string(y));
                   return (int) Math.signum(number(callback(first, x, y)));
                 });
@@ -1917,7 +1951,7 @@ public final class Engine {
     }
 
     private Builtin arrayValues;
-    private final Symbol spreadKey = new Symbol("Symbol.isConcatSpreadable");
+    final Symbol spreadKey = new Symbol("Symbol.isConcatSpreadable");
 
     private void arrays() {
       arrayPrototype.array = true;
@@ -2029,7 +2063,7 @@ public final class Engine {
       }
     }
 
-    private Object arrayMethod(Obj source, String name, Object[] args) {
+    Object arrayMethod(Obj source, String name, Object[] args) {
       long length = lengthOf(source);
       boolean backward =
           switch (name) {
@@ -2165,7 +2199,7 @@ public final class Engine {
       };
     }
 
-    private final Obj bigIntPrototype = new Obj(this, objectPrototype);
+    final Obj bigIntPrototype = new Obj(this, objectPrototype);
 
     private void numbers() {
       Builtin big =
@@ -2353,11 +2387,11 @@ public final class Engine {
       }
     }
 
-    private static int int32(double x) {
+    static int int32(double x) {
       return (int) (long) (x % 4294967296d);
     }
 
-    private static double half(double x) {
+    static double half(double x) {
       double magnitude = Math.abs(x);
       if (magnitude >= 65520) return Math.copySign(Double.POSITIVE_INFINITY, x);
       double step = Math.scalb(1d, Math.max(-14, Math.getExponent(magnitude)) - 10);
@@ -2466,6 +2500,20 @@ public final class Engine {
       symbol.properties.put("asyncIterator", asyncIteratorKey);
       symbol.setAttributes("asyncIterator", Attributes.FIXED);
       bind("Infinity", Double.POSITIVE_INFINITY);
+      defer(
+          "ArrayBuffer SharedArrayBuffer DataView Int8Array Uint8Array Uint8ClampedArray Int16Array"
+              + " Uint16Array Int32Array Uint32Array Float16Array Float32Array Float64Array"
+              + " BigInt64Array BigUint64Array",
+          () -> new BinaryData(this));
+    }
+
+    void defer(String names, Runnable init) {
+      var group = new Deferred(init);
+      for (String name : names.split(" ")) bind(name, group);
+    }
+
+    void install(String name, Object value) {
+      globals.cells.get(name).value = value;
     }
 
     private void check() {
@@ -2923,18 +2971,18 @@ public final class Engine {
       f.result = UNDEFINED;
     }
 
-    private final Symbol iteratorKey = new Symbol("Symbol.iterator"),
+    final Symbol iteratorKey = new Symbol("Symbol.iterator"),
         asyncIteratorKey = new Symbol("Symbol.asyncIterator");
 
-    private Object read(Obj object, Object key) {
+    Object read(Obj object, Object key) {
       Object value = object.get(key);
-      if (value instanceof Cell cell) return cell.value;
+      if (value instanceof Cell cell) return cell.get();
       if (value instanceof Accessor acc)
         return acc.read == null ? UNDEFINED : invokeCallback(acc.read, object);
       return value;
     }
 
-    private final class Cursor {
+    final class Cursor {
       final Object source;
       Obj iterator;
       Object advance;
@@ -3170,7 +3218,7 @@ public final class Engine {
       var r = f.regs;
 
       Cell cell = f.env.find((String) data);
-      r[d] = cell == null ? "undefined" : typeOf(cell.value);
+      r[d] = cell == null ? "undefined" : typeOf(cell.get());
     }
 
     void opMOVE(Frame f) {
@@ -3218,7 +3266,7 @@ public final class Engine {
       var d = i.dest();
       var data = i.data();
       var r = f.regs;
-      r[d] = f.env.resolve((String) data).value;
+      r[d] = f.env.resolve((String) data).get();
     }
 
     void opSET(Frame f) {
@@ -3293,6 +3341,10 @@ public final class Engine {
           throw new Error("TypeError", "Invalid private receiver");
       }
       if (!(r[a] instanceof Obj o)) throw new Error("TypeError", "Expected object");
+      if (o instanceof BinaryData.Typed t && t.indexed(key)) {
+        t.write(key, r[b]);
+        return;
+      }
       Object current = o.get(key);
       if (current instanceof Cell mapped) {
         if (mapped.constant) {
@@ -3390,7 +3442,7 @@ public final class Engine {
       if (r[a] instanceof Obj o) {
         Object value = o.get(key);
         if (value instanceof Cell mapped) {
-          r[d] = mapped.value;
+          r[d] = mapped.get();
           return;
         }
         if (value instanceof Accessor acc) {
@@ -3620,7 +3672,8 @@ public final class Engine {
       }
       if (r[a] == null || r[a] == UNDEFINED) throw new Error("TypeError", "Missing receiver");
       if (r[a] instanceof Obj target) {
-        if (!target.attributes(key).configurable
+        if (target instanceof BinaryData.Typed t && t.validIndex(key)
+            || !target.attributes(key).configurable
             || target == globalObject && target.properties.get(key) instanceof Cell) {
           if (f.code.strict()) throw new Error("TypeError", "Cannot delete property");
           r[d] = false;
@@ -3766,7 +3819,7 @@ public final class Engine {
     }
   }
 
-  private static String typeOf(Object value) {
+  static String typeOf(Object value) {
     if (value == UNDEFINED) return "undefined";
     if (value instanceof Double) return "number";
     if (value instanceof BigInteger) return "bigint";
@@ -3787,7 +3840,7 @@ public final class Engine {
     }
   }
 
-  private static boolean truth(Object v) {
+  static boolean truth(Object v) {
     return v != null
         && v != UNDEFINED
         && (!(v instanceof BigInteger n) || n.signum() != 0)
@@ -3796,7 +3849,7 @@ public final class Engine {
         && (!(v instanceof Double n) || n != 0 && !n.isNaN());
   }
 
-  private static Object numericPrimitive(Object value) {
+  static Object numericPrimitive(Object value) {
     return value instanceof Obj obj ? primitive(obj, false) : value;
   }
 
@@ -3815,7 +3868,7 @@ public final class Engine {
     return v instanceof BigInteger n ? n.doubleValue() : number(v);
   }
 
-  private static double number(Object v) {
+  static double number(Object v) {
     if (v instanceof Obj obj) v = primitive(obj, false);
     if (v instanceof Symbol || v instanceof BigInteger)
       throw new Error("TypeError", "Cannot implicitly convert to number");
@@ -3907,8 +3960,7 @@ public final class Engine {
       if (y instanceof Error)
         return key.equals("name") || key.equals("message") || key.equals("constructor");
       if (!(y instanceof Obj target)) throw new Error("TypeError", "Expected object");
-      for (Obj obj = target; obj != null; obj = obj.prototype)
-        if (obj.properties.containsKey(key)) return true;
+      for (Obj obj = target; obj != null; obj = obj.prototype) if (obj.has(key)) return true;
       return false;
     }
     if (op.equals("instanceof")) {
