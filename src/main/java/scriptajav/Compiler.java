@@ -1152,7 +1152,7 @@ final class Compiler {
     int finish = mark();
     emit(Op.TRUE, 0, done, 0, null);
     int value = emit(Op.PROPERTY, builder.alloc(), result, 0, "value");
-    if (await) value = emit(Op.YIELD, builder.alloc(), value, 0, "await");
+
     var outer = scope;
     int enter = mark();
     if (mode.equals("let") || mode.equals("const")) {
@@ -1465,13 +1465,15 @@ final class Compiler {
     }
     if (min == 1 && builder.generator && take("yield")) {
       if (!lineBefore && take("*")) {
-        int it = emit(Op.ITER, builder.alloc(), expression(1), 0, null);
+        int it = emit(Op.ITER, builder.alloc(), expression(1), builder.async ? 1 : 0, null);
         int start = mark(), item = emit(Op.PULL, builder.alloc(), it, 0, null);
+        if (builder.async) item = emit(Op.YIELD, builder.alloc(), item, 0, "await");
         int done = emit(Op.PROPERTY, builder.alloc(), item, 0, "done");
         int value = emit(Op.PROPERTY, builder.alloc(), item, 0, "value");
         int exit = mark();
         emit(Op.TRUE, 0, done, 0, null);
-        emit(Op.YIELD, builder.alloc(), value, 0, null);
+        int yielded = builder.async ? emit(Op.YIELD, builder.alloc(), value, 0, "await") : value;
+        emit(Op.YIELD, builder.alloc(), yielded, it, "delegate");
         emit(Op.JUMP, 0, 0, 0, start);
         patch(exit, mark());
         depth--;
@@ -1482,6 +1484,7 @@ final class Compiler {
               ? value(Engine.UNDEFINED)
               : expression(1);
       depth--;
+      if (builder.async) output = emit(Op.YIELD, builder.alloc(), output, 0, "await");
       return emit(Op.YIELD, builder.alloc(), output, 0, null);
     }
     boolean unary =
@@ -1768,7 +1771,7 @@ final class Compiler {
     } else if (take("class")) r = classBody(false);
     else if (builder.async && take("await")) {
       int input = expression(13);
-      return emit(Op.YIELD, builder.alloc(), input, 0, null);
+      return emit(Op.YIELD, builder.alloc(), input, 0, "await");
     } else if (token.equals("function") || asyncFunction()) {
       boolean async = take("async");
       need("function");

@@ -168,6 +168,14 @@ public class Checks {
     eq("1,3", eval("Array.from(new Set([1,2]).symmetricDifference(new Set([2,3]))).join(',');"));
     fails("TypeError", () -> eval("new WeakSet([Symbol.for('key')]);"));
     eq(4d, eval("let k=Symbol();new WeakMap([[k,4]]).get(k);"));
+    eq(
+        "harness-pass",
+        Suite.run(
+            "async function* gen(){for await(let v of [Promise.resolve(3)])yield await v;return"
+                + " 5;}let"
+                + " g=gen(),log=[];g.next().then(v=>log.push(v.value));g.next().then(v=>{assert.sameValue(v.done,true);assert.sameValue(v.value,5);assert.sameValue(log[0],3);}).then($DONE,$DONE);",
+            Map.of(),
+            List.of("async")));
     fileChecks();
     typedCalls();
     // Exercise a jump spanning several generated methods in both directions.

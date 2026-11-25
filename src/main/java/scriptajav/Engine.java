@@ -575,6 +575,8 @@ public final class Engine {
     int depth;
     Object result = UNDEFINED;
     Closure callee;
+    Realm.Cursor delegate;
+    boolean awaiting;
     int yieldSlot = -1;
     boolean constructing;
     Object receiver = UNDEFINED;
@@ -590,6 +592,7 @@ public final class Engine {
 
   private static final class Generator extends Obj {
     Frame suspended;
+    Realm.Promise pending;
     boolean running, started, async;
 
     Generator(Realm owner, Frame frame) {
@@ -999,12 +1002,11 @@ public final class Engine {
                 if (!(receiver instanceof Generator g) || g.owner != this || g.running)
                   throw new Error("TypeError", "Invalid or executing generator");
                 if (!g.async) return boundary(() -> resume(g, operation, arg(args, 0)));
-                Promise response = new Promise();
-                try {
-                  response.resolve(boundary(() -> resume(g, operation, arg(args, 0))), false);
-                } catch (Error e) {
-                  reject(response, e);
-                }
+                Promise response = new Promise(), previous = g.pending;
+                g.pending = response;
+                Runnable run = () -> resumeAsync(g, operation, arg(args, 0), response);
+                if (previous != null && !previous.settled) previous.observe(run);
+                else run.run();
                 return response;
               });
       }
@@ -1024,6 +1026,27 @@ public final class Engine {
       return result;
     }
 
+    private void resumeAsync(Generator g, String operation, Object input, Promise response) {
+      try {
+        Obj item = (Obj) boundary(() -> resume(g, operation, input));
+        Frame frame = g.suspended;
+        Object value = item.get("value");
+        if (frame != null && frame.awaiting) {
+          Promise awaited = resolved(value);
+          awaited.observe(
+              () -> resumeAsync(g, awaited.rejected ? "throw" : "next", awaited.result, response));
+        } else if (frame == null && value instanceof Promise returned) {
+          returned.observe(
+              () ->
+                  response.resolve(
+                      returned.rejected ? returned.result : iteration(returned.result, true),
+                      returned.rejected));
+        } else response.resolve(item, false);
+      } catch (Error e) {
+        reject(response, e);
+      }
+    }
+
     private Obj resume(Generator g, String operation, Object input) {
       Frame frame = g.suspended;
       g.suspended = null;
@@ -1036,7 +1059,11 @@ public final class Engine {
       try {
         int slot = frame.yieldSlot;
         frame.yieldSlot = -1;
-        if (slot >= 0)
+        if (frame.delegate != null && !operation.equals("return")) {
+          frame.delegate.operation = operation;
+          frame.delegate.input = input;
+          frame.delegate = null;
+        } else if (slot >= 0)
           switch (operation) {
             case "return" -> unwind(frame, input, null);
             case "throw" -> {
@@ -3061,16 +3088,24 @@ public final class Engine {
       int index;
       boolean done;
 
+      boolean asyncFromSync;
+      String operation;
+      Object input;
+
       Cursor(Object source, boolean async) {
+        asyncFromSync = async;
         this.source = source;
         if (source instanceof String) return;
         Obj obj = requireObject(source);
         Object method = async ? read(obj, asyncIteratorKey) : UNDEFINED;
         if (method == UNDEFINED || method == null) method = read(obj, iteratorKey);
+        else asyncFromSync = false;
         if (method == arrayValues && obj.array) return;
         if (method != UNDEFINED) iterator = requireObject(invokeCallback(method, obj));
-        else if (obj instanceof Generator g && (async || !g.async)) iterator = obj;
-        else throw new Error("TypeError", "Not iterable");
+        else if (obj instanceof Generator g && (async || !g.async)) {
+          iterator = obj;
+          asyncFromSync = async && !g.async;
+        } else throw new Error("TypeError", "Not iterable");
         if (iterator != null) advance = read(iterator, "next");
       }
 
@@ -3115,10 +3150,32 @@ public final class Engine {
     void opPULL(Frame f) {
       var i = next(f);
       Cursor it = (Cursor) f.regs[i.left()];
-      f.regs[i.dest()] =
-          it.iterator != null
-              ? requireObject(invokeCallback(it.advance, it.iterator))
-              : iteration(it.step(false), it.done);
+      String op = it.operation;
+      it.operation = null;
+      Obj item;
+      if ("throw".equals(op)) {
+        Object fn = it.iterator == null ? UNDEFINED : read(it.iterator, "throw");
+        if (fn == null || fn == UNDEFINED) {
+          it.close();
+          throw new Error("TypeError", "Missing delegated throw");
+        }
+        item = requireObject(invokeCallback(fn, it.iterator, it.input));
+      } else if (it.iterator == null) item = iteration(it.step(false), it.done);
+      else
+        item =
+            requireObject(
+                op == null
+                    ? invokeCallback(it.advance, it.iterator)
+                    : invokeCallback(it.advance, it.iterator, it.input));
+      if (it.asyncFromSync) {
+        boolean done = truth(read(item, "done"));
+        Promise value = resolved(read(item, "value")), wrapped = new Promise();
+        value.observe(
+            () ->
+                wrapped.resolve(
+                    value.rejected ? value.result : iteration(value.result, done), value.rejected));
+        f.regs[i.dest()] = wrapped;
+      } else f.regs[i.dest()] = item;
     }
 
     private record Spread(List<Object> values) {}
@@ -3200,6 +3257,8 @@ public final class Engine {
       var d = i.dest();
       var r = f.regs;
 
+      f.delegate = "delegate".equals(i.data()) ? (Cursor) r[i.right()] : null;
+      f.awaiting = "await".equals(i.data());
       f.yieldSlot = d;
       f.yielded = r[a];
     }
