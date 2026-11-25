@@ -151,6 +151,14 @@ public class Checks {
     fails(
         "TypeError",
         () -> eval("let b=new ArrayBuffer(2);let v=new DataView(b);b.transfer();v.getUint8(0);"));
+    eq(true, eval("Object.hasOwn(new Uint8Array(1),'0');"));
+    fails(
+        "TypeError",
+        () ->
+            eval(
+                "let b=new ArrayBuffer(2,{maxByteLength:4});let t=new"
+                    + " Uint8Array(b);Object.defineProperty(t,'length',{value:4});Array.prototype.sort.call(t,function(){b.resize(4);return"
+                    + " 0;});"));
     fileChecks();
     typedCalls();
     // Exercise a jump spanning several generated methods in both directions.

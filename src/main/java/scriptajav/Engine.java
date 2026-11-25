@@ -361,6 +361,12 @@ public final class Engine {
       return Attributes.DEFAULT;
     }
 
+    boolean owns(Object key) {
+      return this instanceof BinaryData.Typed typed && typed.indexed(key)
+          ? typed.validIndex(key)
+          : properties.containsKey(key);
+    }
+
     boolean writable(Object key) {
       for (Obj current = this; current != null; current = current.prototype)
         if (current.properties.containsKey(key)) return current.attributes(key).writable;
@@ -1408,7 +1414,7 @@ public final class Engine {
           objectPrototype,
           "hasOwnProperty",
           1,
-          (self, args) -> box(self).properties.containsKey(propertyKey(arg(args, 0))));
+          (self, args) -> box(self).owns(propertyKey(arg(args, 0))));
       method(
           objectPrototype,
           "propertyIsEnumerable",
@@ -1427,11 +1433,7 @@ public final class Engine {
                           ? "Undefined"
                           : self instanceof Obj o && o.array ? "Array" : "Object")
                   + "]");
-      method(
-          objectConstructor,
-          "hasOwn",
-          2,
-          (s, a) -> box(arg(a, 0)).properties.containsKey(propertyKey(arg(a, 1))));
+      method(objectConstructor, "hasOwn", 2, (s, a) -> box(arg(a, 0)).owns(propertyKey(arg(a, 1))));
       method(objectConstructor, "is", 2, (s, a) -> Objects.equals(arg(a, 0), arg(a, 1)));
       method(objectConstructor, "getPrototypeOf", 1, (s, a) -> box(arg(a, 0)).prototype);
       method(
@@ -1674,7 +1676,8 @@ public final class Engine {
 
     private void removeIndex(Obj source, long index) {
       String key = Long.toString(index);
-      if (!source.attributes(key).configurable)
+      if (source instanceof BinaryData.Typed typed && typed.validIndex(key)
+          || !source.attributes(key).configurable)
         throw new Error("TypeError", "Nonconfigurable index");
       source.remove(key);
     }
@@ -2513,7 +2516,8 @@ public final class Engine {
     }
 
     void install(String name, Object value) {
-      globals.cells.get(name).value = value;
+      Cell cell = globals.cells.get(name);
+      if (cell.value instanceof Deferred) cell.value = value;
     }
 
     private void check() {
