@@ -242,7 +242,7 @@ public final class Engine {
     throw new Error("TypeError", "Cannot convert object to primitive");
   }
 
-  private static String string(Object value) {
+  static String string(Object value) {
     if (value instanceof Obj obj) value = primitive(obj, true);
     if (value instanceof Symbol) throw new Error("TypeError", "Cannot convert a Symbol to string");
     return display(value);
@@ -633,6 +633,7 @@ public final class Engine {
 
     final Obj objectPrototype = new Obj(this, null);
     final Obj iteratorPrototype = new Obj(this, objectPrototype);
+    final Symbol splitKey = new Symbol("Symbol.split"), replaceKey = new Symbol("Symbol.replace");
     final Symbol tagKey = new Symbol("Symbol.toStringTag");
     final Obj functionPrototype = new Obj(this, objectPrototype);
     final Obj globalObject = new Obj(this, objectPrototype);
@@ -1582,6 +1583,7 @@ public final class Engine {
                       ? ""
                       : args[0] instanceof Symbol ? display(args[0]) : string(args[0]));
       bind("String", ctor);
+      StringMethods.install(this, ctor);
       ctor.construct = (self, a) -> box(a.length == 0 ? "" : string(a[0]));
       ctor.properties.put("prototype", stringPrototype);
       stringPrototype.properties.put("constructor", ctor);
@@ -1619,6 +1621,11 @@ public final class Engine {
             (self, args) -> {
               if (self == null || self == UNDEFINED)
                 throw new Error("TypeError", "Missing string receiver");
+              if (name.equals("valueOf") || name.equals("toString")) {
+                if (!(self instanceof String)
+                    && !(self instanceof Box b && b.value instanceof String)
+                    && self != stringPrototype) throw new Error("TypeError", "Expected string");
+              }
               String s =
                   self == stringPrototype
                       ? ""
@@ -1669,9 +1676,6 @@ public final class Engine {
                 case "padStart" -> Padding.START.apply(s, args);
                 case "padEnd" -> Padding.END.apply(s, args);
                 default -> {
-                  if (!(self instanceof String)
-                      && !(self instanceof Box b && b.value instanceof String)
-                      && self != stringPrototype) throw new Error("TypeError", "Expected string");
                   yield s;
                 }
               };
@@ -2578,7 +2582,11 @@ public final class Engine {
               "unscopables",
               "dispose",
               "asyncDispose")) {
-        symbol.properties.put(key, new Symbol("Symbol." + key));
+        symbol.properties.put(
+            key,
+            key.equals("replace")
+                ? replaceKey
+                : key.equals("split") ? splitKey : new Symbol("Symbol." + key));
         symbol.setAttributes(key, Attributes.FIXED);
       }
 
@@ -4007,7 +4015,7 @@ public final class Engine {
     if (v instanceof Double n) return n;
     if (v instanceof Boolean b) return b ? 1 : 0;
     if (v instanceof String s) {
-      s = s.strip();
+      s = StringMethods.trim(s, true, true);
       if (s.isEmpty()) return 0;
       if (s.length() > 2 && s.charAt(0) == '0') {
         int base =

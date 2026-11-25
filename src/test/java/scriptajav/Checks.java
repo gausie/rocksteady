@@ -176,6 +176,11 @@ public class Checks {
                 + " g=gen(),log=[];g.next().then(v=>log.push(v.value));g.next().then(v=>{assert.sameValue(v.done,true);assert.sameValue(v.value,5);assert.sameValue(log[0],3);}).then($DONE,$DONE);",
             Map.of(),
             List.of("async")));
+    eq("a,,b", eval("'a--b'.split('-').join(',');"));
+    eq("-a-b-", eval("'ab'.replaceAll('','-');"));
+    eq("a", eval("'\\uFEFFa\\u00A0'.trim();"));
+    eq(false, eval("'\\ud800'.isWellFormed();"));
+    fails("TypeError", () -> eval("''.concat({toString:String.prototype.toString});"));
     fileChecks();
     typedCalls();
     // Exercise a jump spanning several generated methods in both directions.

@@ -1,0 +1,239 @@
+package scriptajav;
+
+import static scriptajav.Engine.*;
+
+import java.text.Normalizer;
+import java.util.*;
+import scriptajav.Engine.Error;
+
+final class StringMethods {
+  private static final int LIMIT = 16_777_216;
+
+  private static Error range() {
+    return new Error("RangeError", "Invalid string length");
+  }
+
+  private static boolean space(char c) {
+    return c >= '\t' && c <= '\r'
+        || c == '\ufeff'
+        || c == '\u2028'
+        || c == '\u2029'
+        || Character.getType(c) == Character.SPACE_SEPARATOR;
+  }
+
+  static String trim(String s, boolean left, boolean right) {
+    int start = 0, end = s.length();
+    if (left) while (start < end && space(s.charAt(start))) start++;
+    if (right) while (end > start && space(s.charAt(end - 1))) end--;
+    return s.substring(start, end);
+  }
+
+  static void install(Realm r, Builtin ctor) {
+    Obj p = r.stringPrototype;
+    for (String name :
+        List.of(
+            "trim",
+            "trimStart",
+            "trimEnd",
+            "concat",
+            "lastIndexOf",
+            "repeat",
+            "split",
+            "replace",
+            "replaceAll",
+            "substr",
+            "normalize",
+            "isWellFormed",
+            "toWellFormed",
+            "toLocaleLowerCase",
+            "toLocaleUpperCase")) {
+      int length =
+          switch (name) {
+            case "split", "replace", "replaceAll", "substr" -> 2;
+            case "concat", "lastIndexOf", "repeat" -> 1;
+            default -> 0;
+          };
+      r.method(
+          p,
+          name,
+          length,
+          (self, args) -> {
+            if (self == null || self == UNDEFINED)
+              throw new Error("TypeError", "Missing string receiver");
+            Object first = arg(args, 0), second = arg(args, 1);
+            if (first instanceof Obj obj && (name.equals("split") || name.startsWith("replace"))) {
+              Object fn = r.read(obj, name.equals("split") ? r.splitKey : r.replaceKey);
+              if (fn != null && fn != UNDEFINED) return r.invokeCallback(fn, first, self, second);
+            }
+            String s = self == p ? "" : string(self);
+            int n = s.length();
+            return switch (name) {
+              case "trim", "trimStart", "trimEnd" ->
+                  trim(s, !name.equals("trimEnd"), !name.equals("trimStart"));
+              case "concat" -> {
+                StringBuilder b = new StringBuilder(s);
+                for (Object v : args) {
+                  b.append(string(v));
+                  if (b.length() > LIMIT) throw range();
+                }
+                yield b.toString();
+              }
+              case "repeat" -> {
+                double d = number(first);
+                if (d <= -1 || Double.isInfinite(d) || n * (long) (int) d > LIMIT) throw range();
+                yield n == 0 ? "" : s.repeat((int) d);
+              }
+              case "lastIndexOf" -> {
+                String needle = string(first);
+                double pos = number(second);
+                yield (double)
+                    s.lastIndexOf(needle, Double.isNaN(pos) ? n : Math.clamp((int) pos, 0, n));
+              }
+              case "substr" -> {
+                int start = relative(first, n);
+                yield s.substring(
+                    start,
+                    start
+                        + (second == UNDEFINED
+                            ? n - start
+                            : Math.clamp(integer(second), 0, n - start)));
+              }
+              case "split" -> split(r, s, first, second);
+              case "replace", "replaceAll" ->
+                  replace(r, s, string(first), second, name.equals("replaceAll"));
+              case "normalize" -> {
+                String form = first == UNDEFINED ? "NFC" : string(first);
+                try {
+                  yield Normalizer.normalize(s, Normalizer.Form.valueOf(form));
+                } catch (IllegalArgumentException e) {
+                  throw new Error("RangeError", "Invalid normalization form");
+                }
+              }
+              case "toLocaleLowerCase", "toLocaleUpperCase" -> {
+                Locale locale =
+                    first instanceof String tag ? Locale.forLanguageTag(tag) : Locale.ROOT;
+                yield name.equals("toLocaleLowerCase")
+                    ? s.toLowerCase(locale)
+                    : s.toUpperCase(locale);
+              }
+              default -> {
+                StringBuilder b = null;
+                for (int i = 0; i < n; i++) {
+                  char c = s.charAt(i);
+                  if (!Character.isSurrogate(c)) continue;
+                  if (Character.isSupplementaryCodePoint(s.codePointAt(i))) {
+                    i++;
+                    continue;
+                  }
+                  if (name.equals("isWellFormed")) yield false;
+                  if (b == null) b = new StringBuilder(s);
+                  b.setCharAt(i, '\ufffd');
+                }
+                yield name.equals("isWellFormed") ? true : b == null ? s : b.toString();
+              }
+            };
+          });
+    }
+    for (String side : List.of("Left", "Right")) {
+      p.properties.put("trim" + side, p.get(side.equals("Left") ? "trimStart" : "trimEnd"));
+      p.setAttributes("trim" + side, Attributes.METHOD);
+    }
+    r.method(
+        ctor,
+        "raw",
+        1,
+        (s, a) -> {
+          Obj raw = r.box(r.read(r.box(arg(a, 0)), "raw"));
+          long n = r.lengthOf(raw);
+          StringBuilder b = new StringBuilder();
+          for (int i = 0; i < n; i++) {
+            r.tick();
+            if (i > 0 && i < a.length) b.append(string(a[i]));
+            b.append(string(r.read(raw, Integer.toString(i))));
+            if (b.length() > LIMIT) throw range();
+          }
+          return b.toString();
+        });
+    p.properties.put(
+        r.iteratorKey,
+        new Builtin(
+            r,
+            "[Symbol.iterator]",
+            0,
+            (s, a) -> {
+              if (s == null || s == UNDEFINED)
+                throw new Error("TypeError", "Missing string receiver");
+              var cursor = r.new Cursor(string(s), false);
+              Obj it = new Obj(r, r.iteratorPrototype);
+              r.method(
+                  it, "next", 0, (receiver, args) -> r.iteration(cursor.step(false), cursor.done));
+              return it;
+            }));
+    p.setAttributes(r.iteratorKey, Attributes.METHOD);
+  }
+
+  private static Obj split(Realm r, String s, Object delimiter, Object limit) {
+    long max =
+        limit == UNDEFINED ? 4294967295L : Integer.toUnsignedLong(Realm.int32(number(limit)));
+    String sep = string(delimiter);
+    Obj out = r.array(0);
+    if (max == 0) return out;
+    if (delimiter == UNDEFINED) {
+      out.write("0", s);
+      return out;
+    }
+    int i = 0, start = 0;
+    while (i < max) {
+      r.tick();
+      if (sep.isEmpty()) {
+        if (i >= s.length()) break;
+        out.write(Integer.toString(i), s.substring(i, i + 1));
+        i++;
+        continue;
+      }
+      int end = s.indexOf(sep, start);
+      out.write(Integer.toString(i++), end < 0 ? s.substring(start) : s.substring(start, end));
+      if (end < 0) break;
+      start = end + sep.length();
+    }
+    return out;
+  }
+
+  private static String replace(Realm r, String s, String needle, Object replacement, boolean all) {
+    String text = typeOf(replacement).equals("function") ? null : string(replacement);
+    int start = 0, search = 0;
+    StringBuilder b = new StringBuilder();
+    while (search <= s.length()) {
+      r.tick();
+      int i = s.indexOf(needle, search);
+      if (i < 0) break;
+      b.append(s, start, i);
+      start = i + needle.length();
+      if (text == null)
+        b.append(string(r.invokeCallback(replacement, UNDEFINED, needle, (double) i, s)));
+      else
+        for (int j = 0; j < text.length(); j++) {
+          if (b.length() > LIMIT) throw range();
+          char c = text.charAt(j);
+          if (c != '$' || j + 1 == text.length()) {
+            b.append(c);
+            continue;
+          }
+          switch (text.charAt(++j)) {
+            case '$' -> b.append('$');
+            case '&' -> b.append(needle);
+            case 96 -> b.append(s, 0, i);
+            case 39 -> b.append(s, start, s.length());
+            default -> {
+              j--;
+              b.append('$');
+            }
+          }
+        }
+      if (b.length() > LIMIT) throw range();
+      if (!all) break;
+      search = i + Math.max(1, needle.length());
+    }
+    return b.append(s, start, s.length()).toString();
+  }
+}
