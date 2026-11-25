@@ -181,6 +181,14 @@ public class Checks {
     eq("a", eval("'\\uFEFFa\\u00A0'.trim();"));
     eq(false, eval("'\\ud800'.isWellFormed();"));
     fails("TypeError", () -> eval("''.concat({toString:String.prototype.toString});"));
+    eq("2000-02-29T00:00:00.000Z", eval("new Date(Date.UTC(2000,2,0)).toISOString();"));
+    eq(0d, eval("Date.parse(new Date(0).toString());"));
+    eq(0d, eval("Date.parse(new Date(0).toUTCString());"));
+    eq(-1d, eval("new Date('1969-12-31T23:59:59.999Z').getTime();"));
+    eq(2001d, eval("let d=new Date(NaN);d.setUTCFullYear(2001);d.getUTCFullYear();"));
+    eq(null, eval("new Date(Infinity).toJSON();"));
+    fails("RangeError", () -> eval("new Date(8640000000000001).toISOString();"));
+    eq("default", eval("let x={[Symbol.toPrimitive](hint){return hint;}};x+'';"));
     fileChecks();
     typedCalls();
     // Exercise a jump spanning several generated methods in both directions.

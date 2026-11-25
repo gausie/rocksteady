@@ -229,6 +229,21 @@ public final class Engine {
   }
 
   private static Object primitive(Obj obj, boolean stringFirst) {
+    return primitive(obj, stringFirst ? "string" : "number");
+  }
+
+  static Object primitive(Obj obj, String hint) {
+    Object fn = obj.owner.read(obj, obj.owner.primitiveKey);
+    if (fn != null && fn != UNDEFINED) {
+      Object result = obj.owner.invokeCallback(fn, obj, hint);
+      if (result instanceof Obj || result instanceof Host || result instanceof Error)
+        throw new Error("TypeError", "Expected primitive");
+      return result;
+    }
+    return ordinaryPrimitive(obj, hint.equals("string"));
+  }
+
+  static Object ordinaryPrimitive(Obj obj, boolean stringFirst) {
     for (int i = 0; i < 2; i++) {
       String key = (i == 0) == stringFirst ? "toString" : "valueOf";
       Object fn = obj.get(key);
@@ -633,6 +648,7 @@ public final class Engine {
 
     final Obj objectPrototype = new Obj(this, null);
     final Obj iteratorPrototype = new Obj(this, objectPrototype);
+    final Symbol primitiveKey = new Symbol("Symbol.toPrimitive");
     final Symbol splitKey = new Symbol("Symbol.split"), replaceKey = new Symbol("Symbol.replace");
     final Symbol tagKey = new Symbol("Symbol.toStringTag");
     final Obj functionPrototype = new Obj(this, objectPrototype);
@@ -1462,25 +1478,27 @@ public final class Engine {
             String name =
                 tag instanceof String text
                     ? text
-                    : v == null
-                        ? "Null"
-                        : v == UNDEFINED
-                            ? "Undefined"
-                            : v instanceof Obj o && o.array
-                                ? "Array"
-                                : v instanceof String
-                                    ? "String"
-                                    : v instanceof Double
-                                        ? "Number"
-                                        : v instanceof Boolean
-                                            ? "Boolean"
-                                            : v instanceof BigInteger
-                                                ? "BigInt"
-                                                : v instanceof Symbol
-                                                    ? "Symbol"
-                                                    : typeOf(v).equals("function")
-                                                        ? "Function"
-                                                        : "Object";
+                    : v instanceof DateValue
+                        ? "Date"
+                        : v == null
+                            ? "Null"
+                            : v == UNDEFINED
+                                ? "Undefined"
+                                : v instanceof Obj o && o.array
+                                    ? "Array"
+                                    : v instanceof String
+                                        ? "String"
+                                        : v instanceof Double
+                                            ? "Number"
+                                            : v instanceof Boolean
+                                                ? "Boolean"
+                                                : v instanceof BigInteger
+                                                    ? "BigInt"
+                                                    : v instanceof Symbol
+                                                        ? "Symbol"
+                                                        : typeOf(v).equals("function")
+                                                            ? "Function"
+                                                            : "Object";
             return "[object " + name + "]";
           });
       method(objectConstructor, "hasOwn", 2, (s, a) -> box(arg(a, 0)).owns(propertyKey(arg(a, 1))));
@@ -2586,7 +2604,9 @@ public final class Engine {
             key,
             key.equals("replace")
                 ? replaceKey
-                : key.equals("split") ? splitKey : new Symbol("Symbol." + key));
+                : key.equals("split")
+                    ? splitKey
+                    : key.equals("toPrimitive") ? primitiveKey : new Symbol("Symbol." + key));
         symbol.setAttributes(key, Attributes.FIXED);
       }
 
@@ -2605,6 +2625,7 @@ public final class Engine {
       iteratorPrototype.setAttributes(iteratorKey, Attributes.METHOD);
       for (String name : List.of("Map", "WeakMap", "Set", "WeakSet"))
         defer(name, () -> Keyed.install(this, name));
+      defer("Date", () -> DateValue.install(this));
       bind("Infinity", Double.POSITIVE_INFINITY);
       defer(
           "ArrayBuffer SharedArrayBuffer DataView Int8Array Uint8Array Uint8ClampedArray Int16Array"
@@ -4063,9 +4084,9 @@ public final class Engine {
     if (y == null || y == UNDEFINED) return false;
     if (x instanceof Obj a) {
       if (y instanceof Obj) return x == y;
-      return looseEqual(primitive(a, false), y);
+      return looseEqual(primitive(a, "default"), y);
     }
-    if (y instanceof Obj b) return looseEqual(x, primitive(b, false));
+    if (y instanceof Obj b) return looseEqual(x, primitive(b, "default"));
     if (x instanceof Symbol || y instanceof Symbol) return x == y;
     if (x instanceof BigInteger a) return Objects.equals(BigInts.compare(a, y), 0);
     if (y instanceof BigInteger b) return Objects.equals(BigInts.compare(b, x), 0);
@@ -4125,8 +4146,8 @@ public final class Engine {
     }
     if (op.equals("==") || op.equals("!=")) return looseEqual(x, y) == op.equals("==");
     if (op.equals("===") || op.equals("!==")) return strictEqual(x, y) == op.equals("===");
-    if (x instanceof Obj o) x = primitive(o, false);
-    if (y instanceof Obj o) y = primitive(o, false);
+    if (x instanceof Obj o) x = primitive(o, op.equals("+") ? "default" : "number");
+    if (y instanceof Obj o) y = primitive(o, op.equals("+") ? "default" : "number");
     if (op.equals("+") && (x instanceof String || y instanceof String))
       return string(x) + string(y);
     if (x instanceof BigInteger || y instanceof BigInteger) return BigInts.binary(op, x, y);
