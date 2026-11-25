@@ -165,6 +165,13 @@ public final class Engine {
       super(owner, owner.functionPrototype);
       this.code = code;
       this.outer = outer;
+      int arity = 0;
+      for (String param : code.params()) {
+        if (param.startsWith("@=") || param.startsWith("...")) break;
+        arity++;
+      }
+      properties.put("length", (double) arity);
+      properties.put("name", "");
     }
 
     @Override
@@ -178,7 +185,7 @@ public final class Engine {
         proto.properties.put("constructor", this);
         properties.put(key, proto);
       }
-      if (key.equals("length")) return (double) code.params().size();
+
       return super.get(key);
     }
   }
@@ -343,6 +350,8 @@ public final class Engine {
     Attributes attributes(Object key) {
       if (flags != null && flags.containsKey(key)) return flags.get(key);
       if (array && key.equals("length")) return Attributes.LENGTH;
+      if (this instanceof Closure && (key.equals("name") || key.equals("length")))
+        return Attributes.INFO;
       if (this instanceof Builtin || this instanceof ErrorConstructor) {
         if (key.equals("length") || key.equals("name")) return Attributes.INFO;
         if (key.equals("prototype")) return Attributes.FIXED;
@@ -1879,6 +1888,7 @@ public final class Engine {
         Binding binding = entry.getValue();
         Object v =
             binding.function() == null ? EMPTY : new Closure(this, binding.function(), f.env);
+        if (v instanceof Closure fn) fn.properties.put("name", entry.getKey());
         var cell = new Cell(binding.constant(), v);
         cell.variable = binding.function() != null;
         f.env.cells.put(entry.getKey(), cell);
@@ -2606,12 +2616,12 @@ public final class Engine {
       var r = f.regs;
 
       if (r[a] instanceof Literal obj) obj.invalidate();
+      if (data instanceof Integer slot) data = propertyKey(r[slot]);
       var props = ((Obj) r[a]).properties;
       Accessor prior = props.get(data) instanceof Accessor acc ? acc : new Accessor(null, null);
       Closure fn = (Closure) r[b];
       props.put(
-          (String) data,
-          i.op() == Op.GETTER ? new Accessor(fn, prior.write) : new Accessor(prior.read, fn));
+          data, i.op() == Op.GETTER ? new Accessor(fn, prior.write) : new Accessor(prior.read, fn));
     }
 
     void opPUT(Frame f) {
@@ -2741,13 +2751,29 @@ public final class Engine {
       r[d] = createClass((ClassBody) data, f.env, r);
     }
 
+    void opNAME(Frame f) {
+      var i = next(f);
+      Closure fn = (Closure) f.regs[i.left()];
+      if (!"".equals(fn.properties.get("name"))) return;
+      Object key = i.data() instanceof Integer slot ? propertyKey(f.regs[slot]) : i.data();
+      String name = key instanceof Symbol sym ? "[" + sym.description + "]" : String.valueOf(key);
+      fn.properties.put("name", (i.right() == 1 ? "get " : i.right() == 2 ? "set " : "") + name);
+    }
+
     void opFUNCTION(Frame f) {
       var i = next(f);
       var d = i.dest();
       var data = i.data();
       var r = f.regs;
 
-      Closure fn = new Closure(this, (Code) data, f.env);
+      Closure fn;
+      if (data instanceof NamedFunction named) {
+        Env lexical = new Env(f.env);
+        fn = new Closure(this, named.code(), lexical);
+        lexical.cells.put(named.id(), new Cell(true, fn));
+        fn.properties.put("name", named.id());
+      } else fn = new Closure(this, (Code) data, f.env);
+      fn.method = i.right() != 0;
       if (fn.code.arrow()) fn.lexicalThis = f.receiver;
       r[d] = fn;
     }

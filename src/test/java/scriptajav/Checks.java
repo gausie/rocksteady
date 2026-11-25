@@ -103,6 +103,11 @@ public class Checks {
     fails("TypeError", () -> eval("class A{#n=4;f(o){return o.#n;}} new A().f({});"));
     fails("SyntaxError", () -> Engine.compile("class A{f(){return this.#absent;}}"));
     fails("SyntaxError", () -> Engine.compile("class A{#n;#n;}"));
+    eq("inner", eval("const outer=function inner(){return inner.name;};outer();"));
+    eq("f", eval("const [f=(()=>{})]=[];f.name;"));
+    eq("", eval("const [f=(0,function(){})]=[];f.name;"));
+    eq(1d, eval("function f(x,y=1,...z){}f.length;"));
+    eq(42d, eval("({get ['x'](){return 42;}}).x;"));
     fileChecks();
     typedCalls();
     // Exercise a jump spanning several generated methods in both directions.

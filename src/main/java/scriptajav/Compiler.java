@@ -25,6 +25,7 @@ final class Compiler {
     LEAVE,
     CLASS,
     FUNCTION,
+    NAME,
     CALL,
     EVAL,
     CONSTRUCT,
@@ -476,6 +477,8 @@ final class Compiler {
             case "<" -> Op.LESS;
             default -> op;
           };
+    if (op == Op.SET && builder.strict && ("eval".equals(data) || "arguments".equals(data)))
+      throw syntax("Restricted assignment");
     if ((op == Op.GET || op == Op.SET) && "arguments".equals(data)) builder.usesArguments = true;
     builder.instructions.add(new Instruction(op, dest, left, right, data, pos));
     return dest;
@@ -918,13 +921,29 @@ final class Compiler {
     return token.equals("[") || token.equals("{");
   }
 
-  private int fallback(int input) {
+  record NamedFunction(String id, Code code) {}
+
+  private int named(Object key) {
+    int start = mark();
+    int result = expression(1);
+    var last = builder.instructions.getLast();
+    if (key != null
+        && last.dest == result
+        && mark() == start + 1
+        && (last.op == Op.FUNCTION && last.data instanceof Code
+            || last.op == Op.CLASS && ((ClassBody) last.data).name == null)) {
+      emit(Op.NAME, result, result, 0, key);
+    }
+    return result;
+  }
+
+  private int fallback(int input, String id) {
     if (!take("=")) return input;
     int result = emit(Op.MOVE, builder.alloc(), input, 0, null);
     int absent = emit(Op.BINARY, builder.alloc(), input, value(Engine.UNDEFINED), "===");
     int skip = mark();
     emit(Op.FALSE, 0, absent, 0, null);
-    emit(Op.MOVE, result, expression(1), 0, null);
+    emit(Op.MOVE, result, named(id), 0, null);
     patch(skip, mark());
     return result;
   }
@@ -949,12 +968,12 @@ final class Compiler {
     if (!pattern()) {
       String id = name();
       if (mode.equals("param")) parameterType();
-      bindValue(id, defaults ? fallback(input) : input, mode);
+      bindValue(id, defaults ? fallback(input, id) : input, mode);
     } else {
       int start = pos;
       bindingGroup();
       if (mode.equals("param")) annotation();
-      int source = defaults ? fallback(input) : input;
+      int source = defaults ? fallback(input, null) : input;
       int after = pos;
       boolean newline = lineBefore;
       seek(start);
@@ -1002,7 +1021,7 @@ final class Compiler {
       int item = emit(Op.PROPERTY, builder.alloc(), source, 0, key);
       if (take(":")) binding(item, mode, true);
       else if (key instanceof String id && id.matches(ID) && !RESERVED.contains(id))
-        bindValue(id, fallback(item), mode);
+        bindValue(id, fallback(item, id), mode);
       else throw syntax("Expected binding");
       if (!take(",")) {
         need("}");
@@ -1038,7 +1057,16 @@ final class Compiler {
         emit(Op.ENTER, 0, 0, 0, null);
         while (!take(")")) {
           boolean rest = take("...");
-          String id = (rest ? "..." : "@") + params.size();
+          boolean defaulted =
+              !rest
+                  && probe(
+                      () -> {
+                        if (pattern()) bindingGroup();
+                        else name();
+                        parameterType();
+                        return token.equals("=");
+                      });
+          String id = (rest ? "..." : defaulted ? "@=" : "@") + params.size();
           params.add(id);
           binding(emit(Op.GET, builder.alloc(), 0, 0, id), "param", !rest);
           if (rest || !take(",")) {
@@ -1343,7 +1371,7 @@ final class Compiler {
         builder.vars.add(id);
         for (var names : builder.varScopes) names.add(id);
         if (take("=")) {
-          int rhs = expression(1);
+          int rhs = named(id);
           emit(Op.SET, 0, rhs, 0, id);
         }
       } while (take(","));
@@ -1358,7 +1386,7 @@ final class Compiler {
         annotation();
         declare(id, new Binding(constant, null));
         if (constant && !token.equals("=")) throw syntax("Missing initializer");
-        int r = take("=") ? expression(1) : value(Engine.UNDEFINED);
+        int r = take("=") ? named(id) : value(Engine.UNDEFINED);
         emit(Op.INIT, 0, r, 0, id);
       } while (take(","));
     } else if (token.equals("return")) {
@@ -1659,6 +1687,7 @@ final class Compiler {
     boolean construct = take("new");
     if (take("(")) {
       r = expression(1);
+      while (take(",")) r = expression(1);
       need(")");
     } else if (take("this")) r = emit(Op.THIS, builder.alloc(), 0, 0, null);
     else if (take("[")) {
@@ -1706,19 +1735,26 @@ final class Compiler {
         if ((key.equals("get") || key.equals("set"))
             && !Set.of(":", ",", "}", "(").contains(token)) {
           define = key.equals("get") ? Op.GETTER : Op.SETTER;
-          key = key();
+          if (take("[")) {
+            key = expression(1);
+            need("]");
+          } else key = key();
           if (!token.equals("(")) throw syntax("Expected accessor parameters");
         }
         boolean colon = take(":");
         int v;
-        if (colon) v = expression(1);
+        if (colon) v = key.equals("__proto__") ? expression(1) : named(key);
         else if (token.equals("(")) {
           Code method = function(gen, async);
           if (define == Op.GETTER && !method.params.isEmpty()
               || define == Op.SETTER && method.params.size() != 1)
             throw syntax("Invalid accessor arity");
-          v = emit(Op.FUNCTION, builder.alloc(), 0, 0, method);
-        } else v = emit(Op.GET, builder.alloc(), 0, 0, key);
+          v = emit(Op.FUNCTION, builder.alloc(), 0, 1, method);
+          emit(Op.NAME, v, v, define == Op.GETTER ? 1 : define == Op.SETTER ? 2 : 0, key);
+        } else {
+          if (!(key instanceof String) || gen || async) throw syntax("Missing property value");
+          v = emit(Op.GET, builder.alloc(), 0, 0, key);
+        }
         if (colon && key.equals("__proto__")) {
           if (proto) throw syntax("Duplicate prototype");
           proto = true;
@@ -1736,8 +1772,12 @@ final class Compiler {
     } else if (token.equals("function") || asyncFunction()) {
       boolean async = take("async");
       need("function");
-      var code = function(take("*"), async);
-      r = emit(Op.FUNCTION, builder.alloc(), 0, 0, code);
+      boolean gen = take("*");
+      String id = token.equals("(") || ts && token.equals("<") ? null : name();
+      var code = function(gen, async);
+      if (code.strict && ("eval".equals(id) || "arguments".equals(id)))
+        throw syntax("Restricted function name");
+      r = emit(Op.FUNCTION, builder.alloc(), 0, 0, id == null ? code : new NamedFunction(id, code));
     } else if (token.equals("typeof")
         || token.equals("void")
         || token.equals("~")
@@ -1788,7 +1828,7 @@ final class Compiler {
     } else {
       String id = name();
       if (!construct && min == 1 && take("=")) {
-        int rhs = expression(1);
+        int rhs = named(id);
         emit(Op.SET, 0, rhs, 0, id);
         return rhs;
       }
