@@ -391,6 +391,10 @@ public final class Engine {
     }
 
     void write(Object key, Object value) {
+      write(key, value, true);
+    }
+
+    void write(Object key, Object value, boolean strict) {
       if (array) {
         if (key.equals("length")) {
           double size = number(value);
@@ -407,7 +411,8 @@ public final class Engine {
             if (flags != null) flags.keySet().removeIf(k -> index(k) >= limit);
             if (limit > size) {
               properties.put("length", limit);
-              throw new Error("TypeError", "Cannot delete array element");
+              if (strict) throw new Error("TypeError", "Cannot delete array element");
+              return;
             }
           }
           value = size + 0d;
@@ -1611,6 +1616,309 @@ public final class Engine {
       return result;
     }
 
+    private final Symbol speciesKey = new Symbol("Symbol.species");
+
+    private Obj speciesArray(Obj source, long length) {
+      if (source.array) {
+        Object ctor = read(source, "constructor");
+        if (ctor instanceof Obj object) {
+          ctor = read(object, speciesKey);
+          if (ctor == null) ctor = UNDEFINED;
+        }
+        if (ctor != UNDEFINED && ctor != arrayConstructor)
+          return requireObject(constructUser(ctor, (double) length));
+      }
+      if (length > 4294967295L) throw new Error("RangeError", "Invalid array length");
+      return array(length);
+    }
+
+    private void createIndex(Obj out, long index, Object value) {
+      String key = Long.toString(index);
+      if (out.properties.containsKey(key) ? !out.attributes(key).configurable : !out.extensible)
+        throw new Error("TypeError", "Cannot create array element");
+      out.write(key, value);
+      if (out.flags != null) out.flags.remove(key);
+    }
+
+    private long lengthOf(Obj o) {
+      return Math.clamp((long) number(read(o, "length")), 0L, 9007199254740991L);
+    }
+
+    private void removeIndex(Obj source, long index) {
+      String key = Long.toString(index);
+      if (!source.attributes(key).configurable)
+        throw new Error("TypeError", "Nonconfigurable index");
+      source.remove(key);
+    }
+
+    private void copyIndex(Obj source, long from, Obj target, long to, boolean holes) {
+      tick();
+      String key = Long.toString(from);
+      if (holes && !source.has(key)) removeIndex(target, to);
+      else assign(target, Long.toString(to), read(source, key));
+    }
+
+    private Obj arrayIterator(Object self, String kind) {
+      Obj source = box(self);
+      Obj it = new Obj(this, objectPrototype);
+      long[] index = {0};
+      method(
+          it,
+          "next",
+          0,
+          (ignored, args) -> {
+            if (index[0] < 0 || index[0] >= lengthOf(source)) {
+              index[0] = -1;
+              return iteration(UNDEFINED, true);
+            }
+            long i = index[0]++;
+            if (kind.equals("keys")) return iteration((double) i, false);
+            Object value = read(source, Long.toString(i));
+            return iteration(
+                kind.equals("entries") ? elements(new Object[] {(double) i, value}) : value, false);
+          });
+      it.properties.put(
+          iteratorKey, new Builtin(this, "[Symbol.iterator]", 0, (receiver, args) -> receiver));
+      return it;
+    }
+
+    private Object arrayFrom(Object self, Object[] args) {
+      Object input = arg(args, 0), map = arg(args, 1);
+      if (map != UNDEFINED && !typeOf(map).equals("function"))
+        throw new Error("TypeError", "Invalid mapping callback");
+      boolean construct =
+          self instanceof Closure fn
+              && !fn.method
+              && !fn.code.arrow()
+              && !fn.code.async()
+              && !fn.code.generator();
+      boolean iterable =
+          input instanceof String
+              || input instanceof Generator
+              || input instanceof Obj obj && obj.has(iteratorKey);
+      Obj src = iterable ? null : box(input);
+      long length = iterable ? 0 : lengthOf(src);
+      if (!construct && length > 4294967295L) throw new Error("RangeError", "Array length");
+      Obj out =
+          construct
+              ? requireObject(iterable ? constructUser(self) : constructUser(self, (double) length))
+              : array(length);
+      Cursor cursor = iterable ? new Cursor(input, false) : null;
+      long i = 0;
+      try {
+        while (iterable || i < length) {
+          tick();
+          String key = Long.toString(i);
+          Object v = iterable ? cursor.step(false) : read(src, key);
+          if (iterable && cursor.done) break;
+          if (map != UNDEFINED) v = invokeCallback(map, arg(args, 2), v, (double) i);
+          if (!out.extensible && !out.properties.containsKey(key)
+              || !out.attributes(key).configurable)
+            throw new Error("TypeError", "Cannot create element");
+          out.write(key, v);
+          i++;
+        }
+      } catch (Error e) {
+        if (iterable && !e.kind.equals("Cancelled")) cursor.close();
+        throw e;
+      }
+      assign(out, "length", (double) i);
+      return out;
+    }
+
+    private Object arrayExtra(Obj source, String name, Object[] args, long length) {
+      Object first = arg(args, 0), second = arg(args, 1);
+      int size = (int) Math.min(length, Integer.MAX_VALUE);
+      switch (name) {
+        case "concat" -> {
+          Obj out = speciesArray(source, 0);
+          long n = 0;
+          for (int a = -1; a < args.length; a++) {
+            Object v = a < 0 ? source : args[a];
+            if (v instanceof Obj part
+                && (part.has(spreadKey) ? truth(read(part, spreadKey)) : part.array)) {
+              long count = lengthOf(part);
+              if (n + count > 9007199254740991L) throw new Error("TypeError", "Too many items");
+              for (long k = 0; k < count; k++, n++) {
+                tick();
+                String key = Long.toString(k);
+                if (part.has(key)) createIndex(out, n, read(part, key));
+              }
+            } else createIndex(out, n++, v);
+          }
+          assign(out, "length", (double) n);
+          return out;
+        }
+        case "fill" -> {
+          int start = relative(second, size),
+              end = arg(args, 2) == UNDEFINED ? size : relative(args[2], size);
+          for (int i = start; i < end; i++) {
+            tick();
+            assign(source, Integer.toString(i), first);
+          }
+          return source;
+        }
+        case "copyWithin" -> {
+          int target = relative(first, size),
+              start = relative(second, size),
+              end = arg(args, 2) == UNDEFINED ? size : relative(args[2], size);
+          int count = Math.min(end - start, size - target);
+          for (int k = 0; k < count; k++) {
+            int offset = target > start ? count - 1 - k : k;
+            copyIndex(source, start + offset, source, target + offset, true);
+          }
+          return source;
+        }
+        case "reverse" -> {
+          for (long i = 0; i < length / 2; i++) {
+            tick();
+            long j = length - 1 - i;
+            String a = Long.toString(i), b = Long.toString(j);
+            boolean hasA = source.has(a);
+            Object left = hasA ? read(source, a) : UNDEFINED;
+            boolean hasB = source.has(b);
+            Object right = hasB ? read(source, b) : UNDEFINED;
+            if (hasB) assign(source, a, right);
+            else if (hasA) removeIndex(source, i);
+            if (hasA) assign(source, b, left);
+            else if (hasB) removeIndex(source, j);
+          }
+          return source;
+        }
+        case "with", "toReversed" -> {
+          if (length > 4294967295L) throw new Error("RangeError", "Array length");
+          long change = (long) number(first);
+          if (change < 0) change += length;
+          boolean reverse = name.equals("toReversed");
+          if (!reverse && (change < 0 || change >= length))
+            throw new Error("RangeError", "Invalid index");
+          Obj out = array(length);
+          for (long i = 0; i < length; i++) {
+            tick();
+            out.write(
+                Long.toString(i),
+                !reverse && i == change
+                    ? second
+                    : read(source, Long.toString(reverse ? length - 1 - i : i)));
+          }
+          return out;
+        }
+        case "sort", "toSorted" -> {
+          if (first != UNDEFINED && !typeOf(first).equals("function"))
+            throw new Error("TypeError", "Invalid comparator");
+          boolean copy = name.equals("toSorted");
+          Obj out = copy ? array(length) : source;
+          List<Object> values = new ArrayList<>();
+          for (long k = 0; k < length; k++) {
+            tick();
+            String key = Long.toString(k);
+            if (copy || source.has(key)) values.add(read(source, key));
+          }
+          try {
+            values.sort(
+                (x, y) -> {
+                  tick();
+                  if (x == UNDEFINED) return y == UNDEFINED ? 0 : 1;
+                  if (y == UNDEFINED) return -1;
+                  if (first == UNDEFINED) return string(x).compareTo(string(y));
+                  return (int) Math.signum(number(callback(first, x, y)));
+                });
+          } catch (IllegalArgumentException invalid) {
+            throw new Error("TypeError", "Inconsistent comparator");
+          }
+          int i = 0;
+          for (Object v : values) assign(out, Integer.toString(i++), v);
+          while (i < length) removeIndex(out, i++);
+          return out;
+        }
+        case "flat", "flatMap" -> {
+          if (name.equals("flatMap") && !typeOf(first).equals("function"))
+            throw new Error("TypeError", "Expected callback");
+          Obj out = speciesArray(source, 0);
+          flatten(
+              source,
+              out,
+              name.equals("flatMap") ? 1 : first == UNDEFINED ? 1 : integer(first),
+              name.equals("flatMap") ? first : UNDEFINED,
+              second,
+              0,
+              0);
+          return out;
+        }
+        default -> {
+          boolean shift = name.equals("shift"),
+              unshift = name.equals("unshift"),
+              copy = name.equals("toSpliced");
+          int start = shift || unshift ? 0 : relative(first, size);
+          int removed =
+              shift
+                  ? Math.min(size, 1)
+                  : unshift || args.length == 0
+                      ? 0
+                      : args.length == 1
+                          ? size - start
+                          : Math.clamp(integer(second), 0, size - start);
+          int offset = unshift ? 0 : shift ? args.length : Math.min(2, args.length);
+          int added = args.length - offset;
+          long newSize = length + added - removed;
+          if (newSize > 9007199254740991L) throw new Error("TypeError", "Invalid length");
+          if (copy && newSize > 4294967295L) throw new Error("RangeError", "Array length");
+          Obj out =
+              copy
+                  ? array(newSize)
+                  : shift || unshift ? array(removed) : speciesArray(source, removed);
+          if (copy) {
+            for (int i = 0; i < start; i++) copyIndex(source, i, out, i, false);
+            for (long i = start + removed; i < length; i++)
+              copyIndex(source, i, out, i - removed + added, false);
+          } else {
+            for (int i = 0; i < removed; i++) {
+              tick();
+              String key = Integer.toString(start + i);
+              if (source.has(key)) createIndex(out, i, read(source, key));
+            }
+            assign(out, "length", (double) removed);
+            if (added < removed) {
+              for (long k = start + removed; k < length; k++)
+                copyIndex(source, k, source, k - removed + added, true);
+              for (long k = length; k > newSize; ) removeIndex(source, --k);
+            } else if (added > removed)
+              for (long k = length; k > start + removed; ) {
+                k--;
+                copyIndex(source, k, source, k - removed + added, true);
+              }
+          }
+          for (int i = 0; i < added; i++)
+            assign(copy ? out : source, Integer.toString(start + i), args[offset + i]);
+          if (copy) return out;
+          assign(source, "length", (double) newSize);
+          if (shift) return out.get("0");
+          if (unshift) return (double) newSize;
+          return out;
+        }
+      }
+    }
+
+    private long flatten(
+        Obj src, Obj out, int depth, Object mapper, Object receiver, int nesting, long index) {
+      if (nesting > 128) throw new Error("RangeError", "Flatten depth");
+      long length = lengthOf(src);
+      for (long i = 0; i < length; i++) {
+        tick();
+        String key = Long.toString(i);
+        if (!src.has(key)) continue;
+        Object item = read(src, key);
+        if (mapper != UNDEFINED) item = invokeCallback(mapper, receiver, item, (double) i, src);
+        if (depth > 0 && item instanceof Obj o && o.array)
+          index = flatten(o, out, depth - 1, UNDEFINED, UNDEFINED, nesting + 1, index);
+        else createIndex(out, index++, item);
+      }
+      return index;
+    }
+
+    private Builtin arrayValues;
+    private final Symbol spreadKey = new Symbol("Symbol.isConcatSpreadable");
+
     private void arrays() {
       arrayPrototype.array = true;
       arrayPrototype.properties.put("length", 0d);
@@ -1626,12 +1934,63 @@ public final class Engine {
                 return result;
               });
       bind("Array", arrayConstructor);
+      arrayConstructor.properties.put(
+          speciesKey,
+          new Accessor(new Builtin(this, "get [Symbol.species]", 0, (self, a) -> self), null));
+      arrayConstructor.setAttributes(speciesKey, Attributes.INFO);
       arrayConstructor.properties.put("prototype", arrayPrototype);
       arrayPrototype.properties.put("constructor", arrayConstructor);
       arrayPrototype.setAttributes("constructor", Attributes.METHOD);
       method(
           arrayConstructor, "isArray", 1, (self, args) -> arg(args, 0) instanceof Obj o && o.array);
       method(arrayConstructor, "of", 0, this::arrayOf);
+      method(arrayConstructor, "from", 1, this::arrayFrom);
+      for (String kind : List.of("keys", "values", "entries"))
+        method(arrayPrototype, kind, 0, (self, args) -> arrayIterator(self, kind));
+      arrayValues = (Builtin) arrayPrototype.get("values");
+      arrayPrototype.properties.put(iteratorKey, arrayValues);
+      arrayPrototype.setAttributes(iteratorKey, Attributes.METHOD);
+      method(
+          arrayPrototype,
+          "toString",
+          0,
+          (self, args) -> {
+            Obj o = box(self);
+            Object join = read(o, "join");
+            return typeOf(join).equals("function") ? invokeCallback(join, o) : "[object Object]";
+          });
+      for (String name :
+          List.of(
+              "concat",
+              "fill",
+              "copyWithin",
+              "reverse",
+              "toReversed",
+              "with",
+              "shift",
+              "unshift",
+              "splice",
+              "toSpliced",
+              "sort",
+              "toSorted",
+              "flat",
+              "flatMap")) {
+        int arity =
+            switch (name) {
+              case "reverse", "toReversed", "shift" -> 0;
+              case "copyWithin", "with", "splice", "toSpliced" -> 2;
+              default -> 1;
+            };
+        method(
+            arrayPrototype,
+            name,
+            arity,
+            (self, args) -> {
+              Obj o = box(self);
+              return arrayExtra(o, name, args, lengthOf(o));
+            });
+      }
+
       for (String name :
           List.of(
               "map",
@@ -1648,6 +2007,10 @@ public final class Engine {
               "pop",
               "join",
               "slice",
+              "findLast",
+              "findLastIndex",
+              "lastIndexOf",
+              "reduceRight",
               "reduce")) {
         int arity =
             switch (name) {
@@ -1660,35 +2023,48 @@ public final class Engine {
             name,
             arity,
             (self, args) -> {
-              if (!(self instanceof Obj o) || !o.array)
-                throw new Error("TypeError", "Expected array");
+              Obj o = box(self);
               return arrayMethod(o, name, args);
             });
       }
     }
 
     private Object arrayMethod(Obj source, String name, Object[] args) {
-      long length = ((Double) source.get("length")).longValue();
+      long length = lengthOf(source);
+      boolean backward =
+          switch (name) {
+            case "lastIndexOf", "reduceRight", "findLast", "findLastIndex" -> true;
+            default -> false;
+          };
+      name =
+          switch (name) {
+            case "lastIndexOf" -> "indexOf";
+            case "reduceRight" -> "reduce";
+            case "findLast" -> "find";
+            case "findLastIndex" -> "findIndex";
+            default -> name;
+          };
       Object first = arg(args, 0), second = arg(args, 1);
       if (name.equals("push")) {
-        if (length + args.length > 4294967295L) throw new Error("RangeError", "Array length");
-        for (Object value : args) source.write(Long.toString(length++), value);
+        if (length + args.length > 9007199254740991L) throw new Error("TypeError", "Array length");
+        for (Object value : args) assign(source, Long.toString(length++), value);
+        assign(source, "length", (double) length);
         return (double) length;
       }
       if (name.equals("pop")) {
         if (!source.writable("length")) throw new Error("TypeError", "Read-only length");
         if (length == 0) return UNDEFINED;
         String key = Long.toString(--length);
-        Object last = source.get(key);
+        Object last = read(source, key);
         if (source instanceof Literal obj) obj.invalidate();
-        source.properties.remove(key);
-        source.properties.put("length", (double) length);
+        removeIndex(source, length);
+        assign(source, "length", (double) length);
         return last;
       }
       if (name.equals("at")) {
         long i = integer(first);
         if (i < 0) i += length;
-        return i < 0 || i >= length ? UNDEFINED : source.get(Long.toString(i));
+        return i < 0 || i >= length ? UNDEFINED : read(source, Long.toString(i));
       }
       boolean slice = name.equals("slice"),
           search = name.equals("includes") || name.equals("indexOf");
@@ -1699,19 +2075,25 @@ public final class Engine {
       if (!slice && !search && !name.equals("join") && !typeOf(first).equals("function"))
         throw new Error("TypeError", "Expected callback");
       int size = (int) Math.min(length, Integer.MAX_VALUE);
-      long from = slice ? relative(first, size) : search ? relative(second, size) : 0;
-      long end = slice && second != UNDEFINED ? relative(second, size) : length;
-      if (slice || name.equals("map") || name.equals("filter")) {
-        Object ctor = source.get("constructor");
-        if (ctor != UNDEFINED
-            && !(ctor instanceof Obj || ctor instanceof Host || ctor instanceof Error))
-          throw new Error("TypeError", "Invalid array constructor");
+      long from = slice ? relative(first, size) : 0;
+      if (search) {
+        long index = (long) number(second);
+        if (backward) {
+          long last =
+              args.length <= 1
+                  ? length - 1
+                  : index < 0 ? length + index : Math.min(length - 1, index);
+          if (last < 0) return -1d;
+          from = length - 1 - last;
+        } else from = index < 0 ? Math.max(0, length + index) : index;
       }
+
+      long end = slice && second != UNDEFINED ? relative(second, size) : length;
       Obj output =
           switch (name) {
-            case "slice" -> array(Math.max(0, end - from));
-            case "map" -> array(length);
-            case "filter" -> array(0);
+            case "slice" -> speciesArray(source, Math.max(0, end - from));
+            case "map" -> speciesArray(source, length);
+            case "filter" -> speciesArray(source, 0);
             default -> null;
           };
       StringBuilder joined = name.equals("join") ? new StringBuilder() : null;
@@ -1723,13 +2105,14 @@ public final class Engine {
             default -> false;
           };
       int kept = 0;
-      for (long i = from; i < end; i++) {
+      for (long cursor = from; cursor < end; cursor++) {
+        long i = backward ? length - 1 - cursor : cursor;
         if (--remaining < 0 || Thread.currentThread().isInterrupted()) cancel();
         String key = Long.toString(i);
         if (!visitHoles && !source.has(key)) continue;
-        Object value = source.get(key);
+        Object value = read(source, key);
         switch (name) {
-          case "slice" -> output.properties.put(Long.toString(i - from), value);
+          case "slice" -> createIndex(output, i - from, value);
           case "indexOf" -> {
             if (strictEqual(value, first)) return (double) i;
           }
@@ -1748,9 +2131,9 @@ public final class Engine {
           default -> {
             Object answer = invokeCallback(first, second, value, (double) i, source);
             switch (name) {
-              case "map" -> output.properties.put(key, answer);
+              case "map" -> createIndex(output, i, answer);
               case "filter" -> {
-                if (truth(answer)) output.write(Integer.toString(kept++), value);
+                if (truth(answer)) createIndex(output, kept++, value);
               }
               case "every" -> {
                 if (!truth(answer)) return false;
@@ -2074,6 +2457,10 @@ public final class Engine {
               (receiver, args) ->
                   new Symbol(args.length == 0 || args[0] == UNDEFINED ? "" : string(args[0])));
       bind("Symbol", symbol);
+      symbol.properties.put("species", speciesKey);
+      symbol.setAttributes("species", Attributes.FIXED);
+      symbol.properties.put("isConcatSpreadable", spreadKey);
+      symbol.setAttributes("isConcatSpreadable", Attributes.FIXED);
       symbol.properties.put("iterator", iteratorKey);
       symbol.setAttributes("iterator", Attributes.FIXED);
       symbol.properties.put("asyncIterator", asyncIteratorKey);
@@ -2560,9 +2947,10 @@ public final class Engine {
         Obj obj = requireObject(source);
         Object method = async ? read(obj, asyncIteratorKey) : UNDEFINED;
         if (method == UNDEFINED || method == null) method = read(obj, iteratorKey);
+        if (method == arrayValues && obj.array) return;
         if (method != UNDEFINED) iterator = requireObject(invokeCallback(method, obj));
         else if (obj instanceof Generator g && (async || !g.async)) iterator = obj;
-        else if (!obj.array || obj.has(iteratorKey)) throw new Error("TypeError", "Not iterable");
+        else throw new Error("TypeError", "Not iterable");
         if (iterator != null) advance = read(iterator, "next");
       }
 
@@ -2930,9 +3318,10 @@ public final class Engine {
           setter.caller = f;
           f.child = setter;
         }
-      } else if ((o.extensible || o.properties.containsKey(key)) && o.writable(key))
-        o.write(key, r[b]);
-      else if (f.code.strict()) throw new Error("TypeError", "Read-only property");
+      } else if ((o.extensible || o.properties.containsKey(key)) && o.writable(key)) {
+        if (o.array) o.write(key, r[b], f.code.strict());
+        else o.write(key, r[b]);
+      } else if (f.code.strict()) throw new Error("TypeError", "Read-only property");
     }
 
     void opPROTO(Frame f) {

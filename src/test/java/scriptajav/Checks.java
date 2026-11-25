@@ -120,6 +120,19 @@ public class Checks {
     eq("b", eval("new String('abc')[1];"));
     eq(true, eval("new Boolean(false) instanceof Boolean;"));
     eq(3d, eval("Object.fromEntries([['x',3]]).x;"));
+    eq(
+        "42",
+        eval("Array.prototype.reduceRight.call({0:2,get 1(){return 4;},length:2},(a,b)=>a+b,'');"));
+    eq(2d, eval("[1,,1].lastIndexOf(1);"));
+    eq(-1d, eval("[1,,1].lastIndexOf(1,-4);"));
+    eq("2,4,6", eval("Array.from([1,2,3],x=>x*2).join();"));
+    eq("1,4,5,3", eval("let a=[1,2,3];a.splice(1,1,4,5);a.join();"));
+    eq("2,3,3", eval("[1,2,3].copyWithin(0,1).join();"));
+    eq("1,2,3", eval("[[1],[2,3]].flat().join();"));
+    eq(true, eval("let a=[,2];let b=a.toReversed();(1 in b)&&!(0 in a);"));
+    eq("1,3", eval("[3,1].toSorted((a,b)=>a-b).join();"));
+    eq(4d, eval("const it=[4].values();it.next().value;"));
+    fails("TypeError", () -> eval("delete Array.prototype[Symbol.iterator];const [n]=[1];"));
     fileChecks();
     typedCalls();
     // Exercise a jump spanning several generated methods in both directions.
