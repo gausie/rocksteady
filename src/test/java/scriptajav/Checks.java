@@ -248,6 +248,13 @@ public class Checks {
         eval("new Intl.NumberFormat('en-US',{minimumFractionDigits:2}).format(1234.5);"));
     eq("group", eval("new Intl.NumberFormat('en-US').formatToParts(1234.5)[1].type;"));
     fails("RangeError", () -> eval("new Intl.NumberFormat('en',{maximumFractionDigits:-1});"));
+    eq(
+        260d,
+        eval(
+            "let a=new"
+                + " Uint8Array([4]);a.constructor={[Symbol.species]:Uint16Array};a.map(x=>x+256)[0];"));
+    eq("1,2", eval("new Uint8Array([1,2]).toLocaleString('en-US');"));
+    eq("2.1.1970", eval("Intl.DateTimeFormat('de',{timeZone:'UTC'}).format(86400000);"));
     fileChecks();
     typedCalls();
     // Exercise a jump spanning several generated methods in both directions.

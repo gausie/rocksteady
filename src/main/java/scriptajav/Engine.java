@@ -1684,6 +1684,11 @@ public final class Engine {
           });
       method(
           objectPrototype,
+          "toLocaleString",
+          0,
+          (s, a) -> invokeCallback(read(box(s), "toString"), s));
+      method(
+          objectPrototype,
           "isPrototypeOf",
           1,
           (self, a) -> {
@@ -2539,6 +2544,14 @@ public final class Engine {
             Object join = read(o, "join");
             return typeOf(join).equals("function") ? invokeCallback(join, o) : "[object Object]";
           });
+      method(
+          arrayPrototype,
+          "toLocaleString",
+          0,
+          (s, a) -> {
+            Obj o = box(s);
+            return localeJoin(o, lengthOf(o), a);
+          });
       arrayToString = (Builtin) arrayPrototype.get("toString");
       for (String name :
           List.of(
@@ -2600,8 +2613,25 @@ public final class Engine {
       }
     }
 
+    Object localeJoin(Obj source, long length, Object[] args) {
+      StringBuilder out = new StringBuilder();
+      for (long i = 0; i < length; i++) {
+        tick();
+        if (i > 0) out.append(',');
+        Object value = read(source, Long.toString(i));
+        if (value == UNDEFINED || value == null) continue;
+        Object fn = read(box(value), "toLocaleString");
+        out.append(string(invokeCallback(fn, value, arg(args, 0), arg(args, 1))));
+        if (out.length() > 16777216) throw new Error("RangeError", "String length limit");
+      }
+      return out.toString();
+    }
+
     Object arrayMethod(Obj source, String name, Object[] args) {
-      long length = lengthOf(source);
+      return arrayMethod(source, name, args, lengthOf(source), false);
+    }
+
+    Object arrayMethod(Obj source, String name, Object[] args, long length, boolean typed) {
       boolean backward =
           switch (name) {
             case "lastIndexOf", "reduceRight", "findLast", "findLastIndex" -> true;
@@ -2680,7 +2710,7 @@ public final class Engine {
         long i = backward ? length - 1 - cursor : cursor;
         if (--remaining < 0 || Thread.currentThread().isInterrupted()) cancel();
         String key = Long.toString(i);
-        if (!visitHoles && !source.has(key)) continue;
+        if ((!visitHoles && !typed || name.equals("indexOf")) && !source.has(key)) continue;
         Object value = read(source, key);
         switch (name) {
           case "slice" -> createIndex(output, i - from, value);

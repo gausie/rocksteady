@@ -433,7 +433,7 @@ final class BinaryData {
   }
 
   private Typed copy(Kind kind, Obj src) {
-    long n = r.lengthOf(src);
+    long n = src instanceof Typed typed ? typed.count() : r.lengthOf(src);
     Typed out = allocate(kind, n);
     for (int i = 0; i < n; i++) {
       r.tick();
@@ -471,6 +471,68 @@ final class BinaryData {
     Kind k = constructors.get(self);
     if (k == null) throw type();
     return k;
+  }
+
+  private Typed species(Typed source, Object... args) {
+    Object c = r.read(source, "constructor");
+    if (c == UNDEFINED) return make(source.kind, args);
+    Object species = r.read(r.requireObject(c), r.speciesKey);
+    if (species == UNDEFINED || species == null || constructors.get(species) == source.kind)
+      return make(source.kind, args);
+    Obj ctor = r.requireObject(species);
+    if (!r.constructor(ctor)
+        || !(r.constructReflect(ctor, args, ctor) instanceof Typed out)
+        || out.kind.big() != source.kind.big()) throw type();
+    out.check();
+    if (args.length == 1 && out.count() < (double) args[0]) throw type();
+    return out;
+  }
+
+  private Typed transform(Typed t, String name, Object[] args) {
+    int length = t.count();
+    if (name.equals("slice")) {
+      int start = relative(arg(args, 0), length),
+          end = arg(args, 1) == UNDEFINED ? length : relative(args[1], length);
+      int size = Math.max(0, end - start);
+      Typed out = species(t, (double) size);
+      if (size == 0) return out;
+      t.check();
+      size = Math.min(size, t.count() - start);
+      if (out.kind == t.kind && size > 0) {
+        System.arraycopy(
+            t.buffer.bytes,
+            t.offset + start * t.kind.bytes,
+            out.buffer.bytes,
+            out.offset,
+            size * t.kind.bytes);
+      } else
+        for (int i = 0; i < size; i++) {
+          r.tick();
+          out.write(Integer.toString(i), t.get(Integer.toString(i + start)));
+        }
+      return out;
+    }
+    Object callback = arg(args, 0), receiver = arg(args, 1);
+    if (!typeOf(callback).equals("function")) throw type();
+    boolean map = name.equals("map");
+    Typed out = map ? species(t, (double) length) : null;
+    List<Object> kept = map ? null : new ArrayList<>();
+    for (int i = 0; i < length; i++) {
+      r.tick();
+      String key = Integer.toString(i);
+      Object value = t.get(key);
+      Object result = r.invokeCallback(callback, receiver, value, (double) i, t);
+      if (map) out.write(key, result);
+      else if (truth(result)) kept.add(value);
+    }
+    if (!map) {
+      out = species(t, (double) kept.size());
+      for (int i = 0; i < kept.size(); i++) {
+        r.tick();
+        out.write(Integer.toString(i), kept.get(i));
+      }
+    }
+    return out;
   }
 
   private void typedArrays() {
@@ -513,7 +575,7 @@ final class BinaryData {
             other.check();
             if (t.kind.big() != other.kind.big()) throw type();
           }
-          long length = r.lengthOf(src);
+          long length = src instanceof Typed typed ? typed.count() : r.lengthOf(src);
           if (offset + length > t.count()) throw range();
           if (src instanceof Typed other && t.buffer == other.buffer) src = copy(t.kind, other);
           for (int k = 0; k < length; k++) {
@@ -531,13 +593,10 @@ final class BinaryData {
           int n = t.count();
           int start = relative(arg(a, 0), n);
           int end = arg(a, 1) == UNDEFINED ? n : relative(a[1], n);
-          return new Typed(
-              r,
-              t.prototype,
-              t.kind,
-              t.buffer,
-              t.offset + start * t.kind.bytes,
-              t.fixed < 0 && arg(a, 1) == UNDEFINED ? -1 : Math.max(0, end - start) * t.kind.bytes);
+          double offset = t.offset + start * t.kind.bytes;
+          return t.fixed < 0 && arg(a, 1) == UNDEFINED
+              ? species(t, t.buffer, offset)
+              : species(t, t.buffer, offset, (double) Math.max(0, end - start));
         });
     for (String name :
         List.of(
@@ -576,6 +635,8 @@ final class BinaryData {
           (s, a) -> {
             Typed t = (Typed) view(s, true);
             t.check();
+            if (name.equals("slice") || name.equals("map") || name.equals("filter"))
+              return transform(t, name, a);
             Object result =
                 switch (name) {
                   case "keys", "values", "entries" -> r.arrayIterator(t, name);
@@ -587,12 +648,21 @@ final class BinaryData {
                           t.count());
                   case "reverse", "fill", "copyWithin", "with", "toReversed" ->
                       r.arrayExtra(t, name, a, t.count());
-                  default -> r.arrayMethod(t, name, a);
+                  default -> r.arrayMethod(t, name, a, t.count(), true);
                 };
             if (result instanceof Obj o && o.array) return copy(t.kind, o);
             return result;
           });
     }
+    r.method(
+        typedProto,
+        "toLocaleString",
+        0,
+        (s, a) -> {
+          Typed t = (Typed) view(s, true);
+          t.check();
+          return r.localeJoin(t, t.count(), a);
+        });
     typedProto.properties.put(r.iteratorKey, typedProto.get("values"));
     typedProto.setAttributes(r.iteratorKey, Attributes.METHOD);
     typedProto.properties.put("toString", r.arrayToString);

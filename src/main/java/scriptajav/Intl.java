@@ -610,11 +610,19 @@ final class Intl {
                     ? DateFormat.getDateInstance(ds, locale)
                     : DateFormat.getDateTimeInstance(ds, ts, locale);
       else {
-        StringJoiner date = new StringJoiner("/"), time = new StringJoiner(":");
-        for (String n :
-            locale.getCountry().equals("US")
-                ? List.of("month", "day", "year")
-                : List.of("day", "month", "year")) {
+        String patternOrder =
+            DateFormat.getDateInstance(DateFormat.SHORT, locale)
+                    instanceof SimpleDateFormat shortDate
+                ? shortDate.toPattern()
+                : "y/M/d";
+        String separator =
+            patternOrder.contains(".") ? "." : patternOrder.contains("-") ? "-" : "/";
+        StringJoiner date = new StringJoiner(separator), time = new StringJoiner(":");
+        List<String> order = new ArrayList<>(List.of("year", "month", "day"));
+        order.sort(
+            Comparator.comparingInt(
+                n -> patternOrder.indexOf(n.equals("month") ? 'M' : n.charAt(0))));
+        for (String n : order) {
           String v = getOption(n);
           if (v != null)
             date.add(
