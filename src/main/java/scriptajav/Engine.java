@@ -662,6 +662,18 @@ public final class Engine {
     }
 
     final Symbol primitiveKey = new Symbol("Symbol.toPrimitive");
+    final Symbol matchKey = new Symbol("Symbol.match"),
+        searchKey = new Symbol("Symbol.search"),
+        matchAllKey = new Symbol("Symbol.matchAll");
+    Obj regexPrototype;
+
+    void regexes() {
+      if (regexPrototype == null) {
+        regexPrototype = new Obj(this, objectPrototype);
+        Regex.install(this, regexPrototype);
+      }
+    }
+
     final Symbol splitKey = new Symbol("Symbol.split"), replaceKey = new Symbol("Symbol.replace");
     final Symbol tagKey = new Symbol("Symbol.toStringTag");
     final Obj functionPrototype = new Obj(this, objectPrototype);
@@ -1507,27 +1519,29 @@ public final class Engine {
             String name =
                 tag instanceof String text
                     ? text
-                    : v instanceof DateValue
-                        ? "Date"
-                        : v == null
-                            ? "Null"
-                            : v == UNDEFINED
-                                ? "Undefined"
-                                : v instanceof Obj o && o.array
-                                    ? "Array"
-                                    : v instanceof String
-                                        ? "String"
-                                        : v instanceof Double
-                                            ? "Number"
-                                            : v instanceof Boolean
-                                                ? "Boolean"
-                                                : v instanceof BigInteger
-                                                    ? "BigInt"
-                                                    : v instanceof Symbol
-                                                        ? "Symbol"
-                                                        : typeOf(v).equals("function")
-                                                            ? "Function"
-                                                            : "Object";
+                    : v instanceof Regex
+                        ? "RegExp"
+                        : v instanceof DateValue
+                            ? "Date"
+                            : v == null
+                                ? "Null"
+                                : v == UNDEFINED
+                                    ? "Undefined"
+                                    : v instanceof Obj o && o.array
+                                        ? "Array"
+                                        : v instanceof String
+                                            ? "String"
+                                            : v instanceof Double
+                                                ? "Number"
+                                                : v instanceof Boolean
+                                                    ? "Boolean"
+                                                    : v instanceof BigInteger
+                                                        ? "BigInt"
+                                                        : v instanceof Symbol
+                                                            ? "Symbol"
+                                                            : typeOf(v).equals("function")
+                                                                ? "Function"
+                                                                : "Object";
             return "[object " + name + "]";
           });
       method(objectConstructor, "hasOwn", 2, (s, a) -> box(arg(a, 0)).owns(propertyKey(arg(a, 1))));
@@ -1591,6 +1605,24 @@ public final class Engine {
       functionPrototype.setAttributes("constructor", Attributes.METHOD);
       method(
           functionPrototype,
+          "apply",
+          2,
+          (fn, a) -> {
+            if (!typeOf(fn).equals("function")) throw new Error("TypeError", "Expected callable");
+            Object input = arg(a, 1);
+            if (input == null || input == UNDEFINED) return invokeCallback(fn, arg(a, 0));
+            Obj list = requireObject(input);
+            long length = lengthOf(list);
+            if (length > 65536) throw new Error("RangeError", "Too many arguments");
+            Object[] args = new Object[(int) length];
+            for (int k = 0; k < length; k++) {
+              tick();
+              args[k] = read(list, Integer.toString(k));
+            }
+            return invokeCallback(fn, arg(a, 0), args);
+          });
+      method(
+          functionPrototype,
           "call",
           1,
           (fn, args) ->
@@ -1638,6 +1670,7 @@ public final class Engine {
                       : args[0] instanceof Symbol ? display(args[0]) : string(args[0]));
       install("String", ctor);
       StringMethods.install(this, ctor);
+      Regex.strings(this, stringPrototype);
       ctor.construct = (self, a) -> box(a.length == 0 ? "" : string(a[0]));
       ctor.properties.put("prototype", stringPrototype);
       stringPrototype.properties.put("constructor", ctor);
@@ -2604,6 +2637,7 @@ public final class Engine {
       defer("Iterator", this::iterators);
       for (String name : List.of("Map", "WeakMap", "Set", "WeakSet"))
         defer(name, () -> Keyed.install(this, name));
+      defer("RegExp", this::regexes);
       defer("Date", () -> DateValue.install(this));
       bind("Infinity", Double.POSITIVE_INFINITY);
       defer(
@@ -2661,11 +2695,19 @@ public final class Engine {
               "asyncDispose")) {
         symbol.properties.put(
             key,
-            key.equals("replace")
-                ? replaceKey
-                : key.equals("split")
-                    ? splitKey
-                    : key.equals("toPrimitive") ? primitiveKey : new Symbol("Symbol." + key));
+            key.equals("match")
+                ? matchKey
+                : key.equals("search")
+                    ? searchKey
+                    : key.equals("matchAll")
+                        ? matchAllKey
+                        : key.equals("replace")
+                            ? replaceKey
+                            : key.equals("split")
+                                ? splitKey
+                                : key.equals("toPrimitive")
+                                    ? primitiveKey
+                                    : new Symbol("Symbol." + key));
         symbol.setAttributes(key, Attributes.FIXED);
       }
 
@@ -3365,6 +3407,12 @@ public final class Engine {
       enter(f, data);
     }
 
+    void opREGEXP(Frame f) {
+      var i = next(f);
+      regexes();
+      f.regs[i.dest()] = new Regex(this, (Regex.Literal) i.data());
+    }
+
     void opREBIND(Frame f) {
       next(f);
       Env copy = new Env(f.env.parent);
@@ -3545,6 +3593,7 @@ public final class Engine {
       var data = i.data();
       var r = f.regs;
 
+      if (r[a] == null || r[a] == UNDEFINED) throw new Error("TypeError", "Nullish base");
       Object key = data instanceof Integer slot ? propertyKey(r[slot]) : data;
       if (key instanceof PrivateName p) {
         key = f.env.resolve(p.id()).value;
@@ -3603,6 +3652,7 @@ public final class Engine {
       var data = i.data();
       var r = f.regs;
 
+      if (r[a] == null || r[a] == UNDEFINED) throw new Error("TypeError", "Nullish base");
       Object key = data instanceof Integer slot ? propertyKey(r[slot]) : data;
       if (key instanceof PrivateName p) {
         key = f.env.resolve(p.id()).value;

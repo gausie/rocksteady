@@ -180,6 +180,11 @@ public class Checks {
     eq("v1=1000", eval("let a=[];for(let i=0;i<3;i++)a.push(()=>i);`v${a[1]()}=${1_000}`;"));
     eq(1d, eval("function* g(){}let o={[g()]:1};o[String(g())];"));
     eq("x", eval("let s=Symbol();let k={[Symbol.toPrimitive](){return s;}};let o={[k]:'x'};o[s];"));
+    eq("ab,AB", eval("'ab AB'.match(/ab/gi).join(',');"));
+    eq("b", eval("/(?<letter>b)/.exec('abc').groups.letter;"));
+    eq("b-a", eval("'ab'.replace(/(a)(b)/,'$2-$1');"));
+    eq(0d, eval("let x=0;try{null[{toString(){x++;}}]++;}catch(e){}x;"));
+    eq(3d, eval("Math.max.apply(null,[1,3,2]);"));
     fileChecks();
     typedCalls();
     // Exercise a jump spanning several generated methods in both directions.

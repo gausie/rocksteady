@@ -5,6 +5,7 @@ import java.util.regex.*;
 
 final class Compiler {
   enum Op {
+    REGEXP,
     REBIND,
     PULL,
     APPEND,
@@ -1677,13 +1678,40 @@ final class Compiler {
     return prefix ? next : old;
   }
 
+  private int regex() {
+    int begin = pos + 1;
+    end = begin;
+    boolean bracket = false;
+    while (end < source.length()) {
+      char c = source.charAt(end++);
+      if (c == 92) {
+        if (end >= source.length() || terminator(source.charAt(end))) break;
+        end++;
+        continue;
+      }
+      if (terminator(c)) break;
+      if (c == '[') bracket = true;
+      if (c == ']') bracket = false;
+      if (c == '/' && !bracket) {
+        String body = source.substring(begin, end - 1);
+        int start = end;
+        while (end < source.length() && idPart(source.codePointAt(end)))
+          end += Character.charCount(source.codePointAt(end));
+        String flags = source.substring(start, end);
+        advance();
+        return emit(Op.REGEXP, builder.alloc(), 0, 0, new Regex.Literal(body, flags));
+      }
+    }
+    throw syntax("Unterminated regular expression");
+  }
+
   private int template() {
     int result = -1;
     while (true) {
       end--;
       String text = scanString((char) 96);
       int literal = value(text);
-      result = result < 0 ? literal : emit(Op.ADD, builder.alloc(), result, literal, null);
+      result = result < 0 ? literal : emit(Op.ADD, builder.alloc(), result, literal, "+");
       if (source.charAt(end - 1) == 96) {
         advance();
         return result;
@@ -1692,7 +1720,7 @@ final class Compiler {
       int part = expression(1);
       if (!token.equals("}")) throw syntax("Unclosed interpolation");
       part = emit(Op.UNARY, builder.alloc(), part, 0, "string");
-      result = emit(Op.ADD, builder.alloc(), result, part, null);
+      result = emit(Op.ADD, builder.alloc(), result, part, "+");
     }
   }
 
@@ -1862,7 +1890,8 @@ final class Compiler {
         }
       }
       return emit(Op.UNARY, builder.alloc(), arg, 0, op);
-    } else if (token.equals("`")) r = template();
+    } else if (token.equals("/") || token.equals("/=")) r = regex();
+    else if (token.equals("`")) r = template();
     else if (take("true")) r = value(true);
     else if (take("false")) r = value(false);
     else if (take("null")) r = value(null);
