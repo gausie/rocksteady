@@ -159,7 +159,8 @@ public final class Engine {
     int calls;
 
     Object lexicalThis;
-    boolean classConstructor, method;
+    boolean classConstructor, method, derived, implicit;
+    Obj home;
     List<Element> initializers;
 
     Closure(Realm owner, Code code, Env outer) {
@@ -828,6 +829,25 @@ public final class Engine {
       ctor.properties.put("name", body.name() == null ? "" : body.name());
       ctor.setAttributes("name", Attributes.INFO);
       Obj prototype = (Obj) ctor.get("prototype");
+      ctor.home = prototype;
+      if (body.base() >= 0) {
+        ctor.derived = true;
+        ctor.implicit = body.implicit();
+        Object base = registers[body.base()];
+        if (base == null) prototype.prototype = null;
+        else {
+          if (!(base instanceof Closure
+              || base instanceof Builtin
+              || base instanceof ErrorConstructor))
+            throw new Error("TypeError", "Invalid superclass");
+          Obj parent = (Obj) base;
+          Object proto = read(parent, "prototype");
+          if (proto != null && !(proto instanceof Obj))
+            throw new Error("TypeError", "Invalid superclass prototype");
+          prototype.prototype = (Obj) proto;
+          ctor.prototype = parent;
+        }
+      }
       ctor.setAttributes("prototype", Attributes.FIXED);
       prototype.setAttributes("constructor", Attributes.METHOD);
       var statics = new ArrayList<Element>();
@@ -846,6 +866,7 @@ public final class Engine {
         Closure fn = spec.code() == null ? null : new Closure(this, spec.code(), scope);
         if (fn != null) {
           fn.method = true;
+          fn.home = spec.isStatic() ? ctor : prototype;
           fn.properties.put(
               "name",
               (spec.kind() == Op.GETTER ? "get " : spec.kind() == Op.SETTER ? "set " : "") + name);
@@ -869,10 +890,7 @@ public final class Engine {
       return boundary(
           () -> {
             Frame called = frame(fn, args, Frame.DISCARD);
-            Object proto = c.get("prototype");
-            called.receiver = new Obj(this, proto instanceof Obj o ? o : objectPrototype);
-            called.constructing = true;
-            initialize((Obj) called.receiver, called.callee.initializers);
+            prepareConstruction(called, args, c);
             return execute(called);
           });
     }
@@ -2555,7 +2573,9 @@ public final class Engine {
       return boundary(
           () -> {
             boolean strict = caller != null && caller.code.strict();
-            Code code = new Compiler(text).evalCode(strict);
+            Compiler parser = new Compiler(text);
+            parser.directFunctionEval = caller != null && caller.callee != null;
+            Code code = parser.evalCode(strict);
             Env scope = new Env(caller == null ? globals : caller.env);
             Frame frame = new Frame(code, scope, Frame.SCRIPT);
             frame.receiver = caller == null ? globalObject : caller.receiver;
@@ -3554,7 +3574,75 @@ public final class Engine {
       r[d] = new Literal(this);
     }
 
+    private void prepareConstruction(Frame f, Object[] args, Closure target) {
+      f.constructing = true;
+      if (f.callee.derived) {
+        f.receiver = EMPTY;
+        if (f.env == f.callee.outer) f.env = new Env(f.env);
+        f.env.cells.put("@target", new Cell(true, target));
+        if (f.callee.implicit) superCall(f, args);
+      } else {
+        Object proto = target.get("prototype");
+        f.receiver = new Obj(this, proto instanceof Obj o ? o : objectPrototype);
+        initialize((Obj) f.receiver, f.callee.initializers);
+      }
+    }
+
+    private Object superCall(Frame f, Object[] args) {
+      if (!f.constructing || f.callee == null || !f.callee.derived)
+        throw new Error("ReferenceError", "Invalid super call");
+      Closure target = (Closure) f.env.resolve("@target").get();
+      Obj base = f.callee.prototype;
+      Object value;
+      if (base instanceof Closure c) {
+        value =
+            boundary(
+                () -> {
+                  Frame call = frame(c, args, Frame.DISCARD);
+                  prepareConstruction(call, args, target);
+                  return execute(call);
+                });
+      } else {
+        if (base instanceof Builtin b) {
+          if (b.construct != null) value = b.construct.apply(UNDEFINED, args);
+          else if (b == arrayConstructor) value = b.body.apply(UNDEFINED, args);
+          else if (b == promiseConstructor) value = constructPromise(arg(args, 0));
+          else if (b == objectConstructor || b.get("prototype") == iteratorPrototype)
+            value = new Obj(this, objectPrototype);
+          else throw new Error("TypeError", "Invalid base constructor");
+        } else if (base instanceof ErrorConstructor) {
+          Obj obj = new Obj(this, objectPrototype);
+          if (args.length > 0) obj.write("message", string(args[0]));
+          value = obj;
+        } else throw new Error("TypeError", "Missing base constructor");
+        if (value instanceof Obj obj && target.get("prototype") instanceof Obj proto)
+          obj.prototype = proto;
+      }
+      if (f.receiver != EMPTY) throw new Error("ReferenceError", "Duplicate super call");
+      f.receiver = requireObject(value);
+      initialize((Obj) value, f.callee.initializers);
+      return value;
+    }
+
+    void opNEW_TARGET(Frame f) {
+      var i = next(f);
+      f.regs[i.dest()] =
+          !f.constructing
+              ? UNDEFINED
+              : f.callee.derived ? f.env.resolve("@target").get() : f.callee;
+    }
+
+    void opSUPER(Frame f) {
+      var i = next(f);
+      if ((boolean) i.data()) {
+        if (f.callee == null || f.callee.home == null)
+          throw new Error("ReferenceError", "Missing home object");
+        f.regs[i.dest()] = f.callee.home.prototype;
+      } else f.regs[i.dest()] = new Builtin(this, "super", 0, (s, a) -> superCall(f, a));
+    }
+
     void opTHIS(Frame f) {
+      if (f.receiver == EMPTY) throw new Error("ReferenceError", "Must call super first");
       var i = next(f);
       var d = i.dest();
       var r = f.regs;
@@ -3834,10 +3922,7 @@ public final class Engine {
             || called.code.arrow()
             || called.code.generator()
             || called.code.async()) throw new Error("TypeError", "Generator is not constructible");
-        Object proto = ((Closure) r[a]).get("prototype");
-        called.receiver = new Obj(this, proto instanceof Obj o ? o : objectPrototype);
-        called.constructing = true;
-        initialize((Obj) called.receiver, called.callee.initializers);
+        prepareConstruction(called, args, called.callee);
         {
           called.caller = f;
           f.child = called;
@@ -4049,7 +4134,12 @@ public final class Engine {
           if (f.constructing
               && !(f.result instanceof Obj
                   || f.result instanceof Host
-                  || f.result instanceof Error)) f.result = f.receiver;
+                  || f.result instanceof Error)) {
+            if (f.callee.derived && f.result != UNDEFINED)
+              throw new Error("TypeError", "Invalid derived constructor return");
+            if (f.receiver == EMPTY) throw new Error("ReferenceError", "Missing super call");
+            f.result = f.receiver;
+          }
           if (top == null) return f.result;
           if (f.dest != Frame.DISCARD) top.regs[f.dest] = f.result;
           continue;

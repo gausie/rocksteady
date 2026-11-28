@@ -5,6 +5,8 @@ import java.util.regex.*;
 
 final class Compiler {
   enum Op {
+    SUPER,
+    NEW_TARGET,
     REGEXP,
     REBIND,
     PULL,
@@ -90,7 +92,7 @@ final class Compiler {
     int registers;
     Loop loop;
     int tryDepth;
-    boolean strict, generator, async, usesArguments, arrow;
+    boolean strict, generator, async, usesArguments, arrow, topArrow;
     final Deque<Set<String>> varScopes = new ArrayDeque<>();
     final Set<String> vars = new HashSet<>();
 
@@ -116,7 +118,9 @@ final class Compiler {
   private final String source;
   private int end, pos, depth;
   private String token;
-  private Builder builder = new Builder();
+  private final Builder scriptBuilder = new Builder();
+  private Builder builder = scriptBuilder;
+  boolean directFunctionEval;
   private Map<String, Binding> scope;
 
   private final boolean ts;
@@ -806,12 +810,14 @@ final class Compiler {
 
   record ClassMethod(Object name, boolean isStatic, Op kind, Code code) {}
 
-  record ClassBody(String name, Code constructor, List<ClassMethod> methods) {}
+  record ClassBody(
+      String name, Code constructor, List<ClassMethod> methods, int base, boolean implicit) {}
 
   private int classBody(boolean declaration) {
-    String id = token.equals("{") && !declaration ? null : name();
+    String id = (token.equals("{") || token.equals("extends")) && !declaration ? null : name();
     if (declaration) declare(id, new Binding(false, null));
     if (ts && token.equals("<")) group();
+    int base = take("extends") ? expression(13) : -1;
     if (ts && take("implements")) {
       do {
         type();
@@ -903,6 +909,7 @@ final class Compiler {
     if (!privateUses.isEmpty()) privateUses.peek().addAll(uses);
     else if (!uses.isEmpty()) throw syntax("Undeclared private name");
     builder.strict = strict;
+    boolean implicit = constructor == null;
     if (constructor == null)
       constructor =
           new Code(
@@ -916,7 +923,12 @@ final class Compiler {
               0,
               List.of(new Instruction(Op.ENTER, 0, 0, 0, Map.of(), pos)));
     int result =
-        emit(Op.CLASS, builder.alloc(), 0, 0, new ClassBody(id, constructor, List.copyOf(methods)));
+        emit(
+            Op.CLASS,
+            builder.alloc(),
+            0,
+            0,
+            new ClassBody(id, constructor, List.copyOf(methods), base, implicit));
     if (declaration) emit(Op.INIT, 0, result, 0, id);
     return result;
   }
@@ -1477,6 +1489,7 @@ final class Compiler {
     builder = new Builder();
     builder.async = async;
     builder.arrow = true;
+    builder.topArrow = parent == scriptBuilder || parent.topArrow;
     builder.strict = parent.strict;
     if (params.isEmpty()) {
       if (token.equals("(")) params.addAll(parameters());
@@ -1778,9 +1791,25 @@ final class Compiler {
       return value(true);
     }
     boolean construct = take("new");
-    if (take("(")) {
+    boolean parent = false;
+    if (construct && take(".")) {
+      if ((builder == scriptBuilder || builder.topArrow) && !directFunctionEval)
+        throw syntax("new.target outside function");
+      need("target");
+      construct = false;
+      r = emit(Op.NEW_TARGET, builder.alloc(), 0, 0, null);
+    } else if (take("super")) {
+      parent = !token.equals("(");
+      if (parent && !token.equals(".") && !token.equals("[")) throw syntax("Invalid super");
+      r = emit(Op.SUPER, builder.alloc(), 0, 0, parent);
+    } else if (take("(")) {
       r = expression(1);
-      while (take(",")) r = expression(1);
+      if (take(",")) {
+        do {
+          r = expression(1);
+        } while (take(","));
+        r = emit(Op.MOVE, builder.alloc(), r, 0, null);
+      }
       need(")");
     } else if (take("this")) r = emit(Op.THIS, builder.alloc(), 0, 0, null);
     else if (take("[")) {
@@ -1970,7 +1999,8 @@ final class Compiler {
           emit(Op.PUT, 0, r, v, key);
           return v;
         }
-        receiver = r;
+        receiver = parent ? emit(Op.THIS, builder.alloc(), 0, 0, null) : r;
+        parent = false;
         r = emit(Op.PROPERTY, builder.alloc(), r, 0, key);
         if (!construct && min == 1 && COMPOUND.contains(token)) return compound(r, receiver, key);
       } else if (!construct && !lineBefore && (token.equals("++") || token.equals("--"))) {
@@ -1985,7 +2015,7 @@ final class Compiler {
           do {
             if (take("...")) args.add(emit(Op.SPREAD, builder.alloc(), expression(1), 0, null));
             else args.add(expression(1));
-          } while (take(","));
+          } while (take(",") && !token.equals(")"));
           need(")");
         }
         r =

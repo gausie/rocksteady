@@ -185,6 +185,18 @@ public class Checks {
     eq("b-a", eval("'ab'.replace(/(a)(b)/,'$2-$1');"));
     eq(0d, eval("let x=0;try{null[{toString(){x++;}}]++;}catch(e){}x;"));
     eq(3d, eval("Math.max.apply(null,[1,3,2]);"));
+    eq(
+        7d,
+        eval(
+            "class A{constructor(x){this.x=x;}f(){return this.x;}}class B extends A{z=2;f(){return"
+                + " super.f()+this.z;}}new B(5).f();"));
+    eq(
+        true,
+        eval("class I extends Iterator{next(){return {done:true};}}new I() instanceof Iterator;"));
+    fails(
+        "ReferenceError",
+        () -> eval("class A{}class B extends A{constructor(){this.x=1;super();}}new B();"));
+    fails("SyntaxError", () -> eval("new.target;"));
     fileChecks();
     typedCalls();
     // Exercise a jump spanning several generated methods in both directions.

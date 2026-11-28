@@ -47,6 +47,13 @@ final class Regex extends Obj {
       char c = source.charAt(i);
       if (c == 92 && i + 1 < source.length()) {
         char next = source.charAt(++i);
+        if (cls
+            && unicode
+            && "wWdDsS".indexOf(next) >= 0
+            && ((i > 2 && source.charAt(i - 2) == '-' && source.charAt(i - 3) != '[')
+                || (i + 2 < source.length()
+                    && source.charAt(i + 1) == '-'
+                    && source.charAt(i + 2) != ']'))) throw syntax();
         if (unicode
             && (next == 'p' || next == 'P' || next == 'u')
             && source.startsWith("{", i + 1)) {
@@ -168,8 +175,8 @@ final class Regex extends Obj {
     Matcher m = pattern.matcher(new Input(owner, text));
     try {
       return m.find(start) && (!sticky || m.start() == start) ? m : null;
-    } catch (StackOverflowError e) {
-      throw new Error("RangeError", "Regular expression recursion limit");
+    } catch (IndexOutOfBoundsException | StackOverflowError e) {
+      throw new Error("RangeError", "Regular expression matching limit");
     }
   }
 
