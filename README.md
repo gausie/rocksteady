@@ -93,7 +93,7 @@ The compiler emits register instructions as an intermediate representation for v
 
 The preview supports optional chaining, nullish coalescing, logical assignment, abstract equality, exponentiation and BigInt arithmetic. Java BigInteger values cross the host boundary as BigInt. The engine limits BigInt results to roughly one million bits.
 
-The preview also supports simple arrows, async functions, generator suspension, static named imports, selected array and string methods, and numeric intrinsics. See [COVERAGE.md](COVERAGE.md) for missing semantics. Unsupported programs may fail or produce incorrect results.
+The preview also handles destructuring, iteration, async generators, base class fields, static named imports, selected array and string methods, numeric intrinsics, keyed collections, dates, buffers and typed arrays. See [COVERAGE.md](COVERAGE.md) for missing semantics. Unsupported programs may fail or produce incorrect results.
 
 Run [examples/Embed.java](examples/Embed.java) with the distribution JAR on the classpath to exercise host-supplied modules. Each runModule call links a new graph and returns a snapshot of the entry exports. Imports within that graph read live bindings. Module identifiers default to exact host map keys. Call realm.drainJobs() after evaluation to process queued promise reactions. The CLI does this automatically.
 

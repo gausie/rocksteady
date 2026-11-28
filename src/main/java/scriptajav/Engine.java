@@ -576,7 +576,12 @@ public final class Engine {
   static final class Frame {
     Frame caller, child;
     Baseline program;
-    Object yielded;
+
+    // The program counter already identifies the suspension and its live registers.
+    Instruction suspension() {
+      return code.instructions().get(pc - 1);
+    }
+
     ActiveTry active;
     // Nonnegative destinations name the caller register for a JS-to-JS call.
     static final int DISCARD = -3;
@@ -590,8 +595,6 @@ public final class Engine {
     int depth;
     Object result = UNDEFINED;
     Closure callee;
-    Realm.Cursor delegate;
-    boolean awaiting;
     int yieldSlot = -1;
     boolean constructing;
     Object receiver = UNDEFINED;
@@ -1050,7 +1053,7 @@ public final class Engine {
         Obj item = (Obj) boundary(() -> resume(g, operation, input));
         Frame frame = g.suspended;
         Object value = item.get("value");
-        if (frame != null && frame.awaiting) {
+        if (frame != null && "await".equals(frame.suspension().data())) {
           Promise awaited = resolved(value);
           awaited.observe(
               () -> resumeAsync(g, awaited.rejected ? "throw" : "next", awaited.result, response));
@@ -1078,10 +1081,12 @@ public final class Engine {
       try {
         int slot = frame.yieldSlot;
         frame.yieldSlot = -1;
-        if (frame.delegate != null && !operation.equals("return")) {
-          frame.delegate.operation = operation;
-          frame.delegate.input = input;
-          frame.delegate = null;
+        if (slot >= 0
+            && "delegate".equals(frame.suspension().data())
+            && !operation.equals("return")) {
+          Cursor delegate = (Cursor) frame.regs[frame.suspension().right()];
+          delegate.operation = operation;
+          delegate.input = input;
         } else if (slot >= 0)
           switch (operation) {
             case "return" -> unwind(frame, input, null);
@@ -3306,15 +3311,7 @@ public final class Engine {
     }
 
     void opYIELD(Frame f) {
-      var i = next(f);
-      var a = i.left();
-      var d = i.dest();
-      var r = f.regs;
-
-      f.delegate = "delegate".equals(i.data()) ? (Cursor) r[i.right()] : null;
-      f.awaiting = "await".equals(i.data());
-      f.yieldSlot = d;
-      f.yielded = r[a];
+      f.yieldSlot = next(f).dest();
     }
 
     void opTHROW(Frame f) {
@@ -3988,7 +3985,7 @@ public final class Engine {
             }
           }
           f.program.run(this, f);
-          if (f.yieldSlot >= 0) return f.yielded;
+          if (f.yieldSlot >= 0) return f.regs[f.suspension().left()];
           if (f.child != null) {
             top = f.child;
             f.child = null;
