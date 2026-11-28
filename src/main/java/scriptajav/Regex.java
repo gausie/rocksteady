@@ -213,7 +213,8 @@ final class Regex extends Obj {
     if (!pattern.namedGroups().isEmpty()) {
       groups = new Obj(owner, null);
       spans = new Obj(owner, null);
-      for (var entry : pattern.namedGroups().entrySet()) {
+      for (var entry :
+          pattern.namedGroups().entrySet().stream().sorted(Map.Entry.comparingByValue()).toList()) {
         String key = entry.getValue().toString();
         groups.write(entry.getKey(), out.get(key));
         if (indices != null) spans.write(entry.getKey(), indices.get(key));

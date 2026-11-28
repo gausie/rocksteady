@@ -205,7 +205,7 @@ public final class Engine {
     }
   }
 
-  private static Object propertyKey(Object value) {
+  static Object propertyKey(Object value) {
     if (value instanceof Obj o) value = primitive(o, "string");
     return value instanceof Symbol ? value : display(value);
   }
@@ -764,6 +764,8 @@ public final class Engine {
     }
 
     Object invokeCallback(Object fn, Object receiver, Object... args) {
+      if (fn instanceof Reflection proxy)
+        return boundary(() -> proxy.invoke(receiver, args, false));
       if (fn instanceof Builtin nativeFn)
         return boundary(() -> nativeFn.body.apply(receiver, args));
       if (fn instanceof Host h) return importValue(h.invoke(args));
@@ -879,6 +881,44 @@ public final class Engine {
       }
       initialize(ctor, statics);
       return ctor;
+    }
+
+    boolean constructor(Obj o) {
+      if (o instanceof Reflection proxy) return proxy.constructible();
+      if (o instanceof Closure c)
+        return !c.method && !c.code.arrow() && !c.code.async() && !c.code.generator();
+      return o instanceof ErrorConstructor
+          || o instanceof Builtin b
+              && (b.construct != null
+                  || b == promiseConstructor
+                  || b == arrayConstructor
+                  || b == objectConstructor
+                  || b.get("prototype") == functionPrototype
+                  || iteratorPrototype != null && b.get("prototype") == iteratorPrototype);
+    }
+
+    Object constructReflect(Obj fn, Object[] args, Obj newTarget) {
+      if (fn instanceof Reflection p) return boundary(() -> p.invoke(UNDEFINED, args, true));
+      Object value;
+      if (fn instanceof Builtin b) {
+        if (b.construct != null) value = b.construct.apply(UNDEFINED, args);
+        else if (b == arrayConstructor || b == objectConstructor)
+          value = b.body.apply(UNDEFINED, args);
+        else if (b == promiseConstructor) value = constructPromise(arg(args, 0));
+        else if (b.get("prototype") == iteratorPrototype
+            && iteratorPrototype != null
+            && fn != newTarget) value = new Obj(this, iteratorPrototype);
+        else throw new Error("TypeError", "Invalid constructor");
+      } else value = constructUser(fn, args);
+      if (fn != newTarget
+          && value instanceof Obj o
+          && read(newTarget, "prototype") instanceof Obj proto
+          && o != proto) {
+        for (Obj a = proto; a != null; a = a.prototype)
+          if (a == o) throw new Error("TypeError", "Prototype cycle");
+        o.prototype = proto;
+      }
+      return value;
     }
 
     private Object constructUser(Object fn, Object... args) {
@@ -1169,7 +1209,7 @@ public final class Engine {
       return o;
     }
 
-    private Obj descriptor(Obj target, Object key) {
+    Obj descriptor(Obj target, Object key) {
       var desc = new Obj(this, objectPrototype);
       Object value = target.properties.get(key);
       Attributes flags = target.attributes(key);
@@ -1211,7 +1251,11 @@ public final class Engine {
       return new Description(value, getter, setter, writable, enumerable, configurable);
     }
 
-    private void define(Obj target, Object key, Obj desc) {
+    void define(Obj target, Object key, Obj desc) {
+      if (target instanceof Reflection proxy) {
+        if (!proxy.defineKey(key, desc)) throw new Error("TypeError", "Proxy rejected definition");
+        return;
+      }
       applyDescription(target, key, description(desc));
     }
 
@@ -1302,6 +1346,10 @@ public final class Engine {
     }
 
     private void assign(Obj obj, Object key, Object value) {
+      if (obj instanceof Reflection) {
+        obj.write(key, value);
+        return;
+      }
       Object current = obj.get(key);
       if (current instanceof Accessor acc) {
         if (acc.write == null) throw new Error("TypeError", "Missing setter");
@@ -1337,7 +1385,10 @@ public final class Engine {
             Object v = arg(a, 0), proto = arg(a, 1);
             if (v == null || v == UNDEFINED || proto != null && !(proto instanceof Obj))
               throw new Error("TypeError", "Invalid prototype");
-            if (v instanceof Obj o && o.prototype != proto) {
+            if (v instanceof Reflection proxy) {
+              if (!Reflection.setProto(proxy, proto))
+                throw new Error("TypeError", "Invalid prototype");
+            } else if (v instanceof Obj o && o.prototype != proto) {
               if (!o.extensible) throw new Error("TypeError", "Non-extensible");
               for (Obj p = (Obj) proto; p != null; p = p.prototype)
                 if (p == o) throw new Error("TypeError", "Prototype cycle");
@@ -1505,14 +1556,15 @@ public final class Engine {
           1,
           (self, args) -> {
             Object input = arg(args, 0);
-            if (input instanceof Obj obj) obj.extensible = false;
+            if (input instanceof Obj obj && !Reflection.extensions(obj, true))
+              throw new Error("TypeError", "Unable to prevent extensions");
             return input;
           });
       method(
           objectConstructor,
           "isExtensible",
           1,
-          (self, args) -> arg(args, 0) instanceof Obj obj && obj.extensible);
+          (self, args) -> arg(args, 0) instanceof Obj obj && Reflection.extensions(obj, false));
       objectConstructor.properties.put("prototype", objectPrototype);
       objectPrototype.properties.put("constructor", objectConstructor);
       objectPrototype.setAttributes("constructor", Attributes.METHOD);
@@ -1564,7 +1616,7 @@ public final class Engine {
           });
       method(objectConstructor, "hasOwn", 2, (s, a) -> box(arg(a, 0)).owns(propertyKey(arg(a, 1))));
       method(objectConstructor, "is", 2, (s, a) -> Objects.equals(arg(a, 0), arg(a, 1)));
-      method(objectConstructor, "getPrototypeOf", 1, (s, a) -> box(arg(a, 0)).prototype);
+      method(objectConstructor, "getPrototypeOf", 1, (s, a) -> Reflection.proto(box(arg(a, 0))));
       method(
           objectConstructor,
           "getOwnPropertyNames",
@@ -1588,7 +1640,7 @@ public final class Engine {
             if (obj instanceof BinaryData.Typed t && t.indexed(key)) {
               return t.validIndex(key) ? t.describe(key) : UNDEFINED;
             }
-            return obj.properties.containsKey(key) ? descriptor(obj, key) : UNDEFINED;
+            return Reflection.desc(obj, key);
           });
       method(
           objectConstructor,
@@ -2148,8 +2200,7 @@ public final class Engine {
       arrayConstructor.properties.put("prototype", arrayPrototype);
       arrayPrototype.properties.put("constructor", arrayConstructor);
       arrayPrototype.setAttributes("constructor", Attributes.METHOD);
-      method(
-          arrayConstructor, "isArray", 1, (self, args) -> arg(args, 0) instanceof Obj o && o.array);
+      method(arrayConstructor, "isArray", 1, (self, args) -> Reflection.isArray(arg(args, 0)));
       method(arrayConstructor, "of", 0, this::arrayOf);
       method(arrayConstructor, "from", 1, this::arrayFrom);
       for (String kind : List.of("keys", "values", "entries"))
@@ -2661,6 +2712,7 @@ public final class Engine {
       defer("Iterator", this::iterators);
       for (String name : List.of("Map", "WeakMap", "Set", "WeakSet"))
         defer(name, () -> Keyed.install(this, name));
+      defer("Proxy Reflect", () -> Reflection.install(this));
       defer("Temporal", () -> new Temporal(this));
       defer("RegExp", this::regexes);
       defer("Date", () -> DateValue.install(this));
@@ -3694,6 +3746,11 @@ public final class Engine {
           throw new Error("TypeError", "Invalid private receiver");
       }
       if (!(r[a] instanceof Obj o)) throw new Error("TypeError", "Expected object");
+      if (o instanceof Reflection proxy) {
+        if (!proxy.store(key, r[b]) && f.code.strict())
+          throw new Error("TypeError", "Proxy rejected assignment");
+        return;
+      }
       if (o instanceof BinaryData.Typed t && t.indexed(key)) {
         t.write(key, r[b]);
         return;
@@ -3910,7 +3967,11 @@ public final class Engine {
       }
       if (r[a] instanceof Closure fn && fn.classConstructor && i.op() != Op.CONSTRUCT)
         throw new Error("TypeError", "Class requires new");
-      if (i.op() == Op.EVAL && r[a] == evalFunction) r[d] = evaluate(arg(args, 0), f);
+      if (r[a] instanceof Reflection proxy) {
+        Object[] actual = args;
+        r[d] =
+            boundary(() -> proxy.invoke(b < 0 ? UNDEFINED : r[b], actual, i.op() == Op.CONSTRUCT));
+      } else if (i.op() == Op.EVAL && r[a] == evalFunction) r[d] = evaluate(arg(args, 0), f);
       else if (i.op() == Op.CONSTRUCT && promiseConstructor != null && r[a] == promiseConstructor)
         r[d] = constructPromise(arg(args, 0));
       else if (i.op() == Op.CONSTRUCT && r[a] instanceof Builtin ctor && ctor.construct != null)
@@ -4025,6 +4086,12 @@ public final class Engine {
           throw new Error("TypeError", "Invalid private receiver");
       }
       if (r[a] == null || r[a] == UNDEFINED) throw new Error("TypeError", "Missing receiver");
+      if (r[a] instanceof Reflection proxy) {
+        boolean ok = Reflection.delete(proxy, key);
+        if (!ok && f.code.strict()) throw new Error("TypeError", "Proxy rejected deletion");
+        r[d] = ok;
+        return;
+      }
       if (r[a] instanceof Obj target) {
         if (target instanceof BinaryData.Typed t && t.validIndex(key)
             || !target.attributes(key).configurable
@@ -4186,8 +4253,10 @@ public final class Engine {
     if (value instanceof String) return "string";
     if (value instanceof Boolean) return "boolean";
     if (value instanceof Symbol) return "symbol";
-    if (value instanceof Host || value instanceof Closure || value instanceof Builtin)
-      return "function";
+    if (value instanceof Reflection p && p.callable
+        || value instanceof Host
+        || value instanceof Closure
+        || value instanceof Builtin) return "function";
     return "object";
   }
 
@@ -4320,8 +4389,7 @@ public final class Engine {
       if (y instanceof Error)
         return key.equals("name") || key.equals("message") || key.equals("constructor");
       if (!(y instanceof Obj target)) throw new Error("TypeError", "Expected object");
-      for (Obj obj = target; obj != null; obj = obj.prototype) if (obj.has(key)) return true;
-      return false;
+      return target.has(key);
     }
     if (op.equals("instanceof")) {
       if (y instanceof Builtin b && b == b.owner.objectConstructor) {

@@ -205,6 +205,10 @@ public class Checks {
         "RangeError",
         () -> eval("Temporal.PlainDate.from({year:2023,month:2,day:29},{overflow:'reject'});"));
     fails("SyntaxError", () -> eval("function f(){eval('super()');} f();"));
+    eq(4d, eval("let p=new Proxy({x:3},{get(t,k,r){return Reflect.get(t,k,r)+1;}});p.x;"));
+    eq(1d, eval("let o={};Reflect.set(o,'k',1);o.k;"));
+    fails("TypeError", () -> eval("Reflect.construct(function(){},[],Array.prototype.map);"));
+    fails("TypeError", () -> eval("let v=Proxy.revocable({},{});v.revoke();v.proxy.x;"));
     fileChecks();
     typedCalls();
     // Exercise a jump spanning several generated methods in both directions.
