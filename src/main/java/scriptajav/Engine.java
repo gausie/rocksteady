@@ -4662,7 +4662,8 @@ public final class Engine {
       var a = i.left();
       var d = i.dest();
       var r = f.regs;
-      r[d] = r[a] instanceof Obj target ? target.enumerate() : Collections.emptyIterator();
+      r[d] =
+          r[a] == null || r[a] == UNDEFINED ? Collections.emptyIterator() : box(r[a]).enumerate();
     }
 
     void opNEXT_KEY(Frame f) {

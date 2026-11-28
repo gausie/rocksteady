@@ -1153,7 +1153,30 @@ final class Compiler {
 
   private void binding(int input, String mode, boolean defaults) {
     enter();
-    if (!pattern()) {
+    if (mode.equals("assign")
+        && probe(
+            () -> {
+              if (pattern()) bindingGroup();
+              else if (identifier(token)) advance();
+              else return token.equals("(");
+              return token.equals("[")
+                  || token.equals(".")
+                  || token.equals("?.")
+                  || token.equals("(");
+            })) {
+      int start = mark(), target = primary(2);
+      var ref = builder.instructions.getLast();
+      for (int i = start; i < mark(); i++) {
+        var op = builder.instructions.get(i);
+        if (op.op == Op.OPTIONAL && op.dest == target)
+          throw early("Optional chain in assignment pattern");
+      }
+      if (ref.dest != target || ref.op != Op.PROPERTY)
+        throw syntax("Expected assignment reference");
+      builder.instructions.removeLast();
+      int value = defaults ? fallback(input, null) : input;
+      emit(Op.PUT, 0, ref.right > 0 ? ref.right - 1 : ref.left, value, ref.data);
+    } else if (!pattern()) {
       String id = name();
       if (mode.equals("param")) parameterType();
       bindValue(id, defaults ? fallback(input, id) : input, mode);
@@ -1342,24 +1365,33 @@ final class Compiler {
     for (int exit : loop.exits) patch(exit, mark());
   }
 
-  private void forOf(boolean await) {
+  private void forEachLoop(boolean await) {
     String mode = Set.of("let", "var", "const").contains(token) ? advance() : "assign";
     int lhs = pos;
     if (pattern()) bindingGroup();
     else name();
-    need("of");
+    boolean keys = take("in");
+    if (keys && await) throw early("for await requires of");
+    if (!keys) need("of");
     int source = expression(1);
+    if (keys) while (take(",")) source = expression(1);
     need(")");
     int body = pos;
-    int it = emit(Op.ITER, builder.alloc(), source, await ? 1 : 0, null);
+    int it = emit(keys ? Op.KEYS : Op.ITER, builder.alloc(), source, await ? 1 : 0, null);
     int env = emit(Op.SAVE_ENV, builder.alloc(), 0, 0, null);
     int start = mark();
-    int result = emit(Op.PULL, builder.alloc(), it, 0, null);
-    if (await) result = emit(Op.YIELD, builder.alloc(), result, 0, "await");
-    int done = emit(Op.PROPERTY, builder.alloc(), result, 0, "done");
-    int finish = mark();
-    emit(Op.TRUE, 0, done, 0, null);
-    int value = emit(Op.PROPERTY, builder.alloc(), result, 0, "value");
+    int finish, value;
+    if (keys) {
+      finish = mark();
+      value = emit(Op.NEXT_KEY, builder.alloc(), it, 0, null);
+    } else {
+      int result = emit(Op.PULL, builder.alloc(), it, 0, null);
+      if (await) result = emit(Op.YIELD, builder.alloc(), result, 0, "await");
+      int done = emit(Op.PROPERTY, builder.alloc(), result, 0, "done");
+      finish = mark();
+      emit(Op.TRUE, 0, done, 0, null);
+      value = emit(Op.PROPERTY, builder.alloc(), result, 0, "value");
+    }
 
     var outer = scope;
     int enter = mark();
@@ -1381,7 +1413,7 @@ final class Compiler {
     builder.loop = parent;
     emit(Op.EXIT_LOOP, 0, env, 0, start);
     for (int exit : loop.exits) patch(exit, mark());
-    emit(Op.CLOSE, 0, it, 0, null);
+    if (!keys) emit(Op.CLOSE, 0, it, 0, null);
     patch(finish, mark());
   }
 
@@ -1420,27 +1452,12 @@ final class Compiler {
             if (Set.of("let", "var", "const").contains(token)) advance();
             if (pattern()) bindingGroup();
             else name();
-            return take("of") && !token.equals("=>");
+            return token.equals("in") || take("of") && !token.equals("=>");
           })) {
-        forOf(await);
+        forEachLoop(await);
         return;
       }
       if (await) throw syntax("Expected for-await-of");
-      if (token.equals("var") && FOR_IN.matcher(source).region(end, source.length()).lookingAt()) {
-        advance();
-        String id = name();
-        need("in");
-        builder.vars.add(id);
-        for (var names : builder.varScopes) names.add(id);
-        int target = expression(1);
-        need(")");
-        int iterator = emit(Op.KEYS, builder.alloc(), target, 0, null);
-        int start = mark();
-        int key = emit(Op.NEXT_KEY, builder.alloc(), iterator, 0, null);
-        emit(Op.SET, 0, key, 0, id);
-        loopBody(start, start);
-        return;
-      }
       var outer = scope;
       boolean lexical = token.equals("let") || token.equals("const");
       if (lexical) {
@@ -1695,7 +1712,6 @@ final class Compiler {
   private final Builder root = builder;
 
   private static final String ID = "[a-zA-Z_$][a-zA-Z_$0-9]*+";
-  private static final Pattern FOR_IN = Pattern.compile("\\s+" + ID + "\\s+in\\b");
   private static final Pattern ARROW =
       Pattern.compile(
           "(?:async[ \\t]++)?(?:"

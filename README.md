@@ -87,6 +87,10 @@ The default `Engine.Execution.TIERED` mode attempts specialization on call 64 or
 
 Specialization supports numeric locals, arithmetic, comparisons, branches, loops, some nonescaping literals and a single unary callback from an immutable global binding. Dynamic callback results can stay boxed until a numeric operation consumes them. Argument guards run before guest effects. The compiler declines functions with unsupported control flow, unresolved initialization, more than 256 input registers or more than 512 instructions. The general path handles other inputs and functions.
 
+## Application compatibility
+
+Run `./gradlew compatibility` for five [offline npm package fixtures and two TypeScript workflows](src/test/compat/README.md). These checks also run with `check` on each tracked commit. CommonJS tests supply a local module.exports wrapper. The runtime has no Node package loader.
+
 ## Preview scope
 
 The compiler emits register instructions as an intermediate representation for var, let, const, function declarations, anonymous functions, calls, assignment, lexical blocks, if/else, while, return, throw, try/catch/finally, basic arithmetic, comparisons and strict equality. Functions capture mutable environments. Object literals support data properties, shorthand methods, accessors, dot and bracket access, assignment, method receivers and literal __proto__ inheritance. Sparse array literals support indexed writes and length changes. Symbol keys preserve identity. String primitives support indexing and padStart/padEnd.

@@ -84,3 +84,9 @@ tasks.register('verifyEager', JavaExec) {
         }
     }
 }
+
+tasks.register('compatibility', JavaExec) {
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'scriptajav.Compatibility'
+}
+check.dependsOn compatibility
