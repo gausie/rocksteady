@@ -255,6 +255,13 @@ public class Checks {
                 + " Uint8Array([4]);a.constructor={[Symbol.species]:Uint16Array};a.map(x=>x+256)[0];"));
     eq("1,2", eval("new Uint8Array([1,2]).toLocaleString('en-US');"));
     eq("2.1.1970", eval("Intl.DateTimeFormat('de',{timeZone:'UTC'}).format(86400000);"));
+    eq(1d, eval("let n=0,o={x:4},key={toString(){n++;return 'x'}};o[key]++;n;"));
+    eq(
+        6d,
+        eval(
+            "let p={get x(){return this.y}},o={__proto__:p,y:6,m(){return ()=>super.x}};o.m()();"));
+    fails("ReferenceError", () -> eval("let o={m(){delete super.x}};o.m();"));
+    fails("TypeError", () -> eval("Date.prototype.toLocaleString.call({});"));
     fileChecks();
     typedCalls();
     // Exercise a jump spanning several generated methods in both directions.

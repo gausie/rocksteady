@@ -137,7 +137,7 @@ final class Intl {
   }
 
   Obj options(Object v, boolean coerce) {
-    if (v == UNDEFINED) return obj();
+    if (v == UNDEFINED) return new Obj(r, null);
     return coerce ? r.box(v) : r.requireObject(v);
   }
 
@@ -154,6 +154,28 @@ final class Intl {
   Value check(Object v, String kind) {
     if (v instanceof Value t && t.kind.equals(kind)) return t;
     throw type();
+  }
+
+  Object localDate(double t, String method, Object[] args) {
+    Obj defaults = arg(args, 1) == UNDEFINED ? new Obj(r, null) : new Obj(r, r.box(args[1]));
+    boolean date = !method.equals("toLocaleTimeString"),
+        time = !method.equals("toLocaleDateString");
+    boolean empty = true;
+    for (String key :
+        "weekday year month day dayPeriod hour minute second fractionalSecondDigits dateStyle timeStyle"
+            .split(" ")) {
+      if (r.read(defaults, key) == UNDEFINED) continue;
+      if (!date && key.equals("dateStyle") || !time && key.equals("timeStyle")) throw type();
+      empty = false;
+    }
+    if (empty) {
+      if (date)
+        for (String key : List.of("year", "month", "day")) defaults.properties.put(key, "numeric");
+      if (time)
+        for (String key : List.of("hour", "minute", "second"))
+          defaults.properties.put(key, "numeric");
+    }
+    return new Value(r.objectPrototype, "DateTimeFormat", arg(args, 0), defaults).date(t, null);
   }
 
   Object format(Object v, Object[] args) {

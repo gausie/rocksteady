@@ -631,6 +631,12 @@ public final class Engine {
     int depth;
     Object result = UNDEFINED;
     Closure callee;
+    Obj evalHome;
+
+    Obj home() {
+      return callee == null ? evalHome : callee.home;
+    }
+
     int yieldSlot = -1;
     boolean constructing;
     Object receiver = UNDEFINED;
@@ -2991,12 +2997,13 @@ public final class Engine {
             Compiler parser = new Compiler(text);
             if (caller != null && caller.callee != null) {
               parser.directFunctionEval = !caller.code.arrow();
-              parser.allowSuperProperty = caller.callee.method || caller.callee.classConstructor;
+              parser.allowSuperProperty = caller.home() != null;
               parser.allowSuperCall = caller.callee.derived;
             }
             Code code = parser.evalCode(strict);
             Env scope = new Env(caller == null ? globals : caller.env);
             Frame frame = new Frame(code, scope, Frame.SCRIPT);
+            frame.evalHome = caller == null ? null : caller.home();
             frame.receiver = caller == null ? globalObject : caller.receiver;
             frame.pc = 1;
             enter(frame, code.instructions().getFirst().data());
@@ -3214,7 +3221,7 @@ public final class Engine {
 
     private Intl international;
 
-    private Intl international() {
+    Intl international() {
       if (international == null) international = new Intl(this);
       return international;
     }
@@ -4261,9 +4268,8 @@ public final class Engine {
     void opSUPER(Frame f) {
       var i = next(f);
       if ((boolean) i.data()) {
-        if (f.callee == null || f.callee.home == null)
-          throw new Error("ReferenceError", "Missing home object");
-        f.regs[i.dest()] = f.callee.home.prototype;
+        if (f.home() == null) throw new Error("ReferenceError", "Missing home object");
+        f.regs[i.dest()] = f.home().prototype;
       } else f.regs[i.dest()] = new Builtin(this, "super", 0, (s, a) -> superCall(f, a));
     }
 
@@ -4364,6 +4370,13 @@ public final class Engine {
       if (r[b] == null || r[b] instanceof Obj) ((Obj) r[a]).prototype = (Obj) r[b];
     }
 
+    void opPROPERTY_KEY(Frame f) {
+      var i = next(f);
+      Object base = f.regs[i.right()];
+      if (base == null || base == UNDEFINED) throw new Error("TypeError", "Nullish base");
+      f.regs[i.dest()] = propertyKey(f.regs[i.left()]);
+    }
+
     void opPROPERTY(Frame f) {
       var i = next(f);
       var a = i.left();
@@ -4432,11 +4445,11 @@ public final class Engine {
           if (acc.read == null) r[d] = UNDEFINED;
           else {
             if (!(acc.read instanceof Closure)) {
-              r[d] = invokeCallback(acc.read, o);
+              r[d] = invokeCallback(acc.read, i.right() > 0 ? r[i.right() - 1] : o);
               return;
             }
             Frame getter = frame(acc.read, new Object[0], d);
-            getter.receiver = o;
+            getter.receiver = i.right() > 0 ? r[i.right() - 1] : o;
             {
               getter.caller = f;
               f.child = getter;
@@ -4481,7 +4494,11 @@ public final class Engine {
         fn.properties.put("name", named.id());
       } else fn = new Closure(this, (Code) data, f.env);
       fn.method = i.right() != 0;
-      if (fn.code.arrow()) fn.lexicalThis = f.receiver;
+      if (fn.method) fn.home = (Obj) r[i.left()];
+      if (fn.code.arrow()) {
+        fn.lexicalThis = f.receiver;
+        fn.home = f.home();
+      }
       r[d] = fn;
     }
 
@@ -4644,6 +4661,7 @@ public final class Engine {
       var data = i.data();
       var r = f.regs;
 
+      if (i.right() > 0) throw new Error("ReferenceError", "Cannot delete super property");
       if (a < 0) {
         Cell cell = f.env.find((String) data);
         if (cell != null && cell.intrinsic && globalObject.attributes(data).configurable()) {

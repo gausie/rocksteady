@@ -18,6 +18,7 @@ final class Compiler {
     STEP,
     REST,
     CLOSE,
+    PROPERTY_KEY,
     COERCE,
     COPY,
     VALUE,
@@ -1837,6 +1838,7 @@ final class Compiler {
   }
 
   private int compound(int old, int receiver, Object key) {
+    if (receiver >= 0 && key instanceof Integer) key = normalizeKey().data;
     String assignment = advance();
     String op = assignment.substring(0, assignment.length() - 1);
     Op branch = shortCircuit(op);
@@ -1856,14 +1858,23 @@ final class Compiler {
     return result;
   }
 
+  private Instruction normalizeKey() {
+    var ref = builder.instructions.removeLast();
+    int key = emit(Op.PROPERTY_KEY, builder.alloc(), (int) ref.data, ref.left, null);
+    var normalized = new Instruction(Op.PROPERTY, ref.dest, ref.left, ref.right, key, ref.offset);
+    builder.instructions.add(normalized);
+    return normalized;
+  }
+
   private int update(int value, String op, boolean prefix) {
     var ref = builder.instructions.getLast();
     if (ref.dest != value || ref.op != Op.GET && ref.op != Op.PROPERTY)
       throw syntax("Invalid update target");
+    if (ref.op == Op.PROPERTY && ref.data instanceof Integer) ref = normalizeKey();
     int old = builder.alloc(), next = builder.alloc();
     emit(Op.UPDATE, next, value, old, op);
     if (ref.op == Op.GET) emit(Op.SET, 0, next, 0, ref.data);
-    else emit(Op.PUT, 0, ref.left, next, ref.data);
+    else emit(Op.PUT, 0, ref.right > 0 ? ref.right - 1 : ref.left, next, ref.data);
     return prefix ? next : old;
   }
 
@@ -1987,7 +1998,8 @@ final class Compiler {
                 i, new Instruction(Op.OPTIONAL, value, ins.left, 1, ins.data, ins.offset));
         }
         builder.instructions.set(
-            mark() - 1, new Instruction(Op.DELETE, value, last.left, 0, last.data, last.offset));
+            mark() - 1,
+            new Instruction(Op.DELETE, value, last.left, last.right, last.data, last.offset));
         return value;
       }
       if (mark() == start + 1 && last.op == Op.GET) {
@@ -2100,7 +2112,7 @@ final class Compiler {
           if (define == Op.GETTER && !method.params.isEmpty()
               || define == Op.SETTER && method.params.size() != 1)
             throw syntax("Invalid accessor arity");
-          v = emit(Op.FUNCTION, builder.alloc(), 0, 1, method);
+          v = emit(Op.FUNCTION, builder.alloc(), r, 1, method);
           emit(Op.NAME, v, v, define == Op.GETTER ? 1 : define == Op.SETTER ? 2 : 0, key);
         } else {
           if (!(key instanceof String) || gen || async) throw syntax("Missing property value");
@@ -2236,8 +2248,8 @@ final class Compiler {
           return v;
         }
         receiver = parent ? emit(Op.THIS, builder.alloc(), 0, 0, null) : r;
+        r = emit(Op.PROPERTY, builder.alloc(), r, parent ? receiver + 1 : 0, key);
         parent = false;
-        r = emit(Op.PROPERTY, builder.alloc(), r, 0, key);
         if (!construct && min == 1 && COMPOUND.contains(token)) return compound(r, receiver, key);
       } else if (!construct && !lineBefore && (token.equals("++") || token.equals("--"))) {
         if (guards != null) throw syntax("Invalid optional update");

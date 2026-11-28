@@ -171,6 +171,15 @@ final class DateValue extends Obj {
     r.method(ctor, "UTC", 7, (s, a) -> construct(a, true));
     for (String key : List.of("valueOf", "getTime"))
       r.method(proto, key, 0, (s, a) -> date(s).time);
+    for (String name : List.of("toLocaleString", "toLocaleDateString", "toLocaleTimeString"))
+      r.method(
+          proto,
+          name,
+          0,
+          (s, a) -> {
+            double t = date(s).time;
+            return Double.isNaN(t) ? "Invalid Date" : r.international().localDate(t, name, a);
+          });
     r.method(proto, "setTime", 1, (s, a) -> date(s).time = clip(number(arg(a, 0))));
     r.method(
         proto,
