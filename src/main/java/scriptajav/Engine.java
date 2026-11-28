@@ -25,11 +25,11 @@ public final class Engine {
 
   public static final class Error extends RuntimeException {
     public final String kind;
-    private Object thrown = this;
+    Object thrown = this;
 
-    private static Error guest(Object value) {
+    static Error guest(Object value) {
       if (value instanceof Error e) return e;
-      Error error = new Error("Throw", display(value));
+      Error error = new Error(value instanceof ErrorValue v ? v.kind : "Throw", display(value));
       error.thrown = value;
       return error;
     }
@@ -134,18 +134,49 @@ public final class Engine {
     return result.toString();
   }
 
-  private static final class ErrorConstructor extends Obj implements Host {
+  static final class ErrorValue extends Obj {
     final String kind;
 
-    ErrorConstructor(Realm realm, String name) {
-      super(realm, realm.functionPrototype);
+    ErrorValue(Realm realm, Obj proto, String kind) {
+      super(realm, proto);
+      this.kind = kind;
+    }
+
+    void detail(String name, Object value) {
+      properties.put(name, value);
+      setAttributes(name, Attributes.METHOD);
+    }
+  }
+
+  private static final class ErrorConstructor extends Obj implements Host {
+    final String kind;
+    final Obj proto;
+
+    ErrorConstructor(Realm realm, String name, ErrorConstructor base) {
+      super(realm, base == null ? realm.functionPrototype : base);
       kind = name;
       properties.put("name", name);
-      properties.put("length", 1d);
+      properties.put("length", name.equals("SuppressedError") ? 3d : 1d);
+      proto = new Obj(realm, base == null ? realm.objectPrototype : base.proto);
+      properties.put("prototype", proto);
+      proto.properties.put("constructor", this);
+      proto.properties.put("name", name);
+      proto.properties.put("message", "");
+      for (String k : List.of("constructor", "name", "message"))
+        proto.setAttributes(k, Attributes.METHOD);
     }
 
     public Object invoke(Object... args) {
-      return new Error(kind, args.length == 0 || args[0] == UNDEFINED ? "" : string(args[0]));
+      ErrorValue e = new ErrorValue(owner, proto, kind);
+      boolean suppressed = kind.equals("SuppressedError");
+      Object message = arg(args, suppressed ? 2 : 0);
+      if (message != UNDEFINED) e.detail("message", string(message));
+      if (suppressed) {
+        e.detail("error", arg(args, 0));
+        e.detail("suppressed", arg(args, 1));
+      } else if (arg(args, 1) instanceof Obj opts && opts.has("cause"))
+        e.detail("cause", owner.read(opts, "cause"));
+      return e;
     }
   }
 
@@ -665,6 +696,8 @@ public final class Engine {
       return iteratorPrototype;
     }
 
+    final Symbol disposeKey = new Symbol("Symbol.dispose"),
+        asyncDisposeKey = new Symbol("Symbol.asyncDispose");
     final Symbol primitiveKey = new Symbol("Symbol.toPrimitive");
     final Symbol matchKey = new Symbol("Symbol.match"),
         searchKey = new Symbol("Symbol.search"),
@@ -700,7 +733,7 @@ public final class Engine {
           });
     }
 
-    private final class Promise extends Obj {
+    final class Promise extends Obj {
       final List<Runnable> reactions = new ArrayList<>();
       boolean settled, rejected, locked;
       Object result;
@@ -829,7 +862,7 @@ public final class Engine {
           });
     }
 
-    private Promise resolved(Object value) {
+    Promise resolved(Object value) {
       if (value instanceof Promise p && read(p, "constructor") == promiseConstructor) return p;
       Promise promise = new Promise();
       promise.resolve(value, false);
@@ -949,6 +982,7 @@ public final class Engine {
 
     Object constructReflect(Obj fn, Object[] args, Obj newTarget) {
       if (fn instanceof Reflection p) return boundary(() -> p.invoke(UNDEFINED, args, true));
+      if (fn instanceof ErrorConstructor error) return error.invoke(args);
       Object value;
       if (fn instanceof Builtin b) {
         if (b.construct != null) value = b.construct.apply(UNDEFINED, args);
@@ -1077,7 +1111,7 @@ public final class Engine {
             () -> {
               if (--remaining[0] == 0 && !race) {
                 if (any) {
-                  Obj error = new Obj(this, aggregatePrototype);
+                  Obj error = new ErrorValue(this, aggregatePrototype, "AggregateError");
                   error.write("errors", out);
                   error.write("message", "All promises were rejected");
                   callback(cap.reject, error);
@@ -1157,7 +1191,8 @@ public final class Engine {
                 throw new Error("TypeError", "Promise requires new");
               });
       install("Promise", promiseConstructor);
-      aggregatePrototype = new Obj(this, objectPrototype);
+      errors();
+      aggregatePrototype = new Obj(this, baseError.proto);
       aggregatePrototype.write("name", "AggregateError");
       Builtin aggregate =
           new Builtin(
@@ -1165,12 +1200,13 @@ public final class Engine {
               "AggregateError",
               2,
               (s, a) -> {
-                Obj error = new Obj(this, aggregatePrototype);
+                Obj error = new ErrorValue(this, aggregatePrototype, "AggregateError");
                 if (arg(a, 1) != UNDEFINED) error.write("message", string(a[1]));
                 error.write("errors", arrayFrom(UNDEFINED, new Object[] {arg(a, 0)}));
                 error.setAttributes("errors", Attributes.METHOD);
                 return error;
               });
+      aggregate.prototype = baseError;
       aggregate.construct = aggregate.body;
       aggregate.properties.put("prototype", aggregatePrototype);
       aggregatePrototype.write("constructor", aggregate);
@@ -2968,19 +3004,58 @@ public final class Engine {
       this(budget, Execution.TIERED);
     }
 
-    public Realm(long budget, Execution execution) {
-      this.execution = Objects.requireNonNull(execution);
-      if (budget < 1) throw new IllegalArgumentException();
-      this.budget = budget;
+    private ErrorConstructor baseError, suppressedError;
+
+    void errors() {
+      if (baseError != null) return;
+      baseError = new ErrorConstructor(this, "Error", null);
+      install("Error", baseError);
+      method(
+          baseError,
+          "isError",
+          1,
+          (s, a) -> arg(a, 0) instanceof ErrorValue || arg(a, 0) instanceof Error);
+      method(
+          baseError.proto,
+          "toString",
+          0,
+          (s, a) -> {
+            Obj obj = requireObject(s);
+            Object name = read(obj, "name");
+            String n = name == UNDEFINED ? "Error" : string(name);
+            Object message = read(obj, "message");
+            String m = message == UNDEFINED ? "" : string(message);
+            return n.isEmpty() ? m : m.isEmpty() ? n : n + ": " + m;
+          });
       for (String name :
           List.of(
-              "Error",
               "ReferenceError",
               "SyntaxError",
               "TypeError",
               "RangeError",
               "EvalError",
-              "URIError")) bind(name, new ErrorConstructor(this, name));
+              "URIError",
+              "SuppressedError")) {
+        var ctor = new ErrorConstructor(this, name, baseError);
+        install(name, ctor);
+        if (name.equals("SuppressedError")) suppressedError = ctor;
+      }
+    }
+
+    Object suppress(Object newer, Object older) {
+      errors();
+      return suppressedError.invoke(newer, older);
+    }
+
+    public Realm(long budget, Execution execution) {
+      this.execution = Objects.requireNonNull(execution);
+      if (budget < 1) throw new IllegalArgumentException();
+      this.budget = budget;
+      defer(
+          "Error ReferenceError SyntaxError TypeError RangeError EvalError URIError"
+              + " SuppressedError",
+          this::errors);
+      defer("DisposableStack AsyncDisposableStack", () -> Resources.install(this));
       objects();
       defer("BigInt Number isNaN isFinite Boolean Math parseInt parseFloat", this::numbers);
       defer(
@@ -3063,19 +3138,23 @@ public final class Engine {
               "asyncDispose")) {
         symbol.properties.put(
             key,
-            key.equals("match")
-                ? matchKey
-                : key.equals("search")
-                    ? searchKey
-                    : key.equals("matchAll")
-                        ? matchAllKey
-                        : key.equals("replace")
-                            ? replaceKey
-                            : key.equals("split")
-                                ? splitKey
-                                : key.equals("toPrimitive")
-                                    ? primitiveKey
-                                    : new Symbol("Symbol." + key));
+            key.equals("dispose")
+                ? disposeKey
+                : key.equals("asyncDispose")
+                    ? asyncDisposeKey
+                    : key.equals("match")
+                        ? matchKey
+                        : key.equals("search")
+                            ? searchKey
+                            : key.equals("matchAll")
+                                ? matchAllKey
+                                : key.equals("replace")
+                                    ? replaceKey
+                                    : key.equals("split")
+                                        ? splitKey
+                                        : key.equals("toPrimitive")
+                                            ? primitiveKey
+                                            : new Symbol("Symbol." + key));
         symbol.setAttributes(key, Attributes.FIXED);
       }
 
@@ -3895,6 +3974,16 @@ public final class Engine {
       throw Error.guest(r[a]);
     }
 
+    void opRESOURCE(Frame f) {
+      var i = next(f);
+      f.regs[i.dest()] = Resources.binding(this, f.regs[i.left()], (boolean) i.data());
+    }
+
+    void opDISPOSE(Frame f) {
+      var i = next(f);
+      f.regs[i.dest()] = ((Resources) f.regs[i.left()]).dispose(f.active.pendingError);
+    }
+
     void opCOMPLETE(Frame f) {
       next(f);
       unwind(f, EMPTY, null);
@@ -4100,10 +4189,8 @@ public final class Engine {
           else if (b == objectConstructor || b.get("prototype") == iteratorPrototype)
             value = new Obj(this, objectPrototype);
           else throw new Error("TypeError", "Invalid base constructor");
-        } else if (base instanceof ErrorConstructor) {
-          Obj obj = new Obj(this, objectPrototype);
-          if (args.length > 0) obj.write("message", string(args[0]));
-          value = obj;
+        } else if (base instanceof ErrorConstructor error) {
+          value = error.invoke(args);
         } else throw new Error("TypeError", "Missing base constructor");
         if (value instanceof Obj obj && target.get("prototype") instanceof Obj proto)
           obj.prototype = proto;
@@ -4255,7 +4342,7 @@ public final class Engine {
       if (r[a] instanceof Error err) {
         if (key.equals("constructor")) {
           var ctor = globals.cells.get(err.kind);
-          r[d] = ctor == null ? UNDEFINED : ctor.value;
+          r[d] = ctor == null ? UNDEFINED : ctor.get();
           return;
         }
         r[d] = key.equals("name") ? err.kind : key.equals("message") ? err.getMessage() : UNDEFINED;
@@ -4844,8 +4931,13 @@ public final class Engine {
         return x instanceof Obj o && o.array;
       if (y instanceof Builtin b && b == b.owner.promiseConstructor)
         return x instanceof Realm.Promise;
-      if (y instanceof ErrorConstructor ctor)
+      if (y instanceof ErrorConstructor ctor) {
+        if (x instanceof Obj obj) {
+          for (Obj p = obj.prototype; p != null; p = p.prototype) if (p == ctor.proto) return true;
+          return false;
+        }
         return x instanceof Error e && (ctor.kind.equals("Error") || ctor.kind.equals(e.kind));
+      }
       if (!(y instanceof Obj fn) || !(fn instanceof Closure || fn instanceof Builtin))
         throw new Error("TypeError", "Expected constructor");
       if (!(x instanceof Obj o)) return false;

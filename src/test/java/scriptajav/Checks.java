@@ -227,6 +227,21 @@ public class Checks {
     eq("x\\n4", eval("String.raw`x\\n${4}`;"));
     eq(true, eval("delete JSON;typeof JSON==='undefined';"));
     eq(2d, eval("let n=0;do{n++;}while(n<2);n;"));
+    eq(
+        "3ba",
+        eval(
+            "let s=''; function f(){using a={[Symbol.dispose](){s+='a'}},"
+                + " b={[Symbol.dispose](){s+='b'}};return 3} f()+s;"));
+    eq(
+        12d,
+        eval(
+            "let n;try{using a={[Symbol.dispose](){throw 1}};throw"
+                + " 2}catch(e){n=e.error*10+e.suppressed}n;"));
+    eq(
+        "ba",
+        eval(
+            "let s='', d=new"
+                + " DisposableStack();d.defer(()=>s+='a');d.defer(()=>s+='b');d.move().dispose();s;"));
     fileChecks();
     typedCalls();
     // Exercise a jump spanning several generated methods in both directions.

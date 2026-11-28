@@ -37,6 +37,8 @@ final class Compiler {
     CONSTRUCT,
     TRY,
     THROW,
+    RESOURCE,
+    DISPOSE,
     COMPLETE,
     RESUME,
     YIELD,
@@ -824,6 +826,8 @@ final class Compiler {
     scope = new LinkedHashMap<>();
     int start = mark();
     emit(Op.ENTER, 0, 0, 0, null);
+    record Cleanup(int index, int stack, boolean async) {}
+    List<Cleanup> cleanups = null;
     boolean directives = start == 0;
     while (!token.isEmpty() && !token.equals("}")) {
       if (typeDeclaration()) continue;
@@ -842,6 +846,32 @@ final class Compiler {
           exportItem();
           continue;
         }
+      }
+      if ((!script || dependencies != null)
+          && (token.equals("using") || builder.async && token.equals("await"))
+          && probe(
+              () -> {
+                if (take("await") && lineBefore) return false;
+                return take("using") && !lineBefore && identifier(token);
+              })) {
+        directives = false;
+        boolean async = take("await");
+        need("using");
+        if (cleanups == null) cleanups = new ArrayList<>();
+        do {
+          String id = name();
+          declare(id, new Binding(true, null));
+          need("=");
+          int v = named(id);
+          int stack = emit(Op.RESOURCE, builder.alloc(), v, 0, async);
+          emit(Op.INIT, 0, v, 0, id);
+          cleanups.add(new Cleanup(mark(), stack, async));
+          emit(Op.TRY, 0, 0, 0, null);
+          builder.tryDepth++;
+        } while (take(","));
+        if (!take(";") && !lineBefore && !token.equals("}") && !token.isEmpty())
+          throw syntax("Expected ;");
+        continue;
       }
       String first = token;
       int before = mark();
@@ -863,6 +893,16 @@ final class Compiler {
           if (!declared.contains(id)) throw syntax("Missing binding " + id);
       }
     } else need("}");
+    if (cleanups != null)
+      for (Cleanup c : cleanups.reversed()) {
+        emit(Op.COMPLETE, 0, 0, 0, null);
+        int cleanup = mark();
+        int v = emit(Op.DISPOSE, builder.alloc(), c.stack, 0, null);
+        if (c.async) emit(Op.YIELD, builder.alloc(), v, 0, "await");
+        emit(Op.RESUME, 0, 0, 0, null);
+        patch(c.index, new Handler(-1, null, cleanup, mark()));
+        builder.tryDepth--;
+      }
     for (String id : builder.varScopes.pop()) {
       Binding b = scope.get(id);
       if (b != null && (b.function == null || start != 0)) throw syntax("Conflicting var " + id);
