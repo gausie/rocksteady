@@ -614,7 +614,7 @@ public final class Engine {
     boolean running, started, async;
 
     Generator(Realm owner, Frame frame) {
-      super(owner, owner.generatorPrototype);
+      super(owner, frame.code.async() ? owner.generatorPrototype : owner.syncGeneratorPrototype);
       suspended = frame;
       async = frame.code.async();
     }
@@ -650,7 +650,16 @@ public final class Engine {
     }
 
     final Obj objectPrototype = new Obj(this, null);
-    final Obj iteratorPrototype = new Obj(this, objectPrototype);
+    private Obj iteratorPrototype;
+
+    Obj iterators() {
+      if (iteratorPrototype == null) {
+        iteratorPrototype = new Obj(this, objectPrototype);
+        Iterators.install(this, iteratorPrototype);
+      }
+      return iteratorPrototype;
+    }
+
     final Symbol primitiveKey = new Symbol("Symbol.toPrimitive");
     final Symbol splitKey = new Symbol("Symbol.split"), replaceKey = new Symbol("Symbol.replace");
     final Symbol tagKey = new Symbol("Symbol.toStringTag");
@@ -1010,7 +1019,7 @@ public final class Engine {
       }
     }
 
-    private Obj generatorPrototype;
+    private Obj generatorPrototype, syncGeneratorPrototype;
 
     private Generator generator(Frame frame) {
       if (generatorPrototype == null) {
@@ -1031,6 +1040,13 @@ public final class Engine {
                 else run.run();
                 return response;
               });
+      }
+      if (!frame.code.async() && syncGeneratorPrototype == null) {
+        syncGeneratorPrototype = new Obj(this, iterators());
+        for (String name : List.of("next", "return", "throw")) {
+          syncGeneratorPrototype.properties.put(name, generatorPrototype.get(name));
+          syncGeneratorPrototype.setAttributes(name, Attributes.METHOD);
+        }
       }
       if (!frame.code.params().isEmpty()
           && (frame.code.params().getFirst().startsWith("@")
@@ -1780,7 +1796,7 @@ public final class Engine {
 
     Obj arrayIterator(Object self, String kind) {
       Obj source = box(self);
-      Obj it = new Obj(this, iteratorPrototype);
+      Obj it = new Obj(this, iterators());
       long[] index = {0};
       method(
           it,
@@ -2582,9 +2598,7 @@ public final class Engine {
       bind("undefined", UNDEFINED);
       bind("NaN", Double.NaN);
       defer("Symbol", this::symbols);
-      iteratorPrototype.properties.put(
-          iteratorKey, new Builtin(this, "[Symbol.iterator]", 0, (s, a) -> s));
-      iteratorPrototype.setAttributes(iteratorKey, Attributes.METHOD);
+      defer("Iterator", this::iterators);
       for (String name : List.of("Map", "WeakMap", "Set", "WeakSet"))
         defer(name, () -> Keyed.install(this, name));
       defer("Date", () -> DateValue.install(this));
@@ -3150,6 +3164,11 @@ public final class Engine {
       boolean asyncFromSync;
       String operation;
       Object input;
+
+      Cursor(Obj direct) {
+        source = iterator = direct;
+        advance = read(direct, "next");
+      }
 
       Cursor(Object source, boolean async) {
         asyncFromSync = async;

@@ -226,7 +226,7 @@ final class Keyed extends Obj {
           }
           return UNDEFINED;
         });
-    Obj iteratorProto = new Obj(r, r.iteratorPrototype);
+    Obj iteratorProto = new Obj(r, r.iterators());
     iteratorProto.properties.put(r.tagKey, name + " Iterator");
     iteratorProto.setAttributes(r.tagKey, Attributes.INFO);
     for (String m : List.of("entries", "values", "keys"))

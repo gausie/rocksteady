@@ -171,6 +171,12 @@ public class Checks {
     eq(
         true,
         eval("let a=[];a.constructor===Array&&''.constructor===String&&(1).constructor===Number;"));
+    eq("4,6", eval("Iterator.from([1,2,3]).drop(1).map(x=>2*x).toArray().join(',');"));
+    eq(
+        1d,
+        eval("let n=0;function* g(){try{yield 1;yield 2;}finally{n++;}}g().take(1).toArray();n;"));
+    eq("1,2", eval("Iterator.concat([1],new Set([2])).toArray().join(',');"));
+    fails("TypeError", () -> eval("Iterator.from([]).windows(0.5);"));
     fileChecks();
     typedCalls();
     // Exercise a jump spanning several generated methods in both directions.
