@@ -209,6 +209,10 @@ public class Checks {
     eq(1d, eval("let o={};Reflect.set(o,'k',1);o.k;"));
     fails("TypeError", () -> eval("Reflect.construct(function(){},[],Array.prototype.map);"));
     fails("TypeError", () -> eval("let v=Proxy.revocable({},{});v.revoke();v.proxy.x;"));
+    eq(0d, eval("let t=new Uint8Array([255]);Atomics.add(t,0,1);Atomics.load(t,0);"));
+    eq(2d, eval("let t=new Int32Array([2]);Atomics.compareExchange(t,0,2,7);"));
+    eq("aaff", eval("Uint8Array.fromBase64(Uint8Array.fromHex('aAfF').toBase64()).toHex();"));
+    fails("SyntaxError", () -> eval("Uint8Array.fromHex('f');"));
     fileChecks();
     typedCalls();
     // Exercise a jump spanning several generated methods in both directions.

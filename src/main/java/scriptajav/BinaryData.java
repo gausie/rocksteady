@@ -247,6 +247,7 @@ final class BinaryData {
     buffers(true);
     views();
     typedArrays();
+    atomics();
   }
 
   private Obj proto() {
@@ -267,6 +268,10 @@ final class BinaryData {
     proto.properties.put("constructor", ctor);
     proto.setAttributes("constructor", Attributes.METHOD);
     if (!name.equals("TypedArray")) r.install(name, ctor);
+    if (name.equals("ArrayBuffer") || name.equals("SharedArrayBuffer") || name.equals("DataView")) {
+      proto.properties.put(r.tagKey, name);
+      proto.setAttributes(r.tagKey, Attributes.INFO);
+    }
     return ctor;
   }
 
@@ -274,7 +279,11 @@ final class BinaryData {
     obj.properties.put(
         key,
         new Accessor(
-            new Builtin(r, key instanceof Symbol ? "get [Symbol.species]" : "get " + key, 0, fn),
+            new Builtin(
+                r,
+                key instanceof Symbol sym ? "get [" + sym.description + "]" : "get " + key,
+                0,
+                fn),
             null));
     obj.setAttributes(key, Attributes.INFO);
   }
@@ -475,6 +484,7 @@ final class BinaryData {
             });
     getter(base, r.speciesKey, (s, a) -> s);
     accessors(typedProto, true);
+    getter(typedProto, r.tagKey, (s, a) -> s instanceof Typed t ? t.kind + "Array" : UNDEFINED);
     getter(typedProto, "length", (s, a) -> (double) ((Typed) view(s, true)).count());
     for (Kind k : Kind.values()) {
       Obj proto = new Obj(r, typedProto);
@@ -482,6 +492,7 @@ final class BinaryData {
       Builtin ctor = constructor(k + "Array", 3, proto, (s, a) -> make(k, a));
       ctor.prototype = base;
       constructors.put(ctor, k);
+      if (k == Kind.Uint8) codecs(ctor, proto);
       for (Obj obj : List.of(proto, ctor)) {
         obj.properties.put("BYTES_PER_ELEMENT", (double) k.bytes);
         obj.setAttributes("BYTES_PER_ELEMENT", Attributes.FIXED);
@@ -586,5 +597,228 @@ final class BinaryData {
     typedProto.setAttributes(r.iteratorKey, Attributes.METHOD);
     typedProto.properties.put("toString", r.arrayToString);
     typedProto.setAttributes("toString", Attributes.METHOD);
+  }
+
+  // Realms are thread confined. Coercions may re-enter JS and resize a buffer,
+  // so complete them before the uninterrupted load/modify/store sequence.
+  private void atomics() {
+    Obj ns = proto();
+    r.install("Atomics", ns);
+    ns.properties.put(r.tagKey, "Atomics");
+    ns.setAttributes(r.tagKey, Attributes.INFO);
+    r.method(
+        ns,
+        "isLockFree",
+        1,
+        (s, a) -> {
+          int n = integer(arg(a, 0));
+          return n == 1 || n == 2 || n == 4 || n == 8;
+        });
+    r.method(
+        ns,
+        "pause",
+        0,
+        (s, a) -> {
+          Object n = arg(a, 0);
+          if (n != UNDEFINED
+              && (!(n instanceof Double d) || !Double.isFinite(d) || Math.rint(d) != d))
+            throw type();
+          Thread.onSpinWait();
+          return UNDEFINED;
+        });
+    for (String op :
+        List.of(
+            "load",
+            "store",
+            "add",
+            "sub",
+            "and",
+            "or",
+            "xor",
+            "exchange",
+            "compareExchange",
+            "notify",
+            "wait",
+            "waitAsync")) {
+      int arity =
+          switch (op) {
+            case "load", "notify" -> 2;
+            case "compareExchange", "wait", "waitAsync" -> 4;
+            default -> 3;
+          };
+      r.method(
+          ns,
+          op,
+          arity,
+          (s, a) -> {
+            if (!(arg(a, 0) instanceof Typed t)) throw type();
+            Kind k = t.kind;
+            boolean wait = op.startsWith("wait"), notify = op.equals("notify");
+            if (wait || notify) {
+              if (k != Kind.Int32 && k != Kind.BigInt64 || wait && !t.buffer.shared) throw type();
+            } else if (k == Kind.Uint8Clamped
+                || k == Kind.Float16
+                || k == Kind.Float32
+                || k == Kind.Float64) throw type();
+            t.check();
+            int length = t.count();
+            int i = indexOf(arg(a, 1));
+            if (i >= length) throw range();
+            Object raw = arg(a, 2);
+            if (notify) {
+              if (raw != UNDEFINED) number(raw);
+              return 0d;
+            }
+            Object converted = UNDEFINED;
+            long value = 0, next = 0;
+            if (!op.equals("load")) {
+              if (k.big()) converted = BigInts.from(numericPrimitive(raw), false);
+              else {
+                double n = number(raw);
+                converted = Double.isNaN(n) || n == 0 ? 0d : n < 0 ? Math.ceil(n) : Math.floor(n);
+              }
+              value = k.encode(converted);
+              if (op.equals("compareExchange")) next = k.encode(arg(a, 3));
+            }
+            double timeout = wait ? number(arg(a, 3)) : 0;
+            t.check();
+            if (i >= t.count()) throw range();
+            int location = t.offset + k.bytes * i;
+            ByteBuffer data = t.buffer.access(ByteOrder.nativeOrder() == ByteOrder.LITTLE_ENDIAN);
+            Object old = k.load(data, location);
+            long bits = k.encode(old);
+            if (op.equals("load")) return old;
+            if (wait) {
+              String state = bits != value ? "not-equal" : timeout <= 0 ? "timed-out" : null;
+              if (state == null) throw new Error("TypeError", "Agent waiting is unavailable");
+              if (!op.equals("waitAsync")) return state;
+              Obj result = proto();
+              result.write("async", false);
+              result.write("value", state);
+              return result;
+            }
+            long result =
+                switch (op) {
+                  case "add" -> bits + value;
+                  case "sub" -> bits - value;
+                  case "and" -> bits & value;
+                  case "or" -> bits | value;
+                  case "xor" -> bits ^ value;
+                  case "compareExchange" -> {
+                    long mask = k.bytes == 8 ? -1L : (1L << k.bytes * 8) - 1;
+                    yield ((bits ^ value) & mask) == 0 ? next : bits;
+                  }
+                  default -> value;
+                };
+            k.store(data, location, result);
+            return op.equals("store") ? converted : old;
+          });
+    }
+  }
+
+  private Error malformed() {
+    return new Error("SyntaxError", "Invalid encoded bytes");
+  }
+
+  private void codecs(Builtin ctor, Obj p) {
+    for (String name :
+        List.of("fromHex", "fromBase64", "toBase64", "toHex", "setFromHex", "setFromBase64")) {
+      boolean hex = name.endsWith("Hex"),
+          encode = name.startsWith("to"),
+          create = name.startsWith("from");
+      r.method(
+          create ? ctor : p,
+          name,
+          encode ? 0 : 1,
+          (s, a) -> {
+            Typed t = null;
+            if (!create) {
+              if (!(s instanceof Typed v) || v.kind != Kind.Uint8) throw type();
+              t = v;
+            }
+            if (!encode && !(arg(a, 0) instanceof String)) throw type();
+            Object opts = hex ? UNDEFINED : arg(a, encode ? 0 : 1);
+            Object alphabet =
+                opts == UNDEFINED ? UNDEFINED : r.read(r.requireObject(opts), "alphabet");
+            boolean url = "base64url".equals(alphabet);
+            if (alphabet != UNDEFINED && !url && !"base64".equals(alphabet)) throw type();
+            if (encode) {
+              boolean omit = opts != UNDEFINED && truth(r.read((Obj) opts, "omitPadding"));
+              t.check();
+              if (t.count() > MAX / 2) throw range();
+              byte[] bytes = Arrays.copyOfRange(t.buffer.bytes, t.offset, t.offset + t.count());
+              if (hex) return HexFormat.of().formatHex(bytes);
+              var encoder = url ? Base64.getUrlEncoder() : Base64.getEncoder();
+              return (omit ? encoder.withoutPadding() : encoder).encodeToString(bytes);
+            }
+            Object mode = opts == UNDEFINED ? UNDEFINED : r.read((Obj) opts, "lastChunkHandling");
+            if (mode != UNDEFINED
+                && !"strict".equals(mode)
+                && !"loose".equals(mode)
+                && !"stop-before-partial".equals(mode)) throw type();
+            if (t != null) t.check();
+            String input = (String) a[0];
+            if (input.length() > MAX * 2) throw range();
+            int capacity = create ? MAX : t.count(), read = 0, written = 0;
+            byte[] bytes = create ? new byte[Math.min(input.length(), MAX)] : t.buffer.bytes;
+            int start = create ? 0 : t.offset;
+            if (hex) {
+              if (input.length() % 2 != 0) throw malformed();
+              while (read < input.length() && written < capacity) {
+                r.tick();
+                char hi = input.charAt(read), lo = input.charAt(read + 1);
+                if (!HexFormat.isHexDigit(hi) || !HexFormat.isHexDigit(lo)) throw malformed();
+                bytes[start + written++] = (byte) HexFormat.fromHexDigits(input, read, read + 2);
+                read += 2;
+              }
+            } else {
+              StringBuilder block = new StringBuilder();
+              boolean padded = false;
+              for (int i = 0; i <= input.length(); i++) {
+                r.tick();
+                if (i < input.length()) {
+                  char c = input.charAt(i);
+                  if (c == 32 || c == 9 || c == 10 || c == 12 || c == 13) continue;
+                  if (padded) throw malformed();
+                  if (written == capacity) break;
+                  if (c != '='
+                      && (capacity - written == 1 && block.length() == 2
+                          || capacity - written == 2 && block.length() == 3)) break;
+                  block.append(c);
+                  if (block.length() < 4) continue;
+                } else if (block.isEmpty()) {
+                  read = i;
+                  break;
+                } else if ("stop-before-partial".equals(mode)) break;
+                else if ("strict".equals(mode)) throw malformed();
+                try {
+                  String raw = block.toString();
+                  byte[] decoded = (url ? Base64.getUrlDecoder() : Base64.getDecoder()).decode(raw);
+                  if ("strict".equals(mode)
+                      && !(url ? Base64.getUrlEncoder() : Base64.getEncoder())
+                          .encodeToString(decoded)
+                          .equals(raw)) throw malformed();
+                  if (written + decoded.length > capacity) break;
+                  System.arraycopy(decoded, 0, bytes, start + written, decoded.length);
+                  written += decoded.length;
+                  read = Math.min(i + 1, input.length());
+                  padded = raw.endsWith("=");
+                  block.setLength(0);
+                } catch (IllegalArgumentException e) {
+                  throw malformed();
+                }
+              }
+            }
+            if (create) {
+              Typed result = allocate(Kind.Uint8, written);
+              System.arraycopy(bytes, 0, result.buffer.bytes, 0, written);
+              return result;
+            }
+            Obj result = proto();
+            result.write("read", (double) read);
+            result.write("written", (double) written);
+            return result;
+          });
+    }
   }
 }
