@@ -50,10 +50,14 @@ final class Regex extends Obj {
         if (cls
             && unicode
             && "wWdDsS".indexOf(next) >= 0
-            && ((i > 2 && source.charAt(i - 2) == '-' && source.charAt(i - 3) != '[')
+            && ((i > 2
+                    && source.charAt(i - 2) == '-'
+                    && source.charAt(i - 3) != '['
+                    && source.charAt(i - 3) != '-')
                 || (i + 2 < source.length()
                     && source.charAt(i + 1) == '-'
-                    && source.charAt(i + 2) != ']'))) throw syntax();
+                    && source.charAt(i + 2) != ']'
+                    && source.charAt(i + 2) != '-'))) throw syntax();
         if (unicode
             && (next == 'p' || next == 'P' || next == 'u')
             && source.startsWith("{", i + 1)) {

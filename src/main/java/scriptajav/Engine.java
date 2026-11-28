@@ -2574,7 +2574,11 @@ public final class Engine {
           () -> {
             boolean strict = caller != null && caller.code.strict();
             Compiler parser = new Compiler(text);
-            parser.directFunctionEval = caller != null && caller.callee != null;
+            if (caller != null && caller.callee != null) {
+              parser.directFunctionEval = !caller.code.arrow();
+              parser.allowSuperProperty = caller.callee.method || caller.callee.classConstructor;
+              parser.allowSuperCall = caller.callee.derived;
+            }
             Code code = parser.evalCode(strict);
             Env scope = new Env(caller == null ? globals : caller.env);
             Frame frame = new Frame(code, scope, Frame.SCRIPT);
@@ -2657,6 +2661,7 @@ public final class Engine {
       defer("Iterator", this::iterators);
       for (String name : List.of("Map", "WeakMap", "Set", "WeakSet"))
         defer(name, () -> Keyed.install(this, name));
+      defer("Temporal", () -> new Temporal(this));
       defer("RegExp", this::regexes);
       defer("Date", () -> DateValue.install(this));
       bind("Infinity", Double.POSITIVE_INFINITY);

@@ -197,6 +197,14 @@ public class Checks {
         "ReferenceError",
         () -> eval("class A{}class B extends A{constructor(){this.x=1;super();}}new B();"));
     fails("SyntaxError", () -> eval("new.target;"));
+    eq("2024-02-29", eval("Temporal.PlainDate.from('2024-01-31').add({months:1}).toString();"));
+    eq("1969-12-31T23:59:59.999999999Z", eval("new Temporal.Instant(-1n).toString();"));
+    eq("PT1.25S", eval("Temporal.Duration.from({seconds:1,milliseconds:250}).toString();"));
+    eq(23d, eval("Temporal.ZonedDateTime.from('2020-03-08T00:00[America/New_York]').hoursInDay;"));
+    fails(
+        "RangeError",
+        () -> eval("Temporal.PlainDate.from({year:2023,month:2,day:29},{overflow:'reject'});"));
+    fails("SyntaxError", () -> eval("function f(){eval('super()');} f();"));
     fileChecks();
     typedCalls();
     // Exercise a jump spanning several generated methods in both directions.

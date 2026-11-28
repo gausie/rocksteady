@@ -1,0 +1,1204 @@
+package scriptajav;
+
+import static scriptajav.Engine.*;
+
+import java.math.*;
+import java.time.*;
+import java.time.temporal.*;
+import java.util.*;
+import java.util.regex.*;
+import scriptajav.Engine.Error;
+
+/** ISO calendar and nanosecond time values. Each realm owns its intrinsic prototypes. */
+final class Temporal {
+  private static final String DATE = "PlainDate",
+      DT = "PlainDateTime",
+      TIME = "PlainTime",
+      YM = "PlainYearMonth",
+      MD = "PlainMonthDay",
+      ZDT = "ZonedDateTime",
+      INS = "Instant",
+      DUR = "Duration";
+  private static final String[] UNITS =
+      "year month week day hour minute second millisecond microsecond nanosecond".split(" ");
+  private static final String[] FIELDS =
+      "year month day hour minute second millisecond microsecond nanosecond".split(" ");
+  private static final long[] SCALE = {
+    0,
+    0,
+    604800000000000L,
+    86400000000000L,
+    3600000000000L,
+    60000000000L,
+    1000000000L,
+    1000000L,
+    1000L,
+    1
+  };
+  private static final BigInteger BILLION = BigInteger.valueOf(1000000000),
+      MAX = new BigInteger("8640000000000000000000");
+  private static final LocalDate EPOCH = LocalDate.ofEpochDay(0);
+  private static final ZoneId UTC = ZoneId.of("UTC");
+  private final Realm r;
+  private final Map<String, Obj> prototypes = new HashMap<>();
+
+  private static Error type() {
+    return new Error("TypeError", "Invalid Temporal value or receiver");
+  }
+
+  private static Error range() {
+    return new Error("RangeError", "Temporal value out of range");
+  }
+
+  private static long whole(Object v) {
+    double d = number(v);
+    if (!Double.isFinite(d) || Math.abs(d) >= Long.MAX_VALUE) throw range();
+    return (long) d;
+  }
+
+  private static int field(Object v) {
+    long x = whole(v);
+    if (x != (int) x) throw range();
+    return (int) x;
+  }
+
+  private static int check(int x, int lo, int hi, boolean constrain) {
+    if (!constrain && (x < lo || x > hi)) throw range();
+    return Math.clamp(x, lo, hi);
+  }
+
+  private static int val(Object[] a, int i, int fallback) {
+    return arg(a, i) == UNDEFINED ? fallback : field(a[i]);
+  }
+
+  private static String pad(int n) {
+    return n < 10 ? "0" + n : Integer.toString(n);
+  }
+
+  private static String year(int y) {
+    return y >= 0 && y <= 9999
+        ? Integer.toString(y + 10000).substring(1)
+        : (y < 0 ? "-" : "+") + Integer.toString(Math.abs(y) + 1000000).substring(1);
+  }
+
+  private static BigInteger ns(Instant instant) {
+    return BigInteger.valueOf(instant.getEpochSecond())
+        .multiply(BILLION)
+        .add(BigInteger.valueOf(instant.getNano()));
+  }
+
+  private static Instant instant(BigInteger value) {
+    if (value.abs().compareTo(MAX) > 0) throw range();
+    BigInteger[] x = value.divideAndRemainder(BILLION);
+    return Instant.ofEpochSecond(x[0].longValue(), x[1].intValue());
+  }
+
+  private static String offset(ZoneOffset o) {
+    return o.getTotalSeconds() == 0 ? "+00:00" : o.getId();
+  }
+
+  private static String zoneId(ZoneId z) {
+    return z instanceof ZoneOffset o ? offset(o) : z.getId();
+  }
+
+  private static final class Value extends Obj {
+    final String kind;
+    final LocalDateTime dt;
+    final ZoneId zone;
+    final Instant epoch;
+    final long[] duration;
+
+    Value(
+        Realm r,
+        Obj proto,
+        String k,
+        LocalDateTime dt,
+        ZoneId zone,
+        Instant epoch,
+        long[] duration) {
+      super(r, proto);
+      this.kind = k;
+      this.dt = dt;
+      this.zone = zone;
+      this.epoch = epoch;
+      this.duration = duration;
+    }
+  }
+
+  private static Value require(Object self, String k) {
+    if (self instanceof Value v && v.kind.equals(k)) return v;
+    throw type();
+  }
+
+  private static ZoneId zone(Object o) {
+    if (o instanceof Value v && v.kind.equals(ZDT)) return v.zone;
+    if (!(o instanceof String s)) throw type();
+    if (s.contains("[")) {
+      int i = s.indexOf('['), j = s.indexOf(']', i);
+      if (j < 0) throw range();
+      s = s.substring(i + 1, j);
+      if (s.startsWith("!")) s = s.substring(1);
+    }
+    if (s.equalsIgnoreCase("UTC") || s.equalsIgnoreCase("etc/utc") || s.equalsIgnoreCase("GMT"))
+      return UTC;
+    if (s.equals("Z") || s.startsWith("+") && s.length() > 6 || s.startsWith("-") && s.length() > 6)
+      throw range();
+    if (s.matches("[+-][0-9]{2}(:?[0-9]{2})?")) return ZoneOffset.of(s);
+    if (!ZoneId.getAvailableZoneIds().contains(s)) {
+      for (String id : ZoneId.getAvailableZoneIds())
+        if (id.equalsIgnoreCase(s)) return ZoneId.of(id);
+      throw range();
+    }
+    return ZoneId.of(s);
+  }
+
+  private static void calendar(Object v) {
+    if (v == UNDEFINED) return;
+    if (v instanceof Value t && !Set.of(DUR, INS, TIME).contains(t.kind)) return;
+    if (!(v instanceof String s)) throw type();
+    if (!s.equalsIgnoreCase("iso8601") && !s.matches("[0-9]{4}-[0-9]{2}-[0-9]{2}")) throw range();
+  }
+
+  private Value at(String kind, Instant epoch, ZoneId zone) {
+    if (ns(epoch).abs().compareTo(MAX) > 0) throw range();
+    return new Value(
+        r, prototypes.get(kind), kind, LocalDateTime.ofInstant(epoch, zone), zone, epoch, null);
+  }
+
+  private Value plain(String kind, LocalDateTime dt) {
+    if (kind.equals(TIME)) dt = EPOCH.atTime(dt.toLocalTime());
+    if (kind.equals(DATE) || kind.equals(YM) || kind.equals(MD))
+      dt = dt.toLocalDate().atStartOfDay();
+    if (kind.equals(YM)) {
+      long month = dt.getYear() * 12L + dt.getMonthValue();
+      if (month < -271821L * 12 + 4 || month > 275760L * 12 + 9) throw range();
+    } else if (dt.toLocalDate().toEpochDay() < -100000001L
+        || dt.toLocalDate().toEpochDay() > 100000000L
+        || kind.equals(DT)
+            && dt.toLocalDate().toEpochDay() == -100000001L
+            && dt.toLocalTime().equals(LocalTime.MIDNIGHT)) throw range();
+    return new Value(r, prototypes.get(kind), kind, dt, null, null, null);
+  }
+
+  private static LocalDateTime parts(int[] v, boolean constrain) {
+    int month = check(v[1], 1, 12, constrain);
+    LocalDate date = LocalDate.of(v[0], month, 1);
+    date = date.withDayOfMonth(check(v[2], 1, date.lengthOfMonth(), constrain));
+    for (int i = 3; i < 9; i++) v[i] = check(v[i], 0, i == 3 ? 23 : i < 6 ? 59 : 999, constrain);
+    return date.atTime(v[3], v[4], v[5], v[6] * 1000000 + v[7] * 1000 + v[8]);
+  }
+
+  private static int[] parts(LocalDateTime dt) {
+    return new int[] {
+      dt.getYear(),
+      dt.getMonthValue(),
+      dt.getDayOfMonth(),
+      dt.getHour(),
+      dt.getMinute(),
+      dt.getSecond(),
+      dt.getNano() / 1000000,
+      dt.getNano() / 1000 % 1000,
+      dt.getNano() % 1000
+    };
+  }
+
+  private Value construct(String k, Object[] a) {
+    if (k.equals(DUR)) {
+      long[] v = new long[10];
+      for (int i = 0; i < 10; i++) if (arg(a, i) != UNDEFINED) v[i] = durationPart(a[i]);
+      return duration(v);
+    }
+    if (k.equals(INS) || k.equals(ZDT)) {
+      BigInteger n = BigInts.from(numericPrimitive(arg(a, 0)), false);
+      Instant instant = instant(n);
+      ZoneId zone = k.equals(INS) ? UTC : zone(arg(a, 1));
+      if (k.equals(ZDT)) calendar(arg(a, 2));
+      return at(k, instant, zone);
+    }
+    int[] v = {1970, 1, 1, 0, 0, 0, 0, 0, 0};
+    if (k.equals(MD)) {
+      v[1] = field(arg(a, 0));
+      v[2] = field(arg(a, 1));
+      calendar(arg(a, 2));
+      v[0] = val(a, 3, 1972);
+    } else if (k.equals(YM)) {
+      v[0] = field(arg(a, 0));
+      v[1] = field(arg(a, 1));
+      calendar(arg(a, 2));
+      v[2] = val(a, 3, 1);
+    } else {
+      if (!k.equals(TIME)) for (int i = 0; i < 3; i++) v[i] = field(arg(a, i));
+      if (!k.equals(DATE)) for (int i = 3; i < 9; i++) v[i] = val(a, k.equals(TIME) ? i - 3 : i, 0);
+      if (!k.equals(TIME)) calendar(arg(a, k.equals(DATE) ? 3 : 9));
+    }
+    return plain(k, parts(v, false));
+  }
+
+  private Object get(Value t, String name) {
+    if (t.duration != null) {
+      if (name.equals("sign")) return (double) sign(t.duration);
+      if (name.equals("blank")) return sign(t.duration) == 0;
+      for (int i = 0; i < 10; i++) if (name.equals(UNITS[i] + "s")) return (double) t.duration[i];
+    }
+    LocalDateTime d = t.dt;
+    for (int i = 0; i < 9; i++) if (FIELDS[i].equals(name)) return (double) parts(d)[i];
+    return switch (name) {
+      case "calendarId" -> "iso8601";
+      case "era", "eraYear" -> UNDEFINED;
+      case "monthCode" -> "M" + pad(d.getMonthValue());
+      case "dayOfWeek" -> (double) d.getDayOfWeek().getValue();
+      case "dayOfYear" -> (double) d.getDayOfYear();
+      case "weekOfYear" -> (double) d.get(IsoFields.WEEK_OF_WEEK_BASED_YEAR);
+      case "yearOfWeek" -> (double) d.get(IsoFields.WEEK_BASED_YEAR);
+      case "daysInWeek" -> 7d;
+      case "monthsInYear" -> 12d;
+      case "daysInMonth" -> (double) d.toLocalDate().lengthOfMonth();
+      case "daysInYear" -> (double) d.toLocalDate().lengthOfYear();
+      case "inLeapYear" -> d.toLocalDate().isLeapYear();
+      case "epochMilliseconds" -> (double) t.epoch.toEpochMilli();
+      case "epochNanoseconds" -> ns(t.epoch);
+      case "timeZoneId" -> zoneId(t.zone);
+      case "offset" -> offset(t.zone.getRules().getOffset(t.epoch));
+      case "offsetNanoseconds" -> t.zone.getRules().getOffset(t.epoch).getTotalSeconds() * 1e9;
+      case "hoursInDay" ->
+          java.time.Duration.between(
+                      d.toLocalDate().atStartOfDay(t.zone),
+                      d.toLocalDate().plusDays(1).atStartOfDay(t.zone))
+                  .toSeconds()
+              / 3600d;
+      default -> throw type();
+    };
+  }
+
+  private Object option(Object options, String key) {
+    if (options == UNDEFINED) return UNDEFINED;
+    return r.read(r.requireObject(options), key);
+  }
+
+  private String choice(Object opts, String key, String fallback, String... allowed) {
+    Object value = option(opts, key);
+    if (value == UNDEFINED) return fallback;
+    String s = string(value);
+    for (String a : allowed) if (s.equals(a)) return s;
+    throw range();
+  }
+
+  private boolean constrain(Object opts) {
+    return choice(opts, "overflow", "constrain", "constrain", "reject").equals("constrain");
+  }
+
+  private static final Pattern ISO =
+      Pattern.compile("([+-][0-9]{6}|[0-9]{4})(-?)([0-9]{2})\\2([0-9]{2})(?:[Tt ](.*))?");
+  private static final Pattern CLOCK =
+      Pattern.compile(
+          "([0-9]{2})(?:(:?)([0-9]{2})(?:\\2([0-9]{2})(?:[.,]([0-9]{1,9}))?)?)?([Zz]|[+-][0-9]{2}(?::?[0-9]{2}(?::?[0-9]{2}(?:[.,][0-9]{1,9})?)?)?)?");
+
+  private Value parse(String k, String text, Object opts) {
+    if (text.length() > 10000 || text.startsWith("-000000")) throw range();
+    String zoneName = null;
+    int bracket = text.indexOf('[');
+    if (bracket >= 0) {
+      String annotations = text.substring(bracket);
+      text = text.substring(0, bracket);
+      boolean seenCalendar = false;
+      for (int i = 0; i < annotations.length(); ) {
+        int end = annotations.indexOf(']', i);
+        if (end < 0 || annotations.charAt(i) != '[') throw range();
+        String item = annotations.substring(i + 1, end);
+        boolean critical = item.startsWith("!");
+        if (critical) item = item.substring(1);
+        if (item.startsWith("u-ca=")) {
+          if (critical && seenCalendar) throw range();
+          if (!seenCalendar && !k.equals(TIME) && !k.equals(INS)) calendar(item.substring(5));
+          seenCalendar = true;
+        } else if (!item.contains("=")) {
+          if (i != 0 || item.isEmpty()) throw range();
+          zoneName = item;
+        } else if (critical || !item.matches("[a-z_][a-z_0-9-]*=[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*"))
+          throw range();
+        i = end + 1;
+      }
+    }
+    if (k.equals(YM) && text.matches("(?:[+-][0-9]{6}|[0-9]{4})-?[0-9]{2}"))
+      text = text + "-" + "01";
+    if (k.equals(MD) && text.matches("(?:--)?[0-9]{2}-?[0-9]{2}"))
+      text =
+          "1972-" + text.replace("-", "").substring(0, 2) + "-" + text.substring(text.length() - 2);
+    Matcher m = ISO.matcher(text);
+    LocalDate date = EPOCH;
+    String clock = null;
+    if (m.matches()) {
+      date =
+          LocalDate.of(
+              Integer.parseInt(m.group(1)),
+              Integer.parseInt(m.group(3)),
+              Integer.parseInt(m.group(4)));
+      clock = m.group(5);
+    } else if (k.equals(TIME))
+      clock = text.startsWith("T") || text.startsWith("t") ? text.substring(1) : text;
+    else throw range();
+    if (clock == null && (k.equals(TIME) || k.equals(INS))) throw range();
+    LocalTime time = LocalTime.MIDNIGHT;
+    ZoneOffset off = null;
+    if (clock != null) {
+      Matcher c = CLOCK.matcher(clock);
+      if (!c.matches()) throw range();
+      int h = Integer.parseInt(c.group(1)),
+          min = c.group(3) == null ? 0 : Integer.parseInt(c.group(3)),
+          sec = c.group(4) == null ? 0 : Integer.parseInt(c.group(4));
+      String frac = c.group(5);
+      int nano = frac == null ? 0 : Integer.parseInt((frac + "000000000").substring(0, 9));
+      time = LocalTime.of(h, min, sec == 60 ? 59 : sec, nano);
+      if (c.group(6) != null) {
+        String value = c.group(6).toUpperCase(Locale.ROOT);
+        if (value.equals("Z") && !k.equals(INS) && !k.equals(ZDT)) throw range();
+        off = ZoneOffset.of(value);
+      }
+    }
+    LocalDateTime dt = date.atTime(time);
+    if (k.equals(INS)) {
+      if (off == null) throw range();
+      return at(k, dt.toInstant(off), UTC);
+    }
+    if (k.equals(ZDT)) {
+      if (zoneName == null) throw range();
+      ZoneId z = zone(zoneName);
+      String offsetMode = choice(opts, "offset", "reject", "reject", "prefer", "use", "ignore");
+      Instant instant = resolve(dt, z, opts);
+      if (off != null && !offsetMode.equals("ignore")) {
+        if (offsetMode.equals("use")
+            || clock.endsWith("Z")
+            || clock.endsWith("z")
+            || z.getRules().isValidOffset(dt, off)) instant = dt.toInstant(off);
+        else if (offsetMode.equals("reject")) throw range();
+      }
+      constrain(opts);
+      return at(k, instant, z);
+    }
+    constrain(opts);
+    if (k.equals(YM)) dt = dt.withDayOfMonth(1);
+    if (k.equals(MD)) dt = dt.withYear(1972);
+    return plain(k, dt);
+  }
+
+  private Instant resolve(LocalDateTime dt, ZoneId zone, Object opts) {
+    String mode =
+        choice(opts, "disambiguation", "compatible", "earlier", "later", "compatible", "reject");
+    var offsets = zone.getRules().getValidOffsets(dt);
+    if (offsets.size() == 1) return dt.toInstant(offsets.getFirst());
+    if (mode.equals("reject")) throw range();
+    if (offsets.isEmpty() && mode.equals("earlier"))
+      return dt.toInstant(zone.getRules().getTransition(dt).getOffsetAfter());
+    return mode.equals("later")
+        ? dt.atZone(zone).withLaterOffsetAtOverlap().toInstant()
+        : dt.atZone(zone).toInstant();
+  }
+
+  private Value from(String k, Object source, Object opts) {
+    if (k.equals(DUR)) return durationFrom(source, null);
+    if (source instanceof Value v) {
+      if (v.kind.equals(k)) {
+        if (!k.equals(INS)) {
+          if (k.equals(ZDT)) {
+            choice(
+                opts, "disambiguation", "compatible", "compatible", "earlier", "later", "reject");
+            choice(opts, "offset", "reject", "reject", "use", "ignore", "prefer");
+          }
+          constrain(opts);
+        }
+        return new Value(r, prototypes.get(k), k, v.dt, v.zone, v.epoch, null);
+      }
+      if (k.equals(INS) && v.epoch != null) return at(INS, v.epoch, UTC);
+      if (!k.equals(INS)
+          && !k.equals(ZDT)
+          && !v.kind.equals(DUR)
+          && !v.kind.equals(INS)
+          && !v.kind.equals(MD)
+          && !v.kind.equals(YM)
+          && !v.kind.equals(TIME)
+          && (!k.equals(TIME) || !v.kind.equals(DATE))) {
+        constrain(opts);
+        return plain(
+            k, k.equals(MD) ? v.dt.withYear(1972) : k.equals(YM) ? v.dt.withDayOfMonth(1) : v.dt);
+      }
+    }
+    if (source instanceof String text) return parse(k, text, opts);
+    if (!(source instanceof Obj obj)) throw type();
+    if (k.equals(INS)) return parse(k, string(obj), opts);
+    return bag(k, obj, null, opts);
+  }
+
+  private Value bag(String k, Obj obj, Value prior, Object opts) {
+    boolean clock = k.equals(TIME),
+        ym = k.equals(YM),
+        md = k.equals(MD),
+        time = clock || k.equals(DT) || k.equals(ZDT);
+    if (prior != null) {
+      if (obj instanceof Value
+          || r.read(obj, "calendar") != UNDEFINED
+          || r.read(obj, "timeZone") != UNDEFINED) throw type();
+    } else if (!clock) calendar(r.read(obj, "calendar"));
+    int[] fields =
+        prior == null ? new int[] {md ? 1972 : 1970, 1, 1, 0, 0, 0, 0, 0, 0} : parts(prior.dt);
+    boolean any = false, year = false, month = false, day = false;
+    String code = null;
+    ZoneId z = prior == null ? null : prior.zone;
+    String offset = null;
+    for (String key :
+        List.of(
+            "day",
+            "hour",
+            "microsecond",
+            "millisecond",
+            "minute",
+            "month",
+            "monthCode",
+            "nanosecond",
+            "offset",
+            "second",
+            "timeZone",
+            "year")) {
+      if (key.equals("timeZone") || key.equals("offset")) {
+        if (!k.equals(ZDT) || prior != null && key.equals("timeZone")) continue;
+        Object v = r.read(obj, key);
+        if (key.equals("timeZone")) z = zone(v);
+        else if (v != UNDEFINED) {
+          offset = string(v);
+          any = true;
+        }
+        continue;
+      }
+      if (key.equals("monthCode")) {
+        if (!clock) {
+          Object value = r.read(obj, key);
+          if (value != UNDEFINED) {
+            code = string(value);
+            any = true;
+          }
+        }
+        continue;
+      }
+      int i = Arrays.asList(FIELDS).indexOf(key);
+      if (i < 3 && clock || i >= 3 && !time || ym && i == 2) continue;
+      Object value = r.read(obj, key);
+      if (value == UNDEFINED) continue;
+      any = true;
+      int x = field(value);
+      if ((i == 1 || i == 2) && x <= 0) throw range();
+      fields[i] = x;
+      if (i == 0) year = true;
+      if (i == 1) month = true;
+      if (i == 2) day = true;
+    }
+    if (!any) throw type();
+    if (code != null) {
+      if (!code.matches("M(0[1-9]|1[0-2])")) throw range();
+      int n = Integer.parseInt(code.substring(1));
+      if (month && n != fields[1]) throw range();
+      fields[1] = n;
+      month = true;
+    }
+    if (prior == null && !clock && (!year && !md || !month || !day && !ym)) throw type();
+    LocalDateTime dt = parts(fields, constrain(opts));
+    if (k.equals(ZDT)) {
+      String mode =
+          choice(
+              opts,
+              "offset",
+              prior == null ? "reject" : "prefer",
+              "use",
+              "prefer",
+              "ignore",
+              "reject");
+      Instant result = resolve(dt, z, opts);
+      if (offset != null) {
+        ZoneOffset off = ZoneOffset.of(offset);
+        if (mode.equals("use") || !mode.equals("ignore") && z.getRules().isValidOffset(dt, off))
+          result = dt.toInstant(off);
+        else if (mode.equals("reject")) throw range();
+      }
+      return at(k, result, z);
+    }
+    return plain(k, md ? dt.withYear(1972) : dt);
+  }
+
+  private static long durationPart(Object v) {
+    double n = number(v);
+    if (!Double.isFinite(n) || n != Math.rint(n) || Math.abs(n) >= Long.MAX_VALUE) throw range();
+    return (long) n;
+  }
+
+  private static int sign(long[] v) {
+    for (long x : v) if (x != 0) return Long.signum(x);
+    return 0;
+  }
+
+  private static BigInteger nanos(long[] v, int start) {
+    BigInteger sum = BigInteger.ZERO;
+    for (int i = start; i < 10; i++)
+      sum = sum.add(BigInteger.valueOf(v[i]).multiply(BigInteger.valueOf(SCALE[i])));
+    return sum;
+  }
+
+  private Value duration(long[] v) {
+    int sign = sign(v);
+    for (int i = 0; i < 10; i++)
+      if (v[i] != 0 && (Long.signum(v[i]) != sign || i < 3 && Math.abs(v[i]) >= 4294967296L))
+        throw range();
+    if (nanos(v, 3).abs().compareTo(BILLION.shiftLeft(53)) >= 0) throw range();
+    return new Value(r, prototypes.get(DUR), DUR, null, null, null, v);
+  }
+
+  private static final Pattern DURATION =
+      Pattern.compile(
+          "([+-]?)P(?:([0-9]+)Y)?(?:([0-9]+)M)?(?:([0-9]+)W)?(?:([0-9]+)D)?(?:T(?:([0-9]+(?:[.,][0-9]{1,9})?)H)?(?:([0-9]+(?:[.,][0-9]{1,9})?)M)?(?:([0-9]+(?:[.,][0-9]{1,9})?)S)?)?",
+          Pattern.CASE_INSENSITIVE);
+
+  private Value durationFrom(Object source, Value prior) {
+    long[] v = prior == null ? new long[10] : prior.duration.clone();
+    if (prior == null && source instanceof Value t && t.duration != null)
+      return duration(t.duration.clone());
+    boolean any = false;
+    if (source instanceof String text && prior == null) {
+      Matcher m = DURATION.matcher(text);
+      if (text.length() > 256 || !m.matches() || text.endsWith("T") || text.endsWith("t"))
+        throw range();
+      int sign = m.group(1).equals("-") ? -1 : 1;
+      boolean fractional = false;
+      for (int i = 0; i < 7; i++) {
+        String raw = m.group(i + 2);
+        if (raw == null) continue;
+        if (fractional) throw range();
+        any = true;
+        BigDecimal n = new BigDecimal(raw.replace(',', '.')).multiply(BigDecimal.valueOf(sign));
+        v[i] = n.toBigInteger().longValueExact();
+        if (n.scale() > 0) {
+          fractional = true;
+          long rest =
+              n.remainder(BigDecimal.ONE).multiply(BigDecimal.valueOf(SCALE[i])).longValueExact();
+          for (int j = i + 1; j < 10; j++) {
+            v[j] = rest / SCALE[j];
+            rest %= SCALE[j];
+          }
+        }
+      }
+      if (!any) throw range();
+    } else {
+      Obj obj = r.requireObject(source);
+      for (int i : new int[] {3, 4, 8, 7, 5, 1, 9, 6, 2, 0}) {
+        Object x = r.read(obj, UNITS[i] + "s");
+        if (x != UNDEFINED) {
+          v[i] = durationPart(x);
+          any = true;
+        }
+      }
+      if (!any) throw type();
+    }
+    return duration(v);
+  }
+
+  private static String fraction(int nanos, int precision) {
+    String digits = Integer.toString(nanos + 1000000000).substring(1);
+    if (precision < 0) {
+      precision = 9;
+      while (precision > 0 && digits.charAt(precision - 1) == '0') precision--;
+    }
+    return precision == 0 ? "" : "." + digits.substring(0, precision);
+  }
+
+  private static String durationString(long[] v, int precision) {
+    StringBuilder b = new StringBuilder(sign(v) < 0 ? "-P" : "P");
+    for (int i = 0; i < 4; i++) if (v[i] != 0) b.append(Math.abs(v[i])).append("YMWD".charAt(i));
+    if (nanos(v, 4).signum() != 0 || sign(v) == 0 || precision >= 0) {
+      b.append('T');
+      if (v[4] != 0) b.append(Math.abs(v[4])).append('H');
+      if (v[5] != 0) b.append(Math.abs(v[5])).append('M');
+      BigInteger[] sec = nanos(v, 6).abs().divideAndRemainder(BILLION);
+      if (sec[0].signum() != 0 || sec[1].signum() != 0 || sign(v) == 0 || precision >= 0)
+        b.append(sec[0]).append(fraction(sec[1].intValue(), precision)).append('S');
+    }
+    return b.toString();
+  }
+
+  private String format(Value t, Object opts) {
+    String k = t.kind;
+    boolean calendar = !k.equals(TIME) && !k.equals(INS) && !k.equals(DUR);
+    String cal =
+        calendar
+            ? choice(opts, "calendarName", "auto", "auto", "always", "never", "critical")
+            : "never";
+    String annotation =
+        cal.equals("always") ? "[u-ca=iso8601]" : cal.equals("critical") ? "[!u-ca=iso8601]" : "";
+    LocalDateTime d = t.dt;
+    if (k.equals(DATE) || k.equals(YM) || k.equals(MD)) {
+      return (k.equals(MD) && annotation.isEmpty() ? "" : year(d.getYear()) + "-")
+          + pad(d.getMonthValue())
+          + (k.equals(YM) && annotation.isEmpty() ? "" : "-" + pad(d.getDayOfMonth()))
+          + annotation;
+    }
+    Object digits = option(opts, "fractionalSecondDigits");
+    int precision = -1;
+    if (digits instanceof Double x) {
+      if (!(x >= 0 && x < 10)) throw range();
+      precision = x.intValue();
+    } else if (digits != UNDEFINED && !string(digits).equals("auto")) throw range();
+    String unit =
+        choice(
+            opts,
+            "smallestUnit",
+            "",
+            "minute",
+            "minutes",
+            "second",
+            "seconds",
+            "millisecond",
+            "milliseconds",
+            "microsecond",
+            "microseconds",
+            "nanosecond",
+            "nanoseconds");
+    boolean minute = unit.startsWith("minute");
+    if (!unit.isEmpty())
+      precision =
+          unit.startsWith("milli")
+              ? 3
+              : unit.startsWith("micro") ? 6 : unit.startsWith("nano") ? 9 : 0;
+    String mode = roundMode(opts, "trunc");
+    if (k.equals(DUR)) {
+      if (minute) throw range();
+      return durationString(t.duration, precision);
+    }
+    ZoneId zone = t.zone;
+    if (k.equals(INS) && option(opts, "timeZone") != UNDEFINED) {
+      zone = zone(option(opts, "timeZone"));
+      d = LocalDateTime.ofInstant(t.epoch, zone);
+    }
+    if (precision >= 0) {
+      long step = minute ? SCALE[5] : (long) Math.pow(10, 9 - precision);
+      long n = d.toLocalTime().toNanoOfDay();
+      d =
+          d.toLocalDate()
+              .atStartOfDay()
+              .plusNanos(round(BigInteger.valueOf(n), step, mode).longValue());
+    }
+    String result =
+        (k.equals(TIME)
+                ? ""
+                : year(d.getYear())
+                    + "-"
+                    + pad(d.getMonthValue())
+                    + "-"
+                    + pad(d.getDayOfMonth())
+                    + "T")
+            + pad(d.getHour())
+            + ":"
+            + pad(d.getMinute())
+            + (minute ? "" : ":" + pad(d.getSecond()) + fraction(d.getNano(), precision));
+    if (k.equals(INS))
+      return result
+          + (option(opts, "timeZone") == UNDEFINED
+              ? "Z"
+              : offset(zone.getRules().getOffset(t.epoch)));
+    if (k.equals(ZDT)) {
+      if (!choice(opts, "offset", "auto", "auto", "never").equals("never"))
+        result += offset(zone.getRules().getOffset(t.epoch));
+      String name = choice(opts, "timeZoneName", "auto", "auto", "never", "critical");
+      if (!name.equals("never"))
+        result += "[" + (name.equals("critical") ? "!" : "") + zoneId(zone) + "]";
+    }
+    return result + annotation;
+  }
+
+  private String roundMode(Object opts, String fallback) {
+    return choice(
+        opts,
+        "roundingMode",
+        fallback,
+        "ceil",
+        "floor",
+        "expand",
+        "trunc",
+        "halfCeil",
+        "halfFloor",
+        "halfExpand",
+        "halfTrunc",
+        "halfEven");
+  }
+
+  private static BigInteger round(BigInteger x, long step, String mode) {
+    BigInteger base = BigInteger.valueOf(step);
+    BigInteger[] qr = x.divideAndRemainder(base);
+    int sign = x.signum();
+    if (qr[1].signum() == 0) return x;
+    boolean away =
+        switch (mode) {
+          case "ceil" -> sign > 0;
+          case "floor" -> sign < 0;
+          case "expand" -> true;
+          case "trunc" -> false;
+          default -> {
+            int cmp = qr[1].abs().shiftLeft(1).compareTo(base);
+            yield cmp > 0
+                || cmp == 0
+                    && switch (mode) {
+                      case "halfCeil" -> sign > 0;
+                      case "halfFloor" -> sign < 0;
+                      case "halfEven" -> qr[0].testBit(0);
+                      case "halfExpand" -> true;
+                      default -> false;
+                    };
+          }
+        };
+    return qr[0].add(BigInteger.valueOf(away ? sign : 0)).multiply(base);
+  }
+
+  private static int unit(String name) {
+    for (int i = 0; i < 10; i++) if (name.equals(UNITS[i]) || name.equals(UNITS[i] + "s")) return i;
+    throw range();
+  }
+
+  private int unitOpt(Object opts, String name, int fallback) {
+    Object x = option(opts, name);
+    if (x == UNDEFINED) return fallback;
+    String s = string(x);
+    if (name.equals("largestUnit") && s.equals("auto")) return fallback;
+    return unit(s);
+  }
+
+  private static int largest(long[] v) {
+    int i = 0;
+    while (i < 9 && v[i] == 0) i++;
+    return i;
+  }
+
+  private long increment(Object opts, int small, boolean instant) {
+    Object v = option(opts, "roundingIncrement");
+    long n = v == UNDEFINED ? 1 : whole(v);
+    if (n < 1 || n > 1000000000L) throw range();
+    if (small > 3) {
+      long max = (instant ? SCALE[3] : SCALE[small - 1]) / SCALE[small];
+      if (n > max || !instant && n == max || max % n != 0) throw range();
+    }
+    return n;
+  }
+
+  private static long[] balance(BigInteger n, int start) {
+    long[] v = new long[10];
+    for (int i = start; i < 10; i++) {
+      BigInteger[] pair = n.divideAndRemainder(BigInteger.valueOf(SCALE[i]));
+      v[i] = pair[0].longValueExact();
+      n = pair[1];
+    }
+    return v;
+  }
+
+  private Value shift(Value t, long[] v, int dir, Object opts) {
+    String k = t.kind;
+    if (k.equals(DUR)) {
+      int start = Math.min(largest(t.duration), largest(v));
+      if (start < 3) throw range();
+      return duration(
+          balance(nanos(t.duration, 3).add(nanos(v, 3).multiply(BigInteger.valueOf(dir))), start));
+    }
+    if (k.equals(INS)) {
+      if (largest(v) < 4) throw range();
+      return at(k, instant(ns(t.epoch).add(nanos(v, 4).multiply(BigInteger.valueOf(dir)))), UTC);
+    }
+    boolean constrain = k.equals(TIME) || constrain(opts);
+    LocalDateTime d = t.dt;
+    if (!k.equals(TIME)) {
+      if (k.equals(YM))
+        d = d.withDayOfMonth(sign(v) * dir < 0 ? d.toLocalDate().lengthOfMonth() : 1);
+      int before = d.getDayOfMonth();
+      d = d.plusMonths(dir * (12 * v[0] + v[1]));
+      if (!constrain && d.getDayOfMonth() != before) throw range();
+      d = d.plusWeeks(dir * v[2]).plusDays(dir * v[3]);
+    }
+    BigInteger count = nanos(v, 4).multiply(BigInteger.valueOf(dir));
+    if (k.equals(ZDT)) {
+      Instant epoch = largest(v) > 3 ? t.epoch : d.atZone(t.zone).toInstant();
+      return at(k, instant(ns(epoch).add(count)), t.zone);
+    }
+    BigInteger[] split = count.divideAndRemainder(BigInteger.valueOf(SCALE[3]));
+    if (!k.equals(TIME)) d = d.plusDays(split[0].longValueExact());
+    if (!k.equals(DATE) && !k.equals(YM)) d = d.plusNanos(split[1].longValue());
+    if (k.equals(YM)) d = d.withDayOfMonth(1);
+    return plain(k, d);
+  }
+
+  private static BigInteger stamp(Value t) {
+    return ns(t.epoch == null ? t.dt.toInstant(ZoneOffset.UTC) : t.epoch);
+  }
+
+  private Value difference(Value t, Value other, int dir, Object opts) {
+    String k = t.kind;
+    int min = k.equals(TIME) || k.equals(INS) ? 4 : 0;
+    int max = k.equals(DATE) ? 3 : k.equals(YM) ? 1 : 9;
+    int usual = k.equals(YM) ? 0 : k.equals(TIME) || k.equals(ZDT) ? 4 : k.equals(INS) ? 6 : 3;
+    int small = unitOpt(opts, "smallestUnit", max),
+        large = unitOpt(opts, "largestUnit", Math.min(usual, small));
+    if (large < min || small > max || large > small) throw range();
+    long inc = increment(opts, small, false);
+    String mode = roundMode(opts, "trunc");
+    if (k.equals(ZDT) && large < 4 && !t.zone.equals(other.zone)) throw range();
+    BigInteger delta = stamp(other).subtract(stamp(t));
+    long months = 0;
+    if (large <= 1) {
+      months = ChronoUnit.MONTHS.between(t.dt, other.dt);
+      LocalDateTime shifted = t.dt.plusMonths(months);
+      if (small <= 1) {
+        long factor = (small == 0 ? 12 : 1) * inc;
+        months = round(BigInteger.valueOf(months * dir), factor, mode).longValue();
+        long[] v = new long[10];
+        v[0] = large == 0 ? months / 12 : 0;
+        v[1] = months - v[0] * 12;
+        return duration(v);
+      }
+      delta = stamp(other).subtract(ns(shifted.toInstant(ZoneOffset.UTC)));
+    }
+    int start = large <= 1 && small != 2 ? 3 : Math.max(2, large);
+    long[] v =
+        balance(
+            round(
+                delta.multiply(BigInteger.valueOf(dir)),
+                Math.multiplyExact(inc, SCALE[small]),
+                mode),
+            start);
+    if (large == 0) v[0] = months * dir / 12;
+    v[1] = months * dir - v[0] * 12;
+    return duration(v);
+  }
+
+  private Object rounded(Value t, Object arg) {
+    boolean shortForm = arg instanceof String;
+    Object opts = shortForm ? UNDEFINED : arg;
+    if (arg == UNDEFINED) throw type();
+    int small = shortForm ? unit((String) arg) : unitOpt(opts, "smallestUnit", -1);
+    int large = t.duration != null ? unitOpt(opts, "largestUnit", -1) : -1;
+    if (small < 0 && large < 0) throw range();
+    if (small < 0) small = 9;
+    if (small < 3 || small == 3 && (t.kind.equals(INS) || t.kind.equals(TIME))) throw range();
+    long inc = increment(opts, small, t.kind.equals(INS));
+    if (small == 3 && t.duration == null && inc != 1) throw range();
+    String mode = roundMode(opts, "halfExpand");
+    long step = Math.multiplyExact(inc, SCALE[small]);
+    if (t.duration != null) {
+      if (large < 0) large = Math.min(small, largest(t.duration));
+      if (large < 3 || large > small || largest(t.duration) < 3) throw range();
+      return duration(balance(round(nanos(t.duration, 3), step, mode), large));
+    }
+    if (t.kind.equals(INS)) return at(INS, instant(round(ns(t.epoch), step, mode)), UTC);
+    long n = t.dt.toLocalTime().toNanoOfDay();
+    LocalDateTime result =
+        t.dt
+            .toLocalDate()
+            .atStartOfDay()
+            .plusNanos(round(BigInteger.valueOf(n), step, mode).longValue());
+    if (t.kind.equals(ZDT))
+      return at(
+          ZDT,
+          ZonedDateTime.ofLocal(result, t.zone, t.zone.getRules().getOffset(t.epoch)).toInstant(),
+          t.zone);
+    return plain(t.kind, result);
+  }
+
+  private Object method(Value t, String name, Object[] a) {
+    Object x = arg(a, 0), y = arg(a, 1);
+    String k = t.kind;
+    switch (name) {
+      case "valueOf":
+        throw type();
+      case "toString":
+      case "toJSON":
+      case "toLocaleString":
+        return format(t, name.equals("toString") ? x : UNDEFINED);
+      case "equals":
+        {
+          Value b = from(k, x, UNDEFINED);
+          return t.epoch == null
+              ? t.dt.equals(b.dt)
+              : t.epoch.equals(b.epoch) && t.zone.equals(b.zone);
+        }
+      case "with":
+        return k.equals(DUR) ? durationFrom(x, t) : bag(k, r.requireObject(x), t, y);
+      case "withCalendar":
+        if (x == UNDEFINED) throw type();
+        calendar(x);
+        return from(k, t, UNDEFINED);
+      case "withTimeZone":
+        return at(k, t.epoch, zone(x));
+      case "toInstant":
+        return at(INS, t.epoch, UTC);
+      case "toZonedDateTimeISO":
+        return at(ZDT, t.epoch, zone(x));
+      case "toZonedDateTime":
+        {
+          ZoneId z;
+          LocalDateTime d = t.dt;
+          if (k.equals(DATE) && x instanceof Obj o && !(x instanceof Value)) {
+            z = zone(r.read(o, "timeZone"));
+            Object time = r.read(o, "plainTime");
+            if (time != UNDEFINED)
+              d = d.toLocalDate().atTime(from(TIME, time, UNDEFINED).dt.toLocalTime());
+          } else z = zone(x);
+          return at(ZDT, resolve(d, z, k.equals(DT) ? y : UNDEFINED), z);
+        }
+      case "toPlainDate":
+        {
+          LocalDateTime d = t.dt;
+          if (k.equals(MD) || k.equals(YM)) {
+            Obj o = r.requireObject(x);
+            if (k.equals(MD)) d = d.withYear(field(r.read(o, "year")));
+            else {
+              int day = field(r.read(o, "day"));
+              if (day <= 0) throw range();
+              d = d.withDayOfMonth(Math.min(day, d.toLocalDate().lengthOfMonth()));
+            }
+          }
+          return plain(DATE, d);
+        }
+      case "toPlainTime":
+        return plain(TIME, t.dt);
+      case "toPlainMonthDay":
+        return plain(MD, t.dt.withYear(1972));
+      case "toPlainYearMonth":
+        return plain(YM, t.dt.withDayOfMonth(1));
+      case "withPlainTime":
+      case "toPlainDateTime":
+        {
+          if (k.equals(ZDT) && name.equals("toPlainDateTime")) return plain(DT, t.dt);
+          LocalTime time =
+              x == UNDEFINED ? LocalTime.MIDNIGHT : from(TIME, x, UNDEFINED).dt.toLocalTime();
+          LocalDateTime d = t.dt.toLocalDate().atTime(time);
+          return k.equals(ZDT) ? at(k, d.atZone(t.zone).toInstant(), t.zone) : plain(DT, d);
+        }
+      case "startOfDay":
+        return at(ZDT, t.dt.toLocalDate().atStartOfDay(t.zone).toInstant(), t.zone);
+      case "getTimeZoneTransition":
+        {
+          if (x == UNDEFINED) throw type();
+          Object direction = x instanceof String ? x : option(x, "direction");
+          if (direction == UNDEFINED) throw type();
+          var transition =
+              switch (string(direction)) {
+                case "next" -> t.zone.getRules().nextTransition(t.epoch);
+                case "previous" -> t.zone.getRules().previousTransition(t.epoch);
+                default -> throw range();
+              };
+          return transition == null ? null : at(k, transition.getInstant(), t.zone);
+        }
+      case "add":
+      case "subtract":
+        return shift(t, durationFrom(x, null).duration, name.equals("add") ? 1 : -1, y);
+      case "until":
+      case "since":
+        return difference(t, from(k, x, UNDEFINED), name.equals("until") ? 1 : -1, y);
+      case "round":
+        return rounded(t, x);
+      case "abs":
+      case "negated":
+        {
+          long[] v = t.duration.clone();
+          for (int i = 0; i < 10; i++) v[i] = name.equals("abs") ? Math.abs(v[i]) : -v[i];
+          return duration(v);
+        }
+      case "total":
+        {
+          if (x == UNDEFINED) throw type();
+          int u = x instanceof String ? unit((String) x) : unitOpt(x, "unit", -1);
+          if (u < 3 || largest(t.duration) < 3) throw range();
+          return nanos(t.duration, 3).doubleValue() / SCALE[u];
+        }
+      default:
+        throw type();
+    }
+  }
+
+  private Object compare(String k, Object[] a) {
+    Value one = from(k, arg(a, 0), UNDEFINED), two = from(k, arg(a, 1), UNDEFINED);
+    if (k.equals(DUR)) {
+      Object relative = option(arg(a, 2), "relativeTo");
+      if (largest(one.duration) < 3 || largest(two.duration) < 3 || relative != UNDEFINED) {
+        if (Arrays.equals(one.duration, two.duration)) return 0d;
+        if (relative == UNDEFINED) throw range();
+        Value start =
+            from(
+                relative instanceof Value v && v.kind.equals(ZDT)
+                        || relative instanceof String s && s.contains("[") && !s.contains("u-ca=")
+                    ? ZDT
+                    : DATE,
+                relative,
+                UNDEFINED);
+        if (start.epoch == null) start = plain(DT, start.dt);
+        one = shift(start, one.duration, 1, UNDEFINED);
+        two = shift(start, two.duration, 1, UNDEFINED);
+      } else return (double) nanos(one.duration, 3).compareTo(nanos(two.duration, 3));
+    }
+    return (double)
+        Integer.signum(
+            one.epoch != null ? one.epoch.compareTo(two.epoch) : one.dt.compareTo(two.dt));
+  }
+
+  private static NativeBody safe(NativeBody body) {
+    return (s, a) -> {
+      try {
+        return body.apply(s, a);
+      } catch (DateTimeException | ArithmeticException | NumberFormatException ex) {
+        throw range();
+      }
+    };
+  }
+
+  private void tag(Obj o, String tag) {
+    o.properties.put(r.tagKey, tag);
+    o.setAttributes(r.tagKey, Attributes.INFO);
+  }
+
+  private void define(Obj o, String name, Object value) {
+    o.properties.put(name, value);
+    o.setAttributes(name, Attributes.METHOD);
+  }
+
+  Temporal(Realm realm) {
+    r = realm;
+    Obj namespace = new Obj(r, r.objectPrototype);
+    tag(namespace, "Temporal");
+    r.install("Temporal", namespace);
+    for (String k : List.of(DATE, DT, YM, MD, TIME, INS, ZDT, DUR)) {
+      Obj p = new Obj(r, r.objectPrototype);
+      prototypes.put(k, p);
+      tag(p, "Temporal." + k);
+      int arity =
+          switch (k) {
+            case DATE, DT -> 3;
+            case YM, MD, ZDT -> 2;
+            case INS -> 1;
+            default -> 0;
+          };
+      Builtin ctor =
+          new Builtin(
+              r,
+              k,
+              arity,
+              (s, a) -> {
+                throw type();
+              });
+      ctor.construct = safe((s, a) -> construct(k, a));
+      define(namespace, k, ctor);
+      ctor.properties.put("prototype", p);
+      define(p, "constructor", ctor);
+      r.method(ctor, "from", 1, safe((s, a) -> from(k, arg(a, 0), arg(a, 1))));
+      if (!k.equals(MD)) r.method(ctor, "compare", 2, safe((s, a) -> compare(k, a)));
+      if (k.equals(INS)) {
+        r.method(
+            ctor,
+            "fromEpochMilliseconds",
+            1,
+            safe(
+                (s, a) ->
+                    at(
+                        INS,
+                        instant(
+                            BigInteger.valueOf(durationPart(arg(a, 0)))
+                                .multiply(BigInteger.valueOf(1000000))),
+                        UTC)));
+        r.method(ctor, "fromEpochNanoseconds", 1, safe((s, a) -> construct(INS, a)));
+      }
+      String getters =
+          switch (k) {
+            case DUR ->
+                "years months weeks days hours minutes seconds milliseconds microseconds"
+                    + " nanoseconds sign blank";
+            case INS -> "epochMilliseconds epochNanoseconds";
+            case MD -> "calendarId monthCode day";
+            case YM ->
+                "calendarId era eraYear year month monthCode daysInMonth daysInYear monthsInYear"
+                    + " inLeapYear";
+            default ->
+                (k.equals(TIME)
+                        ? ""
+                        : "calendarId era eraYear year month monthCode day dayOfWeek dayOfYear"
+                            + " weekOfYear yearOfWeek daysInWeek daysInMonth daysInYear"
+                            + " monthsInYear inLeapYear ")
+                    + (k.equals(DATE)
+                        ? ""
+                        : "hour minute second millisecond microsecond nanosecond ")
+                    + (k.equals(ZDT)
+                        ? "timeZoneId epochMilliseconds epochNanoseconds offset offsetNanoseconds"
+                            + " hoursInDay"
+                        : "");
+          };
+      for (String name : getters.split(" ")) {
+        p.properties.put(
+            name,
+            new Accessor(
+                new Builtin(r, "get " + name, 0, safe((s, a) -> get(require(s, k), name))), null));
+        p.setAttributes(name, Attributes.INFO);
+      }
+      String methods =
+          "toString toJSON toLocaleString valueOf "
+              + (k.equals(DUR)
+                  ? "abs negated with add subtract round total"
+                  : "equals "
+                      + (k.equals(MD)
+                          ? "with toPlainDate"
+                          : "add subtract until since "
+                              + switch (k) {
+                                case INS -> "round toZonedDateTimeISO";
+                                case TIME -> "round with";
+                                case YM -> "with toPlainDate";
+                                case DATE ->
+                                    "with withCalendar toPlainDateTime toPlainYearMonth"
+                                        + " toPlainMonthDay toZonedDateTime";
+                                case DT ->
+                                    "with withCalendar withPlainTime toPlainDate toPlainTime"
+                                        + " toZonedDateTime round";
+                                case ZDT ->
+                                    "with withCalendar withPlainTime withTimeZone toPlainDate"
+                                        + " toPlainTime toPlainDateTime toInstant round startOfDay"
+                                        + " getTimeZoneTransition";
+                                default -> throw type();
+                              }));
+      for (String name : methods.split(" ")) {
+        int n =
+            switch (name) {
+              case "toPlainDate" -> k.equals(MD) || k.equals(YM) ? 1 : 0;
+              case "add",
+                  "subtract",
+                  "until",
+                  "since",
+                  "with",
+                  "withTimeZone",
+                  "withCalendar",
+                  "round",
+                  "equals",
+                  "total",
+                  "toZonedDateTimeISO",
+                  "toZonedDateTime",
+                  "getTimeZoneTransition" ->
+                  1;
+              default -> 0;
+            };
+        r.method(p, name, n, safe((s, a) -> method(require(s, k), name, a)));
+      }
+    }
+    Obj now = new Obj(r, r.objectPrototype);
+    define(namespace, "Now", now);
+    tag(now, "Temporal.Now");
+    r.method(now, "timeZoneId", 0, (s, a) -> ZoneId.systemDefault().getId());
+    r.method(now, "instant", 0, (s, a) -> at(INS, Instant.now(), UTC));
+    for (String k : List.of(DATE, DT, TIME, ZDT))
+      r.method(
+          now,
+          Character.toLowerCase(k.charAt(0)) + k.substring(1) + "ISO",
+          0,
+          safe(
+              (s, a) -> {
+                ZoneId z = arg(a, 0) == UNDEFINED ? ZoneId.systemDefault() : zone(a[0]);
+                Instant epoch = Instant.now();
+                return k.equals(ZDT)
+                    ? at(k, epoch, z)
+                    : plain(k, LocalDateTime.ofInstant(epoch, z));
+              }));
+  }
+}

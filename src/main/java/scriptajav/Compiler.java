@@ -120,7 +120,7 @@ final class Compiler {
   private String token;
   private final Builder scriptBuilder = new Builder();
   private Builder builder = scriptBuilder;
-  boolean directFunctionEval;
+  boolean directFunctionEval, allowSuperCall, allowSuperProperty;
   private Map<String, Binding> scope;
 
   private final boolean ts;
@@ -1800,6 +1800,8 @@ final class Compiler {
       r = emit(Op.NEW_TARGET, builder.alloc(), 0, 0, null);
     } else if (take("super")) {
       parent = !token.equals("(");
+      if ((builder == scriptBuilder || builder.topArrow)
+          && !(parent ? allowSuperProperty : allowSuperCall)) throw syntax("super outside method");
       if (parent && !token.equals(".") && !token.equals("[")) throw syntax("Invalid super");
       r = emit(Op.SUPER, builder.alloc(), 0, 0, parent);
     } else if (take("(")) {
