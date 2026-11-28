@@ -62,10 +62,9 @@ final class Intl {
                 ZoneId.getAvailableZoneIds().stream()
                     .filter(z -> z.contains("/") && !z.startsWith("Etc/"))
                     .forEach(values::add);
-            case "calendar" ->
-                values.addAll(
-                    List.of(
-                        "gregory", "iso8601", "japanese", "buddhist", "islamic-umalqura", "roc"));
+            case "calendar" -> {
+              for (CalendarMath calendar : CalendarMath.values()) values.add(calendar.id);
+            }
             case "numberingSystem" -> {
               for (Locale l : Locale.getAvailableLocales()) {
                 String nu = l.getUnicodeLocaleType("nu");

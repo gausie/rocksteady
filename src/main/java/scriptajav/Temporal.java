@@ -1,5 +1,6 @@
 package scriptajav;
 
+import static scriptajav.CalendarMath.ISO8601;
 import static scriptajav.Engine.*;
 
 import java.math.*;
@@ -107,6 +108,13 @@ final class Temporal {
     final ZoneId zone;
     final Instant epoch;
     final long[] duration;
+    CalendarMath cal = ISO8601;
+    CalendarMath.Fields cachedFields;
+
+    Value calendarIs(CalendarMath calendar) {
+      if (!kind.equals(TIME) && !kind.equals(INS) && !kind.equals(DUR)) cal = calendar;
+      return this;
+    }
 
     Value(
         Realm r,
@@ -152,11 +160,12 @@ final class Temporal {
     return ZoneId.of(s);
   }
 
-  private static void calendar(Object v) {
-    if (v == UNDEFINED) return;
-    if (v instanceof Value t && !Set.of(DUR, INS, TIME).contains(t.kind)) return;
+  private static CalendarMath calendar(Object v) {
+    if (v == UNDEFINED) return ISO8601;
+    if (v instanceof Value t && !Set.of(DUR, INS, TIME).contains(t.kind)) return t.cal;
     if (!(v instanceof String s)) throw type();
-    if (!s.equalsIgnoreCase("iso8601") && !s.matches("[0-9]{4}-[0-9]{2}-[0-9]{2}")) throw range();
+    if (s.matches("[0-9]{4}-[0-9]{2}-[0-9]{2}")) return ISO8601;
+    return CalendarMath.parse(s);
   }
 
   private Value at(String kind, Instant epoch, ZoneId zone) {
@@ -208,30 +217,31 @@ final class Temporal {
       for (int i = 0; i < 10; i++) if (arg(a, i) != UNDEFINED) v[i] = durationPart(a[i]);
       return duration(v);
     }
+    CalendarMath cal = ISO8601;
     if (k.equals(INS) || k.equals(ZDT)) {
       BigInteger n = BigInts.from(numericPrimitive(arg(a, 0)), false);
       Instant instant = instant(n);
       ZoneId zone = k.equals(INS) ? UTC : zone(arg(a, 1));
-      if (k.equals(ZDT)) calendar(arg(a, 2));
-      return at(k, instant, zone);
+      if (k.equals(ZDT)) cal = calendar(arg(a, 2));
+      return at(k, instant, zone).calendarIs(cal);
     }
     int[] v = {1970, 1, 1, 0, 0, 0, 0, 0, 0};
     if (k.equals(MD)) {
       v[1] = field(arg(a, 0));
       v[2] = field(arg(a, 1));
-      calendar(arg(a, 2));
+      cal = calendar(arg(a, 2));
       v[0] = val(a, 3, 1972);
     } else if (k.equals(YM)) {
       v[0] = field(arg(a, 0));
       v[1] = field(arg(a, 1));
-      calendar(arg(a, 2));
+      cal = calendar(arg(a, 2));
       v[2] = val(a, 3, 1);
     } else {
       if (!k.equals(TIME)) for (int i = 0; i < 3; i++) v[i] = field(arg(a, i));
       if (!k.equals(DATE)) for (int i = 3; i < 9; i++) v[i] = val(a, k.equals(TIME) ? i - 3 : i, 0);
-      if (!k.equals(TIME)) calendar(arg(a, k.equals(DATE) ? 3 : 9));
+      if (!k.equals(TIME)) cal = calendar(arg(a, k.equals(DATE) ? 3 : 9));
     }
-    return plain(k, parts(v, false));
+    return plain(k, parts(v, false)).calendarIs(cal);
   }
 
   private Object get(Value t, String name) {
@@ -241,6 +251,43 @@ final class Temporal {
       for (int i = 0; i < 10; i++) if (name.equals(UNITS[i] + "s")) return (double) t.duration[i];
     }
     LocalDateTime d = t.dt;
+    if (t.cal != ISO8601) {
+      CalendarMath cal = t.cal;
+      LocalDate date = d.toLocalDate();
+      if (t.cachedFields == null) t.cachedFields = cal.fields(date);
+      var f = t.cachedFields;
+      int y = f.year(), m = f.month();
+      switch (name) {
+        case "calendarId":
+          return cal.id;
+        case "year":
+          return (double) y;
+        case "month":
+          return (double) m;
+        case "monthCode":
+          return cal.code(y, m);
+        case "day":
+          return (double) f.day();
+        case "dayOfYear":
+          return (double) (date.toEpochDay() - cal.start(y) + 1);
+        case "daysInMonth":
+          return (double) cal.length(y, m);
+        case "daysInYear":
+          return (double) cal.days(y);
+        case "monthsInYear":
+          return (double) cal.months(y);
+        case "inLeapYear":
+          return cal == CalendarMath.HEBREW
+              ? cal.months(y) == 13
+              : cal.days(y) == 355 || cal.days(y) == 366;
+        case "era":
+          return cal.era(date, y);
+        case "eraYear":
+          return (double) cal.eraYear(cal.era(date, y), y);
+        case "weekOfYear", "yearOfWeek":
+          if (cal != CalendarMath.GREGORY) return UNDEFINED;
+      }
+    }
     for (int i = 0; i < 9; i++) if (FIELDS[i].equals(name)) return (double) parts(d)[i];
     return switch (name) {
       case "calendarId" -> "iso8601";
@@ -296,6 +343,7 @@ final class Temporal {
   private Value parse(String k, String text, Object opts) {
     if (text.length() > 10000 || text.startsWith("-000000")) throw range();
     String zoneName = null;
+    CalendarMath cal = ISO8601;
     int bracket = text.indexOf('[');
     if (bracket >= 0) {
       String annotations = text.substring(bracket);
@@ -309,7 +357,7 @@ final class Temporal {
         if (critical) item = item.substring(1);
         if (item.startsWith("u-ca=")) {
           if (critical && seenCalendar) throw range();
-          if (!seenCalendar && !k.equals(TIME) && !k.equals(INS)) calendar(item.substring(5));
+          if (!seenCalendar && !k.equals(TIME) && !k.equals(INS)) cal = calendar(item.substring(5));
           seenCalendar = true;
         } else if (!item.contains("=")) {
           if (i != 0 || item.isEmpty()) throw range();
@@ -373,12 +421,18 @@ final class Temporal {
         else if (offsetMode.equals("reject")) throw range();
       }
       constrain(opts);
-      return at(k, instant, z);
+      return at(k, instant, z).calendarIs(cal);
     }
     constrain(opts);
-    if (k.equals(YM)) dt = dt.withDayOfMonth(1);
-    if (k.equals(MD)) dt = dt.withYear(1972);
-    return plain(k, dt);
+    if (k.equals(YM)) dt = firstDay(cal, dt);
+    if (k.equals(MD) && cal == ISO8601) dt = dt.withYear(1972);
+    return plain(k, dt).calendarIs(cal);
+  }
+
+  private LocalDateTime firstDay(CalendarMath cal, LocalDateTime d) {
+    return cal == ISO8601
+        ? d.withDayOfMonth(1)
+        : d.minusDays(cal.fields(d.toLocalDate()).day() - 1);
   }
 
   private Instant resolve(LocalDateTime dt, ZoneId zone, Object opts) {
@@ -406,7 +460,7 @@ final class Temporal {
           }
           constrain(opts);
         }
-        return new Value(r, prototypes.get(k), k, v.dt, v.zone, v.epoch, null);
+        return new Value(r, prototypes.get(k), k, v.dt, v.zone, v.epoch, null).calendarIs(v.cal);
       }
       if (k.equals(INS) && v.epoch != null) return at(INS, v.epoch, UTC);
       if (!k.equals(INS)
@@ -419,7 +473,11 @@ final class Temporal {
           && (!k.equals(TIME) || !v.kind.equals(DATE))) {
         constrain(opts);
         return plain(
-            k, k.equals(MD) ? v.dt.withYear(1972) : k.equals(YM) ? v.dt.withDayOfMonth(1) : v.dt);
+                k,
+                k.equals(MD) && v.cal == ISO8601
+                    ? v.dt.withYear(1972)
+                    : k.equals(YM) ? firstDay(v.cal, v.dt) : v.dt)
+            .calendarIs(v.cal);
       }
     }
     if (source instanceof String text) return parse(k, text, opts);
@@ -433,20 +491,32 @@ final class Temporal {
         ym = k.equals(YM),
         md = k.equals(MD),
         time = clock || k.equals(DT) || k.equals(ZDT);
+    CalendarMath cal = prior == null ? ISO8601 : prior.cal;
     if (prior != null) {
       if (obj instanceof Value
           || r.read(obj, "calendar") != UNDEFINED
           || r.read(obj, "timeZone") != UNDEFINED) throw type();
-    } else if (!clock) calendar(r.read(obj, "calendar"));
+    } else if (!clock) cal = calendar(r.read(obj, "calendar"));
     int[] fields =
         prior == null ? new int[] {md ? 1972 : 1970, 1, 1, 0, 0, 0, 0, 0, 0} : parts(prior.dt);
     boolean any = false, year = false, month = false, day = false;
-    String code = null;
+    String code = null, era = null;
+    Integer eraYear = null;
+    if (cal != ISO8601) {
+      if (prior != null) {
+        var f = cal.fields(prior.dt.toLocalDate());
+        fields[0] = f.year();
+        fields[1] = f.month();
+        fields[2] = f.day();
+      } else if (md) fields[0] = cal.fields(LocalDate.of(1972, 12, 31)).year();
+    }
     ZoneId z = prior == null ? null : prior.zone;
     String offset = null;
     for (String key :
         List.of(
             "day",
+            "era",
+            "eraYear",
             "hour",
             "microsecond",
             "millisecond",
@@ -458,6 +528,16 @@ final class Temporal {
             "second",
             "timeZone",
             "year")) {
+      if (key.equals("era") || key.equals("eraYear")) {
+        if (cal == ISO8601) continue;
+        Object v = r.read(obj, key);
+        if (v != UNDEFINED) {
+          if (key.equals("era")) era = string(v);
+          else eraYear = field(v);
+          any = true;
+        }
+        continue;
+      }
       if (key.equals("timeZone") || key.equals("offset")) {
         if (!k.equals(ZDT) || prior != null && key.equals("timeZone")) continue;
         Object v = r.read(obj, key);
@@ -491,15 +571,28 @@ final class Temporal {
       if (i == 2) day = true;
     }
     if (!any) throw type();
+    if ((era == null) != (eraYear == null)) throw type();
+    if (era != null) {
+      int y = cal.year(era, eraYear);
+      if (year && fields[0] != y) throw range();
+      fields[0] = y;
+      year = true;
+    }
+    boolean constrain = constrain(opts);
     if (code != null) {
-      if (!code.matches("M(0[1-9]|1[0-2])")) throw range();
-      int n = Integer.parseInt(code.substring(1));
+      int n = cal.month(fields[0], code, constrain);
       if (month && n != fields[1]) throw range();
       fields[1] = n;
       month = true;
     }
     if (prior == null && !clock && (!year && !md || !month || !day && !ym)) throw type();
-    LocalDateTime dt = parts(fields, constrain(opts));
+    if (cal != ISO8601) {
+      LocalDate iso = cal.date(fields[0], fields[1], fields[2], constrain);
+      fields[0] = iso.getYear();
+      fields[1] = iso.getMonthValue();
+      fields[2] = iso.getDayOfMonth();
+    }
+    LocalDateTime dt = parts(fields, constrain);
     if (k.equals(ZDT)) {
       String mode =
           choice(
@@ -517,9 +610,9 @@ final class Temporal {
           result = dt.toInstant(off);
         else if (mode.equals("reject")) throw range();
       }
-      return at(k, result, z);
+      return at(k, result, z).calendarIs(cal);
     }
-    return plain(k, md ? dt.withYear(1972) : dt);
+    return plain(k, md && cal == ISO8601 ? dt.withYear(1972) : dt).calendarIs(cal);
   }
 
   private static long durationPart(Object v) {
@@ -628,7 +721,9 @@ final class Temporal {
             ? choice(opts, "calendarName", "auto", "auto", "always", "never", "critical")
             : "never";
     String annotation =
-        cal.equals("always") ? "[u-ca=iso8601]" : cal.equals("critical") ? "[!u-ca=iso8601]" : "";
+        cal.equals("never") || cal.equals("auto") && t.cal == ISO8601
+            ? ""
+            : "[" + (cal.equals("critical") ? "!" : "") + "u-ca=" + t.cal.id + "]";
     LocalDateTime d = t.dt;
     if (k.equals(DATE) || k.equals(YM) || k.equals(MD)) {
       return (k.equals(MD) && annotation.isEmpty() ? "" : year(d.getYear()) + "-")
@@ -806,7 +901,22 @@ final class Temporal {
     }
     boolean constrain = k.equals(TIME) || constrain(opts);
     LocalDateTime d = t.dt;
-    if (!k.equals(TIME)) {
+    if (t.cal != ISO8601) {
+      var cal = t.cal;
+      LocalDate date = d.toLocalDate();
+      if (k.equals(YM)) {
+        var f = cal.fields(date);
+        date =
+            cal.date(
+                f.year(),
+                f.month(),
+                sign(v) * dir < 0 ? cal.length(f.year(), f.month()) : 1,
+                false);
+      }
+      date =
+          cal.shift(date, Math.multiplyExact(dir, v[0]), Math.multiplyExact(dir, v[1]), constrain);
+      d = date.plusWeeks(dir * v[2]).plusDays(dir * v[3]).atTime(d.toLocalTime());
+    } else if (!k.equals(TIME)) {
       if (k.equals(YM))
         d = d.withDayOfMonth(sign(v) * dir < 0 ? d.toLocalDate().lengthOfMonth() : 1);
       int before = d.getDayOfMonth();
@@ -817,13 +927,13 @@ final class Temporal {
     BigInteger count = nanos(v, 4).multiply(BigInteger.valueOf(dir));
     if (k.equals(ZDT)) {
       Instant epoch = largest(v) > 3 ? t.epoch : d.atZone(t.zone).toInstant();
-      return at(k, instant(ns(epoch).add(count)), t.zone);
+      return at(k, instant(ns(epoch).add(count)), t.zone).calendarIs(t.cal);
     }
     BigInteger[] split = count.divideAndRemainder(BigInteger.valueOf(SCALE[3]));
     if (!k.equals(TIME)) d = d.plusDays(split[0].longValueExact());
     if (!k.equals(DATE) && !k.equals(YM)) d = d.plusNanos(split[1].longValue());
-    if (k.equals(YM)) d = d.withDayOfMonth(1);
-    return plain(k, d);
+    if (k.equals(YM)) d = firstDay(t.cal, d);
+    return plain(k, d).calendarIs(t.cal);
   }
 
   private static BigInteger stamp(Value t) {
@@ -841,17 +951,32 @@ final class Temporal {
     long inc = increment(opts, small, false);
     String mode = roundMode(opts, "trunc");
     if (k.equals(ZDT) && large < 4 && !t.zone.equals(other.zone)) throw range();
+    if (t.cal != other.cal) throw range();
     BigInteger delta = stamp(other).subtract(stamp(t));
     long months = 0;
     if (large <= 1) {
-      months = ChronoUnit.MONTHS.between(t.dt, other.dt);
-      LocalDateTime shifted = t.dt.plusMonths(months);
+      LocalDateTime shifted;
+      if (t.cal != ISO8601) {
+        var c = t.cal;
+        var left = c.fields(t.dt.toLocalDate());
+        var right = c.fields(other.dt.toLocalDate());
+        months = c.serial(right.year()) + right.month() - c.serial(left.year()) - left.month();
+        shifted = c.shift(t.dt.toLocalDate(), 0, months, true).atTime(t.dt.toLocalTime());
+        if (months != 0 && Integer.signum(shifted.compareTo(other.dt)) == Long.signum(months)) {
+          months -= Long.signum(months);
+          shifted = c.shift(t.dt.toLocalDate(), 0, months, true).atTime(t.dt.toLocalTime());
+        }
+      } else {
+        months = ChronoUnit.MONTHS.between(t.dt, other.dt);
+        shifted = t.dt.plusMonths(months);
+      }
+      int perYear = t.cal.months(t.cal == ISO8601 ? 0 : t.cal.fields(t.dt.toLocalDate()).year());
       if (small <= 1) {
-        long factor = (small == 0 ? 12 : 1) * inc;
+        long factor = (small == 0 ? perYear : 1) * inc;
         months = round(BigInteger.valueOf(months * dir), factor, mode).longValue();
         long[] v = new long[10];
-        v[0] = large == 0 ? months / 12 : 0;
-        v[1] = months - v[0] * 12;
+        v[0] = large == 0 ? months / perYear : 0;
+        v[1] = months - v[0] * perYear;
         return duration(v);
       }
       delta = stamp(other).subtract(ns(shifted.toInstant(ZoneOffset.UTC)));
@@ -864,8 +989,10 @@ final class Temporal {
                 Math.multiplyExact(inc, SCALE[small]),
                 mode),
             start);
-    if (large == 0) v[0] = months * dir / 12;
-    v[1] = months * dir - v[0] * 12;
+    int perYear =
+        large != 0 || t.cal == ISO8601 ? 12 : t.cal.months(t.cal.fields(t.dt.toLocalDate()).year());
+    if (large == 0) v[0] = months * dir / perYear;
+    v[1] = months * dir - v[0] * perYear;
     return duration(v);
   }
 
@@ -915,6 +1042,7 @@ final class Temporal {
       case "equals":
         {
           Value b = from(k, x, UNDEFINED);
+          if (t.cal != b.cal) return false;
           return t.epoch == null
               ? t.dt.equals(b.dt)
               : t.epoch.equals(b.epoch) && t.zone.equals(b.zone);
@@ -923,10 +1051,9 @@ final class Temporal {
         return k.equals(DUR) ? durationFrom(x, t) : bag(k, r.requireObject(x), t, y);
       case "withCalendar":
         if (x == UNDEFINED) throw type();
-        calendar(x);
-        return from(k, t, UNDEFINED);
+        return from(k, t, UNDEFINED).calendarIs(calendar(x));
       case "withTimeZone":
-        return at(k, t.epoch, zone(x));
+        return at(k, t.epoch, zone(x)).calendarIs(t.cal);
       case "toInstant":
         return at(INS, t.epoch, UTC);
       case "toZonedDateTimeISO":
@@ -941,7 +1068,7 @@ final class Temporal {
             if (time != UNDEFINED)
               d = d.toLocalDate().atTime(from(TIME, time, UNDEFINED).dt.toLocalTime());
           } else z = zone(x);
-          return at(ZDT, resolve(d, z, k.equals(DT) ? y : UNDEFINED), z);
+          return at(ZDT, resolve(d, z, k.equals(DT) ? y : UNDEFINED), z).calendarIs(t.cal);
         }
       case "toPlainDate":
         {
@@ -955,22 +1082,24 @@ final class Temporal {
               d = d.withDayOfMonth(Math.min(day, d.toLocalDate().lengthOfMonth()));
             }
           }
-          return plain(DATE, d);
+          return plain(DATE, d).calendarIs(t.cal);
         }
       case "toPlainTime":
         return plain(TIME, t.dt);
       case "toPlainMonthDay":
-        return plain(MD, t.dt.withYear(1972));
+        return plain(MD, t.cal == ISO8601 ? t.dt.withYear(1972) : t.dt).calendarIs(t.cal);
       case "toPlainYearMonth":
-        return plain(YM, t.dt.withDayOfMonth(1));
+        return plain(YM, firstDay(t.cal, t.dt)).calendarIs(t.cal);
       case "withPlainTime":
       case "toPlainDateTime":
         {
-          if (k.equals(ZDT) && name.equals("toPlainDateTime")) return plain(DT, t.dt);
+          if (k.equals(ZDT) && name.equals("toPlainDateTime"))
+            return plain(DT, t.dt).calendarIs(t.cal);
           LocalTime time =
               x == UNDEFINED ? LocalTime.MIDNIGHT : from(TIME, x, UNDEFINED).dt.toLocalTime();
           LocalDateTime d = t.dt.toLocalDate().atTime(time);
-          return k.equals(ZDT) ? at(k, d.atZone(t.zone).toInstant(), t.zone) : plain(DT, d);
+          return (k.equals(ZDT) ? at(k, d.atZone(t.zone).toInstant(), t.zone) : plain(DT, d))
+              .calendarIs(t.cal);
         }
       case "startOfDay":
         return at(ZDT, t.dt.toLocalDate().atStartOfDay(t.zone).toInstant(), t.zone);

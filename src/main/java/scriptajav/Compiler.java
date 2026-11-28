@@ -1171,6 +1171,7 @@ final class Compiler {
         if (op.op == Op.OPTIONAL && op.dest == target)
           throw early("Optional chain in assignment pattern");
       }
+      if (ref.op == Op.IMPORT) throw early("Invalid import assignment target");
       if (ref.dest != target || ref.op != Op.PROPERTY)
         throw syntax("Expected assignment reference");
       builder.instructions.removeLast();

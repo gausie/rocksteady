@@ -262,6 +262,16 @@ public class Checks {
             "let p={get x(){return this.y}},o={__proto__:p,y:6,m(){return ()=>super.x}};o.m()();"));
     fails("ReferenceError", () -> eval("let o={m(){delete super.x}};o.m();"));
     fails("TypeError", () -> eval("Date.prototype.toLocaleString.call({});"));
+    eq(
+        "5784-M01-1",
+        eval(
+            "let d=Temporal.PlainDate.from('2023-09-16').withCalendar('hebrew');[d.year,d.monthCode,d.day].join('-');"));
+    eq(
+        "2023-09-12[u-ca=coptic]",
+        eval(
+            "Temporal.PlainDate.from({year:1739,month:13,day:6,calendar:'coptic'}).add({days:1}).toString();"));
+    eq("reiwa", eval("new Temporal.PlainDate(2019,5,1,'japanese').era;"));
+    eq("islamic-civil", eval("new Temporal.PlainDate(2020,1,1,'islamicc').calendarId;"));
     fileChecks();
     typedCalls();
     // Exercise a jump spanning several generated methods in both directions.
