@@ -242,6 +242,12 @@ public class Checks {
         eval(
             "let s='', d=new"
                 + " DisposableStack();d.defer(()=>s+='a');d.defer(()=>s+='b');d.move().dispose();s;"));
+    eq("en-US", eval("Intl.getCanonicalLocales(['en-us','en-US']).join();"));
+    eq(
+        "1,234.50",
+        eval("new Intl.NumberFormat('en-US',{minimumFractionDigits:2}).format(1234.5);"));
+    eq("group", eval("new Intl.NumberFormat('en-US').formatToParts(1234.5)[1].type;"));
+    fails("RangeError", () -> eval("new Intl.NumberFormat('en',{maximumFractionDigits:-1});"));
     fileChecks();
     typedCalls();
     // Exercise a jump spanning several generated methods in both directions.

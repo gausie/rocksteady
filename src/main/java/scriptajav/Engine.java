@@ -2790,6 +2790,17 @@ public final class Engine {
       install("Number", num);
       wrapper(num, numberPrototype, 0d);
       Globals.numbers(this, num);
+      for (Obj proto : List.of(numberPrototype, bigIntPrototype))
+        method(
+            proto,
+            "toLocaleString",
+            0,
+            (s, a) -> {
+              Object v = s == numberPrototype ? 0d : s instanceof Box b ? b.value : s;
+              if (!(proto == numberPrototype ? v instanceof Double : v instanceof BigInteger))
+                throw new Error("TypeError", "Invalid number receiver");
+              return international().format(v, a);
+            });
       num.properties.put("POSITIVE_INFINITY", Double.POSITIVE_INFINITY);
       num.properties.put("NEGATIVE_INFINITY", Double.NEGATIVE_INFINITY);
       num.properties.put("NaN", Double.NaN);
@@ -3079,6 +3090,7 @@ public final class Engine {
         defer(name, () -> Keyed.install(this, name));
       defer("Proxy Reflect", () -> Reflection.install(this));
       defer("JSON", () -> Json.install(this));
+      defer("Intl", this::international);
       defer("Temporal", () -> new Temporal(this));
       defer("RegExp", this::regexes);
       defer("Date", () -> DateValue.install(this));
@@ -3168,6 +3180,13 @@ public final class Engine {
       symbol.setAttributes("asyncIterator", Attributes.FIXED);
       symbol.properties.put("toStringTag", tagKey);
       symbol.setAttributes("toStringTag", Attributes.FIXED);
+    }
+
+    private Intl international;
+
+    private Intl international() {
+      if (international == null) international = new Intl(this);
+      return international;
     }
 
     void defer(String names, Runnable init) {
