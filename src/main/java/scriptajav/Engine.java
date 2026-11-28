@@ -724,13 +724,60 @@ public final class Engine {
       void resolve(Object value, boolean failed) {
         if (locked) return;
         locked = true;
+        adopt(value, failed);
+      }
+
+      void adopt(Object value, boolean failed) {
         if (!failed && value == this) {
           settle(new Error("TypeError", "Promise cycle"), true);
           return;
         }
-        if (!failed && value instanceof Promise other) {
-          other.observe(() -> settle(other.result, other.rejected));
-          return;
+        if (!failed && value instanceof Obj obj) {
+          Object then;
+          try {
+            then = read(obj, "then");
+          } catch (Error e) {
+            if (e.kind.equals("Cancelled")) throw e;
+            settle(e.thrown, true);
+            return;
+          }
+          if (typeOf(then).equals("function")) {
+            jobs.addLast(
+                () -> {
+                  boolean[] used = {false};
+                  Builtin yes =
+                      new Builtin(
+                          Realm.this,
+                          "",
+                          1,
+                          (s, a) -> {
+                            if (!used[0]) {
+                              used[0] = true;
+                              adopt(arg(a, 0), false);
+                            }
+                            return UNDEFINED;
+                          });
+                  Builtin no =
+                      new Builtin(
+                          Realm.this,
+                          "",
+                          1,
+                          (s, a) -> {
+                            if (!used[0]) {
+                              used[0] = true;
+                              settle(arg(a, 0), true);
+                            }
+                            return UNDEFINED;
+                          });
+                  try {
+                    invokeCallback(then, obj, yes, no);
+                  } catch (Error e) {
+                    if (e.kind.equals("Cancelled")) throw e;
+                    if (!used[0]) settle(e.thrown, true);
+                  }
+                });
+            return;
+          }
         }
         settle(value, failed);
       }
@@ -780,7 +827,7 @@ public final class Engine {
     }
 
     private Promise resolved(Object value) {
-      if (value instanceof Promise p) return p;
+      if (value instanceof Promise p && read(p, "constructor") == promiseConstructor) return p;
       Promise promise = new Promise();
       promise.resolve(value, false);
       return promise;
@@ -938,7 +985,7 @@ public final class Engine {
     private Object promiseCapability(Object receiver, Object value, boolean failure) {
       if (!(receiver instanceof Obj ctor))
         throw new Error("TypeError", "Expected promise constructor");
-      if (!failure && value instanceof Promise p && p.get("constructor") == ctor) return p;
+      if (!failure && value instanceof Promise p && read(p, "constructor") == ctor) return p;
       if (ctor == promiseConstructor) {
         Promise result = new Promise();
         result.resolve(value, failure);
@@ -987,6 +1034,115 @@ public final class Engine {
       return target;
     }
 
+    private record Capability(Object result, Object resolve, Object reject) {}
+
+    private Capability capability(Object ctor) {
+      if (!(ctor instanceof Obj obj) || !constructor(obj))
+        throw new Error("TypeError", "Expected promise constructor");
+      Object[] pair = {UNDEFINED, UNDEFINED};
+      Builtin executor =
+          new Builtin(
+              this,
+              "",
+              2,
+              (s, a) -> {
+                if (pair[0] != UNDEFINED || pair[1] != UNDEFINED)
+                  throw new Error("TypeError", "Executor already called");
+                pair[0] = arg(a, 0);
+                pair[1] = arg(a, 1);
+                return UNDEFINED;
+              });
+      Object result = constructReflect(obj, new Object[] {executor}, obj);
+      if (!typeOf(pair[0]).equals("function") || !typeOf(pair[1]).equals("function"))
+        throw new Error("TypeError", "Expected resolvers");
+      return new Capability(result, pair[0], pair[1]);
+    }
+
+    private Object combine(Object ctor, String name, Object input) {
+      Capability cap = capability(ctor);
+      boolean keyed = name.endsWith("Keyed"),
+          settled = name.startsWith("allSettled"),
+          any = name.equals("any"),
+          race = name.equals("race");
+      Cursor it = null;
+      try {
+        Object resolve = read((Obj) ctor, "resolve");
+        if (!typeOf(resolve).equals("function")) throw new Error("TypeError", "Expected resolve");
+        Obj out = keyed ? new Obj(this, null) : array(0);
+        int[] remaining = {1};
+        Runnable finish =
+            () -> {
+              if (--remaining[0] == 0 && !race) {
+                if (any) {
+                  Obj error = new Obj(this, aggregatePrototype);
+                  error.write("errors", out);
+                  error.write("message", "All promises were rejected");
+                  callback(cap.reject, error);
+                } else callback(cap.resolve, out);
+              }
+            };
+        Obj bag = keyed ? requireObject(input) : null;
+        Iterator<Object> names = keyed ? Reflection.keys(bag).iterator() : null;
+        if (!keyed) it = new Cursor(input, false);
+        for (int i = 0; ; i++) {
+          tick();
+          Object value, key;
+          if (keyed) {
+            if (!names.hasNext()) break;
+            key = names.next();
+            if (!bag.enumerable(key)) continue;
+            value = read(bag, key);
+          } else {
+            key = Integer.toString(i);
+            value = it.step(false);
+            if (it.done) break;
+          }
+          if (!race) out.write(key, UNDEFINED);
+          Obj p = requireObject(invokeCallback(resolve, ctor, value));
+          boolean[] used = {false};
+          remaining[0]++;
+          Object[] callbacks = {cap.resolve, cap.reject};
+          for (int j = 0; j < 2 && !race; j++) {
+            boolean failure = j == 1;
+            if (!settled && failure != any) continue;
+            callbacks[j] =
+                new Builtin(
+                    this,
+                    "",
+                    1,
+                    (s, a) -> {
+                      if (used[0]) return UNDEFINED;
+                      used[0] = true;
+                      Object v = arg(a, 0);
+                      if (settled) {
+                        Obj record = new Obj(this, objectPrototype);
+                        record.write("status", failure ? "rejected" : "fulfilled");
+                        record.write(failure ? "reason" : "value", v);
+                        v = record;
+                      }
+                      out.write(key, v);
+                      finish.run();
+                      return UNDEFINED;
+                    });
+          }
+          invokeCallback(read(p, "then"), p, callbacks);
+        }
+        finish.run();
+      } catch (Error e) {
+        if (e.kind.equals("Cancelled")) throw e;
+        if (it != null)
+          try {
+            it.close();
+          } catch (Error close) {
+            if (close.kind.equals("Cancelled")) throw close;
+          }
+        callback(cap.reject, e.thrown);
+      }
+      return cap.result;
+    }
+
+    private Obj aggregatePrototype;
+
     private void promises() {
       if (promiseConstructor != null) return;
       promiseConstructor =
@@ -998,6 +1154,98 @@ public final class Engine {
                 throw new Error("TypeError", "Promise requires new");
               });
       install("Promise", promiseConstructor);
+      aggregatePrototype = new Obj(this, objectPrototype);
+      aggregatePrototype.write("name", "AggregateError");
+      Builtin aggregate =
+          new Builtin(
+              this,
+              "AggregateError",
+              2,
+              (s, a) -> {
+                Obj error = new Obj(this, aggregatePrototype);
+                if (arg(a, 1) != UNDEFINED) error.write("message", string(a[1]));
+                error.write("errors", arrayFrom(UNDEFINED, new Object[] {arg(a, 0)}));
+                error.setAttributes("errors", Attributes.METHOD);
+                return error;
+              });
+      aggregate.construct = aggregate.body;
+      aggregate.properties.put("prototype", aggregatePrototype);
+      aggregatePrototype.write("constructor", aggregate);
+      install("AggregateError", aggregate);
+      promisePrototype.properties.put(tagKey, "Promise");
+      promisePrototype.setAttributes(tagKey, Attributes.INFO);
+      promisePrototype.setAttributes("constructor", Attributes.METHOD);
+      promiseConstructor.properties.put(
+          speciesKey,
+          new Accessor(new Builtin(this, "get [Symbol.species]", 0, (s, a) -> s), null));
+      promiseConstructor.setAttributes(speciesKey, Attributes.INFO);
+      for (String name : List.of("all", "any", "race", "allSettled", "allKeyed", "allSettledKeyed"))
+        method(promiseConstructor, name, 1, (s, a) -> combine(s, name, arg(a, 0)));
+      method(
+          promiseConstructor,
+          "withResolvers",
+          0,
+          (s, a) -> {
+            Capability c = capability(s);
+            Obj record = new Obj(this, objectPrototype);
+            record.write("promise", c.result);
+            record.write("resolve", c.resolve);
+            record.write("reject", c.reject);
+            return record;
+          });
+      method(
+          promiseConstructor,
+          "try",
+          1,
+          (s, a) -> {
+            Capability c = capability(s);
+            Object value;
+            try {
+              value =
+                  callback(
+                      arg(a, 0), a.length < 2 ? new Object[0] : Arrays.copyOfRange(a, 1, a.length));
+            } catch (Error e) {
+              if (e.kind.equals("Cancelled")) throw e;
+              callback(c.reject, e.thrown);
+              return c.result;
+            }
+            callback(c.resolve, value);
+            return c.result;
+          });
+      method(
+          promisePrototype,
+          "finally",
+          1,
+          (s, a) -> {
+            Obj self = requireObject(s);
+            Object fn = arg(a, 0);
+            Object[] pair = {fn, fn};
+            if (typeOf(fn).equals("function"))
+              for (int j = 0; j < 2; j++) {
+                boolean failure = j == 1;
+                pair[j] =
+                    new Builtin(
+                        this,
+                        "",
+                        1,
+                        (ignored, args) -> {
+                          Object value = arg(args, 0);
+                          Promise result = resolved(callback(fn));
+                          return result.chain(
+                              new Builtin(
+                                  this,
+                                  "",
+                                  0,
+                                  (receiver, unused) -> {
+                                    if (failure) throw Error.guest(value);
+                                    return value;
+                                  }),
+                              UNDEFINED);
+                        });
+              }
+            return invokeCallback(read(self, "then"), self, pair);
+          });
+
       promiseConstructor.properties.put("prototype", promisePrototype);
       promisePrototype.properties.put("constructor", promiseConstructor);
       method(
@@ -1023,8 +1271,7 @@ public final class Engine {
           "catch",
           1,
           (self, args) -> {
-            if (!(self instanceof Promise p)) throw new Error("TypeError", "Expected promise");
-            return p.chain(UNDEFINED, arg(args, 0));
+            return invokeCallback(read(requireObject(self), "then"), self, UNDEFINED, arg(args, 0));
           });
     }
 
@@ -2698,7 +2945,7 @@ public final class Engine {
       defer("BigInt Number isNaN isFinite Boolean Math", this::numbers);
       defer("Array", this::arrays);
       defer("String", this::strings);
-      defer("Promise", this::promises);
+      defer("Promise AggregateError", this::promises);
       evalFunction = new Builtin(this, "eval", 1, (self, args) -> evaluate(arg(args, 0), null));
       Cell evalCell = new Cell(false, evalFunction);
       evalCell.variable = true;

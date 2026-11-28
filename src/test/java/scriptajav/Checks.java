@@ -805,6 +805,18 @@ public class Checks {
     eq(
         "harness-pass",
         Suite.run(
+            "let x=Promise.withResolvers();Promise.all([x.promise,{then(ok,fail){ok(4);fail(0);}}]).finally(()=>{}).then(a=>assert.compareArray(a,[3,4])).then($DONE,$DONE);x.resolve(3);",
+            Map.of(),
+            List.of("async")));
+    eq(
+        "harness-pass",
+        Suite.run(
+            "Promise.any([Promise.reject(2)]).catch(e=>assert.sameValue(e.errors[0],2)).then($DONE,$DONE);",
+            Map.of(),
+            List.of("async")));
+    eq(
+        "harness-pass",
+        Suite.run(
             "class C{static async *f([x=4]=[]){yield x;}}"
                 + " C.f().next().then(v=>assert.sameValue(v.value,4)).then($DONE,$DONE);",
             Map.of(),
