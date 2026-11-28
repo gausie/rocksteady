@@ -678,6 +678,7 @@ public final class Engine {
 
       Promise() {
         super(Realm.this, promisePrototype);
+        if (promiseConstructor == null) promises();
       }
 
       void observe(Runnable action) {
@@ -904,6 +905,7 @@ public final class Engine {
     }
 
     private void promises() {
+      if (promiseConstructor != null) return;
       promiseConstructor =
           new Builtin(
               this,
@@ -912,7 +914,7 @@ public final class Engine {
               (self, args) -> {
                 throw new Error("TypeError", "Promise requires new");
               });
-      bind("Promise", promiseConstructor);
+      install("Promise", promiseConstructor);
       promiseConstructor.properties.put("prototype", promisePrototype);
       promisePrototype.properties.put("constructor", promiseConstructor);
       method(
@@ -1393,6 +1395,9 @@ public final class Engine {
     Obj box(Object v) {
       if (v instanceof Obj o) return o;
       if (v == null || v == UNDEFINED) throw new Error("TypeError", "Nullish value");
+      if (v instanceof String) strings();
+      else if (v instanceof Symbol) symbols();
+      else numbers();
       return new Box(
           v instanceof String
               ? stringPrototype
@@ -1590,7 +1595,14 @@ public final class Engine {
           });
     }
 
+    private Object stringMethod(Object key) {
+      strings();
+      return stringPrototype.get(key);
+    }
+
     private void strings() {
+      if (stringsReady) return;
+      stringsReady = true;
       var ctor =
           new Builtin(
               this,
@@ -1600,7 +1612,7 @@ public final class Engine {
                   args.length == 0
                       ? ""
                       : args[0] instanceof Symbol ? display(args[0]) : string(args[0]));
-      bind("String", ctor);
+      install("String", ctor);
       StringMethods.install(this, ctor);
       ctor.construct = (self, a) -> box(a.length == 0 ? "" : string(a[0]));
       ctor.properties.put("prototype", stringPrototype);
@@ -1705,6 +1717,7 @@ public final class Engine {
     private Builtin arrayConstructor;
 
     Obj array(long size) {
+      if (arrayConstructor == null) arrays();
       Obj result = new Obj(this, arrayPrototype);
       result.array = true;
       result.properties.put("length", (double) size);
@@ -2025,9 +2038,20 @@ public final class Engine {
     }
 
     private Builtin arrayValues;
+    Builtin arrayToString;
+
+    static int arrayArity(String name) {
+      return switch (name) {
+        case "values", "keys", "entries", "pop", "reverse", "toReversed", "shift" -> 0;
+        case "slice", "copyWithin", "with", "splice", "toSpliced" -> 2;
+        default -> 1;
+      };
+    }
+
     final Symbol spreadKey = new Symbol("Symbol.isConcatSpreadable");
 
-    private void arrays() {
+    void arrays() {
+      if (arrayConstructor != null) return;
       arrayPrototype.array = true;
       arrayPrototype.properties.put("length", 0d);
       arrayConstructor =
@@ -2041,7 +2065,7 @@ public final class Engine {
                 result.write("length", args[0]);
                 return result;
               });
-      bind("Array", arrayConstructor);
+      install("Array", arrayConstructor);
       arrayConstructor.properties.put(
           speciesKey,
           new Accessor(new Builtin(this, "get [Symbol.species]", 0, (self, a) -> self), null));
@@ -2067,6 +2091,7 @@ public final class Engine {
             Object join = read(o, "join");
             return typeOf(join).equals("function") ? invokeCallback(join, o) : "[object Object]";
           });
+      arrayToString = (Builtin) arrayPrototype.get("toString");
       for (String name :
           List.of(
               "concat",
@@ -2083,12 +2108,7 @@ public final class Engine {
               "toSorted",
               "flat",
               "flatMap")) {
-        int arity =
-            switch (name) {
-              case "reverse", "toReversed", "shift" -> 0;
-              case "copyWithin", "with", "splice", "toSpliced" -> 2;
-              default -> 1;
-            };
+        int arity = arrayArity(name);
         method(
             arrayPrototype,
             name,
@@ -2120,12 +2140,7 @@ public final class Engine {
               "lastIndexOf",
               "reduceRight",
               "reduce")) {
-        int arity =
-            switch (name) {
-              case "pop" -> 0;
-              case "slice" -> 2;
-              default -> 1;
-            };
+        int arity = arrayArity(name);
         method(
             arrayPrototype,
             name,
@@ -2275,14 +2290,18 @@ public final class Engine {
 
     final Obj bigIntPrototype = new Obj(this, objectPrototype);
 
+    private boolean numbersReady, stringsReady, symbolsReady;
+
     private void numbers() {
+      if (numbersReady) return;
+      numbersReady = true;
       Builtin big =
           new Builtin(
               this,
               "BigInt",
               1,
               (self, args) -> BigInts.from(numericPrimitive(arg(args, 0)), true));
-      bind("BigInt", big);
+      install("BigInt", big);
       big.properties.put("prototype", bigIntPrototype);
       bigIntPrototype.properties.put("constructor", big);
       method(
@@ -2320,7 +2339,7 @@ public final class Engine {
       Builtin num =
           new Builtin(
               this, "Number", 1, (self, args) -> args.length == 0 ? 0d : explicitNumber(args[0]));
-      bind("Number", num);
+      install("Number", num);
       wrapper(num, numberPrototype, 0d);
       num.properties.put("POSITIVE_INFINITY", Double.POSITIVE_INFINITY);
       num.properties.put("NEGATIVE_INFINITY", Double.NEGATIVE_INFINITY);
@@ -2345,13 +2364,13 @@ public final class Engine {
               arg(a, 0) instanceof Double x
                   && Math.abs(x) <= 9007199254740991d
                   && x == Math.floor(x));
-      export("isNaN", args -> Double.isNaN(number(arg(args, 0))));
-      export("isFinite", args -> Double.isFinite(number(arg(args, 0))));
+      install("isNaN", (Host) args -> Double.isNaN(number(arg(args, 0))));
+      install("isFinite", (Host) args -> Double.isFinite(number(arg(args, 0))));
       var bool = new Builtin(this, "Boolean", 1, (self, a) -> truth(arg(a, 0)));
-      bind("Boolean", bool);
+      install("Boolean", bool);
       wrapper(bool, booleanPrototype, false);
       Obj math = new Obj(this, objectPrototype);
-      bind("Math", math);
+      install("Math", math);
       math.properties.put("E", Math.E);
       math.properties.put("PI", Math.PI);
       math.properties.put("LN2", Math.log(2));
@@ -2544,10 +2563,10 @@ public final class Engine {
               "EvalError",
               "URIError")) bind(name, new ErrorConstructor(this, name));
       objects();
-      numbers();
-      arrays();
-      strings();
-      promises();
+      defer("BigInt Number isNaN isFinite Boolean Math", this::numbers);
+      defer("Array", this::arrays);
+      defer("String", this::strings);
+      defer("Promise", this::promises);
       evalFunction = new Builtin(this, "eval", 1, (self, args) -> evaluate(arg(args, 0), null));
       Cell evalCell = new Cell(false, evalFunction);
       evalCell.variable = true;
@@ -2557,6 +2576,24 @@ public final class Engine {
       bind("globalThis", globalObject);
       bind("undefined", UNDEFINED);
       bind("NaN", Double.NaN);
+      defer("Symbol", this::symbols);
+      iteratorPrototype.properties.put(
+          iteratorKey, new Builtin(this, "[Symbol.iterator]", 0, (s, a) -> s));
+      iteratorPrototype.setAttributes(iteratorKey, Attributes.METHOD);
+      for (String name : List.of("Map", "WeakMap", "Set", "WeakSet"))
+        defer(name, () -> Keyed.install(this, name));
+      defer("Date", () -> DateValue.install(this));
+      bind("Infinity", Double.POSITIVE_INFINITY);
+      defer(
+          "ArrayBuffer SharedArrayBuffer DataView Int8Array Uint8Array Uint8ClampedArray Int16Array"
+              + " Uint16Array Int32Array Uint32Array Float16Array Float32Array Float64Array"
+              + " BigInt64Array BigUint64Array",
+          () -> new BinaryData(this));
+    }
+
+    private void symbols() {
+      if (symbolsReady) return;
+      symbolsReady = true;
       var symbol =
           new Builtin(
               this,
@@ -2564,7 +2601,7 @@ public final class Engine {
               0,
               (receiver, args) ->
                   new Symbol(args.length == 0 || args[0] == UNDEFINED ? "" : string(args[0])));
-      bind("Symbol", symbol);
+      install("Symbol", symbol);
       wrapper(symbol, symbolPrototype, new Symbol(""));
       symbol.construct = null;
       Map<String, Symbol> registry = new HashMap<>();
@@ -2620,18 +2657,6 @@ public final class Engine {
       symbol.setAttributes("asyncIterator", Attributes.FIXED);
       symbol.properties.put("toStringTag", tagKey);
       symbol.setAttributes("toStringTag", Attributes.FIXED);
-      iteratorPrototype.properties.put(
-          iteratorKey, new Builtin(this, "[Symbol.iterator]", 0, (s, a) -> s));
-      iteratorPrototype.setAttributes(iteratorKey, Attributes.METHOD);
-      for (String name : List.of("Map", "WeakMap", "Set", "WeakSet"))
-        defer(name, () -> Keyed.install(this, name));
-      defer("Date", () -> DateValue.install(this));
-      bind("Infinity", Double.POSITIVE_INFINITY);
-      defer(
-          "ArrayBuffer SharedArrayBuffer DataView Int8Array Uint8Array Uint8ClampedArray Int16Array"
-              + " Uint16Array Int32Array Uint32Array Float16Array Float32Array Float64Array"
-              + " BigInt64Array BigUint64Array",
-          () -> new BinaryData(this));
     }
 
     void defer(String names, Runnable init) {
@@ -3578,6 +3603,8 @@ public final class Engine {
         return;
       }
       if (r[a] instanceof Double || r[a] instanceof Boolean || r[a] instanceof Symbol) {
+        if (r[a] instanceof Symbol) symbols();
+        else numbers();
         r[d] =
             (r[a] instanceof Double
                     ? numberPrototype
@@ -3586,6 +3613,7 @@ public final class Engine {
         return;
       }
       if (r[a] instanceof BigInteger) {
+        numbers();
         r[d] = bigIntPrototype.get(key);
         return;
       }
@@ -3596,7 +3624,7 @@ public final class Engine {
           r[d] =
               index >= 0 && index < text.length()
                   ? String.valueOf(text.charAt((int) index))
-                  : stringPrototype.get(key);
+                  : stringMethod(key);
         return;
       }
       if (r[a] instanceof Obj o) {
@@ -3714,7 +3742,7 @@ public final class Engine {
       if (r[a] instanceof Closure fn && fn.classConstructor && i.op() != Op.CONSTRUCT)
         throw new Error("TypeError", "Class requires new");
       if (i.op() == Op.EVAL && r[a] == evalFunction) r[d] = evaluate(arg(args, 0), f);
-      else if (r[a] == promiseConstructor && i.op() == Op.CONSTRUCT)
+      else if (i.op() == Op.CONSTRUCT && promiseConstructor != null && r[a] == promiseConstructor)
         r[d] = constructPromise(arg(args, 0));
       else if (i.op() == Op.CONSTRUCT && r[a] instanceof Builtin ctor && ctor.construct != null)
         r[d] = ctor.construct.apply(UNDEFINED, args);

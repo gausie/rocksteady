@@ -189,6 +189,10 @@ public class Checks {
     eq(null, eval("new Date(Infinity).toJSON();"));
     fails("RangeError", () -> eval("new Date(8640000000000001).toISOString();"));
     eq("default", eval("let x={[Symbol.toPrimitive](hint){return hint;}};x+'';"));
+    eq(3d, eval("Array.prototype.map=null;new Uint8Array([2]).map(x=>x+1)[0];"));
+    eq(
+        true,
+        eval("let a=[];a.constructor===Array&&''.constructor===String&&(1).constructor===Number;"));
     fileChecks();
     typedCalls();
     // Exercise a jump spanning several generated methods in both directions.

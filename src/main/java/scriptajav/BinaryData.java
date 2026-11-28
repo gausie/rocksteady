@@ -237,6 +237,7 @@ final class BinaryData {
   }
 
   BinaryData(Realm realm) {
+    realm.arrays();
     r = realm;
     bufferProto = proto();
     sharedProto = proto();
@@ -556,7 +557,7 @@ final class BinaryData {
             "toReversed",
             "sort",
             "toSorted")) {
-      int arity = ((Double) ((Obj) r.arrayPrototype.get(name)).get("length")).intValue();
+      int arity = Realm.arrayArity(name);
       r.method(
           typedProto,
           name,
@@ -583,7 +584,7 @@ final class BinaryData {
     }
     typedProto.properties.put(r.iteratorKey, typedProto.get("values"));
     typedProto.setAttributes(r.iteratorKey, Attributes.METHOD);
-    typedProto.properties.put("toString", r.arrayPrototype.get("toString"));
+    typedProto.properties.put("toString", r.arrayToString);
     typedProto.setAttributes("toString", Attributes.METHOD);
   }
 }
