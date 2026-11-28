@@ -139,7 +139,8 @@ final class Jvm {
         code.arrow(),
         code.vars(),
         regs,
-        List.copyOf(ops));
+        List.copyOf(ops),
+        code.span());
   }
 
   // Keep the untyped result boxed until its sole use. The block between

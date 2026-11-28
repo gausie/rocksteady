@@ -221,6 +221,12 @@ public class Checks {
     eq(-125d, eval("parseFloat('-1.25e2px');"));
     eq("😀#%23", eval("decodeURI(encodeURIComponent('😀')+'#%23');"));
     fails("URIError", () -> eval("decodeURIComponent('%C0%80');"));
+    eq(9d, eval("let n=0;try{throw {x:9};}catch({x}){n=x;}n;"));
+    eq(5d, eval("new Function('a','return a+1;')(4);"));
+    eq("(x)=>x*2", eval("let f=(x)=>x*2;f.toString();"));
+    eq("x\\n4", eval("String.raw`x\\n${4}`;"));
+    eq(true, eval("delete JSON;typeof JSON==='undefined';"));
+    eq(2d, eval("let n=0;do{n++;}while(n<2);n;"));
     fileChecks();
     typedCalls();
     // Exercise a jump spanning several generated methods in both directions.

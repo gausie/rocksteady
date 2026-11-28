@@ -5,6 +5,7 @@ import java.util.regex.*;
 
 final class Compiler {
   enum Op {
+    TEMPLATE,
     IMPORT,
     SUPER,
     NEW_TARGET,
@@ -84,7 +85,35 @@ final class Compiler {
       boolean arrow,
       Set<String> vars,
       int registers,
-      List<Instruction> instructions) {}
+      List<Instruction> instructions,
+      SourceSpan span) {
+    Code withSpan(SourceSpan span) {
+      return new Code(
+          params,
+          strict,
+          generator,
+          async,
+          usesArguments,
+          arrow,
+          vars,
+          registers,
+          instructions,
+          span);
+    }
+  }
+
+  record SourceSpan(String source, int start, int end) {
+    String text() {
+      return source.substring(start, end);
+    }
+
+    @Override
+    public String toString() {
+      return start + ".." + end;
+    }
+  }
+
+  private int lastEnd;
 
   private record Loop(int env, int step, int tryDepth, List<Integer> exits) {}
 
@@ -292,6 +321,7 @@ final class Compiler {
   }
 
   private String advance() {
+    lastEnd = end;
     String old = token;
     lineBefore = false;
     decoded = null;
@@ -360,7 +390,7 @@ final class Compiler {
   // Type-only syntax consumes original tokens and never emits instructions.
   // Speculation must restore positions, decoded strings and line breaks.
   private boolean probe(java.util.function.BooleanSupplier test) {
-    int start = pos, stop = end, nesting = depth;
+    int start = pos, stop = end, nesting = depth, priorEnd = lastEnd;
     String t = token, value = decoded;
     boolean line = lineBefore;
     try {
@@ -370,6 +400,7 @@ final class Compiler {
     } finally {
       pos = start;
       end = stop;
+      lastEnd = priorEnd;
       token = t;
       decoded = value;
       lineBefore = line;
@@ -779,7 +810,8 @@ final class Compiler {
         builder.arrow,
         Set.copyOf(builder.vars),
         builder.registers,
-        List.copyOf(builder.instructions));
+        List.copyOf(builder.instructions),
+        null);
   }
 
   private void declare(String id, Binding binding) {
@@ -851,6 +883,7 @@ final class Compiler {
       String name, Code constructor, List<ClassMethod> methods, int base, boolean implicit) {}
 
   private int classBody(boolean declaration) {
+    int classStart = lastEnd - 5;
     String id = (token.equals("{") || token.equals("extends")) && !declaration ? null : name();
     if (declaration) declare(id, new Binding(false, null));
     if (ts && token.equals("<")) group();
@@ -886,6 +919,7 @@ final class Compiler {
         builder = parent;
         continue;
       }
+      int methodStart = pos;
       boolean async = methodAsync(), gen = take("*");
       Op kind = Op.DEFINE;
       if (!async
@@ -930,7 +964,7 @@ final class Compiler {
         methods.add(new ClassMethod(key, isStatic, Op.INIT, init));
         continue;
       }
-      Code code = function(gen, async);
+      Code code = function(gen, async, methodStart);
       if (kind == Op.GETTER && !code.params.isEmpty()
           || kind == Op.SETTER && code.params.size() != 1) throw syntax("Invalid accessor arity");
       if (!isStatic && key.equals("constructor")) {
@@ -958,7 +992,9 @@ final class Compiler {
               false,
               Set.of(),
               0,
-              List.of(new Instruction(Op.ENTER, 0, 0, 0, Map.of(), pos)));
+              List.of(new Instruction(Op.ENTER, 0, 0, 0, Map.of(), pos)),
+              null);
+    constructor = constructor.withSpan(new SourceSpan(source, Math.max(0, classStart), lastEnd));
     int result =
         emit(
             Op.CLASS,
@@ -1169,7 +1205,19 @@ final class Compiler {
     return params;
   }
 
-  private Code function(boolean generator, boolean async) {
+  static Code dynamicFunction(String parameters, String body) {
+    String prefix = "(" + parameters + "\n)";
+    Compiler check = new Compiler(prefix);
+    check.parameters();
+    if (!check.token.isEmpty()) throw check.syntax("Invalid function parameters");
+    Compiler parser = new Compiler(prefix + "{\n" + body + "\n}");
+    Code code = parser.function(false, false, 0);
+    if (!parser.token.isEmpty()) throw parser.syntax("Invalid function body");
+    String full = "function anonymous" + prefix + " {\n" + body + "\n}";
+    return code.withSpan(new SourceSpan(full, 0, full.length()));
+  }
+
+  private Code function(boolean generator, boolean async, int start) {
     if (ts && token.equals("<")) group();
     var parent = builder;
     builder = new Builder();
@@ -1183,7 +1231,7 @@ final class Compiler {
     var bindings = (Map<?, ?>) builder.instructions.getFirst().data;
     for (String param : params)
       if (bindings.containsKey(param)) throw syntax("Parameter redeclared");
-    var code = finish(params);
+    var code = finish(params).withSpan(new SourceSpan(source, start, lastEnd));
     builder = parent;
     return code;
   }
@@ -1257,7 +1305,8 @@ final class Compiler {
     if (token.equals("break") || token.equals("continue")) {
       boolean leave = advance().equals("break");
       Loop loop = builder.loop;
-      if (loop == null || loop.tryDepth != builder.tryDepth) throw syntax("Unsupported loop exit");
+      if (loop == null || !leave && loop.step < 0 || loop.tryDepth != builder.tryDepth)
+        throw syntax("Unsupported loop exit");
       if (leave) loop.exits.add(mark());
       emit(Op.EXIT_LOOP, 0, loop.env, 0, loop.step);
       if (!take(";") && !lineBefore && !token.equals("}") && !token.isEmpty())
@@ -1335,6 +1384,28 @@ final class Compiler {
       }
       return;
     }
+    if (take("do")) {
+      int start = mark(), env = emit(Op.SAVE_ENV, builder.alloc(), 0, 0, null);
+      int entry = mark();
+      emit(Op.JUMP, 0, 0, 0, null);
+      int step = mark();
+      emit(Op.JUMP, 0, 0, 0, null);
+      patch(entry, mark());
+      Loop outer = builder.loop;
+      Loop loop = new Loop(env, step, builder.tryDepth, new ArrayList<>());
+      builder.loop = loop;
+      statement(false);
+      builder.loop = outer;
+      patch(step, mark());
+      need("while");
+      need("(");
+      int test = expression(1);
+      need(")");
+      take(";");
+      emit(Op.TRUE, 0, test, 0, start);
+      for (int exit : loop.exits) patch(exit, mark());
+      return;
+    }
     if (take("switch")) {
       need("(");
       int input = expression(1);
@@ -1342,6 +1413,10 @@ final class Compiler {
       need("{");
       int mismatch = -1, fallthrough = -1, otherwise = -1;
       var exits = new ArrayList<Integer>();
+      Loop outerLoop = builder.loop;
+      int saved = emit(Op.SAVE_ENV, builder.alloc(), 0, 0, null);
+      builder.loop =
+          new Loop(saved, outerLoop == null ? -1 : outerLoop.step, builder.tryDepth, exits);
       while (!take("}")) {
         if (take("case")) {
           if (mismatch >= 0) patch(mismatch, mark());
@@ -1373,6 +1448,7 @@ final class Compiler {
       }
       if (mismatch >= 0) patch(mismatch, otherwise >= 0 ? otherwise : mark());
       if (fallthrough >= 0) patch(fallthrough, mark());
+      builder.loop = outerLoop;
       for (int jump : exits) patch(jump, mark());
       return;
     }
@@ -1386,14 +1462,33 @@ final class Compiler {
       int catcher = -1, cleanup = -1;
       String param = null;
       if (take("catch")) {
+        int patternStart = -1;
         if (take("(")) {
-          param = name();
-          annotation();
+          if (pattern()) {
+            patternStart = pos;
+            bindingGroup();
+            param = "@catch";
+          } else {
+            param = name();
+            annotation();
+          }
           need(")");
         }
-        catcher = mark();
         need("{");
+        catcher = mark();
+        var outer = scope;
+        if (patternStart >= 0) {
+          int body = pos;
+          scope = new LinkedHashMap<>();
+          emit(Op.ENTER, 0, 0, 0, null);
+          int input = emit(Op.GET, builder.alloc(), 0, 0, param);
+          seek(patternStart);
+          unpack(input, "let");
+          patch(catcher, Map.copyOf(scope));
+          seek(body);
+        }
         block(false);
+        if (patternStart >= 0) scope = outer;
         if (param != null
             && ((Map<?, ?>) builder.instructions.get(catcher).data).containsKey(param))
           throw syntax("Duplicate catch binding");
@@ -1440,12 +1535,13 @@ final class Compiler {
       classBody(true);
       return;
     }
+    int fnStart = pos;
     boolean async = declarations && asyncFunction();
     if (async) advance();
     if (declarations && take("function")) {
       boolean generator = take("*");
       String id = name();
-      declare(id, new Binding(false, function(generator, async)));
+      declare(id, new Binding(false, function(generator, async, fnStart)));
       return;
     }
     if (token.equals("throw")) {
@@ -1490,10 +1586,12 @@ final class Compiler {
           newline || token.equals(";") || token.equals("}")
               ? value(Engine.UNDEFINED)
               : expression(1);
+      if (!newline) while (take(",")) r = expression(1);
       emit(Op.RETURN, 0, r, 0, null);
       if (newline) return;
     } else {
       int r = expression(1);
+      while (take(",")) r = expression(1);
       emit(Op.RESULT, 0, r, 0, null);
     }
     if (!take(";") && !lineBefore && !token.equals("}") && !token.isEmpty())
@@ -1515,6 +1613,7 @@ final class Compiler {
               + "\\s*+)*+,?)?\\s*+\\))[ \\t]*+=>");
 
   private int arrow() {
+    int arrowStart = pos;
     boolean async = false;
     var params = new ArrayList<String>();
     if (take("async")) {
@@ -1544,7 +1643,7 @@ final class Compiler {
       emit(Op.RETURN, 0, result, 0, null);
     }
     if (builder.usesArguments) parent.usesArguments = true;
-    Code code = finish(params);
+    Code code = finish(params).withSpan(new SourceSpan(source, arrowStart, lastEnd));
     builder = parent;
     return emit(Op.FUNCTION, builder.alloc(), 0, 0, code);
   }
@@ -1755,6 +1854,37 @@ final class Compiler {
     throw syntax("Unterminated regular expression");
   }
 
+  record Template(List<String> cooked, List<String> raw) {}
+
+  private int tagged(int fn, int receiver) {
+    var args = new ArrayList<Integer>();
+    var cooked = new ArrayList<String>();
+    var raw = new ArrayList<String>();
+    int site = mark();
+    int array = emit(Op.TEMPLATE, builder.alloc(), 0, 0, null);
+    args.add(array);
+    while (true) {
+      int begin = end;
+      end--;
+      String value = scanString((char) 96);
+      boolean done = source.charAt(end - 1) == 96;
+      cooked.add(value);
+      raw.add(
+          source
+              .substring(begin, end - (done ? 1 : 2))
+              .replace("\r\n", "\n")
+              .replace((char) 13, (char) 10));
+      advance();
+      if (done) break;
+      int part = expression(1);
+      while (take(",")) part = expression(1);
+      args.add(part);
+      if (!token.equals("}")) throw syntax("Unclosed interpolation");
+    }
+    patch(site, new Template(List.copyOf(cooked), List.copyOf(raw)));
+    return emit(Op.CALL, builder.alloc(), fn, receiver, List.copyOf(args));
+  }
+
   private int template() {
     int result = -1;
     while (true) {
@@ -1904,6 +2034,7 @@ final class Compiler {
           }
           continue;
         }
+        int methodStart = pos;
         boolean async = methodAsync();
         boolean gen = take("*");
         Object key;
@@ -1925,7 +2056,7 @@ final class Compiler {
         int v;
         if (colon) v = key.equals("__proto__") ? expression(1) : named(key);
         else if (token.equals("(")) {
-          Code method = function(gen, async);
+          Code method = function(gen, async, methodStart);
           if (define == Op.GETTER && !method.params.isEmpty()
               || define == Op.SETTER && method.params.size() != 1)
             throw syntax("Invalid accessor arity");
@@ -1950,11 +2081,12 @@ final class Compiler {
       int input = expression(13);
       return emit(Op.YIELD, builder.alloc(), input, 0, "await");
     } else if (token.equals("function") || asyncFunction()) {
+      int methodStart = pos;
       boolean async = take("async");
       need("function");
       boolean gen = take("*");
       String id = token.equals("(") || ts && token.equals("<") ? null : name();
-      var code = function(gen, async);
+      var code = function(gen, async, methodStart);
       if (code.strict && ("eval".equals(id) || "arguments".equals(id)))
         throw syntax("Restricted function name");
       r = emit(Op.FUNCTION, builder.alloc(), 0, 0, id == null ? code : new NamedFunction(id, code));
@@ -2020,6 +2152,12 @@ final class Compiler {
     int receiver = -1;
     List<Integer> guards = null;
     while (true) {
+      if (token.equals("`")) {
+        if (guards != null) throw syntax("Optional tagged template");
+        r = tagged(r, receiver);
+        receiver = -1;
+        continue;
+      }
       if (ts && !lineBefore && take("!")) continue;
       if (ts
           && token.equals("<")

@@ -504,7 +504,7 @@ public final class Engine {
       return value;
     }
 
-    boolean variable;
+    boolean variable, intrinsic;
     final boolean constant;
     Object value;
 
@@ -1788,6 +1788,25 @@ public final class Engine {
             });
     }
 
+    private Map<Template, Obj> templateSites;
+
+    void opTEMPLATE(Frame f) {
+      var i = next(f);
+      Template t = (Template) i.data();
+      if (templateSites == null) templateSites = new IdentityHashMap<>();
+      Obj array = templateSites.get(t);
+      if (array == null) {
+        array = elements(t.cooked().toArray());
+        Obj raw = elements(t.raw().toArray());
+        integrity(raw, true, false);
+        array.properties.put("raw", raw);
+        array.setAttributes("raw", Attributes.FIXED);
+        integrity(array, true, false);
+        templateSites.put(t, array);
+      }
+      f.regs[i.dest()] = array;
+    }
+
     private void objects() {
       objectConstructor =
           new Builtin(
@@ -1917,8 +1936,25 @@ public final class Engine {
               "Function",
               1,
               (s, a) -> {
-                throw new Error("TypeError", "Dynamic function construction unsupported");
+                StringJoiner params = new StringJoiner(",");
+                for (int i = 0; i < a.length - 1; i++) params.add(string(a[i]));
+                String body = a.length == 0 ? "" : string(a[a.length - 1]);
+                Code code = Compiler.dynamicFunction(params.toString(), body);
+                Closure fn = new Closure(this, code, globals);
+                fn.properties.put("name", "anonymous");
+                return fn;
               });
+      functionConstructor.construct = functionConstructor.body;
+      method(
+          functionPrototype,
+          "toString",
+          0,
+          (s, a) -> {
+            if (!typeOf(s).equals("function") && s != functionPrototype)
+              throw new Error("TypeError", "Not callable");
+            if (s instanceof Closure fn && fn.code.span() != null) return fn.code.span().text();
+            return "function () { [native code] }";
+          });
       bind("Function", functionConstructor);
       functionConstructor.properties.put("prototype", functionPrototype);
       functionPrototype.properties.put("constructor", functionConstructor);
@@ -3062,7 +3098,7 @@ public final class Engine {
 
     void install(String name, Object value) {
       Cell cell = globals.cells.get(name);
-      if (cell.value instanceof Deferred) cell.value = value;
+      if (cell != null && cell.value instanceof Deferred) cell.value = value;
     }
 
     private void check() {
@@ -3084,8 +3120,14 @@ public final class Engine {
 
     private void bind(String name, Object value) {
       check();
-      if (globals.cells.putIfAbsent(name, new Cell(true, value)) != null)
-        throw new IllegalArgumentException(name);
+      boolean intrinsic =
+          value instanceof Deferred
+              || value instanceof Builtin
+              || value instanceof ErrorConstructor;
+      Cell cell = new Cell(!intrinsic, value);
+      cell.intrinsic = cell.variable = intrinsic;
+      if (intrinsic) globalObject.setAttributes(name, Attributes.METHOD);
+      if (globals.cells.putIfAbsent(name, cell) != null) throw new IllegalArgumentException(name);
       globalObject.properties.put(name, globals.cells.get(name));
     }
 
@@ -4467,7 +4509,13 @@ public final class Engine {
       var r = f.regs;
 
       if (a < 0) {
-        r[d] = f.env.find((String) data) == null;
+        Cell cell = f.env.find((String) data);
+        if (cell != null && cell.intrinsic && globalObject.attributes(data).configurable()) {
+          globals.cells.remove(data);
+          globalObject.remove(data);
+          cell = null;
+        }
+        r[d] = cell == null;
         return;
       }
       Object key = data instanceof Integer slot ? propertyKey(r[slot]) : data;
@@ -4486,10 +4534,13 @@ public final class Engine {
       if (r[a] instanceof Obj target) {
         if (target instanceof BinaryData.Typed t && t.validIndex(key)
             || !target.attributes(key).configurable
-            || target == globalObject && target.properties.get(key) instanceof Cell) {
+            || target == globalObject
+                && target.properties.get(key) instanceof Cell c
+                && !c.intrinsic) {
           if (f.code.strict()) throw new Error("TypeError", "Cannot delete property");
           r[d] = false;
         } else {
+          if (target == globalObject) globals.cells.remove(key);
           target.remove(key);
           r[d] = true;
         }
