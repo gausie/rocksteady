@@ -744,6 +744,12 @@ final class Compiler {
         default -> {}
       }
     }
+    // Both backends execute the same control flow and pay the same instruction
+    // budget. Generic mode retains its property lookups and environment cells.
+    if (!SPECIALIZE) {
+      compactLocals();
+      return;
+    }
     Map<String, Integer> locals = new HashMap<>();
     int base = builder.registers;
     for (String param : params) locals.put(param, builder.alloc());
@@ -786,7 +792,10 @@ final class Compiler {
       target[pc] = kept.size();
       var ins = original.get(pc);
       switch (ins.op) {
-        case ENTER, RESULT, SAVE_ENV -> {}
+        case ENTER -> {
+          if (pc == 0) kept.add(ins);
+        }
+        case RESULT, SAVE_ENV -> {}
         case EXIT_LOOP -> kept.add(new Instruction(Op.JUMP, 0, 0, 0, ins.data, ins.offset));
         default -> kept.add(ins);
       }
@@ -803,7 +812,7 @@ final class Compiler {
   }
 
   private Code finish(List<String> params) {
-    if (SPECIALIZE) lowerLocals(params);
+    lowerLocals(params);
     return new Code(
         List.copyOf(params),
         builder.strict,
