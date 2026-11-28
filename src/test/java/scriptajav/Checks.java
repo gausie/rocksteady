@@ -71,24 +71,10 @@ public class Checks {
     eq(1d, eval("let n=0;function* f([x=++n]=[]){yield x;}const it=f();n;"));
     fails("TypeError", () -> eval("function f({x}){}f(null);"));
     fails("SyntaxError", () -> Engine.compile("let [x,...y,z]=[];"));
-    eq(
-        "harness-pass",
-        Suite.run(
-            "class C{static async *f([x=4]=[]){yield x;}}"
-                + " C.f().next().then(v=>assert.sameValue(v.value,4)).then($DONE,$DONE);",
-            Map.of(),
-            List.of("async")));
     eq(10d, eval("let total=0;for(const [x,y] of [[1,2],[3,4]]){total+=x+y;}total;"));
     eq(3d, eval("let a=[];for(let n of [1,2])a.push(()=>n);a[0]()+a[1]();"));
     eq(6d, eval("function sum(a,b,c){return a+b+c;}sum(...[1,...[2],3]);"));
     eq(3d, eval("const a={x:1};const b={...a,y:2};b.x+b.y;"));
-    eq(
-        "harness-pass",
-        Suite.run(
-            "async function f(){let n=0;for await(let [x] of (async function*(){yield*"
-                + " [[42]];})()){n+=x;}assert.sameValue(n,42);} f().then($DONE,$DONE);",
-            Map.of(),
-            List.of("async")));
     fails("SyntaxError", () -> Engine.compile("...a;"));
     eq(
         5d,
@@ -168,14 +154,6 @@ public class Checks {
     eq("1,3", eval("Array.from(new Set([1,2]).symmetricDifference(new Set([2,3]))).join(',');"));
     fails("TypeError", () -> eval("new WeakSet([Symbol.for('key')]);"));
     eq(4d, eval("let k=Symbol();new WeakMap([[k,4]]).get(k);"));
-    eq(
-        "harness-pass",
-        Suite.run(
-            "async function* gen(){for await(let v of [Promise.resolve(3)])yield await v;return"
-                + " 5;}let"
-                + " g=gen(),log=[];g.next().then(v=>log.push(v.value));g.next().then(v=>{assert.sameValue(v.done,true);assert.sameValue(v.value,5);assert.sameValue(log[0],3);}).then($DONE,$DONE);",
-            Map.of(),
-            List.of("async")));
     eq("a,,b", eval("'a--b'.split('-').join(',');"));
     eq("-a-b-", eval("'ab'.replaceAll('','-');"));
     eq("a", eval("'\\uFEFFa\\u00A0'.trim();"));
@@ -786,6 +764,28 @@ public class Checks {
       }
     }
     eq(7, count);
+    eq(
+        "harness-pass",
+        Suite.run(
+            "class C{static async *f([x=4]=[]){yield x;}}"
+                + " C.f().next().then(v=>assert.sameValue(v.value,4)).then($DONE,$DONE);",
+            Map.of(),
+            List.of("async")));
+    eq(
+        "harness-pass",
+        Suite.run(
+            "async function f(){let n=0;for await(let [x] of (async function*(){yield*"
+                + " [[42]];})()){n+=x;}assert.sameValue(n,42);} f().then($DONE,$DONE);",
+            Map.of(),
+            List.of("async")));
+    eq(
+        "harness-pass",
+        Suite.run(
+            "async function* gen(){for await(let v of [Promise.resolve(3)])yield await v;return"
+                + " 5;}let"
+                + " g=gen(),log=[];g.next().then(v=>log.push(v.value));g.next().then(v=>{assert.sameValue(v.done,true);assert.sameValue(v.value,5);assert.sameValue(log[0],3);}).then($DONE,$DONE);",
+            Map.of(),
+            List.of("async")));
     eq(
         "harness-pass",
         Suite.run(
