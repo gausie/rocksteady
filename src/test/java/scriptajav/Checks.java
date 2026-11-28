@@ -177,6 +177,9 @@ public class Checks {
         eval("let n=0;function* g(){try{yield 1;yield 2;}finally{n++;}}g().take(1).toArray();n;"));
     eq("1,2", eval("Iterator.concat([1],new Set([2])).toArray().join(',');"));
     fails("TypeError", () -> eval("Iterator.from([]).windows(0.5);"));
+    eq("v1=1000", eval("let a=[];for(let i=0;i<3;i++)a.push(()=>i);`v${a[1]()}=${1_000}`;"));
+    eq(1d, eval("function* g(){}let o={[g()]:1};o[String(g())];"));
+    eq("x", eval("let s=Symbol();let k={[Symbol.toPrimitive](){return s;}};let o={[k]:'x'};o[s];"));
     fileChecks();
     typedCalls();
     // Exercise a jump spanning several generated methods in both directions.

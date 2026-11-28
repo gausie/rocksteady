@@ -5,6 +5,7 @@ import java.util.regex.*;
 
 final class Compiler {
   enum Op {
+    REBIND,
     PULL,
     APPEND,
     SPREAD,
@@ -103,7 +104,7 @@ final class Compiler {
           "&=", "^=");
   private static final Pattern TOKEN =
       Pattern.compile(
-          "[.][.][.]|[a-zA-Z_$][a-zA-Z_$0-9]*|(?:0[xX][0-9a-fA-F]+|0[bB][01]+|0[oO][0-7]+|0|[1-9][0-9]*)n|0[xX][0-9a-fA-F]+|0[bB][01]+|0[oO][0-7]+|(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[Ee][+-]?[0-9]+)?|[+][+]|--|>>>=?|>>=?|<<=?|[*][*]=?|[+*/%&|^-]=|&&=?|[|][|]=?|[?][?]=?|[~&|^]|[?][.](?![0-9])|[?]|=>|===?|!==?|<=|>=|\\[|\\]|[:(){}.,;=+*/%<>!-]");
+          "[.][.][.]|[a-zA-Z_$][a-zA-Z_$0-9]*|(?:0[xX][0-9a-fA-F](?:_?[0-9a-fA-F])*+|0[bB][01](?:_?[01])*+|0[oO][0-7](?:_?[0-7])*+|0|[1-9](?:_?[0-9])*+)n|0[xX][0-9a-fA-F](?:_?[0-9a-fA-F])*+|0[bB][01](?:_?[01])*+|0[oO][0-7](?:_?[0-7])*+|(?:[0-9](?:_?[0-9])*+(?:\\.(?:[0-9](?:_?[0-9])*+)?)?|\\.[0-9](?:_?[0-9])*+)(?:[Ee][+-]?[0-9](?:_?[0-9])*+)?|[+][+]|--|>>>=?|>>=?|<<=?|[*][*]=?|[+*/%&|^-]=|&&=?|[|][|]=?|[?][?]=?|[~&|^]|[?][.](?![0-9])|[?]|=>|===?|!==?|<=|>=|\\[|\\]|[:(){}.,;=+*/%<>!-]");
   private static final Set<String> RESERVED =
       Set.of(
           ("break case catch class const continue debugger default delete do else enum export"
@@ -160,6 +161,21 @@ final class Compiler {
     while (end < source.length()) {
       char c = source.charAt(end++);
       if (c == quote) return out.toString();
+      if (quote == 96) {
+        if (c == '$' && source.startsWith("{", end)) {
+          end++;
+          return out.toString();
+        }
+        if (c == 13) {
+          if (end < source.length() && source.charAt(end) == 10) end++;
+          out.append((char) 10);
+          continue;
+        }
+        if (c == 10) {
+          out.append(c);
+          continue;
+        }
+      }
       if (c == '\r' || c == '\n') break;
       if (c != '\\') {
         out.append(c);
@@ -197,7 +213,8 @@ final class Compiler {
         default -> {
           if (escape >= '0' && escape <= '9') {
             boolean decimal = end < source.length() && Character.isDigit(source.charAt(end));
-            if (builder.strict && (escape != '0' || decimal)) throw syntax("Legacy numeric escape");
+            if ((quote == 96 || builder.strict) && (escape != '0' || decimal))
+              throw syntax("Legacy numeric escape");
             if (escape < '8') {
               int octal = escape - '0';
               for (int i = 1; i < 3 && octal < 32 && end < source.length(); i++) {
@@ -279,6 +296,11 @@ final class Compiler {
         return old;
       }
       char c = source.charAt(end);
+      if (c == 96) {
+        token = "`";
+        end++;
+        return old;
+      }
       if (c == '\'' || c == '"') {
         decoded = scanString(c);
         token = source.substring(pos, end);
@@ -313,6 +335,10 @@ final class Compiler {
       }
       if (!lexer.region(pos, source.length()).lookingAt()) throw syntax("Unexpected character");
       token = lexer.group();
+      if (token.indexOf('_') >= 0 && !identifier(token)) {
+        if (token.startsWith("0_")) throw syntax("Invalid numeric separator");
+        token = token.replace("_", "");
+      }
       end = lexer.end();
       if (end < source.length()
           && identifier(token)
@@ -1222,7 +1248,19 @@ final class Compiler {
         loopBody(start, start);
         return;
       }
-      if (token.equals("var")) statement(false);
+      var outer = scope;
+      boolean lexical = token.equals("let") || token.equals("const");
+      if (lexical) {
+        scope = new LinkedHashMap<>();
+        int start = mark();
+        emit(Op.ENTER, 0, 0, 0, null);
+        statement(true);
+        patch(start, Map.copyOf(scope));
+        if (scope.isEmpty()) {
+          lexical = false;
+          scope = outer;
+        } else emit(Op.REBIND, 0, 0, 0, null);
+      } else if (token.equals("var")) statement(false);
       else if (!take(";")) {
         expression(1);
         need(";");
@@ -1235,11 +1273,16 @@ final class Compiler {
       int body = mark();
       emit(Op.JUMP, 0, 0, 0, null);
       int step = mark();
+      if (lexical) emit(Op.REBIND, 0, 0, 0, null);
       if (!token.equals(")")) expression(1);
       need(")");
       emit(Op.JUMP, 0, 0, 0, test);
       patch(body, mark());
       loopBody(step, done);
+      if (lexical) {
+        emit(Op.LEAVE, 0, 0, 0, null);
+        scope = outer;
+      }
       return;
     }
     if (take("switch")) {
@@ -1634,6 +1677,25 @@ final class Compiler {
     return prefix ? next : old;
   }
 
+  private int template() {
+    int result = -1;
+    while (true) {
+      end--;
+      String text = scanString((char) 96);
+      int literal = value(text);
+      result = result < 0 ? literal : emit(Op.ADD, builder.alloc(), result, literal, null);
+      if (source.charAt(end - 1) == 96) {
+        advance();
+        return result;
+      }
+      advance();
+      int part = expression(1);
+      if (!token.equals("}")) throw syntax("Unclosed interpolation");
+      part = emit(Op.UNARY, builder.alloc(), part, 0, "string");
+      result = emit(Op.ADD, builder.alloc(), result, part, null);
+    }
+  }
+
   private int primary(int min) {
     if (token.equals("++") || token.equals("--")) {
       String op = advance();
@@ -1800,7 +1862,8 @@ final class Compiler {
         }
       }
       return emit(Op.UNARY, builder.alloc(), arg, 0, op);
-    } else if (take("true")) r = value(true);
+    } else if (token.equals("`")) r = template();
+    else if (take("true")) r = value(true);
     else if (take("false")) r = value(false);
     else if (take("null")) r = value(null);
     else if (token.startsWith("'") || token.startsWith("\"")) {

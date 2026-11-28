@@ -205,6 +205,7 @@ public final class Engine {
   }
 
   private static Object propertyKey(Object value) {
+    if (value instanceof Obj o) value = primitive(o, "string");
     return value instanceof Symbol ? value : display(value);
   }
 
@@ -1043,6 +1044,8 @@ public final class Engine {
       }
       if (!frame.code.async() && syncGeneratorPrototype == null) {
         syncGeneratorPrototype = new Obj(this, iterators());
+        syncGeneratorPrototype.properties.put(tagKey, "Generator");
+        syncGeneratorPrototype.setAttributes(tagKey, Attributes.INFO);
         for (String name : List.of("next", "return", "throw")) {
           syncGeneratorPrototype.properties.put(name, generatorPrototype.get(name));
           syncGeneratorPrototype.setAttributes(name, Attributes.METHOD);
@@ -3362,6 +3365,13 @@ public final class Engine {
       enter(f, data);
     }
 
+    void opREBIND(Frame f) {
+      next(f);
+      Env copy = new Env(f.env.parent);
+      f.env.cells.forEach((key, c) -> copy.cells.put(key, new Cell(c.constant, c.value)));
+      f.env = copy;
+    }
+
     void opLEAVE(Frame f) {
       next(f);
 
@@ -3966,6 +3976,7 @@ public final class Engine {
             case "~" -> bitNot(numericPrimitive(r[a]));
             case "!" -> !truth(r[a]);
             case "-" -> negate(numericPrimitive(r[a]));
+            case "string" -> string(r[a]);
             case "typeof" -> typeOf(r[a]);
             case "void" -> UNDEFINED;
             default -> number(r[a]);
