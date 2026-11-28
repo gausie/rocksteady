@@ -213,6 +213,14 @@ public class Checks {
     eq(2d, eval("let t=new Int32Array([2]);Atomics.compareExchange(t,0,2,7);"));
     eq("aaff", eval("Uint8Array.fromBase64(Uint8Array.fromHex('aAfF').toBase64()).toHex();"));
     fails("SyntaxError", () -> eval("Uint8Array.fromHex('f');"));
+    eq("12345678901234567890", eval("JSON.parse('12345678901234567890',(k,v,c)=>c.source);"));
+    eq("[1,2,null]", eval("JSON.stringify([1,JSON.rawJSON('2'),undefined]);"));
+    fails("SyntaxError", () -> eval("JSON.parse('[1,]');"));
+    fails("TypeError", () -> eval("let x={};x.x=x;JSON.stringify(x);"));
+    eq(255d, eval("parseInt(' 0xFF!',16);"));
+    eq(-125d, eval("parseFloat('-1.25e2px');"));
+    eq("😀#%23", eval("decodeURI(encodeURIComponent('😀')+'#%23');"));
+    fails("URIError", () -> eval("decodeURIComponent('%C0%80');"));
     fileChecks();
     typedCalls();
     // Exercise a jump spanning several generated methods in both directions.

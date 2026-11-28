@@ -1724,7 +1724,7 @@ public final class Engine {
           });
     }
 
-    private final class Box extends Obj {
+    final class Box extends Obj {
       final Object value;
 
       Box(Obj proto, Object value) {
@@ -2717,6 +2717,7 @@ public final class Engine {
               this, "Number", 1, (self, args) -> args.length == 0 ? 0d : explicitNumber(args[0]));
       install("Number", num);
       wrapper(num, numberPrototype, 0d);
+      Globals.numbers(this, num);
       num.properties.put("POSITIVE_INFINITY", Double.POSITIVE_INFINITY);
       num.properties.put("NEGATIVE_INFINITY", Double.NEGATIVE_INFINITY);
       num.properties.put("NaN", Double.NaN);
@@ -2945,7 +2946,10 @@ public final class Engine {
               "EvalError",
               "URIError")) bind(name, new ErrorConstructor(this, name));
       objects();
-      defer("BigInt Number isNaN isFinite Boolean Math", this::numbers);
+      defer("BigInt Number isNaN isFinite Boolean Math parseInt parseFloat", this::numbers);
+      defer(
+          "escape unescape encodeURI decodeURI encodeURIComponent decodeURIComponent",
+          () -> Globals.install(this));
       defer("Array", this::arrays);
       defer("String", this::strings);
       defer("Promise AggregateError", this::promises);
@@ -2963,6 +2967,7 @@ public final class Engine {
       for (String name : List.of("Map", "WeakMap", "Set", "WeakSet"))
         defer(name, () -> Keyed.install(this, name));
       defer("Proxy Reflect", () -> Reflection.install(this));
+      defer("JSON", () -> Json.install(this));
       defer("Temporal", () -> new Temporal(this));
       defer("RegExp", this::regexes);
       defer("Date", () -> DateValue.install(this));
