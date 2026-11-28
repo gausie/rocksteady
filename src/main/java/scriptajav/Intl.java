@@ -145,10 +145,13 @@ final class Intl {
     Object v = r.read(o, key);
     if (v == UNDEFINED) return def;
     String s = string(v);
-    if (choices != null
-            && !List.of(choices.split(" ")).contains(s.equals("best fit") ? "best_fit" : s)
-        || choices != null && s.equals("best_fit")) throw bad();
+    if (choices != null && !List.of(choices.split(" ")).contains(s)) throw bad();
     return s;
+  }
+
+  private void matcher(Obj options, String property, String alternative) {
+    String mode = opt(options, property, "best fit", null);
+    if (!mode.equals("best fit") && !mode.equals(alternative)) throw bad();
   }
 
   Value check(Object v, String kind) {
@@ -220,7 +223,7 @@ final class Intl {
         1,
         (s, a) -> {
           var list = tags(arg(a, 0));
-          opt(options(arg(a, 1), true), "localeMatcher", "best fit", "lookup best_fit");
+          matcher(options(arg(a, 1), true), "localeMatcher", "lookup");
           return r.elements(
               list.stream().filter(t -> Available.LANG.contains(parse(t).getLanguage())).toArray());
         });
@@ -375,7 +378,7 @@ final class Intl {
       if (k.equals("Locale")) {
         if (!(input instanceof String || input instanceof Obj)) throw type();
         locale = parse(string(input));
-        opts = options(options, true);
+        Obj opts = options(options, true);
         try {
           Locale.Builder b = new Locale.Builder().setLocale(locale);
           for (String n :
@@ -412,8 +415,7 @@ final class Intl {
       }
       var list = tags(input);
       opts = options(options, List.of("DateTimeFormat", "Collator", "PluralRules").contains(k));
-      String matcher = opt(opts, "localeMatcher", "best fit", null);
-      if (!matcher.equals("lookup") && !matcher.equals("best fit")) throw bad();
+      matcher(opts, "localeMatcher", "lookup");
       locale =
           list.stream()
               .map(Intl::parse)
@@ -469,6 +471,8 @@ final class Intl {
         case "DateTimeFormat" -> dateOptions();
         default -> numericOptions();
       }
+      // Keep the resolved settings without retaining the caller's options graph.
+      opts = null;
     }
 
     void style(String def) {
@@ -608,7 +612,7 @@ final class Intl {
                 })
             != null) components = true;
       }
-      opt(opts, "formatMatcher", "best fit", "basic best_fit");
+      matcher(opts, "formatMatcher", "basic");
       String ds = setting("dateStyle", null, "full long medium short"),
           ts = setting("timeStyle", null, "full long medium short");
       if (ds != null || ts != null) {

@@ -93,7 +93,9 @@ The compiler emits register instructions as an intermediate representation for v
 
 The preview supports optional chaining, nullish coalescing, logical assignment, abstract equality, exponentiation and BigInt arithmetic. Java BigInteger values cross the host boundary as BigInt. The engine limits BigInt results to roughly one million bits.
 
-The preview also handles destructuring, iteration, async generators, base class fields, static named imports, selected array and string methods, numeric intrinsics, keyed collections, dates, buffers and typed arrays. See [COVERAGE.md](COVERAGE.md) for missing semantics. Unsupported programs may fail or produce incorrect results.
+The preview also handles destructuring, templates, async generators, derived classes, resource disposal, static and dynamic imports, and top-level await in modules. Library support includes iterator helpers, proxies, JSON, regular expressions, dates, buffers and typed arrays.
+
+Temporal supports ISO calendar operations. Intl uses JDK locale data with partial formatting and locale negotiation. Some formats use English rules, and results can vary with the JDK and system locale. Regular expressions use a subset of Java Pattern with JavaScript-specific handling. Shared memory operations run on a single owner thread. See [COVERAGE.md](COVERAGE.md) for missing semantics. Unsupported programs may fail or produce incorrect results.
 
 Run [examples/Embed.java](examples/Embed.java) with the distribution JAR on the classpath to exercise host-supplied modules. Each runModule call links a new graph and returns a snapshot of the entry exports. Imports within that graph read live bindings. Module identifiers default to exact host map keys. Call realm.drainJobs() after evaluation to process queued promise reactions. The CLI does this automatically.
 
