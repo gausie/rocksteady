@@ -43,8 +43,11 @@ public final class Engine {
   public static final class Script {
     private final Code code;
 
-    private Script(Code code) {
-      this.code = code;
+    private final boolean dynamicImport;
+
+    private Script(Compiler compiler) {
+      this.code = compiler.compile();
+      dynamicImport = compiler.dynamicImport;
     }
 
     public String disassemble() {
@@ -53,11 +56,11 @@ public final class Engine {
   }
 
   public static Script compile(String source) {
-    return new Script(new Compiler(source).compile());
+    return new Script(new Compiler(source));
   }
 
   public static Script compileTypeScript(String source) {
-    return new Script(new Compiler(source, true).compile());
+    return new Script(new Compiler(source, true));
   }
 
   @FunctionalInterface
@@ -3139,8 +3142,59 @@ public final class Engine {
       }
     }
 
+    private final class ModuleNamespace extends Obj {
+      ModuleNamespace() {
+        super(Realm.this, null);
+      }
+
+      @Override
+      boolean writable(Object key) {
+        return false;
+      }
+    }
+
     private final class ModuleInstance {
       final ModuleCode source;
+      Obj namespace;
+      boolean evaluated;
+      Error failed;
+
+      Obj namespace() {
+        if (namespace == null) {
+          namespace = new ModuleNamespace();
+          namespace.properties.put(tagKey, "Module");
+          namespace.setAttributes(tagKey, Attributes.FIXED);
+          for (String name : new TreeSet<>(source.exports().keySet())) {
+            Cell cell = env.resolve(source.exports().get(name));
+            namespace.properties.put(name, cell);
+            namespace.setAttributes(name, new Attributes(true, true, false));
+          }
+          namespace.extensible = false;
+        }
+        return namespace;
+      }
+
+      void evaluateModule() {
+        if (failed != null) throw failed;
+        if (evaluated) return;
+        evaluated = true;
+        try {
+          if (frame.code.instructions().stream().anyMatch(i -> i.op() == Op.YIELD)) {
+            Promise completion = new Promise();
+            runAsync(frame, completion);
+            while (!completion.settled && !jobs.isEmpty()) {
+              tick();
+              jobs.removeFirst().run();
+            }
+            if (!completion.settled) throw new Error("ResolutionError", "Pending top-level await");
+            if (completion.rejected) throw Error.guest(completion.result);
+          } else execute(frame);
+        } catch (Error e) {
+          failed = e;
+          throw e;
+        }
+      }
+
       final Env env = new Env(globals);
       final Frame frame;
 
@@ -3158,27 +3212,95 @@ public final class Engine {
       return runGraph(entry, resolver);
     }
 
+    private final class Graph {
+      final ModuleResolver resolver;
+      final Map<String, ModuleInstance> modules = new LinkedHashMap<>();
+
+      Graph(ModuleResolver resolver) {
+        this.resolver = resolver;
+      }
+
+      ModuleInstance load(String id) {
+        if (id == null) throw new Error("ResolutionError", "Unknown module");
+        ModuleInstance previous = modules.get(id);
+        if (previous != null) {
+          if (previous.failed != null) throw previous.failed;
+          return previous;
+        }
+        var order = new ArrayList<ModuleInstance>();
+        var root = link(new ModuleSource(id, resolver.source(id)), this, order, 0);
+        for (ModuleInstance instance : order) instance.evaluateModule();
+        return root;
+      }
+    }
+
+    private final class Origin {
+      final Graph graph;
+      final String id;
+      final Obj meta = new Obj(Realm.this, null);
+
+      Origin(Graph graph, String id) {
+        this.graph = graph;
+        this.id = id;
+        meta.write("url", id);
+      }
+    }
+
+    void opIMPORT(Frame f) {
+      var i = next(f);
+      Cell cell = f.env.find("@origin");
+      Origin origin = cell == null ? null : (Origin) cell.value;
+      if (i.data().equals("meta")) {
+        if (origin == null) throw new Error("SyntaxError", "Missing module context");
+        f.regs[i.dest()] = origin.meta;
+        return;
+      }
+      Promise p = new Promise();
+      f.regs[i.dest()] = p;
+      try {
+        String spec = string(f.regs[i.left()]);
+        if (i.right() >= 0 && f.regs[i.right()] != UNDEFINED) {
+          Obj opts = requireObject(f.regs[i.right()]);
+          Object attributes = read(opts, "with");
+          if (attributes != UNDEFINED) {
+            Obj attrs = requireObject(attributes);
+            for (String key : attrs.ownNames())
+              if (attrs.enumerable(key) && !(read(attrs, key) instanceof String))
+                throw new Error("TypeError", "Invalid import attribute");
+          }
+        }
+        jobs.addLast(
+            () -> {
+              try {
+                if (origin == null) throw new Error("TypeError", "No module resolver");
+                String id = origin.graph.resolver.resolve(origin.id, spec);
+                if (i.data().equals("source"))
+                  throw new Error("SyntaxError", "Module has no source representation");
+                p.resolve(origin.graph.load(id).namespace(), false);
+              } catch (Error e) {
+                reject(
+                    p,
+                    e.kind.equals("ResolutionError") ? new Error("TypeError", e.getMessage()) : e);
+              } catch (java.nio.file.InvalidPathException e) {
+                reject(p, new Error("TypeError", "Invalid module path"));
+              }
+            });
+      } catch (Error e) {
+        reject(p, e);
+      }
+    }
+
     private Map<String, Object> runGraph(String entry, ModuleResolver resolver) {
-      Map<String, ModuleInstance> graph = new LinkedHashMap<>();
-      List<ModuleInstance> order = new ArrayList<>();
-      boundary(
-          () -> {
-            link(new ModuleSource(entry, resolver.source(entry)), resolver, graph, order, 0);
-            for (ModuleInstance instance : order) execute(instance.frame);
-            return UNDEFINED;
-          });
-      ModuleInstance root = graph.get(entry);
+      ModuleInstance root = (ModuleInstance) boundary(() -> new Graph(resolver).load(entry));
       Map<String, Object> values = new LinkedHashMap<>();
       root.source.exports().forEach((key, id) -> values.put(key, root.env.resolve(id).value));
       return Collections.unmodifiableMap(values);
     }
 
     private ModuleInstance link(
-        ModuleSource input,
-        ModuleResolver resolver,
-        Map<String, ModuleInstance> graph,
-        List<ModuleInstance> order,
-        int depth) {
+        ModuleSource input, Graph context, List<ModuleInstance> order, int depth) {
+      var graph = context.modules;
+      var resolver = context.resolver;
       if (depth > 128) throw new Error("RangeError", "Module depth limit");
       if (graph.containsKey(input.id())) return graph.get(input.id());
       if (input.source() == null)
@@ -3186,14 +3308,19 @@ public final class Engine {
       ModuleInstance instance =
           new ModuleInstance(new Compiler(input.source(), isTypeScript(input.id())).module());
       graph.put(input.id(), instance);
+      instance.env.cells.put("@origin", new Cell(true, new Origin(context, input.id())));
       for (Dependency dep : instance.source.dependencies()) {
         String id = resolver.resolve(input.id(), dep.source());
         if (id == null) throw new Error("ResolutionError", "Unknown specifier " + dep.source());
         ModuleInstance target = graph.get(id);
         if (target == null)
-          target =
-              link(new ModuleSource(id, resolver.source(id)), resolver, graph, order, depth + 1);
+          target = link(new ModuleSource(id, resolver.source(id)), context, order, depth + 1);
         for (var spec : dep.imports().entrySet()) {
+          if (spec.getValue().equals("*")) {
+            instance.env.cells.put(spec.getKey(), new Cell(true, target.namespace()));
+            instance.env.imports.add(spec.getKey());
+            continue;
+          }
           String local = target.source.exports().get(spec.getValue());
           if (local == null)
             throw new Error("ResolutionError", "Missing export " + spec.getValue());
@@ -3241,18 +3368,7 @@ public final class Engine {
       String source = Files.readString(path);
       if (id.endsWith(".tsx") || id.endsWith(".d.ts"))
         throw new Error("SyntaxError", "Unsupported TypeScript file " + id);
-      if (!id.endsWith(".mts") && !id.endsWith(".mjs")) {
-        Compiler parser = new Compiler(source, isTypeScript(id));
-        Script script = null;
-        try {
-          script = new Script(parser.compile());
-        } catch (Error e) {
-          if (!parser.moduleSyntax) throw e;
-        }
-        if (script != null) return run(script);
-      }
-      runModule(
-          id,
+      ModuleResolver resolver =
           new ModuleResolver() {
             public String resolve(String from, String spec) {
               if (!spec.startsWith("./") && !spec.startsWith("../")) return null;
@@ -3274,8 +3390,31 @@ public final class Engine {
                 return null;
               }
             }
-          });
+          };
+      if (!id.endsWith(".mts") && !id.endsWith(".mjs")) {
+        Compiler parser = new Compiler(source, isTypeScript(id));
+        Script script = null;
+        try {
+          script = new Script(parser);
+        } catch (Error e) {
+          if (!parser.moduleSyntax) throw e;
+        }
+        if (script != null) return run(script, id, resolver);
+      }
+      runModule(id, resolver);
       return UNDEFINED;
+    }
+
+    public Object run(Script script, String id, ModuleResolver resolver) {
+      if (!script.dynamicImport) return run(script);
+      return boundary(
+          () -> {
+            Env env = new Env(globals);
+            env.cells.put("@origin", new Cell(true, new Origin(new Graph(resolver), id)));
+            Frame f = new Frame(script.code, env, Frame.SCRIPT);
+            f.receiver = globalObject;
+            return execute(f);
+          });
     }
 
     public Object run(Script script) {
@@ -4004,7 +4143,7 @@ public final class Engine {
       }
       Object current = o.get(key);
       if (current instanceof Cell mapped) {
-        if (mapped.constant) {
+        if (mapped.constant || o instanceof ModuleNamespace) {
           if (f.code.strict()) throw new Error("TypeError", "Read-only property");
           return;
         }

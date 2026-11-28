@@ -5,6 +5,7 @@ import java.util.regex.*;
 
 final class Compiler {
   enum Op {
+    IMPORT,
     SUPER,
     NEW_TARGET,
     REGEXP,
@@ -124,7 +125,7 @@ final class Compiler {
   private Map<String, Binding> scope;
 
   private final boolean ts;
-  boolean moduleSyntax;
+  boolean moduleSyntax, dynamicImport;
 
   Compiler(String source) {
     this(source, false);
@@ -537,6 +538,7 @@ final class Compiler {
 
   ModuleCode module() {
     builder.strict = true;
+    builder.async = true;
     dependencies = new ArrayList<>();
     exports = new LinkedHashMap<>();
     Code code = compile();
@@ -551,6 +553,15 @@ final class Compiler {
     if (!take(";") && !lineBefore && !token.isEmpty()) throw syntax("Expected ;");
   }
 
+  private boolean importExpression() {
+    return token.equals("import")
+        && probe(
+            () -> {
+              advance();
+              return token.equals("(") || token.equals(".");
+            });
+  }
+
   private void importItem() {
     boolean erased =
         ts
@@ -563,7 +574,10 @@ final class Compiler {
     if (erased) advance();
     Map<String, String> names = new LinkedHashMap<>();
     if (decoded == null) {
-      if (take("{")) {
+      if (take("*")) {
+        need("as");
+        names.put(name(), "*");
+      } else if (take("{")) {
         while (!take("}")) {
           if (ts
               && token.equals("type")
@@ -611,28 +625,49 @@ final class Compiler {
       return;
     }
     if (take("{")) {
+      Map<String, String> list = new LinkedHashMap<>();
       while (!take("}")) {
-        String local = name();
+        String local = take("default") ? "default" : name();
         String external = take("as") ? (take("default") ? "default" : name()) : local;
-        export(external, local);
+        if (list.putIfAbsent(external, local) != null) throw syntax("Duplicate export");
         if (!take(",")) {
           need("}");
           break;
         }
       }
+      if (take("from")) {
+        if (decoded == null) throw syntax("Expected module specifier");
+        Map<String, String> mapping = new LinkedHashMap<>();
+        list.forEach(
+            (external, local) -> {
+              String key = "@export:" + external;
+              mapping.put(key, local);
+              export(external, key);
+            });
+        dependencies.add(new Dependency(decoded, mapping));
+        advance();
+      } else list.forEach(this::export);
       endItem();
       return;
     }
     if (take("default")) {
       declare("*default*", new Binding(true, null));
-      int value = expression(1);
+      boolean declaration = token.equals("class") || token.equals("function") || asyncFunction();
+      int value = named("default");
       emit(Op.INIT, 0, value, 0, "*default*");
       export("default", "*default*");
-      endItem();
+      if (!declaration) endItem();
       return;
     }
-    if (!Set.of("const", "let", "function", "async", "class").contains(token))
+    if (!Set.of("var", "const", "let", "function", "async", "class").contains(token))
       throw syntax("Unsupported export");
+    if (token.equals("var")) {
+
+      var before = new HashSet<>(builder.vars);
+      statement(true);
+      for (String key : builder.vars) if (!before.contains(key)) export(key, key);
+      return;
+    }
     int count = scope.size();
     statement(true);
     if (scope.size() == count) throw syntax("Expected export declaration");
@@ -760,12 +795,14 @@ final class Compiler {
     boolean directives = start == 0;
     while (!token.isEmpty() && !token.equals("}")) {
       if (typeDeclaration()) continue;
-      if (script && dependencies == null && (token.equals("import") || token.equals("export"))) {
+      if (script
+          && dependencies == null
+          && (token.equals("import") && !importExpression() || token.equals("export"))) {
         moduleSyntax = true;
         throw syntax("Module declaration in script");
       }
       if (script && dependencies != null) {
-        if (take("import")) {
+        if (!importExpression() && take("import")) {
           importItem();
           continue;
         }
@@ -1792,7 +1829,26 @@ final class Compiler {
     }
     boolean construct = take("new");
     boolean parent = false;
-    if (construct && take(".")) {
+    if (!construct && take("import")) {
+      dynamicImport = true;
+      String mode = take(".") ? advance() : "evaluation";
+      if (mode.equals("meta")) {
+        if (dependencies == null) throw syntax("import.meta outside module");
+        r = emit(Op.IMPORT, builder.alloc(), 0, 0, mode);
+      } else {
+        if (!Set.of("evaluation", "defer", "source").contains(mode))
+          throw syntax("Invalid import phase");
+        need("(");
+        int spec = expression(1);
+        int options = -1;
+        if (take(",") && !token.equals(")")) {
+          options = expression(1);
+          take(",");
+        }
+        need(")");
+        r = emit(Op.IMPORT, builder.alloc(), spec, options, mode);
+      }
+    } else if (construct && take(".")) {
       if ((builder == scriptBuilder || builder.topArrow) && !directFunctionEval)
         throw syntax("new.target outside function");
       need("target");

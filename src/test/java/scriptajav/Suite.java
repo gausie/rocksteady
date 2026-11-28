@@ -87,29 +87,29 @@ public class Suite {
       }
     }
     try {
-      if (module) {
-        realm.runModule(
-            file.toString(),
-            new Engine.ModuleResolver() {
-              public String resolve(String from, String spec) {
-                if (!(spec.startsWith("./") || spec.startsWith("../"))) return null;
-                Path target = Path.of(from).resolveSibling(spec).normalize();
-                return target.startsWith(root) && target.toString().endsWith(".js")
-                    ? target.toString()
-                    : null;
-              }
+      Engine.ModuleResolver resolver =
+          new Engine.ModuleResolver() {
+            public String resolve(String from, String spec) {
+              if (!(spec.startsWith("./") || spec.startsWith("../"))) return null;
+              Path target = Path.of(from).resolveSibling(spec).normalize();
+              return target.startsWith(root) && target.toString().endsWith(".js")
+                  ? target.toString()
+                  : null;
+            }
 
-              public String source(String id) {
-                if (id.equals(file.toString())) return source;
-                try {
-                  var path = Path.of(id).toRealPath();
-                  return path.startsWith(root.toRealPath()) ? Files.readString(path) : null;
-                } catch (java.io.IOException e) {
-                  return null;
-                }
+            public String source(String id) {
+              if (id.equals(file.toString())) return source;
+              try {
+                var path = Path.of(id).toRealPath();
+                return path.startsWith(root.toRealPath()) ? Files.readString(path) : null;
+              } catch (java.io.IOException e) {
+                return null;
               }
-            });
-      } else realm.run(script);
+            }
+          };
+      if (module) realm.runModule(file.toString(), resolver);
+      else realm.run(script, file.toString(), resolver);
+
       if (async) {
         realm.drainJobs();
         if (signals.isEmpty()) return "async-incomplete";

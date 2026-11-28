@@ -722,6 +722,13 @@ public class Checks {
               + " './dep.ts';print(inc(41));");
       r.run(main);
       eq(List.of(108d, 42d), printed);
+      Files.writeString(main, "import('./dep.ts').then(ns=>print(ns.inc(9)));");
+      r.run(main);
+      r.drainJobs();
+      eq(List.of(108d, 42d, 10d), printed);
+      Files.writeString(main, "export const result=await Promise.resolve(11);print(result);");
+      r.run(main);
+      eq(List.of(108d, 42d, 10d, 11d), printed);
     } finally {
       Files.deleteIfExists(dep);
       Files.deleteIfExists(main);
