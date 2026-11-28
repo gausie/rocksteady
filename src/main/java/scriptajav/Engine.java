@@ -25,17 +25,36 @@ public final class Engine {
 
   public static final class Error extends RuntimeException {
     public final String kind;
+
+    // A specific language violation, distinct from unsupported syntax and host failures.
+    enum Origin {
+      UNSPECIFIED,
+      EARLY,
+      UNINITIALIZED,
+      GUEST_ERROR
+    }
+
+    final Origin origin;
     Object thrown = this;
 
     static Error guest(Object value) {
       if (value instanceof Error e) return e;
-      Error error = new Error(value instanceof ErrorValue v ? v.kind : "Throw", display(value));
+      Error error =
+          new Error(
+              value instanceof ErrorValue v ? v.kind : "Throw",
+              display(value),
+              value instanceof ErrorValue ? Origin.GUEST_ERROR : Origin.UNSPECIFIED);
       error.thrown = value;
       return error;
     }
 
     Error(String kind, String message) {
+      this(kind, message, Origin.UNSPECIFIED);
+    }
+
+    Error(String kind, String message, Origin origin) {
       super(kind + ": " + message);
+      this.origin = origin;
       this.kind = kind;
     }
   }
@@ -570,7 +589,8 @@ public final class Engine {
         Cell c = e.cells.get(id);
         if (c == null) continue;
         if (e.imports.contains(id)) throw new Error("TypeError", "Cannot assign import");
-        if (c.value == EMPTY) throw new Error("ReferenceError", "Uninitialized " + id);
+        if (c.value == EMPTY)
+          throw new Error("ReferenceError", "Uninitialized " + id, Error.Origin.UNINITIALIZED);
         return c;
       }
       throw new Error("ReferenceError", "Unknown " + id);
@@ -586,7 +606,8 @@ public final class Engine {
       for (Env e = this; e != null; e = e.parent) {
         Cell c = e.cells.get(id);
         if (c != null) {
-          if (c.value == EMPTY) throw new Error("ReferenceError", "Uninitialized " + id);
+          if (c.value == EMPTY)
+            throw new Error("ReferenceError", "Uninitialized " + id, Error.Origin.UNINITIALIZED);
           return c;
         }
       }
@@ -4100,7 +4121,8 @@ public final class Engine {
       var data = i.data();
       var r = f.regs;
 
-      if (r[a] == EMPTY) throw new Error("ReferenceError", "Uninitialized " + data);
+      if (r[a] == EMPTY)
+        throw new Error("ReferenceError", "Uninitialized " + data, Error.Origin.UNINITIALIZED);
       r[d] = r[a];
     }
 
@@ -4112,7 +4134,8 @@ public final class Engine {
       var data = i.data();
       var r = f.regs;
 
-      if (r[d] == EMPTY) throw new Error("ReferenceError", "Uninitialized " + data);
+      if (r[d] == EMPTY)
+        throw new Error("ReferenceError", "Uninitialized " + data, Error.Origin.UNINITIALIZED);
       if (b != 0) throw new Error("TypeError", "Assignment to constant " + data);
       r[d] = r[a];
     }

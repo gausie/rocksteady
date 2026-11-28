@@ -49,7 +49,7 @@ public class Suite {
       } else script = Engine.compile(source);
     } catch (Engine.Error e) {
       if ("parse".equals(phase) && e.kind.equals(negative.get("type")))
-        return "unverified-negative";
+        return e.origin == Engine.Error.Origin.EARLY ? "harness-pass" : "unverified-negative";
       return "compile-error";
     }
     if ("parse".equals(phase)) return "fail";
@@ -120,9 +120,11 @@ public class Suite {
       if (e.kind.equals("ResolutionError")) return "resolution-error";
       if (e.kind.equals("Throw")) return "fail";
       if (e.kind.equals("Cancelled")) return "limit";
-      return "runtime".equals(phase) && e.kind.equals(negative.get("type"))
-          ? "unverified-negative"
-          : "runtime-error";
+      if (!"runtime".equals(phase) || !e.kind.equals(negative.get("type"))) return "runtime-error";
+      return switch (e.origin) {
+        case UNINITIALIZED, GUEST_ERROR -> "harness-pass";
+        default -> "unverified-negative";
+      };
     } catch (AssertionError e) {
       return "fail";
     }
@@ -131,6 +133,8 @@ public class Suite {
   public static void main(String[] args) throws Exception {
     var output = Path.of("build", args.length == 0 ? "suite.tsv" : args[0]);
     try (var out = Files.newBufferedWriter(output);
+        var verified =
+            Files.newBufferedWriter(output.resolveSibling(output.getFileName() + ".negative.tsv"));
         var files = Files.walk(root)) {
       for (var file :
           files
@@ -160,6 +164,16 @@ public class Suite {
           } catch (RuntimeException | StackOverflowError e) {
             status = "runner-" + e.getClass().getSimpleName();
           }
+          if (status.equals("harness-pass") && meta.get("negative") instanceof Map<?, ?> negative)
+            verified.write(
+                root.relativize(file)
+                    + "\t"
+                    + mode
+                    + "\t"
+                    + negative.get("phase")
+                    + "\t"
+                    + negative.get("type")
+                    + "\n");
           out.write(root.relativize(file) + "\t" + mode + "\t" + status + "\n");
         }
       }

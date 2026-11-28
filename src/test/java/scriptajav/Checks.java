@@ -862,6 +862,16 @@ public class Checks {
       }
     }
     eq(7, count);
+    var parseNegative =
+        Map.<String, Object>of("negative", Map.of("phase", "parse", "type", "SyntaxError"));
+    var runtimeNegative =
+        Map.<String, Object>of("negative", Map.of("phase", "runtime", "type", "ReferenceError"));
+    eq("harness-pass", Suite.run("function f(...x,y){}", parseNegative, List.of()));
+    eq("unverified-negative", Suite.run("function f(", parseNegative, List.of()));
+    eq("fail", Suite.run("throw new SyntaxError();", parseNegative, List.of()));
+    eq("compile-error", Suite.run("function f(...x,y){}", runtimeNegative, List.of()));
+    eq("harness-pass", Suite.run("x;let x;", runtimeNegative, List.of()));
+    eq("unverified-negative", Suite.run("unavailableHost;", runtimeNegative, List.of()));
     eq(
         "harness-pass",
         Suite.run(

@@ -121,6 +121,7 @@ final class Compiler {
   private record Loop(int env, int step, int tryDepth, List<Integer> exits) {}
 
   static class Builder {
+    boolean classInitializer;
     List<Instruction> instructions = new ArrayList<>();
     int registers;
     Loop loop;
@@ -174,6 +175,12 @@ final class Compiler {
     return new Engine.Error("SyntaxError", message + " at offset " + pos);
   }
 
+  // Use only for a recognized production with a definite lexical or early error.
+  // General token expectations and implementation limits stay unattributed.
+  private Engine.Error early(String rule) {
+    return new Engine.Error("SyntaxError", rule + " at offset " + pos, Engine.Error.Origin.EARLY);
+  }
+
   private boolean lineBefore;
   private String decoded;
 
@@ -187,7 +194,7 @@ final class Compiler {
       if (end >= source.length()) throw syntax("Incomplete escape");
       char digit = source.charAt(end++);
       int n = Character.digit(digit, 16);
-      if (n < 0 || digit > 127) throw syntax("Invalid hexadecimal digit");
+      if (n < 0 || digit > 127) throw early("Invalid hexadecimal digit");
       value = value * 16 + n;
     }
     return value;
@@ -242,9 +249,9 @@ final class Compiler {
           int start = end, cp = 0;
           while (end < source.length() && source.charAt(end) != '}') {
             cp = cp * 16 + hex(1);
-            if (cp > Character.MAX_CODE_POINT) throw syntax("Invalid Unicode code point");
+            if (cp > Character.MAX_CODE_POINT) throw early("Invalid Unicode code point");
           }
-          if (end == start || end == source.length()) throw syntax("Incomplete Unicode escape");
+          if (end == start || end == source.length()) throw early("Incomplete Unicode escape");
           end++;
           out.appendCodePoint(cp);
         }
@@ -252,7 +259,7 @@ final class Compiler {
           if (escape >= '0' && escape <= '9') {
             boolean decimal = end < source.length() && Character.isDigit(source.charAt(end));
             if ((quote == 96 || builder.strict) && (escape != '0' || decimal))
-              throw syntax("Legacy numeric escape");
+              throw early("Legacy numeric escape");
             if (escape < '8') {
               int octal = escape - '0';
               for (int i = 1; i < 3 && octal < 32 && end < source.length(); i++) {
@@ -269,7 +276,7 @@ final class Compiler {
         }
       }
     }
-    throw syntax("Unterminated string");
+    throw early("Unterminated string");
   }
 
   private static boolean idStart(int c) {
@@ -299,19 +306,19 @@ final class Compiler {
       if (cp == '\\') {
         end++;
         if (end >= source.length() || source.charAt(end++) != 'u')
-          throw syntax("Invalid identifier escape");
+          throw early("Invalid identifier escape");
         if (end < source.length() && source.charAt(end) == '{') {
           end++;
           cp = 0;
           int start = end;
           while (end < source.length() && source.charAt(end) != '}') {
             cp = cp * 16 + hex(1);
-            if (cp > 0x10ffff) throw syntax("Invalid identifier escape");
+            if (cp > 0x10ffff) throw early("Invalid identifier escape");
           }
-          if (start == end || end >= source.length()) throw syntax("Invalid identifier escape");
+          if (start == end || end >= source.length()) throw early("Invalid identifier escape");
           end++;
         } else cp = hex(4);
-        if (first ? !idStart(cp) : !idPart(cp)) throw syntax("Invalid escaped identifier");
+        if (first ? !idStart(cp) : !idPart(cp)) throw early("Invalid escaped identifier");
       } else {
         if (first ? !idStart(cp) : !idPart(cp)) break;
         end += Character.charCount(cp);
@@ -319,7 +326,7 @@ final class Compiler {
       first = false;
       result.appendCodePoint(cp);
     }
-    if (first) throw syntax("Invalid identifier");
+    if (first) throw early("Missing private identifier after #");
     return result.toString();
   }
 
@@ -363,7 +370,7 @@ final class Compiler {
       }
       if (source.startsWith("/*", end)) {
         int stop = source.indexOf("*/", end + 2);
-        if (stop < 0) throw syntax("Unterminated comment");
+        if (stop < 0) throw early("Unterminated comment");
         while (end < stop) lineBefore |= terminator(source.charAt(end++));
         end += 2;
         continue;
@@ -375,7 +382,7 @@ final class Compiler {
       if (!lexer.region(pos, source.length()).lookingAt()) throw syntax("Unexpected character");
       token = lexer.group();
       if (token.indexOf('_') >= 0 && !identifier(token)) {
-        if (token.startsWith("0_")) throw syntax("Invalid numeric separator");
+        if (token.startsWith("0_")) throw early("Invalid numeric separator");
         token = token.replace("_", "");
       }
       end = lexer.end();
@@ -528,8 +535,26 @@ final class Compiler {
     if (!take(s)) throw syntax("Expected " + s);
   }
 
+  private boolean reserved(String id) {
+    return switch (id) {
+      case "yield" -> builder.generator || builder.strict;
+      case "await" -> builder.async || dependencies != null || builder.classInitializer;
+      case "let",
+          "static",
+          "implements",
+          "interface",
+          "package",
+          "private",
+          "protected",
+          "public" ->
+          builder.strict;
+      default -> RESERVED.contains(id);
+    };
+  }
+
   private String name() {
-    if (!identifier(token) || RESERVED.contains(token)) throw syntax("Expected identifier");
+    if (identifier(token) && reserved(token)) throw early("Reserved identifier " + token);
+    if (!identifier(token)) throw syntax("Expected identifier");
     return advance();
   }
 
@@ -544,7 +569,7 @@ final class Compiler {
             default -> op;
           };
     if (op == Op.SET && builder.strict && ("eval".equals(data) || "arguments".equals(data)))
-      throw syntax("Restricted assignment");
+      throw early("Restricted assignment");
     if ((op == Op.GET || op == Op.SET) && "arguments".equals(data)) builder.usesArguments = true;
     builder.instructions.add(new Instruction(op, dest, left, right, data, pos));
     return dest;
@@ -580,7 +605,7 @@ final class Compiler {
   }
 
   private void export(String external, String local) {
-    if (exports.putIfAbsent(external, local) != null) throw syntax("Duplicate export " + external);
+    if (exports.putIfAbsent(external, local) != null) throw early("Duplicate export " + external);
   }
 
   private void endItem() {
@@ -631,7 +656,7 @@ final class Compiler {
           }
           String external = take("default") ? "default" : name();
           String local = take("as") ? name() : external;
-          if (names.putIfAbsent(local, external) != null) throw syntax("Duplicate import");
+          if (names.putIfAbsent(local, external) != null) throw early("Duplicate import");
           if (!take(",")) {
             need("}");
             break;
@@ -663,7 +688,7 @@ final class Compiler {
       while (!take("}")) {
         String local = take("default") ? "default" : name();
         String external = take("as") ? (take("default") ? "default" : name()) : local;
-        if (list.putIfAbsent(external, local) != null) throw syntax("Duplicate export");
+        if (list.putIfAbsent(external, local) != null) throw early("Duplicate export");
         if (!take(",")) {
           need("}");
           break;
@@ -827,7 +852,7 @@ final class Compiler {
   }
 
   private void declare(String id, Binding binding) {
-    if (scope.putIfAbsent(id, binding) != null) throw syntax("Duplicate binding " + id);
+    if (scope.putIfAbsent(id, binding) != null) throw early("Duplicate binding " + id);
   }
 
   private void block(boolean script) {
@@ -845,7 +870,7 @@ final class Compiler {
           && dependencies == null
           && (token.equals("import") && !importExpression() || token.equals("export"))) {
         moduleSyntax = true;
-        throw syntax("Module declaration in script");
+        throw early("Module declaration in script");
       }
       if (script && dependencies != null) {
         if (!importExpression() && take("import")) {
@@ -898,7 +923,7 @@ final class Compiler {
         declared.addAll(builder.vars);
         for (Dependency d : dependencies)
           for (String local : d.imports.keySet())
-            if (!declared.add(local)) throw syntax("Duplicate import " + local);
+            if (!declared.add(local)) throw early("Duplicate import " + local);
         for (String id : exports.values())
           if (!declared.contains(id)) throw syntax("Missing binding " + id);
       }
@@ -915,7 +940,7 @@ final class Compiler {
       }
     for (String id : builder.varScopes.pop()) {
       Binding b = scope.get(id);
-      if (b != null && (b.function == null || start != 0)) throw syntax("Conflicting var " + id);
+      if (b != null && (b.function == null || start != 0)) throw early("Conflicting var " + id);
     }
     patch(start, Map.copyOf(scope));
     // Only nested blocks with lexical declarations allocate an environment.
@@ -964,6 +989,7 @@ final class Compiler {
         Builder parent = builder;
         builder = new Builder();
         builder.strict = true;
+        builder.classInitializer = true;
         block(false);
         methods.add(new ClassMethod(null, true, Op.ENTER, finish(List.of())));
         builder = parent;
@@ -990,10 +1016,9 @@ final class Compiler {
         Set<Op> used = privateKeys.computeIfAbsent(idKey, n -> new HashSet<>());
         if (idKey.equals("#constructor")
             || !used.add(kind)
-            || used.size() > 1 && used.contains(Op.DEFINE))
-          throw syntax("Duplicate private member");
+            || used.size() > 1 && used.contains(Op.DEFINE)) throw early("Duplicate private member");
       } else key = key();
-      if (isStatic && key.equals("prototype")) throw syntax("Invalid static name");
+      if (isStatic && key.equals("prototype")) throw early("Invalid static name");
       if (!token.equals("(") && !(ts && token.equals("<"))) {
         if (kind != Op.DEFINE || gen || async || key.equals("constructor"))
           throw syntax("Invalid field");
@@ -1003,6 +1028,7 @@ final class Compiler {
           Builder parent = builder;
           builder = new Builder();
           builder.strict = true;
+          builder.classInitializer = true;
           emit(Op.ENTER, 0, 0, 0, Map.of());
           int val = expression(1);
           emit(Op.RETURN, 0, val, 0, null);
@@ -1016,19 +1042,19 @@ final class Compiler {
       }
       Code code = function(gen, async, methodStart);
       if (kind == Op.GETTER && !code.params.isEmpty()
-          || kind == Op.SETTER && code.params.size() != 1) throw syntax("Invalid accessor arity");
+          || kind == Op.SETTER && code.params.size() != 1) throw early("Invalid accessor arity");
       if (!isStatic && key.equals("constructor")) {
-        if (constructor != null || kind != Op.DEFINE) throw syntax("Invalid class constructor");
+        if (constructor != null || kind != Op.DEFINE) throw early("Invalid class constructor");
         constructor = code;
       } else {
-        if (isStatic && key.equals("prototype")) throw syntax("Invalid static property");
+        if (isStatic && key.equals("prototype")) throw early("Invalid static property");
         methods.add(new ClassMethod(key, isStatic, kind, code));
       }
     }
     var uses = privateUses.pop();
     uses.removeAll(privateKeys.keySet());
     if (!privateUses.isEmpty()) privateUses.peek().addAll(uses);
-    else if (!uses.isEmpty()) throw syntax("Undeclared private name");
+    else if (!uses.isEmpty()) throw early("Undeclared private name");
     builder.strict = strict;
     boolean implicit = constructor == null;
     if (constructor == null)
@@ -1146,13 +1172,19 @@ final class Compiler {
     depth--;
   }
 
+  private void endRest(String end) {
+    if (token.equals("=")) throw early("Rest element cannot have a default");
+    if (token.equals(",")) throw early("Rest element must be last");
+    need(end);
+  }
+
   private void unpack(int source, String mode) {
     if (take("[")) {
       int it = emit(Op.ITER, builder.alloc(), source, 0, null);
       while (!take("]")) {
         if (take("...")) {
           binding(emit(Op.REST, builder.alloc(), it, 0, null), mode, false);
-          need("]");
+          endRest("]");
           break;
         }
         int item = emit(Op.STEP, builder.alloc(), it, token.equals(",") ? 1 : 0, null);
@@ -1171,7 +1203,7 @@ final class Compiler {
     while (!take("}")) {
       if (take("...")) {
         binding(emit(Op.COPY, builder.alloc(), source, 0, List.copyOf(excluded)), mode, false);
-        need("}");
+        endRest("}");
         break;
       }
       Object key;
@@ -1182,9 +1214,10 @@ final class Compiler {
       excluded.add(key);
       int item = emit(Op.PROPERTY, builder.alloc(), source, 0, key);
       if (take(":")) binding(item, mode, true);
-      else if (key instanceof String id && id.matches(ID) && !RESERVED.contains(id))
+      else if (key instanceof String id && id.matches(ID)) {
+        if (reserved(id)) throw early("Reserved shorthand binding " + id);
         bindValue(id, fallback(item, id), mode);
-      else throw syntax("Expected binding");
+      } else throw syntax("Expected binding");
       if (!take(",")) {
         need("}");
         break;
@@ -1232,7 +1265,8 @@ final class Compiler {
           params.add(id);
           binding(emit(Op.GET, builder.alloc(), 0, 0, id), "param", !rest);
           if (rest || !take(",")) {
-            need(")");
+            if (rest) endRest(")");
+            else need(")");
             break;
           }
         }
@@ -1280,7 +1314,7 @@ final class Compiler {
     block(false);
     var bindings = (Map<?, ?>) builder.instructions.getFirst().data;
     for (String param : params)
-      if (bindings.containsKey(param)) throw syntax("Parameter redeclared");
+      if (bindings.containsKey(param)) throw early("Parameter redeclared");
     var code = finish(params).withSpan(new SourceSpan(source, start, lastEnd));
     builder = parent;
     return code;
@@ -1352,6 +1386,16 @@ final class Compiler {
   }
 
   private void statementBody(boolean declarations) {
+    if (builder.strict && token.equals("with")) throw early("Strict with statement");
+    if (!declarations
+        && (token.equals("class")
+            || token.equals("const")
+            || token.equals("let")
+                && probe(
+                    () -> {
+                      advance();
+                      return identifier(token) || token.equals("[") || token.equals("{");
+                    }))) throw early("Lexical declaration in single statement");
     if (token.equals("break") || token.equals("continue")) {
       boolean leave = advance().equals("break");
       Loop loop = builder.loop;
@@ -1478,7 +1522,7 @@ final class Compiler {
         } else {
           need("default");
           need(":");
-          if (otherwise >= 0) throw syntax("Duplicate default");
+          if (otherwise >= 0) throw early("Duplicate default");
           if (mismatch < 0) {
             mismatch = mark();
             emit(Op.JUMP, 0, 0, 0, null);
@@ -1541,7 +1585,7 @@ final class Compiler {
         if (patternStart >= 0) scope = outer;
         if (param != null
             && ((Map<?, ?>) builder.instructions.get(catcher).data).containsKey(param))
-          throw syntax("Duplicate catch binding");
+          throw early("Duplicate catch binding");
         emit(Op.COMPLETE, 0, 0, 0, null);
       }
       if (take("finally")) {
@@ -1596,7 +1640,7 @@ final class Compiler {
     }
     if (token.equals("throw")) {
       advance();
-      if (lineBefore) throw syntax("Line break after throw");
+      if (lineBefore) throw early("Line break after throw");
       int arg = expression(1);
       emit(Op.THROW, 0, arg, 0, null);
     } else if (take("var")) {
@@ -1629,7 +1673,7 @@ final class Compiler {
         emit(Op.INIT, 0, r, 0, id);
       } while (take(","));
     } else if (token.equals("return")) {
-      if (scope == null || builder == root) throw syntax("Illegal return");
+      if (scope == null || builder == root) throw early("Illegal return");
       advance();
       boolean newline = lineBefore;
       int r =
@@ -1686,7 +1730,7 @@ final class Compiler {
     if (take("{")) {
       block(false);
       var declared = (Map<?, ?>) builder.instructions.getFirst().data;
-      for (String id : params) if (declared.containsKey(id)) throw syntax("Parameter redeclared");
+      for (String id : params) if (declared.containsKey(id)) throw early("Parameter redeclared");
     } else {
       emit(Op.ENTER, 0, 0, 0, Map.of());
       int result = expression(1);
@@ -1738,7 +1782,7 @@ final class Compiler {
         };
     int r = primary(min);
     boolean logical = false, coalescing = false;
-    if (unary && token.equals("**")) throw syntax("Unary exponent base requires parentheses");
+    if (unary && token.equals("**")) throw early("Unary exponent base requires parentheses");
     while (true) {
       if (ts && min <= 8 && !lineBefore && (take("as") || take("satisfies"))) {
         type();
@@ -1765,7 +1809,7 @@ final class Compiler {
         if (op.equals("??")) coalescing = true;
         else logical = true;
         if (coalescing && logical)
-          throw syntax("Mixing ?? and logical operators requires parentheses");
+          throw early("Mixing ?? and logical operators requires parentheses");
         int dest = emit(Op.MOVE, builder.alloc(), r, 0, null);
         int jump = mark();
         emit(shortCircuit(op), 0, r, 0, null);
@@ -1791,6 +1835,14 @@ final class Compiler {
       emit(Op.MOVE, dest, no, 0, null);
       patch(jump, mark());
       r = dest;
+    }
+    if (min == 1 && (token.equals("=") || COMPOUND.contains(token))) {
+      var last = builder.instructions.getLast();
+      if (last.dest == r
+          && switch (last.op) {
+            case ADD, LESS, BINARY, UNARY, VALUE, UPDATE, NEW_TARGET, IMPORT, THIS, REGEXP -> true;
+            default -> false;
+          }) throw early("Invalid assignment target");
     }
     depth--;
     return r;
@@ -1878,7 +1930,7 @@ final class Compiler {
   private int update(int value, String op, boolean prefix) {
     var ref = builder.instructions.getLast();
     if (ref.dest != value || ref.op != Op.GET && ref.op != Op.PROPERTY)
-      throw syntax("Invalid update target");
+      throw early("Invalid update target");
     if (ref.op == Op.PROPERTY && ref.data instanceof Integer) ref = normalizeKey();
     int old = builder.alloc(), next = builder.alloc();
     emit(Op.UPDATE, next, value, old, op);
@@ -1911,7 +1963,7 @@ final class Compiler {
         return emit(Op.REGEXP, builder.alloc(), 0, 0, new Regex.Literal(body, flags));
       }
     }
-    throw syntax("Unterminated regular expression");
+    throw early("Unterminated regular expression");
   }
 
   record Template(List<String> cooked, List<String> raw) {}
@@ -1971,7 +2023,7 @@ final class Compiler {
       int operand = expression(13);
       for (int i = start; i < mark(); i++) {
         var ins = builder.instructions.get(i);
-        if (ins.op == Op.OPTIONAL && ins.dest == operand) throw syntax("Invalid optional update");
+        if (ins.op == Op.OPTIONAL && ins.dest == operand) throw early("Invalid optional update");
       }
       return update(operand, op, true);
     }
@@ -2012,7 +2064,7 @@ final class Compiler {
         return value;
       }
       if (mark() == start + 1 && last.op == Op.GET) {
-        if (builder.strict) throw syntax("Cannot delete identifier");
+        if (builder.strict) throw early("Cannot delete identifier");
         builder.instructions.removeLast();
         return emit(Op.DELETE, value, -1, 0, last.data);
       }
@@ -2020,36 +2072,47 @@ final class Compiler {
     }
     boolean construct = take("new");
     boolean parent = false;
+    if (construct
+        && token.equals("import")
+        && probe(
+            () -> {
+              advance();
+              return token.equals("(")
+                  || take(".") && (token.equals("defer") || token.equals("source"));
+            })) throw early("Import call is not a constructor");
     if (!construct && take("import")) {
       dynamicImport = true;
       String mode = take(".") ? advance() : "evaluation";
       if (mode.equals("meta")) {
-        if (dependencies == null) throw syntax("import.meta outside module");
+        if (dependencies == null) throw early("import.meta outside module");
         r = emit(Op.IMPORT, builder.alloc(), 0, 0, mode);
       } else {
         if (!Set.of("evaluation", "defer", "source").contains(mode))
-          throw syntax("Invalid import phase");
-        need("(");
+          throw early("Invalid import phase");
+        if (!take("(")) throw early("Import expression requires a call");
+        if (token.equals(")") || token.equals("...") || token.equals(","))
+          throw early("Import requires a module specifier expression");
         int spec = expression(1);
         int options = -1;
         if (take(",") && !token.equals(")")) {
+          if (token.equals("...")) throw early("Spread import options");
           options = expression(1);
-          take(",");
+          if (take(",") && !token.equals(")")) throw early("Excess import arguments");
         }
         need(")");
         r = emit(Op.IMPORT, builder.alloc(), spec, options, mode);
       }
     } else if (construct && take(".")) {
       if ((builder == scriptBuilder || builder.topArrow) && !directFunctionEval)
-        throw syntax("new.target outside function");
+        throw early("new.target outside function");
       need("target");
       construct = false;
       r = emit(Op.NEW_TARGET, builder.alloc(), 0, 0, null);
     } else if (take("super")) {
       parent = !token.equals("(");
       if ((builder == scriptBuilder || builder.topArrow)
-          && !(parent ? allowSuperProperty : allowSuperCall)) throw syntax("super outside method");
-      if (parent && !token.equals(".") && !token.equals("[")) throw syntax("Invalid super");
+          && !(parent ? allowSuperProperty : allowSuperCall)) throw early("super outside method");
+      if (parent && !token.equals(".") && !token.equals("[")) throw early("Invalid super");
       r = emit(Op.SUPER, builder.alloc(), 0, 0, parent);
     } else if (take("(")) {
       r = expression(1);
@@ -2120,7 +2183,7 @@ final class Compiler {
           Code method = function(gen, async, methodStart);
           if (define == Op.GETTER && !method.params.isEmpty()
               || define == Op.SETTER && method.params.size() != 1)
-            throw syntax("Invalid accessor arity");
+            throw early("Invalid accessor arity");
           v = emit(Op.FUNCTION, builder.alloc(), r, 1, method);
           emit(Op.NAME, v, v, define == Op.GETTER ? 1 : define == Op.SETTER ? 2 : 0, key);
         } else {
@@ -2128,7 +2191,7 @@ final class Compiler {
           v = emit(Op.GET, builder.alloc(), 0, 0, key);
         }
         if (colon && key.equals("__proto__")) {
-          if (proto) throw syntax("Duplicate prototype");
+          if (proto) throw early("Duplicate prototype");
           proto = true;
           emit(Op.PROTO, 0, r, v, null);
         } else emit(define, 0, r, v, key);
@@ -2139,6 +2202,8 @@ final class Compiler {
       }
     } else if (take("class")) r = classBody(false);
     else if (builder.async && take("await")) {
+      if (Set.of(";", ")", "]", "}", ",", ":", "").contains(token))
+        throw early("Missing await operand");
       int input = expression(13);
       return emit(Op.YIELD, builder.alloc(), input, 0, "await");
     } else if (token.equals("function") || asyncFunction()) {
@@ -2149,7 +2214,7 @@ final class Compiler {
       String id = token.equals("(") || ts && token.equals("<") ? null : name();
       var code = function(gen, async, methodStart);
       if (code.strict && ("eval".equals(id) || "arguments".equals(id)))
-        throw syntax("Restricted function name");
+        throw early("Restricted function name");
       r = emit(Op.FUNCTION, builder.alloc(), 0, 0, id == null ? code : new NamedFunction(id, code));
     } else if (token.equals("typeof")
         || token.equals("void")
@@ -2214,7 +2279,7 @@ final class Compiler {
     List<Integer> guards = null;
     while (true) {
       if (token.equals("`")) {
-        if (guards != null) throw syntax("Optional tagged template");
+        if (guards != null) throw early("Optional tagged template");
         r = tagged(r, receiver);
         receiver = -1;
         continue;
@@ -2229,7 +2294,7 @@ final class Compiler {
               })) group();
       boolean optional = take("?.");
       if (optional) {
-        if (construct) throw syntax("Optional constructor");
+        if (construct) throw early("Optional constructor");
         if (guards == null) guards = new ArrayList<>();
         guards.add(mark());
         emit(Op.OPTIONAL, 0, r, 0, null);
@@ -2241,6 +2306,8 @@ final class Compiler {
           need("]");
         } else {
           if (!optional) need(".");
+          if (token.startsWith("#") && privateUses.isEmpty())
+            throw early("Private access outside class");
           if (token.startsWith("#") && !privateUses.isEmpty()) {
             privateUses.peek().add(token);
             key = new PrivateName(advance());
@@ -2250,7 +2317,7 @@ final class Compiler {
           }
         }
         if (guards != null && (token.equals("=") || COMPOUND.contains(token)))
-          throw syntax("Invalid optional assignment");
+          throw early("Invalid optional assignment");
         if (!construct && min == 1 && take("=")) {
           int v = expression(1);
           emit(Op.PUT, 0, r, v, key);
@@ -2261,7 +2328,7 @@ final class Compiler {
         parent = false;
         if (!construct && min == 1 && COMPOUND.contains(token)) return compound(r, receiver, key);
       } else if (!construct && !lineBefore && (token.equals("++") || token.equals("--"))) {
-        if (guards != null) throw syntax("Invalid optional update");
+        if (guards != null) throw early("Invalid optional update");
         return update(r, advance(), false);
       } else if (take("(")) {
         var ref = builder.instructions.getLast();
