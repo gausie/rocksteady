@@ -61,6 +61,10 @@ lines = ['# Scriptajav qualification', '', 'Commit `'+sha+'`', '',
          f"{counts['harness-pass']:,} successful variants and {unresolved:,} unresolved. See COVERAGE.md for applicability and review requirements.", '',
          '| Result | Count |','| --- | ---: |']
 lines.extend(f'| {status} | {n:,} |' for status,n in counts.most_common())
+if metric:=summary.get('strict_language'):
+    lines.extend(['',f"Strict scripts and modules under test/language/ passed {metric['passes']:,} of {metric['variants']:,} variants ({metric['percent']:.2f}%)."])
+if summary.get('global_helper'):
+    lines.extend(['','The runner uses globalThis in the Test262 fnGlobalObject helper. Guest sources remain strict.'])
 if negative_counts:
     lines.extend(['',f"Successful variants include {negative_counts['parse']:,} parse and {negative_counts['runtime']:,} runtime negatives. The preview includes the individual cases in `verified-negative.tsv.gz`."])
 lines.extend(['', summary['system']+' · '+summary['java'],'',

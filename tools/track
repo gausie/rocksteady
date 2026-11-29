@@ -60,7 +60,7 @@ for workload in ('order','loop','object'):
         if len(timings[name]) != 15 or len(allocations[name]) != 15:
             raise SystemExit('Incomplete benchmark ' + name)
 verified = collections.Counter(row.split('\t')[2] for row in negatives.splitlines())
-summary = dict(negative_schema=2,verified_negative=verified,file_startup=startup,harness="upstream",commit=sha,test262=pin,files=len(expected),variants=len(cases),
+summary = dict(global_helper="globalThis",negative_schema=2,verified_negative=verified,file_startup=startup,harness="upstream",commit=sha,test262=pin,files=len(expected),variants=len(cases),
     counts=collections.Counter(cases.values()),areas={},ns_per_invocation=timings,
     protocol="3x5-jvm",bind_ns=bindings,bytes_per_invocation=allocations,
     median_bytes={k:statistics.median(v) for k,v in allocations.items()},

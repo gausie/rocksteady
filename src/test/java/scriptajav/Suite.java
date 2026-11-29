@@ -17,8 +17,15 @@ public class Suite {
             name,
             key -> {
               try {
-                return Optional.of(
-                    Engine.compile(Files.readString(Path.of("test262/harness", key))));
+                String source = Files.readString(Path.of("test262/harness", key));
+                // The upstream helper uses a sloppy Function solely to obtain the global object.
+                if (key.equals("fnGlobalObject.js")) {
+                  String legacy = "Function(\"return this;\")()";
+                  if (!source.contains(legacy))
+                    throw new IllegalStateException("Review changed global helper");
+                  source = source.replace(legacy, "globalThis");
+                }
+                return Optional.of(Engine.compile(source));
               } catch (Engine.Error e) {
                 return Optional.empty();
               } catch (java.io.IOException e) {

@@ -917,6 +917,13 @@ public class Checks {
       }
     }
     eq(7, count);
+    eq(
+        "harness-pass",
+        Suite.run(
+            "assert.sameValue(fnGlobalObject(),globalThis);assert.sameValue(Function('return"
+                + " this;')(),undefined);",
+            Map.of("includes", List.of("fnGlobalObject.js")),
+            List.of()));
     var parseNegative =
         Map.<String, Object>of("negative", Map.of("phase", "parse", "type", "SyntaxError"));
     var runtimeNegative =
