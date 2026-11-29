@@ -690,7 +690,7 @@ public final class Engine {
     final Code code;
     final Object[] regs;
     final int dest;
-    Env env, variables;
+    Env env;
     int pc;
     int depth;
     Object result = UNDEFINED;
@@ -708,7 +708,7 @@ public final class Engine {
     Frame(Code code, Env env, int dest) {
       this.code = code;
       this.env = env;
-      this.variables = env;
+
       this.dest = dest;
       regs = new Object[code.registers()];
     }
@@ -925,9 +925,7 @@ public final class Engine {
       return boundary(
           () -> {
             Frame called = frame(fn, args, Frame.DISCARD);
-            if (!called.code.arrow()
-                && (called.code.strict() || receiver != null && receiver != UNDEFINED))
-              called.receiver = receiver;
+            if (!called.code.arrow()) called.receiver = receiver;
             return start(called);
           });
     }
@@ -3057,47 +3055,19 @@ public final class Engine {
       if (!(source instanceof String text)) return source;
       return boundary(
           () -> {
-            boolean strict = caller != null && caller.code.strict();
             Compiler parser = new Compiler(text);
             if (caller != null && caller.callee != null) {
               parser.directFunctionEval = !caller.code.arrow();
               parser.allowSuperProperty = caller.home() != null;
               parser.allowSuperCall = caller.callee.derived;
             }
-            Code code = parser.evalCode(strict);
+            Code code = parser.compile();
             Env scope = new Env(caller == null ? globals : caller.env);
             Frame frame = new Frame(code, scope, Frame.SCRIPT);
             frame.evalHome = caller == null ? null : caller.home();
             frame.receiver = caller == null ? globalObject : caller.receiver;
             frame.pc = 1;
             enter(frame, code.instructions().getFirst().data());
-            if (!code.strict()) {
-              Env target = caller == null ? globals : caller.variables;
-              for (var entry : scope.cells.entrySet()) {
-                if (!entry.getValue().variable) continue;
-                String name = entry.getKey();
-                for (Env e = scope.parent; e != target; e = e.parent)
-                  if (e.cells.containsKey(name))
-                    throw new Error("SyntaxError", "Conflicting lexical binding " + name);
-                Cell old = target.cells.get(name);
-                if (old != null && !old.variable)
-                  throw new Error("SyntaxError", "Conflicting binding " + name);
-                if (old == null && target == globals && !globalObject.extensible)
-                  throw new Error("TypeError", "Cannot add global " + name);
-              }
-              for (var entry : scope.cells.entrySet()) {
-                Cell declared = entry.getValue();
-                if (!declared.variable) continue;
-                String name = entry.getKey();
-                Cell old = target.cells.putIfAbsent(name, declared);
-                if (old != null) {
-                  if (declared.value instanceof Closure) old.value = declared.value;
-                  entry.setValue(old);
-                }
-                if (target == globals) globalObject.properties.put(name, entry.getValue());
-              }
-              frame.variables = target;
-            }
             return execute(frame);
           });
     }
@@ -3865,7 +3835,6 @@ public final class Engine {
         arguments.properties.put("length", (double) args.length);
         for (int i = 0; i < args.length; i++) {
           Object value = dest == Frame.HOST_CALL ? importValue(args[i]) : args[i];
-          if (!c.code.strict() && i < arity) value = params.cells.get(c.code.params().get(i));
           arguments.properties.put(Integer.toString(i), value);
         }
         params.cells.put("arguments", new Cell(false, arguments));
@@ -3875,7 +3844,6 @@ public final class Engine {
 
     private Frame prepare(Frame result, Closure c) {
       if (c.code.arrow()) result.receiver = c.lexicalThis;
-      else if (!c.code.strict()) result.receiver = globalObject;
       result.callee = c;
       return result;
     }
@@ -4420,8 +4388,7 @@ public final class Engine {
       }
       if (!(r[a] instanceof Obj o)) throw new Error("TypeError", "Expected object");
       if (o instanceof Reflection proxy) {
-        if (!proxy.store(key, r[b]) && f.code.strict())
-          throw new Error("TypeError", "Proxy rejected assignment");
+        if (!proxy.store(key, r[b])) throw new Error("TypeError", "Proxy rejected assignment");
         return;
       }
       if (o instanceof BinaryData.Typed t && t.indexed(key)) {
@@ -4431,8 +4398,7 @@ public final class Engine {
       Object current = o.get(key);
       if (current instanceof Cell mapped) {
         if (mapped.constant || o instanceof ModuleNamespace) {
-          if (f.code.strict()) throw new Error("TypeError", "Read-only property");
-          return;
+          throw new Error("TypeError", "Read-only property");
         }
         if (o.properties.containsKey(key)) mapped.value = r[b];
         else o.write(key, r[b]);
@@ -4440,8 +4406,7 @@ public final class Engine {
       }
       if (current instanceof Accessor acc) {
         if (acc.write == null) {
-          if (f.code.strict()) throw new Error("TypeError", "No setter");
-          return;
+          throw new Error("TypeError", "No setter");
         }
         if (!(acc.write instanceof Closure)) {
           invokeCallback(acc.write, o, r[b]);
@@ -4454,9 +4419,9 @@ public final class Engine {
           f.child = setter;
         }
       } else if ((o.extensible || o.properties.containsKey(key)) && o.writable(key)) {
-        if (o.array) o.write(key, r[b], f.code.strict());
+        if (o.array) o.write(key, r[b], true);
         else o.write(key, r[b]);
-      } else if (f.code.strict()) throw new Error("TypeError", "Read-only property");
+      } else throw new Error("TypeError", "Read-only property");
     }
 
     void opPROTO(Frame f) {
@@ -4488,16 +4453,6 @@ public final class Engine {
         key = f.env.resolve(p.id()).value;
         if (!(r[a] instanceof Obj receiver) || !receiver.properties.containsKey(key))
           throw new Error("TypeError", "Invalid private receiver");
-      }
-      if (key.equals("caller") && r[a] instanceof Closure target && !target.code.strict()) {
-        r[d] = null;
-        for (Frame current = f; current != null; current = current.caller) {
-          if (current.callee != target) continue;
-          Closure caller = current.caller == null ? null : current.caller.callee;
-          if (caller != null && !caller.code.strict()) r[d] = caller;
-          break;
-        }
-        return;
       }
       if (r[a] instanceof Error err) {
         if (key.equals("constructor")) {
@@ -4761,16 +4716,6 @@ public final class Engine {
       var r = f.regs;
 
       if (i.right() > 0) throw new Error("ReferenceError", "Cannot delete super property");
-      if (a < 0) {
-        Cell cell = f.env.find((String) data);
-        if (cell != null && cell.intrinsic && globalObject.attributes(data).configurable()) {
-          globals.cells.remove(data);
-          globalObject.remove(data);
-          cell = null;
-        }
-        r[d] = cell == null;
-        return;
-      }
       Object key = data instanceof Integer slot ? propertyKey(r[slot]) : data;
       if (key instanceof PrivateName p) {
         key = f.env.resolve(p.id()).value;
@@ -4780,7 +4725,7 @@ public final class Engine {
       if (r[a] == null || r[a] == UNDEFINED) throw new Error("TypeError", "Missing receiver");
       if (r[a] instanceof Reflection proxy) {
         boolean ok = Reflection.delete(proxy, key);
-        if (!ok && f.code.strict()) throw new Error("TypeError", "Proxy rejected deletion");
+        if (!ok) throw new Error("TypeError", "Proxy rejected deletion");
         r[d] = ok;
         return;
       }
@@ -4790,8 +4735,7 @@ public final class Engine {
             || target == globalObject
                 && target.properties.get(key) instanceof Cell c
                 && !c.intrinsic) {
-          if (f.code.strict()) throw new Error("TypeError", "Cannot delete property");
-          r[d] = false;
+          throw new Error("TypeError", "Cannot delete property");
         } else {
           if (target == globalObject) globals.cells.remove(key);
           target.remove(key);

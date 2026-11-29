@@ -133,7 +133,6 @@ final class Jvm {
     }
     return new Code(
         code.params(),
-        code.strict(),
         false,
         false,
         false,

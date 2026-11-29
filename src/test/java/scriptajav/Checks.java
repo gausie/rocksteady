@@ -225,7 +225,7 @@ public class Checks {
     eq(5d, eval("new Function('a','return a+1;')(4);"));
     eq("(x)=>x*2", eval("let f=(x)=>x*2;f.toString();"));
     eq("x\\n4", eval("String.raw`x\\n${4}`;"));
-    eq(true, eval("delete JSON;typeof JSON==='undefined';"));
+    eq(true, eval("delete globalThis.JSON;typeof JSON==='undefined';"));
     eq(2d, eval("let n=0;do{n++;}while(n<2);n;"));
     eq(
         "3ba",
@@ -455,8 +455,11 @@ public class Checks {
     fails("TypeError", () -> eval("'use strict';function f(){}f.caller;"));
     fails("TypeError", () -> eval("function f(){}f.arguments=42;"));
     eq(42d, eval("const o={caller:42};o.caller;"));
-    eq(true, eval("function f(){return f.caller;}function g(){return f();}g()===g;"));
-    eq(null, eval("function f(){return f.caller;}function g(){'use strict';return f();}g();"));
+    fails(
+        "TypeError", () -> eval("function f(){return f.caller;}function g(){return f();}g()===g;"));
+    fails(
+        "TypeError",
+        () -> eval("function f(){return f.caller;}function g(){'use strict';return f();}g();"));
     eq(45d, eval("let total=0;for(var i=0;i<10;i++){total+=i;}total;"));
     eq(3d, eval("let n=0;switch(1){case 1:n+=1;case missing():n+=2;break;default:n=9;}n;"));
     eq(4d, eval("let n=0;switch(5){case 1:n=1;break;default:n=4;break;case 2:n=2;}n;"));
@@ -527,15 +530,15 @@ public class Checks {
     eq(List.of(1d, 2d), events);
     jobs.drainJobs();
     eq(List.of(1d, 2d, 3d, 4d, 5d, 6d), events);
-    eq(3d, eval("function f(a){arguments[0]=3;return a;}f(1);"));
-    eq(2d, eval("function f(a){a=2;return arguments[0];}f(1);"));
+    eq(1d, eval("function f(a){arguments[0]=3;return a;}f(1);"));
+    eq(1d, eval("function f(a){a=2;return arguments[0];}f(1);"));
     eq(1d, eval("function f(a){'use strict';a=2;return arguments[0];}f(1);"));
     eq(2d, eval("function f(){return arguments.length;}f(1,2);"));
-    eq(true, eval("function f(){return this;}f()===globalThis;"));
+    eq(Engine.UNDEFINED, eval("function f(){return this;}f();"));
     eq(Engine.UNDEFINED, eval("function f(){'use strict';return this;}f();"));
     eq(4d, eval("var x=2;globalThis.x=4;x;"));
     eq(Engine.UNDEFINED, eval("let x=3;globalThis.x;"));
-    eq(Engine.UNDEFINED, eval("this.undefined=42;this.undefined;"));
+    fails("TypeError", () -> eval("this.undefined=42;this.undefined;"));
     fails("TypeError", () -> eval("'use strict';this.Infinity=42;"));
     var graph =
         Map.of(
@@ -588,8 +591,8 @@ public class Checks {
     eq(2d, eval("const a=[1,2];delete a[1];a.length;"));
     eq(false, eval("const a={x:1};delete a.x;'x' in a;"));
     eq("b", eval("const o={b:1};Object.defineProperty(o,'a',{value:3});Object.keys(o).join();"));
-    eq(3d, eval("const o={};Object.defineProperty(o,'x',{value:3});o.x=4;o.x;"));
-    eq(false, eval("const o={};Object.defineProperty(o,'x',{value:3});delete o.x;"));
+    fails("TypeError", () -> eval("const o={};Object.defineProperty(o,'x',{value:3});o.x=4;o.x;"));
+    fails("TypeError", () -> eval("const o={};Object.defineProperty(o,'x',{value:3});delete o.x;"));
     eq(42d, eval("function f(a){return this.n+a;} f.bind({n:40})(2);"));
     eq(42d, eval("const o={valueOf(){return 41;}};o+1;"));
     eq("yes", eval("String({toString(){return 'yes';}});"));
@@ -607,12 +610,17 @@ public class Checks {
     eq(3d, eval("function f(x){return eval('arguments[0]');}f(3);"));
     eq("undefined", eval("function f(){'use strict';eval('var x=1');return typeof x;}f();"));
     eq(2d, eval("const x=2;function f(){const x=4;const indirect=eval;return indirect('x');}f();"));
-    eq(4d, eval("function f(eval){return eval(3);} f(x=>x+1);"));
-    fails("TypeError", () -> eval("Object.preventExtensions(this);eval('var newGlobal');"));
+    fails("SyntaxError", () -> eval("function f(eval){return eval(3);} f(x=>x+1);"));
+    eq("undefined", eval("Object.preventExtensions(this);eval('var newGlobal');typeof newGlobal;"));
+    eq("undefined", eval("function f(){eval('var x=1');return typeof x;}f();"));
+    fails("SyntaxError", () -> eval("with({}){}"));
+    fails("SyntaxError", () -> eval("delete x;"));
+    fails("SyntaxError", () -> eval("function f(a,a){}"));
+    fails("SyntaxError", () -> eval("Function('with({}){}');"));
     eq(4294967295d, eval("let n=-1;n>>>=32;n;"));
     eq(16d, eval("2<<1+2;"));
     eq(-1d, eval("~NaN;"));
-    eq(4d, eval("var eval=x=>x+1;eval(3);"));
+    fails("SyntaxError", () -> eval("var eval=x=>x+1;eval(3);"));
     fails("ReferenceError", () -> eval("eval('missing <<= 1');"));
     eq(false, eval("Object.keys(globalThis).includes('eval');"));
     eq(

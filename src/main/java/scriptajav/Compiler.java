@@ -81,7 +81,6 @@ final class Compiler {
 
   record Code(
       List<String> params,
-      boolean strict,
       boolean generator,
       boolean async,
       boolean usesArguments,
@@ -92,16 +91,7 @@ final class Compiler {
       SourceSpan span) {
     Code withSpan(SourceSpan span) {
       return new Code(
-          params,
-          strict,
-          generator,
-          async,
-          usesArguments,
-          arrow,
-          vars,
-          registers,
-          instructions,
-          span);
+          params, generator, async, usesArguments, arrow, vars, registers, instructions, span);
     }
   }
 
@@ -128,7 +118,7 @@ final class Compiler {
     int registers;
     Loop loop;
     int tryDepth;
-    boolean strict, generator, async, usesArguments, arrow, topArrow;
+    boolean generator, async, usesArguments, arrow, topArrow;
     final Deque<Set<String>> varScopes = new ArrayDeque<>();
     final Set<String> vars = new HashSet<>();
 
@@ -260,8 +250,7 @@ final class Compiler {
         default -> {
           if (escape >= '0' && escape <= '9') {
             boolean decimal = end < source.length() && Character.isDigit(source.charAt(end));
-            if ((quote == 96 || builder.strict) && (escape != '0' || decimal))
-              throw early("Legacy numeric escape");
+            if ((escape != '0' || decimal)) throw early("Legacy numeric escape");
             if (escape < '8') {
               int octal = escape - '0';
               for (int i = 1; i < 3 && octal < 32 && end < source.length(); i++) {
@@ -398,10 +387,7 @@ final class Compiler {
                 || source.charAt(end) == 92
                 || Character.isDigit(source.charAt(end))))
           throw early("Identifier or digit immediately after number");
-        if (token.length() > 1
-            && token.charAt(0) == '0'
-            && Character.isDigit(token.charAt(1))
-            && (builder.strict || token.endsWith("n") || source.indexOf('_', pos, end) >= 0))
+        if (token.length() > 1 && token.charAt(0) == '0' && Character.isDigit(token.charAt(1)))
           throw early("Invalid leading zero");
       }
       if (end < source.length()
@@ -555,7 +541,7 @@ final class Compiler {
 
   private boolean reserved(String id) {
     return switch (id) {
-      case "yield" -> builder.generator || builder.strict;
+      case "yield" -> true;
       case "await" ->
           builder.async || dependencies != null || builder.classInitializer && !builder.arrow;
       case "let",
@@ -566,7 +552,7 @@ final class Compiler {
           "private",
           "protected",
           "public" ->
-          builder.strict;
+          true;
       default -> RESERVED.contains(id);
     };
   }
@@ -587,7 +573,7 @@ final class Compiler {
             case "<" -> Op.LESS;
             default -> op;
           };
-    if (op == Op.SET && builder.strict && ("eval".equals(data) || "arguments".equals(data)))
+    if (op == Op.SET && ("eval".equals(data) || "arguments".equals(data)))
       throw early("Restricted assignment");
     if ((op == Op.GET || op == Op.SET) && "arguments".equals(data)) {
       if (builder.classInitializer) throw early("Arguments in class initializer");
@@ -618,7 +604,6 @@ final class Compiler {
   private Map<String, String> exports;
 
   ModuleCode module() {
-    builder.strict = true;
     builder.async = true;
     dependencies = new ArrayList<>();
     exports = new LinkedHashMap<>();
@@ -755,11 +740,6 @@ final class Compiler {
     for (String id : scope.keySet()) if (count-- <= 0) export(id, id);
   }
 
-  Code evalCode(boolean strict) {
-    builder.strict = strict;
-    return compile();
-  }
-
   Code compile() {
     block(true);
     return finish(List.of());
@@ -862,7 +842,6 @@ final class Compiler {
     lowerLocals(params);
     return new Code(
         List.copyOf(params),
-        builder.strict,
         builder.generator,
         builder.async,
         builder.usesArguments,
@@ -874,18 +853,9 @@ final class Compiler {
   }
 
   private void declare(String id, Binding binding) {
+    if (id.equals("eval") || id.equals("arguments")) throw early("Restricted binding");
     var previous = scope.putIfAbsent(id, binding);
     if (previous == null) return;
-    if (!builder.strict
-        && previous.function != null
-        && binding.function != null
-        && !previous.function.generator
-        && !binding.function.generator
-        && !previous.function.async
-        && !binding.function.async) {
-      scope.put(id, binding);
-      return;
-    }
     throw early("Duplicate binding " + id);
   }
 
@@ -949,7 +919,6 @@ final class Compiler {
           directives && (first.startsWith("'") || first.startsWith("\"")) && mark() == before + 2;
       if (directives && (first.equals("'use strict'") || first.equals("\"use strict\""))) {
         if (builder.nonSimple) throw early("Strict directive with non-simple parameters");
-        builder.strict = true;
       }
     }
     if (script) {
@@ -1005,8 +974,6 @@ final class Compiler {
       } while (take(","));
     }
     need("{");
-    boolean strict = builder.strict;
-    builder.strict = true;
     var methods = new ArrayList<ClassMethod>();
     privateUses.push(new HashSet<>());
     Map<String, Set<Op>> privateKeys = new HashMap<>();
@@ -1024,7 +991,6 @@ final class Compiler {
       if (isStatic && take("{")) {
         Builder parent = builder;
         builder = new Builder();
-        builder.strict = true;
         builder.classInitializer = true;
         block(false);
         methods.add(new ClassMethod(null, true, Op.ENTER, finish(List.of())));
@@ -1063,7 +1029,6 @@ final class Compiler {
         if (take("=")) {
           Builder parent = builder;
           builder = new Builder();
-          builder.strict = true;
           builder.classInitializer = true;
           emit(Op.ENTER, 0, 0, 0, Map.of());
           int val = expression(1);
@@ -1093,13 +1058,11 @@ final class Compiler {
     uses.removeAll(privateKeys.keySet());
     if (!privateUses.isEmpty()) privateUses.peek().addAll(uses);
     else if (!uses.isEmpty()) throw early("Undeclared private name");
-    builder.strict = strict;
     boolean implicit = constructor == null;
     if (constructor == null)
       constructor =
           new Code(
               List.of(),
-              true,
               false,
               false,
               false,
@@ -1177,6 +1140,7 @@ final class Compiler {
   private void bindValue(String id, int input, String mode) {
     switch (mode) {
       case "var" -> {
+        if (id.equals("eval") || id.equals("arguments")) throw early("Restricted var binding");
         builder.vars.add(id);
         for (var names : builder.varScopes) names.add(id);
         emit(Op.SET, 0, input, 0, id);
@@ -1340,23 +1304,7 @@ final class Compiler {
         return params;
       }
       String id = name();
-      if (params.contains(id)) {
-        if (builder.strict
-            || builder.method
-            || builder.arrow
-            || token.equals("=")
-            || probe(
-                () -> {
-                  while (take(",")) {
-                    if (token.equals("...") || pattern()) return true;
-                    if (token.equals(")")) break;
-                    name();
-                    if (token.equals("=")) return true;
-                  }
-                  return false;
-                })) throw early("Duplicate parameter");
-        throw syntax("Duplicate parameter");
-      }
+      if (params.contains(id)) throw early("Duplicate parameter");
       params.add(id);
       parameterType();
       if (token.equals("=")) continue;
@@ -1389,7 +1337,6 @@ final class Compiler {
     if (ts && token.equals("<")) group();
     var parent = builder;
     builder = new Builder();
-    builder.strict = parent.strict;
     builder.generator = generator;
     builder.async = async;
     builder.method = method;
@@ -1400,9 +1347,8 @@ final class Compiler {
     annotation();
     need("{");
     block(false);
-    if (builder.strict)
-      for (String p : params)
-        if (p.equals("arguments") || p.equals("eval")) throw early("Restricted parameter");
+    for (String p : params)
+      if (p.equals("arguments") || p.equals("eval")) throw early("Restricted parameter");
     var bindings = (Map<?, ?>) builder.instructions.getFirst().data;
     for (String param : params)
       if (bindings.containsKey(param)) throw early("Parameter redeclared");
@@ -1508,7 +1454,7 @@ final class Compiler {
       builder.labels.remove(label);
       return;
     }
-    if (builder.strict && token.equals("with")) throw early("Strict with statement");
+    if (token.equals("with")) throw early("Strict with statement");
     if (!declarations
         && (token.equals("class")
             || token.equals("const")
@@ -1747,15 +1693,8 @@ final class Compiler {
       loopBody(start, branch);
       return;
     }
-    if (!declarations
-        && (token.equals("function")
-                && (builder.strict
-                    || probe(
-                        () -> {
-                          advance();
-                          return token.equals("*");
-                        }))
-            || asyncFunction())) throw early("Function declaration in single statement");
+    if (!declarations && (token.equals("function") || asyncFunction()))
+      throw early("Function declaration in single statement");
     if (declarations && take("class")) {
       classBody(true);
       return;
@@ -1782,6 +1721,7 @@ final class Compiler {
         }
         String id = name();
         annotation();
+        if (id.equals("eval") || id.equals("arguments")) throw early("Restricted var binding");
         builder.vars.add(id);
         for (var names : builder.varScopes) names.add(id);
         if (take("=")) {
@@ -1853,12 +1793,13 @@ final class Compiler {
     builder.derivedConstructor = parent.derivedConstructor;
     builder.classInitializer = parent.classInitializer;
     builder.topArrow = parent == scriptBuilder || parent.topArrow;
-    builder.strict = parent.strict;
     if (params.isEmpty()) {
       if (token.equals("(")) params.addAll(parameters());
       else params.add(name());
     }
     annotation();
+    if (params.contains("eval") || params.contains("arguments"))
+      throw early("Restricted arrow parameter");
     need("=>");
     if (take("{")) {
       block(false);
@@ -2216,9 +2157,7 @@ final class Compiler {
         return value;
       }
       if (mark() == start + 1 && last.op == Op.GET) {
-        if (builder.strict) throw early("Cannot delete identifier");
-        builder.instructions.removeLast();
-        return emit(Op.DELETE, value, -1, 0, last.data);
+        throw early("Cannot delete identifier");
       }
       return value(true);
     }
@@ -2370,8 +2309,7 @@ final class Compiler {
       boolean gen = take("*");
       String id = token.equals("(") || ts && token.equals("<") ? null : name();
       var code = function(gen, async, methodStart);
-      if (code.strict && ("eval".equals(id) || "arguments".equals(id)))
-        throw early("Restricted function name");
+      if (("eval".equals(id) || "arguments".equals(id))) throw early("Restricted function name");
       r = emit(Op.FUNCTION, builder.alloc(), 0, 0, id == null ? code : new NamedFunction(id, code));
     } else if (token.equals("typeof")
         || token.equals("void")
