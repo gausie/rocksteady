@@ -811,6 +811,15 @@ public class Checks {
 
   static void typedCalls() throws Exception {
     var source = Engine.compile(Files.readString(Path.of("examples/order.js")));
+    var fast = new Engine.Realm(1000, Engine.Execution.EAGER);
+    Object add = fast.run(Engine.compile("(function(a,b){return a+b;});"));
+    eq(3d, fast.call(add, 1, 2));
+    eq(4d, fast.call(add, 1d, 3));
+    eq("x2", fast.call(add, "x", 2));
+    eq(3d, fast.call(add, new Object[] {1, 2}));
+    eq(Double.NaN, fast.call(add, 1));
+    eq(3L, fast.compiledCalls());
+    fails("TypeError", () -> new Engine.Realm().call(add, 1, 2));
     var dynamic = new Engine.Realm(1000, Engine.Execution.EAGER);
     Object[] replies = {"25", 40d, java.math.BigInteger.ONE, null};
     int[] index = {0};

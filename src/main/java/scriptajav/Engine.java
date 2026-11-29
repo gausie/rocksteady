@@ -3629,6 +3629,38 @@ public final class Engine {
           });
     }
 
+    // Avoid constructing a varargs array once a numeric entry point has been linked.
+    // Other arguments still take the normal path, including all guest coercions.
+    public Object call(Object function, Object x) {
+      Jvm code = linkedNumeric(function, 1, x, null);
+      if (code == null) return callOne(function, x);
+      return invokeNumeric(code, ((Number) x).doubleValue(), 0);
+    }
+
+    public Object call(Object function, Object x, Object y) {
+      Jvm code = linkedNumeric(function, 2, x, y);
+      if (code == null) return callTwo(function, x, y);
+      return invokeNumeric(code, ((Number) x).doubleValue(), ((Number) y).doubleValue());
+    }
+
+    private Object callOne(Object fn, Object x) {
+      return call(fn, new Object[] {x});
+    }
+
+    private Object callTwo(Object fn, Object x, Object y) {
+      return call(fn, new Object[] {x, y});
+    }
+
+    private Jvm linkedNumeric(Object function, int arity, Object x, Object y) {
+      check();
+      if (!(function instanceof Closure c) || c.owner != this || c.classConstructor) return null;
+      Jvm fast = c.compiled;
+      if (fast == null || !fast.primitive || fast.arity != arity || !fast.valid()) return null;
+      if (!(x instanceof Integer || x instanceof Double)) return null;
+      if (arity == 2 && !(y instanceof Integer || y instanceof Double)) return null;
+      return fast;
+    }
+
     public Object call(Object function, Object... args) {
       return boundary(
           () -> {

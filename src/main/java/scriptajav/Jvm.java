@@ -41,6 +41,7 @@ final class Jvm {
   private static final ClassDesc NUMERIC =
       Engine.NumericHost.class.describeConstable().orElseThrow();
   final boolean primitive;
+  final int arity;
   private final Code code;
   private final boolean[] bool;
   private final MethodHandle entry;
@@ -258,6 +259,7 @@ final class Jvm {
     this.dynamicUse = dynamicUse;
     this.host = host;
     this.primitive = primitive;
+    this.arity = code.params().size();
     this.code = code;
     this.bool = bool;
     var bytes =
@@ -318,7 +320,7 @@ final class Jvm {
   }
 
   boolean accepts(Object[] args) {
-    if (args.length != code.params().size()) return false;
+    if (args.length != arity) return false;
     for (Object v : args) if (!(v instanceof Double || v instanceof Integer)) return false;
     return true;
   }
