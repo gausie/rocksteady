@@ -121,7 +121,9 @@ final class Compiler {
   private record Loop(int env, int step, int tryDepth, List<Integer> exits) {}
 
   static class Builder {
-    boolean classInitializer;
+    boolean classInitializer, method, derivedConstructor, nonSimple, formal;
+    Map<String, Loop> labels;
+
     List<Instruction> instructions = new ArrayList<>();
     int registers;
     Loop loop;
@@ -386,6 +388,22 @@ final class Compiler {
         token = token.replace("_", "");
       }
       end = lexer.end();
+      if (!token.isEmpty()
+          && (Character.isDigit(token.charAt(0))
+              || token.charAt(0) == '.'
+                  && token.length() > 1
+                  && Character.isDigit(token.charAt(1)))) {
+        if (end < source.length()
+            && (idStart(source.codePointAt(end))
+                || source.charAt(end) == 92
+                || Character.isDigit(source.charAt(end))))
+          throw early("Identifier or digit immediately after number");
+        if (token.length() > 1
+            && token.charAt(0) == '0'
+            && Character.isDigit(token.charAt(1))
+            && (builder.strict || token.endsWith("n") || source.indexOf('_', pos, end) >= 0))
+          throw early("Invalid leading zero");
+      }
       if (end < source.length()
           && identifier(token)
           && (source.charAt(end) == 92
@@ -538,7 +556,8 @@ final class Compiler {
   private boolean reserved(String id) {
     return switch (id) {
       case "yield" -> builder.generator || builder.strict;
-      case "await" -> builder.async || dependencies != null || builder.classInitializer;
+      case "await" ->
+          builder.async || dependencies != null || builder.classInitializer && !builder.arrow;
       case "let",
           "static",
           "implements",
@@ -570,7 +589,10 @@ final class Compiler {
           };
     if (op == Op.SET && builder.strict && ("eval".equals(data) || "arguments".equals(data)))
       throw early("Restricted assignment");
-    if ((op == Op.GET || op == Op.SET) && "arguments".equals(data)) builder.usesArguments = true;
+    if ((op == Op.GET || op == Op.SET) && "arguments".equals(data)) {
+      if (builder.classInitializer) throw early("Arguments in class initializer");
+      builder.usesArguments = true;
+    }
     builder.instructions.add(new Instruction(op, dest, left, right, data, pos));
     return dest;
   }
@@ -852,7 +874,19 @@ final class Compiler {
   }
 
   private void declare(String id, Binding binding) {
-    if (scope.putIfAbsent(id, binding) != null) throw early("Duplicate binding " + id);
+    var previous = scope.putIfAbsent(id, binding);
+    if (previous == null) return;
+    if (!builder.strict
+        && previous.function != null
+        && binding.function != null
+        && !previous.function.generator
+        && !binding.function.generator
+        && !previous.function.async
+        && !binding.function.async) {
+      scope.put(id, binding);
+      return;
+    }
+    throw early("Duplicate binding " + id);
   }
 
   private void block(boolean script) {
@@ -863,7 +897,7 @@ final class Compiler {
     emit(Op.ENTER, 0, 0, 0, null);
     record Cleanup(int index, int stack, boolean async) {}
     List<Cleanup> cleanups = null;
-    boolean directives = start == 0;
+    boolean directives = start == 0 || builder.nonSimple && builder.varScopes.size() == 1;
     while (!token.isEmpty() && !token.equals("}")) {
       if (typeDeclaration()) continue;
       if (script
@@ -913,8 +947,10 @@ final class Compiler {
       statement(true);
       directives =
           directives && (first.startsWith("'") || first.startsWith("\"")) && mark() == before + 2;
-      if (directives && (first.equals("'use strict'") || first.equals("\"use strict\"")))
+      if (directives && (first.equals("'use strict'") || first.equals("\"use strict\""))) {
+        if (builder.nonSimple) throw early("Strict directive with non-simple parameters");
         builder.strict = true;
+      }
     }
     if (script) {
       if (!token.isEmpty()) throw syntax("Unexpected }");
@@ -1021,7 +1057,7 @@ final class Compiler {
       if (isStatic && key.equals("prototype")) throw early("Invalid static name");
       if (!token.equals("(") && !(ts && token.equals("<"))) {
         if (kind != Op.DEFINE || gen || async || key.equals("constructor"))
-          throw syntax("Invalid field");
+          throw early("Invalid field");
         annotation();
         Code init = null;
         if (take("=")) {
@@ -1036,11 +1072,13 @@ final class Compiler {
           builder = parent;
         }
         if (!take(";") && !lineBefore && !token.equals("}"))
-          throw syntax("Expected field terminator");
+          throw early("Missing class field separator");
         methods.add(new ClassMethod(key, isStatic, Op.INIT, init));
         continue;
       }
-      Code code = function(gen, async, methodStart);
+      boolean constructorKey = !isStatic && key.equals("constructor");
+      if (constructorKey && (gen || async)) throw early("Invalid class constructor");
+      Code code = function(gen, async, methodStart, true, constructorKey && base >= 0);
       if (kind == Op.GETTER && !code.params.isEmpty()
           || kind == Op.SETTER && code.params.size() != 1) throw early("Invalid accessor arity");
       if (!isStatic && key.equals("constructor")) {
@@ -1269,6 +1307,7 @@ final class Compiler {
     int start = pos;
     while (!take(")")) {
       if (pattern() || token.equals("...") || token.equals("=")) {
+        builder.nonSimple = true;
         seek(start);
         params.clear();
         var previous = scope;
@@ -1301,7 +1340,23 @@ final class Compiler {
         return params;
       }
       String id = name();
-      if (params.contains(id)) throw syntax("Duplicate parameter");
+      if (params.contains(id)) {
+        if (builder.strict
+            || builder.method
+            || builder.arrow
+            || token.equals("=")
+            || probe(
+                () -> {
+                  while (take(",")) {
+                    if (token.equals("...") || pattern()) return true;
+                    if (token.equals(")")) break;
+                    name();
+                    if (token.equals("=")) return true;
+                  }
+                  return false;
+                })) throw early("Duplicate parameter");
+        throw syntax("Duplicate parameter");
+      }
       params.add(id);
       parameterType();
       if (token.equals("=")) continue;
@@ -1326,16 +1381,28 @@ final class Compiler {
   }
 
   private Code function(boolean generator, boolean async, int start) {
+    return function(generator, async, start, false, false);
+  }
+
+  private Code function(
+      boolean generator, boolean async, int start, boolean method, boolean derived) {
     if (ts && token.equals("<")) group();
     var parent = builder;
     builder = new Builder();
     builder.strict = parent.strict;
     builder.generator = generator;
     builder.async = async;
+    builder.method = method;
+    builder.derivedConstructor = derived;
+    builder.formal = true;
     var params = parameters();
+    builder.formal = false;
     annotation();
     need("{");
     block(false);
+    if (builder.strict)
+      for (String p : params)
+        if (p.equals("arguments") || p.equals("eval")) throw early("Restricted parameter");
     var bindings = (Map<?, ?>) builder.instructions.getFirst().data;
     for (String param : params)
       if (bindings.containsKey(param)) throw early("Parameter redeclared");
@@ -1419,6 +1486,28 @@ final class Compiler {
   }
 
   private void statementBody(boolean declarations) {
+    if (identifier(token)
+        && (!reserved(token) || token.equals("yield") || token.equals("await"))
+        && probe(
+            () -> {
+              advance();
+              return token.equals(":");
+            })) {
+      String label = name();
+      need(":");
+      if (builder.labels == null) builder.labels = new HashMap<>();
+      Loop target =
+          new Loop(
+              emit(Op.SAVE_ENV, builder.alloc(), 0, 0, null),
+              -1,
+              builder.tryDepth,
+              new ArrayList<>());
+      if (builder.labels.putIfAbsent(label, target) != null) throw early("Duplicate label");
+      statement(false);
+      for (int exit : target.exits) patch(exit, mark());
+      builder.labels.remove(label);
+      return;
+    }
     if (builder.strict && token.equals("with")) throw early("Strict with statement");
     if (!declarations
         && (token.equals("class")
@@ -1432,6 +1521,11 @@ final class Compiler {
     if (token.equals("break") || token.equals("continue")) {
       boolean leave = advance().equals("break");
       Loop loop = builder.loop;
+      if (!lineBefore && identifier(token)) {
+        String label = name();
+        loop = builder.labels == null ? null : builder.labels.get(label);
+        if (loop == null) throw early("Unknown label");
+      }
       if (loop == null || !leave && loop.step < 0 || loop.tryDepth != builder.tryDepth)
         throw syntax("Unsupported loop exit");
       if (leave) loop.exits.add(mark());
@@ -1523,6 +1617,11 @@ final class Compiler {
       int input = expression(1);
       need(")");
       need("{");
+      var previousScope = scope;
+      scope = new LinkedHashMap<>();
+      builder.varScopes.push(new HashSet<>());
+      int enter = mark();
+      emit(Op.ENTER, 0, 0, 0, null);
       int mismatch = -1, fallthrough = -1, otherwise = -1;
       var exits = new ArrayList<Integer>();
       Loop outerLoop = builder.loop;
@@ -1553,7 +1652,7 @@ final class Compiler {
             if (!take(";") && !token.equals("}")) throw syntax("Expected ;");
             exits.add(mark());
             emit(Op.JUMP, 0, 0, 0, null);
-          } else statement(false);
+          } else statement(true);
         }
         fallthrough = mark();
         emit(Op.JUMP, 0, 0, 0, null);
@@ -1562,6 +1661,11 @@ final class Compiler {
       if (fallthrough >= 0) patch(fallthrough, mark());
       builder.loop = outerLoop;
       for (int jump : exits) patch(jump, mark());
+      for (String id : builder.varScopes.pop())
+        if (scope.containsKey(id)) throw early("Conflicting switch declaration " + id);
+      patch(enter, Map.copyOf(scope));
+      if (!scope.isEmpty()) emit(Op.LEAVE, 0, 0, 0, null);
+      scope = previousScope;
       return;
     }
     if (take("try")) {
@@ -1643,6 +1747,15 @@ final class Compiler {
       loopBody(start, branch);
       return;
     }
+    if (!declarations
+        && (token.equals("function")
+                && (builder.strict
+                    || probe(
+                        () -> {
+                          advance();
+                          return token.equals("*");
+                        }))
+            || asyncFunction())) throw early("Function declaration in single statement");
     if (declarations && take("class")) {
       classBody(true);
       return;
@@ -1686,7 +1799,7 @@ final class Compiler {
         String id = name();
         annotation();
         declare(id, new Binding(constant, null));
-        if (constant && !token.equals("=")) throw syntax("Missing initializer");
+        if (constant && !token.equals("=")) throw early("Missing const initializer");
         int r = take("=") ? named(id) : value(Engine.UNDEFINED);
         emit(Op.INIT, 0, r, 0, id);
       } while (take(","));
@@ -1736,6 +1849,9 @@ final class Compiler {
     builder = new Builder();
     builder.async = async;
     builder.arrow = true;
+    builder.method = parent.method;
+    builder.derivedConstructor = parent.derivedConstructor;
+    builder.classInitializer = parent.classInitializer;
     builder.topArrow = parent == scriptBuilder || parent.topArrow;
     builder.strict = parent.strict;
     if (params.isEmpty()) {
@@ -1764,10 +1880,13 @@ final class Compiler {
     if (min == 1
         && (ARROW.matcher(source).region(pos, source.length()).lookingAt() || typedArrow())) {
       int fn = arrow();
+      if (token.equals("=") || COMPOUND.contains(token))
+        throw early("Assignment to arrow function");
       depth--;
       return fn;
     }
     if (min == 1 && builder.generator && take("yield")) {
+      if (builder.formal) throw early("Yield in generator parameters");
       if (!lineBefore && take("*")) {
         int it = emit(Op.ITER, builder.alloc(), expression(1), builder.async ? 1 : 0, null);
         int start = mark(), item = emit(Op.PULL, builder.alloc(), it, 0, null);
@@ -1857,7 +1976,22 @@ final class Compiler {
       var last = builder.instructions.getLast();
       if (last.dest == r
           && switch (last.op) {
-            case ADD, LESS, BINARY, UNARY, VALUE, UPDATE, NEW_TARGET, IMPORT, THIS, REGEXP -> true;
+            case ADD,
+                LESS,
+                BINARY,
+                UNARY,
+                VALUE,
+                UPDATE,
+                NEW_TARGET,
+                IMPORT,
+                THIS,
+                REGEXP,
+                FUNCTION,
+                CLASS,
+                MOVE,
+                ARRAY,
+                OBJECT ->
+                true;
             default -> false;
           }) throw early("Invalid assignment target");
     }
@@ -1888,6 +2022,7 @@ final class Compiler {
       advance();
       return key;
     }
+    if (token.startsWith("#")) throw early("Private names outside class elements");
     if (!identifier(token)) throw syntax("Expected property name");
     return advance();
   }
@@ -2127,6 +2262,10 @@ final class Compiler {
       r = emit(Op.NEW_TARGET, builder.alloc(), 0, 0, null);
     } else if (take("super")) {
       parent = !token.equals("(");
+      if (!parent && !builder.derivedConstructor && !allowSuperCall)
+        throw early("Super call outside derived constructor");
+      if (parent && !builder.method && !builder.classInitializer && !allowSuperProperty)
+        throw early("Super property outside method");
       if ((builder == scriptBuilder || builder.topArrow)
           && !(parent ? allowSuperProperty : allowSuperCall)) throw early("super outside method");
       if (parent && !token.equals(".") && !token.equals("[")) throw early("Invalid super");
@@ -2197,7 +2336,7 @@ final class Compiler {
         int v;
         if (colon) v = key.equals("__proto__") ? expression(1) : named(key);
         else if (token.equals("(")) {
-          Code method = function(gen, async, methodStart);
+          Code method = function(gen, async, methodStart, true, false);
           if (define == Op.GETTER && !method.params.isEmpty()
               || define == Op.SETTER && method.params.size() != 1)
             throw early("Invalid accessor arity");
@@ -2219,6 +2358,7 @@ final class Compiler {
       }
     } else if (take("class")) r = classBody(false);
     else if (builder.async && take("await")) {
+      if (builder.formal) throw early("Await in async parameters");
       if (Set.of(";", ")", "]", "}", ",", ":", "").contains(token))
         throw early("Missing await operand");
       int input = expression(13);

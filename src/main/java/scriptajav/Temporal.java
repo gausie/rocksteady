@@ -133,6 +133,14 @@ final class Temporal {
     }
   }
 
+  static void checkRange(Object first, Object second) {
+    if (first instanceof Value || second instanceof Value) {
+      if (!(first instanceof Value a && second instanceof Value b && a.kind.equals(b.kind)))
+        throw type();
+      if (a.cal != b.cal) throw range();
+    }
+  }
+
   private static Value require(Object self, String k) {
     if (self instanceof Value v && v.kind.equals(k)) return v;
     throw type();

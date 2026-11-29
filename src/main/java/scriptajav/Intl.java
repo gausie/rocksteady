@@ -984,6 +984,7 @@ final class Intl {
       String result;
       if (n.contains("Range")) {
         if (x == UNDEFINED || y == UNDEFINED) throw type();
+        if (kind.equals("DateTimeFormat")) Temporal.checkRange(x, y);
         if (!(x instanceof BigInteger)) x = number(x);
         if (!(y instanceof BigInteger)) y = number(y);
         if (Double.valueOf(Double.NaN).equals(x) || Double.valueOf(Double.NaN).equals(y))

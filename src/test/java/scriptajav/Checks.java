@@ -272,6 +272,12 @@ public class Checks {
             "Temporal.PlainDate.from({year:1739,month:13,day:6,calendar:'coptic'}).add({days:1}).toString();"));
     eq("reiwa", eval("new Temporal.PlainDate(2019,5,1,'japanese').era;"));
     eq("islamic-civil", eval("new Temporal.PlainDate(2020,1,1,'islamicc').calendarId;"));
+    eq(3d, eval("let n=0;outer:while(true){n=3;break outer;}n;"));
+    eq(8d, eval("let x=8;switch(x){case 8:let x=4;break;}x;"));
+    fails("SyntaxError", () -> eval("class A{m(x=1){'use strict';}}"));
+    fails("SyntaxError", () -> eval("class A{x=()=>arguments}"));
+    fails("SyntaxError", () -> eval("class A{m(){super()}}"));
+    fails("SyntaxError", () -> eval("const x=07n;"));
     fileChecks();
     typedCalls();
     // Exercise a jump spanning several generated methods in both directions.
