@@ -300,6 +300,13 @@ public class Checks {
     eq(5d, eval("let obj={};for(obj.x of [4,5]){}obj.x;"));
     fails("SyntaxError", () -> eval("f()=1;"));
     fails("SyntaxError", () -> eval("for(f() of []){}"));
+    eq(
+        "ReferenceError",
+        eval("class C extends Object{constructor(){}}try{new C()}catch(e){e.name;}"));
+    eq(
+        "TypeError",
+        eval("class C extends Object{constructor(){return 3;}}try{new C()}catch(e){e.name;}"));
+    eq(4d, eval("class C{\\u0067et\nx=4;}new C().x;"));
     fileChecks();
     typedCalls();
     // Exercise a jump spanning several generated methods in both directions.

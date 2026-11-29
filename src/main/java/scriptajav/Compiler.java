@@ -985,6 +985,7 @@ final class Compiler {
       if (take(";")) continue;
       boolean isStatic =
           token.equals("static")
+              && source.startsWith(token, pos)
               && probe(
                   () -> {
                     advance();
@@ -1005,6 +1006,7 @@ final class Compiler {
       Op kind = Op.DEFINE;
       if (!async
           && !gen
+          && source.startsWith(token, pos)
           && (token.equals("get") || token.equals("set"))
           && probe(
               () -> {
@@ -1959,6 +1961,7 @@ final class Compiler {
 
   private boolean methodAsync() {
     if (!token.equals("async")
+        || !source.startsWith(token, pos)
         || !probe(
             () -> {
               advance();
@@ -2271,6 +2274,8 @@ final class Compiler {
           continue;
         }
         int methodStart = pos;
+        boolean accessorKeyword =
+            (token.equals("get") || token.equals("set")) && source.startsWith(token, pos);
         boolean async = methodAsync();
         boolean gen = take("*");
         Object key;
@@ -2279,7 +2284,8 @@ final class Compiler {
           need("]");
         } else key = key();
         Op define = Op.DEFINE;
-        if ((key.equals("get") || key.equals("set"))
+        if (accessorKeyword
+            && (key.equals("get") || key.equals("set"))
             && !Set.of(":", ",", "}", "(").contains(token)) {
           define = key.equals("get") ? Op.GETTER : Op.SETTER;
           if (take("[")) {

@@ -4900,25 +4900,26 @@ public final class Engine {
         if (depth > 4096) cancel();
         Frame f = top;
 
-        if (f.pc == f.code.instructions().size()) {
-          tick();
-          top = f.caller;
-          depth--;
-          if (f.constructing
-              && !(f.result instanceof Obj
-                  || f.result instanceof Host
-                  || f.result instanceof Error)) {
-            if (f.callee.derived && f.result != UNDEFINED)
-              throw new Error("TypeError", "Invalid derived constructor return");
-            if (f.receiver == EMPTY) throw new Error("ReferenceError", "Missing super call");
-            f.result = f.receiver;
-          }
-          if (top == null) return f.result;
-          if (f.dest != Frame.DISCARD) top.regs[f.dest] = f.result;
-          continue;
-        }
-
         try {
+          // Completion errors from a derived constructor belong to its caller.
+          if (f.pc == f.code.instructions().size()) {
+            tick();
+            top = f.caller;
+            depth--;
+            if (f.constructing
+                && !(f.result instanceof Obj
+                    || f.result instanceof Host
+                    || f.result instanceof Error)) {
+              if (f.callee.derived && f.result != UNDEFINED)
+                throw new Error("TypeError", "Invalid derived constructor return");
+              if (f.receiver == EMPTY) throw new Error("ReferenceError", "Missing super call");
+              f.result = f.receiver;
+            }
+            if (top == null) return f.result;
+            if (f.dest != Frame.DISCARD) top.regs[f.dest] = f.result;
+            continue;
+          }
+
           f.depth = depth;
           if (f.program == null) {
             if (f.callee == null) f.program = new Baseline(f.code);
