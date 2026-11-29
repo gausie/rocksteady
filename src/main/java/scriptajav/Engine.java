@@ -3980,6 +3980,7 @@ public final class Engine {
       boolean done;
 
       boolean asyncFromSync;
+      boolean stepping;
       String operation;
       Object input;
 
@@ -4009,9 +4010,12 @@ public final class Engine {
         if (done) return UNDEFINED;
         tick();
         if (iterator != null) {
+          stepping = true;
           Obj item = requireObject(invokeCallback(advance, iterator));
           done = truth(read(item, "done"));
-          return done || skip ? UNDEFINED : read(item, "value");
+          Object value = done || skip ? UNDEFINED : read(item, "value");
+          stepping = false;
+          return value;
         }
         if (source instanceof String text) {
           if (index < text.length()) {
@@ -4046,6 +4050,7 @@ public final class Engine {
     void opPULL(Frame f) {
       var i = next(f);
       Cursor it = (Cursor) f.regs[i.left()];
+      it.stepping = true;
       String op = it.operation;
       it.operation = null;
       Obj item;
@@ -4121,9 +4126,21 @@ public final class Engine {
       f.regs[i.dest()] = elements(values.toArray());
     }
 
+    void opITER_READY(Frame f) {
+      var i = next(f);
+      ((Cursor) f.regs[i.left()]).stepping = false;
+    }
+
     void opCLOSE(Frame f) {
       var i = next(f);
-      ((Cursor) f.regs[i.left()]).close();
+      Cursor cursor = (Cursor) f.regs[i.left()];
+      // A failed next/done/value operation does not trigger IteratorClose.
+      if (cursor.stepping) return;
+      try {
+        cursor.close();
+      } catch (Error error) {
+        if (error.kind.equals("Cancelled") || f.active.pendingError == null) throw error;
+      }
     }
 
     void opCOERCE(Frame f) {

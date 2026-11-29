@@ -17,6 +17,7 @@ final class Compiler {
     ITER,
     STEP,
     REST,
+    ITER_READY,
     CLOSE,
     PROPERTY_KEY,
     COERCE,
@@ -1218,6 +1219,15 @@ final class Compiler {
                   || token.equals("?.")
                   || token.equals("(");
             })) {
+      // Destructuring evaluates a member reference before fetching its value.
+      // A loop head has already obtained its value before binding begins.
+      Instruction fetch = null;
+      var last = builder.instructions.getLast();
+      if (last.dest == input
+          && (last.op == Op.STEP
+              || last.op == Op.REST
+              || last.op == Op.COPY
+              || last.op == Op.PROPERTY && defaults)) fetch = builder.instructions.removeLast();
       int start = mark(), target = primary(2);
       var ref = builder.instructions.getLast();
       for (int i = start; i < mark(); i++) {
@@ -1228,11 +1238,14 @@ final class Compiler {
       if (ref.op == Op.IMPORT) throw early("Invalid import assignment target");
       if (ref.dest == target && ref.op == Op.GET) {
         builder.instructions.removeLast();
+        if (fetch != null) builder.instructions.add(fetch);
+        depth--;
         bindValue((String) ref.data, defaults ? fallback(input, (String) ref.data) : input, mode);
         return;
       }
       if (ref.dest != target || ref.op != Op.PROPERTY) throw early("Invalid assignment reference");
       builder.instructions.removeLast();
+      if (fetch != null) builder.instructions.add(fetch);
       int value = defaults ? fallback(input, null) : input;
       emit(Op.PUT, 0, ref.right > 0 ? ref.right - 1 : ref.left, value, ref.data);
     } else if (!pattern()) {
@@ -1260,9 +1273,26 @@ final class Compiler {
     need(end);
   }
 
+  private int protectIterator() {
+    int start = mark();
+    emit(Op.TRY, 0, 0, 1, null);
+    builder.tryDepth++;
+    return start;
+  }
+
+  private void finishIterator(int guard, int it) {
+    emit(Op.COMPLETE, 0, 0, 0, null);
+    int cleanup = mark();
+    emit(Op.CLOSE, 0, it, 0, null);
+    emit(Op.RESUME, 0, 0, 0, null);
+    patch(guard, new Handler(-1, null, cleanup, mark()));
+    builder.tryDepth--;
+  }
+
   private void unpack(int source, String mode) {
     if (take("[")) {
       int it = emit(Op.ITER, builder.alloc(), source, 0, null);
+      int guard = protectIterator();
       while (!take("]")) {
         if (take("...")) {
           binding(emit(Op.REST, builder.alloc(), it, 0, null), mode, false);
@@ -1276,7 +1306,7 @@ final class Compiler {
           break;
         }
       }
-      emit(Op.CLOSE, 0, it, 0, null);
+      finishIterator(guard, it);
       return;
     }
     need("{");
@@ -1464,6 +1494,7 @@ final class Compiler {
     int body = pos;
     int it = emit(keys ? Op.KEYS : Op.ITER, builder.alloc(), source, await ? 1 : 0, null);
     int env = emit(Op.SAVE_ENV, builder.alloc(), 0, 0, null);
+    int guard = keys ? -1 : protectIterator();
     int start = mark();
     int finish, value;
     if (keys) {
@@ -1476,6 +1507,7 @@ final class Compiler {
       finish = mark();
       emit(Op.TRUE, 0, done, 0, null);
       value = emit(Op.PROPERTY, builder.alloc(), result, 0, "value");
+      emit(Op.ITER_READY, 0, it, 0, null);
     }
 
     var outer = scope;
@@ -1500,8 +1532,8 @@ final class Compiler {
     if (resource) finishResources(List.of(cleanup));
     emit(Op.EXIT_LOOP, 0, env, 0, start);
     for (int exit : loop.exits) patch(exit, mark());
-    if (!keys) emit(Op.CLOSE, 0, it, 0, null);
     patch(finish, mark());
+    if (!keys) finishIterator(guard, it);
   }
 
   private void statementBody(boolean declarations) {

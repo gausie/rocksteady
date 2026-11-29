@@ -325,6 +325,21 @@ public class Checks {
     eq(6d, eval("6;{using x=null;}"));
     fails("SyntaxError", () -> eval("using x=null;"));
     fails("SyntaxError", () -> eval("for(using x in {}){}"));
+    eq(
+        1d,
+        eval(
+            "let n=0;function* g(){try{yield 1;}finally{n++;}}function f(){for(let x of g())return"
+                + " x;}f();n;"));
+    eq(
+        7d,
+        eval(
+            "function* g(){try{yield 1;}finally{throw 3;}}try{for(let x of g())throw"
+                + " 7;}catch(e){e;}"));
+    eq(
+        1d,
+        eval(
+            "let n=0;function* g(){try{yield undefined;}finally{n++;}}try{let"
+                + " [x=missing]=g();}catch(e){}n;"));
     fileChecks();
     typedCalls();
     // Exercise a jump spanning several generated methods in both directions.
