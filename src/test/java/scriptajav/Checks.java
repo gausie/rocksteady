@@ -340,6 +340,14 @@ public class Checks {
         eval(
             "let n=0;function* g(){try{yield undefined;}finally{n++;}}try{let"
                 + " [x=missing]=g();}catch(e){}n;"));
+    eq(
+        2d,
+        eval(
+            "let n=0; a:b:for(let x of [1,2]){switch(x){case 1:n++;continue a;}n++;continue"
+                + " b;}n;"));
+    fails("SyntaxError", () -> eval("for(let x of []){var x;}"));
+    fails("ReferenceError", () -> eval("let x=[1];for(let x of x){}"));
+    eq(Engine.UNDEFINED, eval("42;for(let x of []){}"));
     fileChecks();
     typedCalls();
     // Exercise a jump spanning several generated methods in both directions.

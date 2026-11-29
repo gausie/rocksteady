@@ -115,6 +115,8 @@ final class Compiler {
   static class Builder {
     boolean classInitializer, method, derivedConstructor, nonSimple, formal;
     Map<String, Loop> labels;
+    List<String> pendingLabels;
+    Loop iteration;
 
     List<Instruction> instructions = new ArrayList<>();
     int registers;
@@ -970,7 +972,9 @@ final class Compiler {
       int before = mark();
       statement(true);
       directives =
-          directives && (first.startsWith("'") || first.startsWith("\"")) && mark() == before + 2;
+          directives
+              && (first.startsWith("'") || first.startsWith("\""))
+              && mark() == before + (builder == scriptBuilder && dependencies == null ? 2 : 1);
       if (directives && (first.equals("'use strict'") || first.equals("\"use strict\""))) {
         if (builder.nonSimple) throw early("Strict directive with non-simple parameters");
       }
@@ -1323,6 +1327,8 @@ final class Compiler {
         key = expression(1);
         need("]");
       } else key = key();
+      if (token.equals("(") || (("get".equals(key) || "set".equals(key)) && identifier(token)))
+        throw early("Method in object binding pattern");
       excluded.add(key);
       int item = emit(Op.PROPERTY, builder.alloc(), source, 0, key);
       if (take(":")) binding(item, mode, true);
@@ -1449,17 +1455,26 @@ final class Compiler {
 
   private void statement(boolean declarations) {
     enter();
-    statementBody(declarations);
+    statementBody(declarations, false);
     depth--;
   }
 
-  private void loopBody(int step, int done) {
-    Loop parent = builder.loop;
+  private void iterationBody(Loop loop, List<String> labels, Set<String> lexical) {
+    if (labels != null) for (String label : labels) builder.labels.put(label, loop);
+    Loop parent = builder.loop, iteration = builder.iteration;
+    builder.loop = builder.iteration = loop;
+    if (!lexical.isEmpty()) builder.varScopes.push(new HashSet<>());
+    statement(false);
+    if (!lexical.isEmpty() && !Collections.disjoint(lexical, builder.varScopes.pop()))
+      throw early("Loop binding redeclared in body");
+    builder.loop = parent;
+    builder.iteration = iteration;
+  }
+
+  private void loopBody(int step, int done, List<String> labels, Set<String> lexical) {
     int env = emit(Op.SAVE_ENV, builder.alloc(), 0, 0, null);
     Loop loop = new Loop(env, step, builder.tryDepth, new ArrayList<>());
-    builder.loop = loop;
-    statement(false);
-    builder.loop = parent;
+    iterationBody(loop, labels, lexical);
     emit(Op.JUMP, 0, 0, 0, step);
     patch(done, mark());
     for (int exit : loop.exits) patch(exit, mark());
@@ -1479,7 +1494,8 @@ final class Compiler {
       }
   }
 
-  private void forEachLoop(boolean await, boolean resource, boolean asyncResource) {
+  private void forEachLoop(
+      boolean await, boolean resource, boolean asyncResource, List<String> labels) {
     String mode =
         resource ? "const" : Set.of("let", "var", "const").contains(token) ? advance() : "assign";
     int lhs = pos;
@@ -1487,11 +1503,24 @@ final class Compiler {
     boolean keys = take("in");
     if (keys && resource) throw early("Resource binding in for-in");
     if (keys && await) throw early("for await requires of");
+    if (!keys
+        && !await
+        && mode.equals("assign")
+        && source.startsWith("async", lhs)
+        && lastEnd == lhs + 5) throw early("Invalid async loop target");
+    if (!keys && !source.startsWith("of", pos)) throw early("Escaped of in loop");
     if (!keys) need("of");
+    if (token.equals(")")) throw early("Missing loop source");
+    boolean lexicalHead = mode.equals("let") || mode.equals("const");
+    int head = mark();
+    if (lexicalHead) emit(Op.ENTER, 0, 0, 0, null);
     int source = expression(1);
+    if (!keys && token.equals(",")) throw early("Comma in for-of source");
     if (keys) while (take(",")) source = expression(1);
     need(")");
     int body = pos;
+    int endHead = mark();
+    if (lexicalHead) emit(Op.LEAVE, 0, 0, 0, null);
     int it = emit(keys ? Op.KEYS : Op.ITER, builder.alloc(), source, await ? 1 : 0, null);
     int env = emit(Op.SAVE_ENV, builder.alloc(), 0, 0, null);
     int guard = keys ? -1 : protectIterator();
@@ -1519,16 +1548,19 @@ final class Compiler {
     seek(lhs);
     binding(value, mode, false);
     seek(body);
+    Set<String> bound = Set.of();
     if (scope != outer) {
-      patch(enter, Map.copyOf(scope));
+      var bindings = Map.copyOf(scope);
+      patch(enter, bindings);
+      patch(head, bindings);
+      if (bindings.isEmpty())
+        builder.instructions.set(endHead, new Instruction(Op.ENTER, 0, 0, 0, Map.of(), pos));
+      bound = bindings.keySet();
       scope = outer;
     }
-    Loop parent = builder.loop;
     Loop loop = new Loop(env, start, builder.tryDepth, new ArrayList<>());
     Cleanup cleanup = resource ? protectResource(value, asyncResource) : null;
-    builder.loop = loop;
-    statement(false);
-    builder.loop = parent;
+    iterationBody(loop, labels, bound);
     if (resource) finishResources(List.of(cleanup));
     emit(Op.EXIT_LOOP, 0, env, 0, start);
     for (int exit : loop.exits) patch(exit, mark());
@@ -1536,7 +1568,7 @@ final class Compiler {
     if (!keys) finishIterator(guard, it);
   }
 
-  private void statementBody(boolean declarations) {
+  private void statementBody(boolean declarations, boolean forInitializer) {
     if (identifier(token)
         && (!reserved(token) || token.equals("yield") || token.equals("await"))
         && probe(
@@ -1554,11 +1586,17 @@ final class Compiler {
               builder.tryDepth,
               new ArrayList<>());
       if (builder.labels.putIfAbsent(label, target) != null) throw early("Duplicate label");
+      if (builder.pendingLabels == null) builder.pendingLabels = new ArrayList<>();
+      builder.pendingLabels.add(label);
       statement(false);
       for (int exit : target.exits) patch(exit, mark());
       builder.labels.remove(label);
       return;
     }
+    List<String> labels = builder.pendingLabels;
+    builder.pendingLabels = null;
+    if (builder == scriptBuilder && Set.of("while", "do", "for", "if", "switch").contains(token))
+      emit(Op.RESULT, 0, value(Engine.UNDEFINED), 0, null);
     if (resourceStart(false)) throw early("Resource declaration outside a block or module");
     if (token.equals("with")) throw early("Strict with statement");
     if (!declarations
@@ -1572,14 +1610,14 @@ final class Compiler {
                     }))) throw early("Lexical declaration in single statement");
     if (token.equals("break") || token.equals("continue")) {
       boolean leave = advance().equals("break");
-      Loop loop = builder.loop;
+      Loop loop = leave ? builder.loop : builder.iteration;
       if (!lineBefore && identifier(token)) {
         String label = name();
         loop = builder.labels == null ? null : builder.labels.get(label);
         if (loop == null) throw early("Unknown label");
       }
       if (loop == null) throw early("Loop exit outside iteration or switch");
-      if (!leave && loop.step < 0) throw syntax("Unsupported continue target");
+      if (!leave && loop.step < 0) throw early("Continue target is not an iteration");
       if (leave) loop.exits.add(mark());
       emit(Op.EXIT_LOOP, 0, loop.env, builder.tryDepth - loop.tryDepth, loop.step);
       if (!take(";") && !lineBefore && !token.equals("}") && !token.isEmpty())
@@ -1599,6 +1637,12 @@ final class Compiler {
       boolean resource = resourceStart(true);
       boolean asyncResource = resource && resourcePrefix();
       if (token.startsWith("#")) throw early("Private identifier in loop head");
+      if (token.equals("let")
+          && probe(
+              () -> {
+                advance();
+                return take("of") && !Set.of("of", "=", "in", ";", ",").contains(token);
+              })) throw early("Invalid let loop target");
       if (probe(
           () -> {
             boolean declaration = !resource && Set.of("let", "var", "const").contains(token);
@@ -1606,7 +1650,7 @@ final class Compiler {
             scanLoopTarget(declaration);
             return token.equals("in") || take("of") && !token.equals("=>");
           })) {
-        forEachLoop(await, resource, asyncResource);
+        forEachLoop(await, resource, asyncResource, labels);
         return;
       }
       if (await) throw syntax("Expected for-await-of");
@@ -1619,14 +1663,15 @@ final class Compiler {
         emit(Op.ENTER, 0, 0, 0, null);
         if (resource) {
           resourceList(asyncResource, resources);
+          if (token.equals("of")) throw early("Resource initializer in for-of");
           need(";");
-        } else statement(true);
+        } else statementBody(true, true);
         patch(start, Map.copyOf(scope));
         if (scope.isEmpty()) {
           lexical = false;
           scope = outer;
         } else if (!resource) emit(Op.REBIND, 0, 0, 0, null);
-      } else if (token.equals("var")) statement(false);
+      } else if (token.equals("var")) statementBody(false, true);
       else if (!take(";")) {
         expression(1);
         need(";");
@@ -1644,7 +1689,7 @@ final class Compiler {
       need(")");
       emit(Op.JUMP, 0, 0, 0, test);
       patch(body, mark());
-      loopBody(step, done);
+      loopBody(step, done, labels, lexical ? scope.keySet() : Set.of());
       finishResources(resources);
       if (lexical) {
         emit(Op.LEAVE, 0, 0, 0, null);
@@ -1659,11 +1704,8 @@ final class Compiler {
       int step = mark();
       emit(Op.JUMP, 0, 0, 0, null);
       patch(entry, mark());
-      Loop outer = builder.loop;
       Loop loop = new Loop(env, step, builder.tryDepth, new ArrayList<>());
-      builder.loop = loop;
-      statement(false);
-      builder.loop = outer;
+      iterationBody(loop, labels, Set.of());
       patch(step, mark());
       need("while");
       need("(");
@@ -1688,8 +1730,7 @@ final class Compiler {
       var exits = new ArrayList<Integer>();
       Loop outerLoop = builder.loop;
       int saved = emit(Op.SAVE_ENV, builder.alloc(), 0, 0, null);
-      builder.loop =
-          new Loop(saved, outerLoop == null ? -1 : outerLoop.step, builder.tryDepth, exits);
+      builder.loop = new Loop(saved, -1, builder.tryDepth, exits);
       while (!take("}")) {
         if (take("case")) {
           if (mismatch >= 0) patch(mismatch, mark());
@@ -1810,7 +1851,7 @@ final class Compiler {
       need(")");
       int branch = mark();
       emit(Op.FALSE, 0, cond, 0, null);
-      loopBody(start, branch);
+      loopBody(start, branch, labels, Set.of());
       return;
     }
     if (!declarations && (token.equals("function") || asyncFunction()))
@@ -1878,8 +1919,9 @@ final class Compiler {
     } else {
       int r = expression(1);
       while (take(",")) r = expression(1);
-      emit(Op.RESULT, 0, r, 0, null);
+      if (builder == scriptBuilder && dependencies == null) emit(Op.RESULT, 0, r, 0, null);
     }
+    if (forInitializer && token.equals("of")) throw early("Initializer in for-of declaration");
     if (!take(";") && !lineBefore && !token.equals("}") && !token.isEmpty())
       throw syntax("Expected ;");
   }
