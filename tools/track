@@ -28,7 +28,7 @@ with tempfile.TemporaryDirectory() as tmp:
     project = Path(tmp)
     (project/'test262').symlink_to(Path('test262').resolve())
     log = subprocess.check_output(['./gradlew','-q','check','conformance','suite','benchmarks'],cwd=tmp,text=True,timeout=300)
-    startup=json.loads(subprocess.check_output(['tools/file-benchmarks'],cwd=tmp,text=True,timeout=120))
+    startup=json.loads(subprocess.check_output(['tools/file-benchmarks','--aot'],cwd=tmp,text=True,timeout=120))
     rows = (project/'build/suite.tsv').read_text()
     negatives = (project/'build/suite.tsv.negative.tsv').read_text()
 

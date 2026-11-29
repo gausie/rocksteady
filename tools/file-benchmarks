@@ -4,6 +4,7 @@ import collections
 import json
 from pathlib import Path
 import statistics
+import sys
 import subprocess
 import tempfile
 import time
@@ -17,6 +18,9 @@ samples = collections.defaultdict(list)
 def measure(language, mode, directory):
     command = ['java', '-Dscriptajav.cacheDir=' + directory, '-cp', str(classes),
                'scriptajav.Main', 'examples/invoice.' + language]
+    if mode == 'aot':
+        command[3] = str(archive / 'scriptajav.jar')
+        command.insert(1, '-XX:AOTCache=' + str(archive / 'app.aot'))
     start = time.perf_counter_ns()
     result = subprocess.run(command, cwd=root, stdout=subprocess.PIPE, text=True,
                             check=True, timeout=20)
@@ -36,6 +40,18 @@ for index in range(6):
             measure(language, 'reuse', directory)
             if index%2:
                 measure(language, 'off', '')
+
+# Train once on a separate script. Keep the historical classpath protocol intact.
+if '--aot' in sys.argv:
+    archive = root / 'build/aot'
+    subprocess.run(['tools/train-aot'], cwd=root, stdout=subprocess.DEVNULL, check=True)
+    with tempfile.TemporaryDirectory() as directory:
+        for language in ('js','ts'):
+            measure(language,'aot',directory)
+            samples[language+'_aot'].clear()
+        for index in range(6):
+            for language in (('js','ts') if index%2 == 0 else ('ts','js')):
+                measure(language,'aot',directory)
 
 print(json.dumps(dict(samples_ns=samples,median_ms={
     key:round(statistics.median(values)/1e6,2) for key,values in samples.items()})))

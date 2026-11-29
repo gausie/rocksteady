@@ -1,0 +1,4 @@
+#!/bin/sh
+set -eu
+root=$(cd "$(dirname "$0")/../build/aot" && pwd)
+exec java "-XX:AOTCache=$root/app.aot" -cp "$root/scriptajav.jar" scriptajav.Main "$@"

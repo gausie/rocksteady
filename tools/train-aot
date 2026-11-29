@@ -1,0 +1,15 @@
+#!/bin/sh
+# Build a JDK-specific startup cache in this trusted working tree.
+set -eu
+umask 077
+cd "$(dirname "$0")/.."
+./gradlew -q jar
+root="$PWD/build/aot"
+mkdir -p "$root"
+tmp=$(mktemp -d "$root/train.XXXXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+cp build/libs/scriptajav-0.1.0-preview.jar "$root/scriptajav.jar"
+java "-XX:AOTCacheOutput=$tmp/app.aot" "-Dscriptajav.cacheDir=$tmp/classes" \
+  -cp "$root/scriptajav.jar" scriptajav.Main examples/counter.js
+test -s "$tmp/app.aot"
+mv "$tmp/app.aot" "$root/app.aot"

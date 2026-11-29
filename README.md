@@ -38,6 +38,12 @@ Use `Engine.compileTypeScript(text)` for an in-memory script. Plain `Engine.comp
 
 File runs reuse generated class bytes under `~/.scriptajav-cache` when a private owner-only POSIX directory is available. Use `-Dscriptajav.cacheDir=/private/path` to choose a trusted directory or `-Dscriptajav.cacheDir=` to disable disk caching. Treat the cache as executable code. Checksums detect accidental damage only. The 1,024 slots hold baseline opcode sequences and numeric specializations keyed by their emitted operands, JDK feature version and compiler ABI. Parsing, linking and realm creation still run. Runtime values and Java callbacks are resolved afresh. Inspect `realm.diskCacheHits()` and `realm.diskCacheMisses()` for cumulative counts.
 
+### Optional JDK startup cache
+
+For repeated short CLI runs from a trusted checkout, run `tools/train-aot` with JDK 25, then `tools/run-aot examples/invoice.ts`. Training runs the counter example once and creates a local JAR snapshot and JVM cache in `build/aot`. Retrain after changing the engine or the JDK, moving the checkout or cleaning the build. Keep the directory private. See the [JDK 25 launcher reference](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html) for AOT cache options.
+
+`tools/file-benchmarks --aot` measures the trained JAR in addition to the existing classes-directory series. It excludes training and warms the generated class cache before timing six new JVMs for each input language. The dashboard shows both sets of medians.
+
 ## Embed
 
 ```java
