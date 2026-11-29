@@ -68,6 +68,19 @@ summary = dict(negative_schema=2,verified_negative=verified,file_startup=startup
     system=platform.platform(),java=subprocess.run(['java','-version'],capture_output=True,text=True).stderr.splitlines()[0])
 for (path,mode),status in cases.items():
     summary['areas'].setdefault(path.split('/')[0],collections.Counter())[status]+=1
+language=summary['areas']['language']
+total=sum(language.values())
+passed=language['harness-pass']
+summary['core_language']=dict(passes=passed,variants=total,unresolved=total-passed,percent=100*passed/total)
+strict={}
+for mode in ('strict','module'):
+    outcomes=collections.Counter(status for (path,variant),status in cases.items()
+                                 if path.startswith('language/') and variant==mode)
+    strict[mode]=outcomes
+total=sum(sum(c.values()) for c in strict.values())
+passed=sum(c['harness-pass'] for c in strict.values())
+summary['strict_language']=dict(passes=passed,variants=total,unresolved=total-passed,
+                                percent=100*passed/total,modes=strict)
 parents=git('show','-s','--format=%P',sha).split()
 if parents and (base/parents[0]/'summary.json').exists():
     prev=base/parents[0]
