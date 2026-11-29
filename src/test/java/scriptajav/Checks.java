@@ -291,6 +291,11 @@ public class Checks {
                 + " a[0];Array.prototype[0]=8;b.push(read(a,0),read({'-1':4},-1));b.join(',');"));
     eq("z", eval("'az'[1];"));
     eq(7d, eval("let a=new Uint8Array([7]);a[0];"));
+    eq("1,2", eval("function f(){return [...arguments].join();}f(1,2);"));
+    eq(
+        "[object Arguments]",
+        eval("function f(){return Object.prototype.toString.call(arguments);}f();"));
+    fails("TypeError", () -> eval("function f(){return arguments.callee;}f();"));
     fileChecks();
     typedCalls();
     // Exercise a jump spanning several generated methods in both directions.

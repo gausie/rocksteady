@@ -752,7 +752,7 @@ final class Compiler {
     if (!params.isEmpty()
         && (params.getFirst().startsWith("@") || params.getFirst().startsWith("..."))) return;
     if (builder == root
-        || builder.usesArguments
+        || builder.usesArguments && builder.arrow
         || builder.async
         || builder.generator
         || !builder.vars.isEmpty()) return;
@@ -780,6 +780,7 @@ final class Compiler {
     Map<String, Integer> locals = new HashMap<>();
     int base = builder.registers;
     for (String param : params) locals.put(param, builder.alloc());
+    if (builder.usesArguments) locals.put("arguments", builder.alloc());
     for (String name : bindings.keySet()) locals.put(name, builder.alloc());
     code.set(0, new Instruction(Op.LOCALS, 0, base, 0, bindings, code.getFirst().offset));
     for (int i = 1; i < code.size(); i++) {

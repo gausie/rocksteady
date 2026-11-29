@@ -454,6 +454,12 @@ public final class Engine {
     }
   }
 
+  private static final class Arguments extends Obj {
+    Arguments(Realm owner) {
+      super(owner, owner.objectPrototype);
+    }
+  }
+
   static class Obj {
     private Map<Object, Attributes> flags;
 
@@ -1967,29 +1973,31 @@ public final class Engine {
             String name =
                 tag instanceof String text
                     ? text
-                    : v instanceof Regex
-                        ? "RegExp"
-                        : v instanceof DateValue
-                            ? "Date"
-                            : v == null
-                                ? "Null"
-                                : v == UNDEFINED
-                                    ? "Undefined"
-                                    : v instanceof Obj o && o.array
-                                        ? "Array"
-                                        : v instanceof String
-                                            ? "String"
-                                            : v instanceof Double
-                                                ? "Number"
-                                                : v instanceof Boolean
-                                                    ? "Boolean"
-                                                    : v instanceof BigInteger
-                                                        ? "BigInt"
-                                                        : v instanceof Symbol
-                                                            ? "Symbol"
-                                                            : typeOf(v).equals("function")
-                                                                ? "Function"
-                                                                : "Object";
+                    : v instanceof Arguments
+                        ? "Arguments"
+                        : v instanceof Regex
+                            ? "RegExp"
+                            : v instanceof DateValue
+                                ? "Date"
+                                : v == null
+                                    ? "Null"
+                                    : v == UNDEFINED
+                                        ? "Undefined"
+                                        : v instanceof Obj o && o.array
+                                            ? "Array"
+                                            : v instanceof String
+                                                ? "String"
+                                                : v instanceof Double
+                                                    ? "Number"
+                                                    : v instanceof Boolean
+                                                        ? "Boolean"
+                                                        : v instanceof BigInteger
+                                                            ? "BigInt"
+                                                            : v instanceof Symbol
+                                                                ? "Symbol"
+                                                                : typeOf(v).equals("function")
+                                                                    ? "Function"
+                                                                    : "Object";
             return "[object " + name + "]";
           });
       method(objectConstructor, "hasOwn", 2, (s, a) -> box(arg(a, 0)).owns(propertyKey(arg(a, 1))));
@@ -3796,6 +3804,37 @@ public final class Engine {
       throw new IllegalArgumentException("Unsupported or foreign value");
     }
 
+    private Accessor restrictedCallee;
+
+    private Obj argumentsObject(Object[] args, int dest) {
+      if (restrictedCallee == null) {
+        arrays();
+        Builtin reject =
+            new Builtin(
+                this,
+                "",
+                0,
+                (self, values) -> {
+                  throw new Error("TypeError", "Restricted arguments.callee");
+                });
+        reject.extensible = false;
+        reject.setAttributes("name", Attributes.FIXED);
+        reject.setAttributes("length", Attributes.FIXED);
+        restrictedCallee = new Accessor(reject, reject);
+      }
+      Obj result = new Arguments(this);
+      result.properties.put("callee", restrictedCallee);
+      result.setAttributes("callee", Attributes.FIXED);
+      result.properties.put("length", (double) args.length);
+      result.setAttributes("length", Attributes.METHOD);
+      result.properties.put(iteratorKey, arrayValues);
+      result.setAttributes(iteratorKey, Attributes.METHOD);
+      for (int i = 0; i < args.length; i++)
+        result.properties.put(
+            Integer.toString(i), dest == Frame.HOST_CALL ? importValue(args[i]) : args[i]);
+      return result;
+    }
+
     private Frame frame(Object fn, Object[] args, int dest) {
       if (!(fn instanceof Closure c) || c.owner != this)
         throw new Error("TypeError", "Expected local function");
@@ -3810,6 +3849,7 @@ public final class Engine {
           result.regs[base + i] = dest == Frame.HOST_CALL ? importValue(value) : value;
         }
         if (dest == Frame.HOST_CALL) for (int i = arity; i < args.length; i++) importValue(args[i]);
+        if (c.code.usesArguments()) result.regs[base + arity] = argumentsObject(args, dest);
         return prepare(result, c);
       }
       Env params = new Env(c.outer);
@@ -3831,13 +3871,7 @@ public final class Engine {
           && c.code.usesArguments()
           && !params.cells.containsKey("arguments")
           && !((Map<?, ?>) c.code.instructions().getFirst().data()).containsKey("arguments")) {
-        Obj arguments = new Obj(this, objectPrototype);
-        arguments.properties.put("length", (double) args.length);
-        for (int i = 0; i < args.length; i++) {
-          Object value = dest == Frame.HOST_CALL ? importValue(args[i]) : args[i];
-          arguments.properties.put(Integer.toString(i), value);
-        }
-        params.cells.put("arguments", new Cell(false, arguments));
+        params.cells.put("arguments", new Cell(false, argumentsObject(args, dest)));
       }
       return prepare(new Frame(c.code, params, dest), c);
     }

@@ -47,7 +47,8 @@ final class Jvm {
   private final MethodHandle entry;
 
   static Jvm compile(Code code, java.util.function.Function<String, Object> resolve) {
-    if (code.registers() > 256
+    if (code.usesArguments()
+        || code.registers() > 256
         || code.instructions().size() > 512
         || code.instructions().getFirst().op() != Op.LOCALS) return null;
     if (code.instructions().stream().anyMatch(i -> i.op() == Op.OBJECT)) {
