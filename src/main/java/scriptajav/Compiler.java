@@ -59,6 +59,7 @@ final class Compiler {
     FALSE,
     ADD,
     LESS,
+    PRIVATE_IN,
     BINARY,
     UPDATE,
     UNARY,
@@ -979,6 +980,7 @@ final class Compiler {
     need("{");
     var methods = new ArrayList<ClassMethod>();
     privateUses.push(new HashSet<>());
+    Map<String, Boolean> privateStatic = new HashMap<>();
     Map<String, Set<Op>> privateKeys = new HashMap<>();
     Code constructor = null;
     while (!take("}")) {
@@ -1021,7 +1023,9 @@ final class Compiler {
         String idKey = advance();
         key = new PrivateName(idKey);
         Set<Op> used = privateKeys.computeIfAbsent(idKey, n -> new HashSet<>());
-        if (idKey.equals("#constructor")
+        Boolean previous = privateStatic.putIfAbsent(idKey, isStatic);
+        if (previous != null && previous != isStatic
+            || idKey.equals("#constructor")
             || !used.add(kind)
             || used.size() > 1 && used.contains(Op.DEFINE)) throw early("Duplicate private member");
       } else key = key();
@@ -1512,6 +1516,7 @@ final class Compiler {
     if (take("for")) {
       boolean await = builder.async && take("await");
       need("(");
+      if (token.startsWith("#")) throw early("Private identifier in loop head");
       if (probe(
           () -> {
             boolean declaration = Set.of("let", "var", "const").contains(token);
@@ -1883,7 +1888,16 @@ final class Compiler {
           case "await" -> builder.async;
           default -> false;
         };
-    int r = primary(min);
+    int r;
+    if (token.startsWith("#")) {
+      if (min > 8 || privateUses.isEmpty()) throw early("Invalid private identifier");
+      String id = advance();
+      if (!take("in")) throw early("Expected in after private identifier");
+      privateUses.peek().add(id);
+      if (ARROW.matcher(source).region(pos, source.length()).lookingAt())
+        throw early("Invalid private membership operand");
+      r = emit(Op.PRIVATE_IN, builder.alloc(), expression(9), 0, id);
+    } else r = primary(min);
     boolean logical = false, coalescing = false;
     if (unary && token.equals("**")) throw early("Unary exponent base requires parentheses");
     while (true) {
@@ -2165,6 +2179,7 @@ final class Compiler {
       int value = expression(13);
       var last = builder.instructions.getLast();
       if (last.op == Op.PROPERTY && last.dest == value) {
+        if (last.data instanceof PrivateName) throw early("Cannot delete private member");
         for (int i = start; i < mark(); i++) {
           var ins = builder.instructions.get(i);
           if (ins.op == Op.OPTIONAL && ins.dest == value)
@@ -2424,6 +2439,7 @@ final class Compiler {
           need("]");
         } else {
           if (!optional) need(".");
+          if (parent && token.startsWith("#")) throw early("Private access on super");
           if (token.startsWith("#") && privateUses.isEmpty())
             throw early("Private access outside class");
           if (token.startsWith("#") && !privateUses.isEmpty()) {

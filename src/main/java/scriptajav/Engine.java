@@ -4557,6 +4557,8 @@ public final class Engine {
           return;
         }
         if (value instanceof Accessor acc) {
+          if (acc.read == null && key instanceof Brand)
+            throw new Error("TypeError", "Private accessor has no getter");
           if (acc.read == null) r[d] = UNDEFINED;
           else {
             if (!(acc.read instanceof Closure)) {
@@ -4841,6 +4843,15 @@ public final class Engine {
 
       if (r[a] instanceof Double left && r[b] instanceof Double right) r[d] = left < right;
       else r[d] = binary("<", r[a], r[b]);
+    }
+
+    void opPRIVATE_IN(Frame f) {
+      var i = next(f);
+      Object receiver = f.regs[i.left()];
+      if (!(receiver instanceof Obj || receiver instanceof Host || receiver instanceof Error))
+        throw new Error("TypeError", "Private membership requires an object");
+      Object brand = f.env.resolve((String) i.data()).value;
+      f.regs[i.dest()] = receiver instanceof Obj obj && obj.properties.containsKey(brand);
     }
 
     void opBINARY(Frame f) {

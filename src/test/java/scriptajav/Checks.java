@@ -307,6 +307,12 @@ public class Checks {
         "TypeError",
         eval("class C extends Object{constructor(){return 3;}}try{new C()}catch(e){e.name;}"));
     eq(4d, eval("class C{\\u0067et\nx=4;}new C().x;"));
+    eq(true, eval("class C{#x;static has(v){return #x in v;}} C.has(new C())&&!C.has({});"));
+    eq(true, eval("class C{get #x(){throw 1;} has(){return #x in this;}} new C().has();"));
+    fails("TypeError", () -> eval("class C{#x;check(){return #x in 1;}}new C().check();"));
+    fails("SyntaxError", () -> eval("class C{#x;f(){delete (this.#x);}}"));
+    fails("SyntaxError", () -> eval("class C{#x;f(){return super.#x;}}"));
+    fails("SyntaxError", () -> eval("class C{get #x(){} static set #x(v){}}"));
     fileChecks();
     typedCalls();
     // Exercise a jump spanning several generated methods in both directions.

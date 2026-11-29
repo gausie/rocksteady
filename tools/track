@@ -72,15 +72,15 @@ language=summary['areas']['language']
 total=sum(language.values())
 passed=language['harness-pass']
 summary['core_language']=dict(passes=passed,variants=total,unresolved=total-passed,percent=100*passed/total)
-strict={}
-for mode in ('strict','module'):
-    outcomes=collections.Counter(status for (path,variant),status in cases.items()
-                                 if path.startswith('language/') and variant==mode)
-    strict[mode]=outcomes
-total=sum(sum(c.values()) for c in strict.values())
-passed=sum(c['harness-pass'] for c in strict.values())
-summary['strict_language']=dict(passes=passed,variants=total,unresolved=total-passed,
-                                percent=100*passed/total,modes=strict)
+for scope,prefix in [('strict_language','language/'),('strict_overall','')]:
+    strict={}
+    for mode in ('strict','module'):
+        strict[mode]=collections.Counter(status for (path,variant),status in cases.items()
+                                         if path.startswith(prefix) and variant==mode)
+    total=sum(sum(c.values()) for c in strict.values())
+    passed=sum(c['harness-pass'] for c in strict.values())
+    summary[scope]=dict(passes=passed,variants=total,unresolved=total-passed,
+                        percent=100*passed/total,modes=strict)
 parents=git('show','-s','--format=%P',sha).split()
 if parents and (base/parents[0]/'summary.json').exists():
     prev=base/parents[0]
@@ -89,7 +89,9 @@ if parents and (base/parents[0]/'summary.json').exists():
         with gzip.open(prev/'suite.tsv.gz','rt') as f:
             old=parse(f.read())
         for label,a,b in [('gained',cases,old),('lost',old,cases)]:
-            summary[label]=[' '.join(k) for k in a if a[k]=='harness-pass' and b.get(k)!='harness-pass']
+            changed=[k for k in a if a[k]=='harness-pass' and b.get(k)!='harness-pass']
+            summary[label]=[' '.join(k) for k in changed]
+            summary['strict_overall'][label]=sum(mode in ('strict','module') for _,mode in changed)
 dest=base/sha
 dest.mkdir(exist_ok=True)
 with gzip.open(dest/'suite.tsv.gz','wt') as f:
