@@ -313,6 +313,13 @@ public class Checks {
     fails("SyntaxError", () -> eval("class C{#x;f(){delete (this.#x);}}"));
     fails("SyntaxError", () -> eval("class C{#x;f(){return super.#x;}}"));
     fails("SyntaxError", () -> eval("class C{get #x(){} static set #x(v){}}"));
+    eq(
+        "abab",
+        eval(
+            "let s=''; for(let i=0;i<2;i++){try{try{continue;}finally{s+='a'}}finally{s+='b'}}s;"));
+    eq(2d, eval("function f(){while(true){try{return 1;}finally{break;}}return 2;}f();"));
+    eq(3d, eval("let x=0;try{while(true){try{break;}finally{x++;}}throw 2;}catch(e){x+=e;}x;"));
+    eq(1d, eval("let x=0;while(true){try{throw 1;}finally{x++;break;}}x;"));
     fileChecks();
     typedCalls();
     // Exercise a jump spanning several generated methods in both directions.

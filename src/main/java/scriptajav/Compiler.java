@@ -1498,10 +1498,10 @@ final class Compiler {
         loop = builder.labels == null ? null : builder.labels.get(label);
         if (loop == null) throw early("Unknown label");
       }
-      if (loop == null || !leave && loop.step < 0 || loop.tryDepth != builder.tryDepth)
-        throw syntax("Unsupported loop exit");
+      if (loop == null) throw early("Loop exit outside iteration or switch");
+      if (!leave && loop.step < 0) throw syntax("Unsupported continue target");
       if (leave) loop.exits.add(mark());
-      emit(Op.EXIT_LOOP, 0, loop.env, 0, loop.step);
+      emit(Op.EXIT_LOOP, 0, loop.env, builder.tryDepth - loop.tryDepth, loop.step);
       if (!take(";") && !lineBefore && !token.equals("}") && !token.isEmpty())
         throw syntax("Expected ;");
       return;
@@ -1647,7 +1647,7 @@ final class Compiler {
       builder.tryDepth++;
       int start = mark();
       emit(Op.TRY, 0, 0, 0, null);
-      need("{");
+      if (!take("{")) throw early("Expected block in try statement");
       block(false);
       emit(Op.COMPLETE, 0, 0, 0, null);
       int catcher = -1, cleanup = -1;
@@ -1660,12 +1660,14 @@ final class Compiler {
             bindingGroup();
             param = "@catch";
           } else {
+            if (!identifier(token) || token.equals("arguments") || token.equals("eval"))
+              throw early("Invalid catch parameter");
             param = name();
             annotation();
           }
           need(")");
         }
-        need("{");
+        if (!take("{")) throw early("Expected block in try statement");
         catcher = mark();
         var outer = scope;
         if (patternStart >= 0) {
@@ -1687,11 +1689,13 @@ final class Compiler {
       }
       if (take("finally")) {
         cleanup = mark();
-        need("{");
+        if (!take("{")) throw early("Expected block in try statement");
         block(false);
         emit(Op.RESUME, 0, 0, 0, null);
       }
-      if (catcher < 0 && cleanup < 0) throw syntax("Expected catch or finally");
+      if (catcher < 0 && cleanup < 0) throw early("Expected catch or finally");
+      if (token.equals("catch") || token.equals("finally"))
+        throw early("Unexpected extra try clause");
       builder.tryDepth--;
       patch(start, new Handler(catcher, param, cleanup, mark()));
       return;

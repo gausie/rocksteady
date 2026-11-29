@@ -673,6 +673,8 @@ public final class Engine {
     boolean caught, cleaning;
     Object pendingReturn = EMPTY, completion;
     Error pendingError;
+    Instruction pendingJump;
+    int remainingHandlers;
 
     ActiveTry(Frame f, Handler h) {
       handler = h;
@@ -4179,7 +4181,8 @@ public final class Engine {
       f.result = t.completion;
       f.env = t.outer;
       if (t.pendingError != null) throw t.pendingError;
-      if (t.pendingReturn != EMPTY) unwind(f, t.pendingReturn, null);
+      if (t.pendingJump != null) exitLoop(f, t.pendingJump, t.remainingHandlers);
+      else if (t.pendingReturn != EMPTY) unwind(f, t.pendingReturn, null);
     }
 
     void opENTER(Frame f) {
@@ -4743,12 +4746,28 @@ public final class Engine {
 
     void opEXIT_LOOP(Frame f) {
       var i = next(f);
-      var a = i.left();
-      var data = i.data();
-      var r = f.regs;
+      exitLoop(f, i, i.right());
+    }
 
-      f.env = (Env) r[a];
-      f.pc = (Integer) data;
+    // A jump crosses only handlers between its source and its lexical target.
+    // Each finally can suspend, or replace the jump with another completion.
+    private void exitLoop(Frame f, Instruction jump, int handlers) {
+      while (handlers > 0) {
+        handlers--;
+        ActiveTry t = f.active;
+        f.env = t.outer;
+        if (!t.cleaning && t.handler.cleanup() >= 0) {
+          t.cleaning = true;
+          t.pendingJump = jump;
+          t.remainingHandlers = handlers;
+          t.completion = f.result;
+          f.pc = t.handler.cleanup();
+          return;
+        }
+        f.active = t.parent;
+      }
+      f.env = (Env) f.regs[jump.left()];
+      f.pc = (Integer) jump.data();
     }
 
     void opKEYS(Frame f) {
