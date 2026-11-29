@@ -32,8 +32,11 @@ final class Regex extends Obj {
       StringBuilder sorted = new StringBuilder();
       for (char c : FLAGS.toCharArray()) if (flags.indexOf(c) >= 0) sorted.append(c);
       if (sorted.length() != flags.length() || flags.contains("u") && flags.contains("v"))
-        throw syntax();
+        throw new Error("SyntaxError", "Invalid regular expression flags", Error.Origin.EARLY);
       flags = sorted.toString();
+      if (source.length() > 65536) throw new Error("RangeError", "Pattern too large");
+      if (source.indexOf("(?") >= 0 || flags.contains("u") || flags.contains("v"))
+        RegexSyntax.validate(source, flags);
     }
   }
 
@@ -97,7 +100,6 @@ final class Regex extends Obj {
         (flag('i') ? Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE : 0)
             | (flag('s') ? Pattern.DOTALL : 0)
             | (flag('m') ? Pattern.MULTILINE : 0);
-    if (literal.source.length() > 65536) throw new Error("RangeError", "Pattern too large");
     try {
       pattern = Pattern.compile(translate(literal.source, flag('u') || flag('v')), flags);
     } catch (IllegalArgumentException e) {

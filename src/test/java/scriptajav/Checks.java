@@ -278,6 +278,10 @@ public class Checks {
     fails("SyntaxError", () -> eval("class A{x=()=>arguments}"));
     fails("SyntaxError", () -> eval("class A{m(){super()}}"));
     fails("SyntaxError", () -> eval("const x=07n;"));
+    eq(true, eval("/(?i-:hello)/.test('HELLO');"));
+    fails("SyntaxError", () -> Engine.compile("/(?s-s:a)/;"));
+    fails("SyntaxError", () -> Engine.compile("/" + (char) 92 + "p{ASCII=Y}/u;"));
+    fails("SyntaxError", () -> Engine.compile("/(?<2x>a)/;"));
     fileChecks();
     typedCalls();
     // Exercise a jump spanning several generated methods in both directions.
