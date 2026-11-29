@@ -296,6 +296,10 @@ public class Checks {
         "[object Arguments]",
         eval("function f(){return Object.prototype.toString.call(arguments);}f();"));
     fails("TypeError", () -> eval("function f(){return arguments.callee;}f();"));
+    eq(4d, eval("let x=1;(x)+=3;x;"));
+    eq(5d, eval("let obj={};for(obj.x of [4,5]){}obj.x;"));
+    fails("SyntaxError", () -> eval("f()=1;"));
+    fails("SyntaxError", () -> eval("for(f() of []){}"));
     fileChecks();
     typedCalls();
     // Exercise a jump spanning several generated methods in both directions.

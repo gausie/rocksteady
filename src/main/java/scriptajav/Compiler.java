@@ -965,6 +965,8 @@ final class Compiler {
 
   private int classBody(boolean declaration) {
     int classStart = lastEnd - 5;
+    if (declaration && (token.equals("{") || token.equals("extends")))
+      throw early("Missing class name");
     String id = (token.equals("{") || token.equals("extends")) && !declaration ? null : name();
     if (declaration) declare(id, new Binding(false, null));
     if (ts && token.equals("<")) group();
@@ -1175,8 +1177,12 @@ final class Compiler {
           throw early("Optional chain in assignment pattern");
       }
       if (ref.op == Op.IMPORT) throw early("Invalid import assignment target");
-      if (ref.dest != target || ref.op != Op.PROPERTY)
-        throw syntax("Expected assignment reference");
+      if (ref.dest == target && ref.op == Op.GET) {
+        builder.instructions.removeLast();
+        bindValue((String) ref.data, defaults ? fallback(input, (String) ref.data) : input, mode);
+        return;
+      }
+      if (ref.dest != target || ref.op != Op.PROPERTY) throw early("Invalid assignment reference");
       builder.instructions.removeLast();
       int value = defaults ? fallback(input, null) : input;
       emit(Op.PUT, 0, ref.right > 0 ? ref.right - 1 : ref.left, value, ref.data);
@@ -1380,11 +1386,24 @@ final class Compiler {
     for (int exit : loop.exits) patch(exit, mark());
   }
 
+  private void scanLoopTarget(boolean declaration) {
+    if (pattern() || !declaration && token.equals("(")) bindingGroup();
+    else if (!declaration && token.equals("this")) advance();
+    else name();
+    if (!declaration)
+      while (true) {
+        if (token.equals("(") || token.equals("[")) bindingGroup();
+        else if (take(".")) {
+          if (!identifier(token)) throw syntax("Expected property");
+          advance();
+        } else break;
+      }
+  }
+
   private void forEachLoop(boolean await) {
     String mode = Set.of("let", "var", "const").contains(token) ? advance() : "assign";
     int lhs = pos;
-    if (pattern()) bindingGroup();
-    else name();
+    scanLoopTarget(!mode.equals("assign"));
     boolean keys = take("in");
     if (keys && await) throw early("for await requires of");
     if (!keys) need("of");
@@ -1484,6 +1503,8 @@ final class Compiler {
     if (take(";")) return;
     if (take("{")) {
       block(false);
+      if (token.equals("=") || COMPOUND.contains(token))
+        throw early("Assignment after statement block");
       return;
     }
     if (take("for")) {
@@ -1491,9 +1512,9 @@ final class Compiler {
       need("(");
       if (probe(
           () -> {
-            if (Set.of("let", "var", "const").contains(token)) advance();
-            if (pattern()) bindingGroup();
-            else name();
+            boolean declaration = Set.of("let", "var", "const").contains(token);
+            if (declaration) advance();
+            scanLoopTarget(declaration);
             return token.equals("in") || take("of") && !token.equals("=>");
           })) {
         forEachLoop(await);
@@ -1705,6 +1726,7 @@ final class Compiler {
     if (async) advance();
     if (declarations && take("function")) {
       boolean generator = take("*");
+      if (token.equals("(")) throw early("Missing function name");
       String id = name();
       declare(id, new Binding(false, function(generator, async, fnStart)));
       return;
@@ -1852,6 +1874,7 @@ final class Compiler {
       if (builder.async) output = emit(Op.YIELD, builder.alloc(), output, 0, "await");
       return emit(Op.YIELD, builder.alloc(), output, 0, null);
     }
+    int expressionStart = mark();
     boolean unary =
         switch (token) {
           case "typeof", "void", "delete", "!", "~", "+", "-" -> true;
@@ -1915,27 +1938,20 @@ final class Compiler {
       r = dest;
     }
     if (min == 1 && (token.equals("=") || COMPOUND.contains(token))) {
-      var last = builder.instructions.getLast();
-      if (last.dest == r
-          && switch (last.op) {
-            case ADD,
-                LESS,
-                BINARY,
-                UNARY,
-                VALUE,
-                UPDATE,
-                NEW_TARGET,
-                IMPORT,
-                THIS,
-                REGEXP,
-                FUNCTION,
-                CLASS,
-                MOVE,
-                ARRAY,
-                OBJECT ->
-                true;
-            default -> false;
-          }) throw early("Invalid assignment target");
+      var ref = builder.instructions.getLast();
+      if (ref.dest != r || ref.op != Op.GET && ref.op != Op.PROPERTY)
+        throw early("Invalid assignment target");
+      for (int i = expressionStart; i < mark(); i++) {
+        var ins = builder.instructions.get(i);
+        if (ins.op == Op.OPTIONAL && ins.dest == r) throw early("Invalid optional assignment");
+      }
+      int receiver = ref.op == Op.GET ? -1 : ref.right > 0 ? ref.right - 1 : ref.left;
+      if (take("=")) {
+        builder.instructions.removeLast();
+        r = receiver < 0 ? named((String) ref.data) : expression(1);
+        if (receiver < 0) emit(Op.SET, 0, r, 0, ref.data);
+        else emit(Op.PUT, 0, receiver, r, ref.data);
+      } else r = compound(r, receiver, ref.data);
     }
     depth--;
     return r;
