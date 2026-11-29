@@ -320,6 +320,11 @@ public class Checks {
     eq(2d, eval("function f(){while(true){try{return 1;}finally{break;}}return 2;}f();"));
     eq(3d, eval("let x=0;try{while(true){try{break;}finally{x++;}}throw 2;}catch(e){x+=e;}x;"));
     eq(1d, eval("let x=0;while(true){try{throw 1;}finally{x++;break;}}x;"));
+    eq("xx", eval("let s='',o={[Symbol.dispose](){s+='x'}};for(using r of [o,o]){continue;}s;"));
+    eq("x", eval("let s='';for(using of={[Symbol.dispose](){s+='x'}};;)break;s;"));
+    eq(6d, eval("6;{using x=null;}"));
+    fails("SyntaxError", () -> eval("using x=null;"));
+    fails("SyntaxError", () -> eval("for(using x in {}){}"));
     fileChecks();
     typedCalls();
     // Exercise a jump spanning several generated methods in both directions.

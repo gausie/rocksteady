@@ -3958,7 +3958,7 @@ public final class Engine {
       var data = i.data();
 
       f.active = new ActiveTry(f, (Handler) data);
-      f.result = UNDEFINED;
+      if (i.right() == 0) f.result = UNDEFINED;
     }
 
     final Symbol iteratorKey = new Symbol("Symbol.iterator"),

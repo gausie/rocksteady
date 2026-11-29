@@ -861,13 +861,80 @@ final class Compiler {
     throw early("Duplicate binding " + id);
   }
 
+  private record Cleanup(int index, int stack, boolean async) {}
+
+  private boolean resourceStart(boolean loop) {
+    if (!token.equals("using") && !token.equals("await")) return false;
+    return probe(
+        () -> {
+          boolean async = take("await");
+          if (async && lineBefore || !take("using") || lineBefore) return false;
+          if (token.equals("{")) return true;
+          if (token.equals("["))
+            return probe(
+                () -> {
+                  advance();
+                  return token.equals("]");
+                });
+          if (token.equals("in") || token.equals("instanceof")) return false;
+          if (loop && !async && take("of")) return token.equals("=");
+          return identifier(token);
+        });
+  }
+
+  private boolean resourcePrefix() {
+    boolean async = token.equals("await");
+    if (async) {
+      if (!builder.async || !source.startsWith("await", pos))
+        throw early("Invalid await using declaration");
+      advance();
+    }
+    if (!source.startsWith("using", pos)) throw early("Escaped using keyword");
+    need("using");
+    if (pattern()) throw early("Resource declaration requires a binding identifier");
+    return async;
+  }
+
+  private Cleanup protectResource(int value, boolean async) {
+    int stack = emit(Op.RESOURCE, builder.alloc(), value, 0, async);
+    Cleanup cleanup = new Cleanup(mark(), stack, async);
+    emit(Op.TRY, 0, 0, 1, null);
+    builder.tryDepth++;
+    return cleanup;
+  }
+
+  private void resourceList(boolean async, List<Cleanup> cleanups) {
+    do {
+      if (pattern()) throw early("Resource declaration requires a binding identifier");
+      String id = name();
+      declare(id, new Binding(true, null));
+      if (!take("=")) throw early("Missing resource initializer");
+      int v = named(id);
+      cleanups.add(protectResource(v, async));
+      emit(Op.INIT, 0, v, 0, id);
+    } while (take(","));
+  }
+
+  private void finishResources(List<Cleanup> cleanups) {
+    if (cleanups != null)
+      for (Cleanup c : cleanups.reversed()) {
+        emit(Op.COMPLETE, 0, 0, 0, null);
+        int cleanup = mark();
+        int v = emit(Op.DISPOSE, builder.alloc(), c.stack, 0, null);
+        if (c.async) emit(Op.YIELD, builder.alloc(), v, 0, "await");
+        emit(Op.RESUME, 0, 0, 0, null);
+        patch(c.index, new Handler(-1, null, cleanup, mark()));
+        builder.tryDepth--;
+      }
+  }
+
   private void block(boolean script) {
     var parent = scope;
     builder.varScopes.push(new HashSet<>());
     scope = new LinkedHashMap<>();
     int start = mark();
     emit(Op.ENTER, 0, 0, 0, null);
-    record Cleanup(int index, int stack, boolean async) {}
+
     List<Cleanup> cleanups = null;
     boolean directives = start == 0 || builder.nonSimple && builder.varScopes.size() == 1;
     while (!token.isEmpty() && !token.equals("}")) {
@@ -888,28 +955,12 @@ final class Compiler {
           continue;
         }
       }
-      if ((!script || dependencies != null)
-          && (token.equals("using") || builder.async && token.equals("await"))
-          && probe(
-              () -> {
-                if (take("await") && lineBefore) return false;
-                return take("using") && !lineBefore && identifier(token);
-              })) {
+      if (resourceStart(false)) {
+        if (script && dependencies == null) throw early("Resource declaration at script top level");
         directives = false;
-        boolean async = take("await");
-        need("using");
+        boolean async = resourcePrefix();
         if (cleanups == null) cleanups = new ArrayList<>();
-        do {
-          String id = name();
-          declare(id, new Binding(true, null));
-          need("=");
-          int v = named(id);
-          int stack = emit(Op.RESOURCE, builder.alloc(), v, 0, async);
-          emit(Op.INIT, 0, v, 0, id);
-          cleanups.add(new Cleanup(mark(), stack, async));
-          emit(Op.TRY, 0, 0, 0, null);
-          builder.tryDepth++;
-        } while (take(","));
+        resourceList(async, cleanups);
         if (!take(";") && !lineBefore && !token.equals("}") && !token.isEmpty())
           throw syntax("Expected ;");
         continue;
@@ -935,16 +986,7 @@ final class Compiler {
           if (!declared.contains(id)) throw syntax("Missing binding " + id);
       }
     } else need("}");
-    if (cleanups != null)
-      for (Cleanup c : cleanups.reversed()) {
-        emit(Op.COMPLETE, 0, 0, 0, null);
-        int cleanup = mark();
-        int v = emit(Op.DISPOSE, builder.alloc(), c.stack, 0, null);
-        if (c.async) emit(Op.YIELD, builder.alloc(), v, 0, "await");
-        emit(Op.RESUME, 0, 0, 0, null);
-        patch(c.index, new Handler(-1, null, cleanup, mark()));
-        builder.tryDepth--;
-      }
+    finishResources(cleanups);
     for (String id : builder.varScopes.pop()) {
       Binding b = scope.get(id);
       if (b != null && (b.function == null || start != 0)) throw early("Conflicting var " + id);
@@ -1122,12 +1164,13 @@ final class Compiler {
   record NamedFunction(String id, Code code) {}
 
   private int named(Object key) {
+    boolean classExpression = token.equals("class");
     int start = mark();
     int result = expression(1);
     var last = builder.instructions.getLast();
     if (key != null
         && last.dest == result
-        && mark() == start + 1
+        && (mark() == start + 1 || classExpression && last.op == Op.CLASS)
         && (last.op == Op.FUNCTION && last.data instanceof Code
             || last.op == Op.CLASS && ((ClassBody) last.data).name == null)) {
       emit(Op.NAME, result, result, 0, key);
@@ -1406,11 +1449,13 @@ final class Compiler {
       }
   }
 
-  private void forEachLoop(boolean await) {
-    String mode = Set.of("let", "var", "const").contains(token) ? advance() : "assign";
+  private void forEachLoop(boolean await, boolean resource, boolean asyncResource) {
+    String mode =
+        resource ? "const" : Set.of("let", "var", "const").contains(token) ? advance() : "assign";
     int lhs = pos;
     scanLoopTarget(!mode.equals("assign"));
     boolean keys = take("in");
+    if (keys && resource) throw early("Resource binding in for-in");
     if (keys && await) throw early("for await requires of");
     if (!keys) need("of");
     int source = expression(1);
@@ -1448,9 +1493,11 @@ final class Compiler {
     }
     Loop parent = builder.loop;
     Loop loop = new Loop(env, start, builder.tryDepth, new ArrayList<>());
+    Cleanup cleanup = resource ? protectResource(value, asyncResource) : null;
     builder.loop = loop;
     statement(false);
     builder.loop = parent;
+    if (resource) finishResources(List.of(cleanup));
     emit(Op.EXIT_LOOP, 0, env, 0, start);
     for (int exit : loop.exits) patch(exit, mark());
     if (!keys) emit(Op.CLOSE, 0, it, 0, null);
@@ -1480,6 +1527,7 @@ final class Compiler {
       builder.labels.remove(label);
       return;
     }
+    if (resourceStart(false)) throw early("Resource declaration outside a block or module");
     if (token.equals("with")) throw early("Strict with statement");
     if (!declarations
         && (token.equals("class")
@@ -1516,30 +1564,36 @@ final class Compiler {
     if (take("for")) {
       boolean await = builder.async && take("await");
       need("(");
+      boolean resource = resourceStart(true);
+      boolean asyncResource = resource && resourcePrefix();
       if (token.startsWith("#")) throw early("Private identifier in loop head");
       if (probe(
           () -> {
-            boolean declaration = Set.of("let", "var", "const").contains(token);
+            boolean declaration = !resource && Set.of("let", "var", "const").contains(token);
             if (declaration) advance();
             scanLoopTarget(declaration);
             return token.equals("in") || take("of") && !token.equals("=>");
           })) {
-        forEachLoop(await);
+        forEachLoop(await, resource, asyncResource);
         return;
       }
       if (await) throw syntax("Expected for-await-of");
       var outer = scope;
-      boolean lexical = token.equals("let") || token.equals("const");
+      List<Cleanup> resources = resource ? new ArrayList<>() : null;
+      boolean lexical = resource || token.equals("let") || token.equals("const");
       if (lexical) {
         scope = new LinkedHashMap<>();
         int start = mark();
         emit(Op.ENTER, 0, 0, 0, null);
-        statement(true);
+        if (resource) {
+          resourceList(asyncResource, resources);
+          need(";");
+        } else statement(true);
         patch(start, Map.copyOf(scope));
         if (scope.isEmpty()) {
           lexical = false;
           scope = outer;
-        } else emit(Op.REBIND, 0, 0, 0, null);
+        } else if (!resource) emit(Op.REBIND, 0, 0, 0, null);
       } else if (token.equals("var")) statement(false);
       else if (!take(";")) {
         expression(1);
@@ -1553,12 +1607,13 @@ final class Compiler {
       int body = mark();
       emit(Op.JUMP, 0, 0, 0, null);
       int step = mark();
-      if (lexical) emit(Op.REBIND, 0, 0, 0, null);
+      if (lexical && !resource) emit(Op.REBIND, 0, 0, 0, null);
       if (!token.equals(")")) expression(1);
       need(")");
       emit(Op.JUMP, 0, 0, 0, test);
       patch(body, mark());
       loopBody(step, done);
+      finishResources(resources);
       if (lexical) {
         emit(Op.LEAVE, 0, 0, 0, null);
         scope = outer;
@@ -2440,6 +2495,7 @@ final class Compiler {
         Object key;
         if (take("[")) {
           key = expression(1);
+          while (take(",")) key = expression(1);
           need("]");
         } else {
           if (!optional) need(".");
