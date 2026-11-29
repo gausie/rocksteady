@@ -554,6 +554,17 @@ public class Checks {
             "a", "import {bump} from 'b';export let n=41;bump();export function inc(){n=n+1;}",
             "b", "import {inc} from 'a';export function bump(){inc();}");
     eq(42d, new Engine.Realm().runModule("a", graph::get).get("n"));
+    eq(
+        42d,
+        new Engine.Realm()
+            .runModule(
+                "a", id -> "import * as ns from 'a';export let x=41;x++;export const y=ns.x;")
+            .get("y"));
+    fails(
+        "ReferenceError",
+        () ->
+            new Engine.Realm()
+                .runModule("a", id -> "import * as ns from 'a';ns.x;export let x=1;"));
     var graph2 = Map.of("a", "import {x as y} from 'b'; y=3;", "b", "export let x=1;");
     fails("TypeError", () -> new Engine.Realm().runModule("a", graph2::get));
     fails(

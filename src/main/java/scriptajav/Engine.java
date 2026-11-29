@@ -599,6 +599,8 @@ public final class Engine {
 
   private static final class Cell {
     Object get() {
+      if (value == EMPTY)
+        throw new Error("ReferenceError", "Uninitialized export", Error.Origin.UNINITIALIZED);
       if (value instanceof Deferred lazy) lazy.init.run();
       return value;
     }
@@ -3372,6 +3374,25 @@ public final class Engine {
       }
 
       @Override
+      boolean enumerable(Object key) {
+        return owns(key) && attributes(key).enumerable();
+      }
+
+      @Override
+      List<String> ownNames() {
+        // Namespace keys were inserted in export-name order, including numeric strings.
+        List<String> names = new ArrayList<>();
+        for (Object key : properties.keySet()) if (key instanceof String name) names.add(name);
+        return names;
+      }
+
+      @Override
+      boolean owns(Object key) {
+        if (properties.get(key) instanceof Cell cell) cell.get();
+        return super.owns(key);
+      }
+
+      @Override
       boolean writable(Object key) {
         return false;
       }
@@ -3383,13 +3404,18 @@ public final class Engine {
       boolean evaluated;
       Error failed;
 
+      Obj namespaceReference() {
+        if (namespace == null) namespace = new ModuleNamespace();
+        return namespace;
+      }
+
       Obj namespace() {
-        if (namespace == null) {
-          namespace = new ModuleNamespace();
+        if (namespaceReference().extensible) {
           namespace.properties.put(tagKey, "Module");
           namespace.setAttributes(tagKey, Attributes.FIXED);
           for (String name : new TreeSet<>(source.exports().keySet())) {
-            Cell cell = env.resolve(source.exports().get(name));
+            Cell cell = env.cells.get(source.exports().get(name));
+            if (cell == null) throw new Error("ResolutionError", "Unresolved export " + name);
             namespace.properties.put(name, cell);
             namespace.setAttributes(name, new Attributes(true, true, false));
           }
@@ -3453,6 +3479,8 @@ public final class Engine {
         }
         var order = new ArrayList<ModuleInstance>();
         var root = link(new ModuleSource(id, resolver.source(id)), this, order, 0);
+        // Cyclic namespace imports can refer to bindings linked later in the graph.
+        for (ModuleInstance instance : order) if (instance.namespace != null) instance.namespace();
         for (ModuleInstance instance : order) instance.evaluateModule();
         return root;
       }
@@ -3541,7 +3569,7 @@ public final class Engine {
           target = link(new ModuleSource(id, resolver.source(id)), context, order, depth + 1);
         for (var spec : dep.imports().entrySet()) {
           if (spec.getValue().equals("*")) {
-            instance.env.cells.put(spec.getKey(), new Cell(true, target.namespace()));
+            instance.env.cells.put(spec.getKey(), new Cell(true, target.namespaceReference()));
             instance.env.imports.add(spec.getKey());
             continue;
           }
