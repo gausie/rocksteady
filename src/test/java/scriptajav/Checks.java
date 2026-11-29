@@ -282,6 +282,15 @@ public class Checks {
     fails("SyntaxError", () -> Engine.compile("/(?s-s:a)/;"));
     fails("SyntaxError", () -> Engine.compile("/" + (char) 92 + "p{ASCII=Y}/u;"));
     fails("SyntaxError", () -> Engine.compile("/(?<2x>a)/;"));
+    eq(
+        "2,6,8,4",
+        eval(
+            "let a=[2];function read(o,i){return o[i]}let"
+                + " b=[read(a,-0)];Object.defineProperty(a,'0',{get(){return"
+                + " 6},configurable:true});b.push(read(a,0));delete"
+                + " a[0];Array.prototype[0]=8;b.push(read(a,0),read({'-1':4},-1));b.join(',');"));
+    eq("z", eval("'az'[1];"));
+    eq(7d, eval("let a=new Uint8Array([7]);a[0];"));
     fileChecks();
     typedCalls();
     // Exercise a jump spanning several generated methods in both directions.
@@ -1056,5 +1065,20 @@ public class Checks {
                 });
       }
     }
+    accessBenchmark();
+  }
+
+  static void accessBenchmark() {
+    var realm = new Engine.Realm();
+    Object read = realm.run(Engine.compile("(function(a,i){return a[i];});"));
+    Object array = realm.run(Engine.compile("[2,3];"));
+    Object typed = realm.run(Engine.compile("new Uint8Array([2,3]);"));
+    Object literal = realm.run(Engine.compile("({a:2,b:3});"));
+    measure("Scriptajav", "arrayRead", 5, i -> (double) realm.call(read, array, i));
+    measure(
+        "Scriptajav", "stringRead", 5, i -> ((String) realm.call(read, "23", i)).charAt(0) - '0');
+    measure("Scriptajav", "typedRead", 5, i -> (double) realm.call(read, typed, i));
+    measure(
+        "Scriptajav", "keyRead", 5, i -> (double) realm.call(read, literal, i == 0 ? "a" : "b"));
   }
 }

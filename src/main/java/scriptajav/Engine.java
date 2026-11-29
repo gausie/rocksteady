@@ -381,12 +381,55 @@ public final class Engine {
     return new ConstantCallSite(target.bindTo(new ReadSite()));
   }
 
+  private static final class SmallKeys {
+    static final String[] indices = new String[256], characters = new String[256];
+
+    static {
+      for (int i = 0; i < 256; i++) {
+        indices[i] = Integer.toString(i);
+        characters[i] = String.valueOf((char) i);
+      }
+    }
+  }
+
   private static final class ReadSite {
     private volatile Hit last;
 
     void read(Realm realm, Frame f) {
       var i = f.code.instructions().get(f.pc);
-      if (i.data() instanceof String key && f.regs[i.left()] instanceof Literal obj) {
+      Object receiver = f.regs[i.left()];
+      Object raw = i.data() instanceof Integer slot ? f.regs[slot] : i.data();
+      if (raw instanceof Double n) {
+        int index = n.intValue();
+        if (index >= 0 && index == n) {
+          if (receiver instanceof String text && index < text.length()) {
+            realm.next(f);
+            char ch = text.charAt(index);
+            f.regs[i.dest()] = ch < 256 ? SmallKeys.characters[ch] : String.valueOf(ch);
+            return;
+          }
+          if (receiver instanceof BinaryData.Typed typed && index < typed.count()) {
+            realm.next(f);
+            f.regs[i.dest()] = typed.readIndex(index);
+            return;
+          }
+          if (index < 256) raw = SmallKeys.indices[index];
+        }
+      }
+      if (raw instanceof String key
+          && receiver instanceof Obj obj
+          && (obj.array && obj.getClass() == Obj.class
+              || obj instanceof Literal && i.data() instanceof Integer)) {
+        // Computed keys can alternate on every iteration. Avoid populating a shape
+        // cache on each key change. Missing properties and getters need full lookup.
+        Object item = obj.properties.get(key);
+        if (item != null && !(item instanceof Accessor || item instanceof Cell)) {
+          realm.next(f);
+          f.regs[i.dest()] = item;
+          return;
+        }
+      }
+      if (i.data() instanceof String key && receiver instanceof Literal obj) {
         Layout layout = obj.layout();
         if (layout != null) {
           Hit hit = last;

@@ -193,11 +193,15 @@ final class BinaryData {
     @Override
     Object get(Object key) {
       if (!indexed(key)) return super.get(key);
-      return validIndex(key)
-          ? kind.load(
-              buffer.access(ByteOrder.nativeOrder() == ByteOrder.LITTLE_ENDIAN),
-              offset + (int) index(key) * kind.bytes)
-          : UNDEFINED;
+      long i = index(key);
+      return i >= 0 && i < count() ? readIndex((int) i) : UNDEFINED;
+    }
+
+    // Callers check the current view length immediately before this load.
+    Object readIndex(int index) {
+      return kind.load(
+          buffer.access(ByteOrder.nativeOrder() == ByteOrder.LITTLE_ENDIAN),
+          offset + index * kind.bytes);
     }
 
     @Override
