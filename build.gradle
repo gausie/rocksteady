@@ -65,7 +65,8 @@ tasks.register('verifyGeneric', JavaExec) {
     systemProperty 'scriptajav.generic', 'true'
     args 'generic.tsv'
     doLast {
-        if (file('build/suite.tsv').bytes != file('build/generic.tsv').bytes) {
+        if (file('build/suite.tsv').bytes != file('build/generic.tsv').bytes ||
+            file('build/suite.tsv.negative.tsv').bytes != file('build/generic.tsv.negative.tsv').bytes) {
             throw new GradleException('Optimized and generic variant results differ')
         }
     }
@@ -79,7 +80,8 @@ tasks.register('verifyEager', JavaExec) {
     systemProperty 'scriptajav.eager', 'true'
     args 'eager.tsv'
     doLast {
-        if (file('build/suite.tsv').bytes != file('build/eager.tsv').bytes) {
+        if (file('build/suite.tsv').bytes != file('build/eager.tsv').bytes ||
+            file('build/suite.tsv.negative.tsv').bytes != file('build/eager.tsv.negative.tsv').bytes) {
             throw new GradleException('Tiered and eager variant results differ')
         }
     }

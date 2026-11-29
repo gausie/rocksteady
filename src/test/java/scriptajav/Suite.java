@@ -34,10 +34,20 @@ public class Suite {
   }
 
   static String run(String source, Map<String, Object> meta, List<?> flags) {
-    return run(source, meta, flags, root.resolve("entry.js"));
+    return run(source, meta, flags, root.resolve("entry.js"), null);
   }
 
-  static String run(String source, Map<String, Object> meta, List<?> flags, Path file) {
+  private static String verified(Engine.Error error, StringBuilder evidence) {
+    if (evidence != null)
+      evidence
+          .append(error.origin)
+          .append('\t')
+          .append(error.getMessage().replaceAll("[\\p{Cntrl}\\p{Zl}\\p{Zp}]", " "));
+    return "harness-pass";
+  }
+
+  static String run(
+      String source, Map<String, Object> meta, List<?> flags, Path file, StringBuilder evidence) {
     Map<?, ?> negative = (Map<?, ?>) meta.getOrDefault("negative", Map.of());
     Object phase = negative.get("phase");
     boolean module = flags.contains("module");
@@ -49,7 +59,9 @@ public class Suite {
       } else script = Engine.compile(source);
     } catch (Engine.Error e) {
       if ("parse".equals(phase) && e.kind.equals(negative.get("type")))
-        return e.origin == Engine.Error.Origin.EARLY ? "harness-pass" : "unverified-negative";
+        return e.origin == Engine.Error.Origin.EARLY
+            ? verified(e, evidence)
+            : "unverified-negative";
       return "compile-error";
     }
     if ("parse".equals(phase)) return "fail";
@@ -122,7 +134,7 @@ public class Suite {
       if (e.kind.equals("Cancelled")) return "limit";
       if (!"runtime".equals(phase) || !e.kind.equals(negative.get("type"))) return "runtime-error";
       return switch (e.origin) {
-        case UNINITIALIZED, GUEST_ERROR -> "harness-pass";
+        case UNINITIALIZED, GUEST_ERROR -> verified(e, evidence);
         default -> "unverified-negative";
       };
     } catch (AssertionError e) {
@@ -158,9 +170,15 @@ public class Suite {
                             : List.of("default", "strict");
         for (String mode : modes) {
           String status;
+          StringBuilder evidence = meta.containsKey("negative") ? new StringBuilder() : null;
           try {
             status =
-                run(mode.equals("strict") ? "'use strict';\n" + source : source, meta, flags, file);
+                run(
+                    mode.equals("strict") ? "'use strict';\n" + source : source,
+                    meta,
+                    flags,
+                    file,
+                    evidence);
           } catch (RuntimeException | StackOverflowError e) {
             status = "runner-" + e.getClass().getSimpleName();
           }
@@ -173,6 +191,8 @@ public class Suite {
                     + negative.get("phase")
                     + "\t"
                     + negative.get("type")
+                    + "\t"
+                    + evidence
                     + "\n");
           out.write(root.relativize(file) + "\t" + mode + "\t" + status + "\n");
         }
