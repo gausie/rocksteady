@@ -420,6 +420,10 @@ public class Checks {
     fails(
         "SyntaxError",
         () -> new Engine.Realm().runModule("a", id -> "import {x as eval} from 'a';"));
+    eq(true, eval("Object(2n)+3n===5n && Object(10n).toString(2)==='1010';"));
+    eq(0d, eval("let n=0;try{Symbol()*{valueOf(){n++;return 1;}}}catch(e){}n;"));
+    eq("1e-7,0.000001,100000000000000000000,1e+21", eval("[1e-7,1e-6,1e20,1e21].join();"));
+    eq(1d, eval("({.5:1})['0.5'];"));
     fileChecks();
     typedCalls();
     // Exercise a jump spanning several generated methods in both directions.

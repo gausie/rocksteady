@@ -2888,15 +2888,17 @@ public final class Engine {
           "valueOf",
           0,
           (self, args) -> {
-            if (!(self instanceof BigInteger)) throw new Error("TypeError", "Expected BigInt");
-            return self;
+            Object value = self instanceof Box b ? b.value : self;
+            if (!(value instanceof BigInteger)) throw new Error("TypeError", "Expected BigInt");
+            return value;
           });
       method(
           bigIntPrototype,
           "toString",
           0,
           (self, args) -> {
-            if (!(self instanceof BigInteger n)) throw new Error("TypeError", "Expected BigInt");
+            Object value = self instanceof Box b ? b.value : self;
+            if (!(value instanceof BigInteger n)) throw new Error("TypeError", "Expected BigInt");
             int radix = arg(args, 0) == UNDEFINED ? 10 : integer(args[0]);
             if (radix < 2 || radix > 36) throw new Error("RangeError", "Invalid radix");
             return n.toString(radix);
@@ -5307,8 +5309,18 @@ public final class Engine {
   }
 
   public static String display(Object v) {
-    if (v instanceof Double n && Math.abs(n) < 1e16 && n == n.longValue())
-      return Long.toString(n.longValue());
+    if (v instanceof Double n) {
+      if (Math.abs(n) < 1e16 && n == n.longValue()) return Long.toString(n.longValue());
+      String shortest = Double.toString(n);
+      int e = shortest.indexOf('E');
+      if (e < 0) return shortest;
+      int exponent = Integer.parseInt(shortest.substring(e + 1));
+      if (exponent >= -6 && exponent < 21)
+        return java.math.BigDecimal.valueOf(n).stripTrailingZeros().toPlainString();
+      String mantissa = shortest.substring(0, e);
+      if (mantissa.endsWith(".0")) mantissa = mantissa.substring(0, mantissa.length() - 2);
+      return mantissa + "e" + (exponent > 0 ? "+" : "") + exponent;
+    }
     if (v instanceof Closure || v instanceof Host) return "[function]";
     return String.valueOf(v);
   }
@@ -5392,6 +5404,10 @@ public final class Engine {
     if (op.equals("==") || op.equals("!=")) return looseEqual(x, y) == op.equals("==");
     if (op.equals("===") || op.equals("!==")) return strictEqual(x, y) == op.equals("===");
     if (x instanceof Obj o) x = primitive(o, op.equals("+") ? "default" : "number");
+    // Arithmetic converts the left operand to numeric before coercing the right.
+    // Addition and relational operators first obtain both primitives.
+    if (x instanceof Symbol && !Set.of("+", "<", ">", "<=", ">=").contains(op))
+      throw new Error("TypeError", "Cannot implicitly convert symbol to number");
     if (y instanceof Obj o) y = primitive(o, op.equals("+") ? "default" : "number");
     if (op.equals("+") && (x instanceof String || y instanceof String))
       return string(x) + string(y);

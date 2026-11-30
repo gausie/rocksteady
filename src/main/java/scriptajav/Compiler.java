@@ -2257,8 +2257,10 @@ final class Compiler {
   }
 
   private String key() {
-    if (!token.isEmpty() && Character.isDigit(token.charAt(0))) {
-      String raw = advance();
+    if (!token.isEmpty()
+        && (Character.isDigit(token.charAt(0))
+            || token.startsWith(".") && token.length() > 1 && Character.isDigit(token.charAt(1)))) {
+      String raw = advance().replace("_", "");
       if (raw.endsWith("n")) return BigInts.parse(raw.substring(0, raw.length() - 1)).toString();
       if (raw.matches("0[xXbBoO].*")) return Engine.display(BigInts.parse(raw).doubleValue());
       return Engine.display(Double.parseDouble(raw));
