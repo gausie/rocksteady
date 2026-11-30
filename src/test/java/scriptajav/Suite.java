@@ -136,6 +136,9 @@ public class Suite {
       }
       return phase == null ? "harness-pass" : "fail";
     } catch (Engine.Error e) {
+      if (e.origin == Engine.Error.Origin.LINKAGE
+          && "resolution".equals(phase)
+          && e.kind.equals(negative.get("type"))) return verified(e, evidence);
       if (e.kind.equals("ResolutionError")) return "resolution-error";
       if (e.kind.equals("Throw")) return "fail";
       if (e.kind.equals("Cancelled")) return "limit";

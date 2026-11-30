@@ -360,6 +360,30 @@ public class Checks {
                 "a", id -> "import f from 'a';export const n=f.name; export default function(){}")
             .get("n"));
     fails("SyntaxError", () -> new Engine.Realm().runModule("a", id -> "var f; function f(){}"));
+    var stars =
+        Map.of(
+            "a",
+            "export * from 'b';export * from 'c';",
+            "b",
+            "export let x=1;export default 4;export let y=2;",
+            "c",
+            "export let x=3;");
+    eq(Map.of("y", 2d), new Engine.Realm().runModule("a", stars::get));
+    fails(
+        "SyntaxError",
+        () ->
+            new Engine.Realm()
+                .runModule(
+                    "main", id -> id.equals("main") ? "import {x} from 'a';" : stars.get(id)));
+    var reexport =
+        Map.of(
+            "a",
+            "export * as b from 'b';",
+            "b",
+            "export default 4;export const y=2;",
+            "main",
+            "import f,{y} from 'b';import {b} from 'a';export default f+y+b.y;");
+    eq(8d, new Engine.Realm().runModule("main", reexport::get).get("default"));
     fileChecks();
     typedCalls();
     // Exercise a jump spanning several generated methods in both directions.
@@ -997,6 +1021,14 @@ public class Checks {
             List.of()));
     var parseNegative =
         Map.<String, Object>of("negative", Map.of("phase", "parse", "type", "SyntaxError"));
+    var resolutionNegative =
+        Map.<String, Object>of("negative", Map.of("phase", "resolution", "type", "SyntaxError"));
+    eq(
+        "harness-pass",
+        Suite.run("import {missing} from './entry.js';", resolutionNegative, List.of("module")));
+    eq(
+        "runtime-error",
+        Suite.run("throw new SyntaxError();", resolutionNegative, List.of("module")));
     var runtimeNegative =
         Map.<String, Object>of("negative", Map.of("phase", "runtime", "type", "ReferenceError"));
     eq("harness-pass", Suite.run("function f(...x,y){}", parseNegative, List.of()));

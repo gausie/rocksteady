@@ -600,7 +600,11 @@ final class Compiler {
     builder.instructions.set(i, new Instruction(x.op, x.dest, x.left, x.right, data, x.offset));
   }
 
-  record Dependency(String source, Map<String, String> imports) {}
+  record Dependency(String source, Map<String, String> imports, boolean star) {
+    Dependency(String source, Map<String, String> imports) {
+      this(source, imports, false);
+    }
+  }
 
   record ModuleCode(Code code, List<Dependency> dependencies, Map<String, String> exports) {}
 
@@ -644,9 +648,13 @@ final class Compiler {
     if (erased) advance();
     Map<String, String> names = new LinkedHashMap<>();
     if (decoded == null) {
-      if (take("*")) {
+      boolean primary = !token.equals("*") && !token.equals("{");
+      if (primary) names.put(name(), "default");
+      if (primary && !take(",")) {
+        // The default binding is the entire import clause.
+      } else if (take("*")) {
         need("as");
-        names.put(name(), "*");
+        if (names.putIfAbsent(name(), "*") != null) throw early("Duplicate import");
       } else if (take("{")) {
         while (!take("}")) {
           if (ts
@@ -673,7 +681,7 @@ final class Compiler {
             break;
           }
         }
-      } else names.put(name(), "default");
+      } else throw early("Invalid import clause");
       need("from");
     }
     if (decoded == null) throw syntax("Expected module specifier");
@@ -683,6 +691,20 @@ final class Compiler {
   }
 
   private void exportItem() {
+    if (take("*")) {
+      String alias = take("as") ? (take("default") ? "default" : name()) : null;
+      need("from");
+      if (decoded == null) throw syntax("Expected module specifier");
+      if (alias == null) dependencies.add(new Dependency(decoded, Map.of(), true));
+      else {
+        String local = "@namespace:" + alias;
+        export(alias, local);
+        dependencies.add(new Dependency(decoded, Map.of(local, "*")));
+      }
+      advance();
+      endItem();
+      return;
+    }
     if (typeDeclaration()) return;
     if (ts && take("type")) {
       if (!token.equals("{")) throw syntax("Expected type export");

@@ -30,6 +30,7 @@ public final class Engine {
     enum Origin {
       UNSPECIFIED,
       EARLY,
+      LINKAGE,
       UNINITIALIZED,
       GUEST_ERROR
     }
@@ -3402,7 +3403,70 @@ public final class Engine {
       }
     }
 
+    private record ImportRef(ModuleInstance module, String name) {}
+
+    private static final Cell AMBIGUOUS = new Cell(true, EMPTY);
+
     private final class ModuleInstance {
+      final Map<String, ImportRef> imports = new LinkedHashMap<>();
+      final List<ModuleInstance> stars = new ArrayList<>();
+      final Map<String, Cell> exports = new TreeMap<>();
+      Cell namespaceBinding;
+
+      // Follow aliases before execution, retaining cell identity through cycles.
+      Cell resolveExport(String name, Set<ImportRef> seen) {
+        tick();
+        if (!seen.add(new ImportRef(this, name))) return null;
+        if (seen.size() > 512) throw new Error("RangeError", "Module resolution depth limit");
+        String local = source.exports().get(name);
+        if (local != null) {
+          Cell bound = env.cells.get(local);
+          if (bound != null) return bound;
+          ImportRef ref = imports.get(local);
+          return ref == null ? null : ref.module.resolveExport(ref.name, seen);
+        }
+        if (name.equals("default")) return null;
+        Cell result = null;
+        for (var star : stars) {
+          Cell next = star.resolveExport(name, seen);
+          if (next == null) continue;
+          if (result != null && result != next) return AMBIGUOUS;
+          result = next;
+        }
+        return result;
+      }
+
+      void collectNames(Set<String> names, Set<ModuleInstance> seen) {
+        if (!seen.add(this)) return;
+        tick();
+        for (String name : source.exports().keySet()) if (!name.equals("default")) names.add(name);
+        for (var star : stars) star.collectNames(names, seen);
+      }
+
+      void bindImports() {
+        imports.forEach(
+            (local, ref) -> {
+              Cell cell = ref.module.resolveExport(ref.name, new HashSet<>());
+              if (cell == null || cell == AMBIGUOUS)
+                throw new Error(
+                    "SyntaxError",
+                    (cell == null ? "Unresolved" : "Ambiguous") + " export " + ref.name,
+                    Error.Origin.LINKAGE);
+              env.cells.put(local, cell);
+            });
+        Set<String> names = new HashSet<>(source.exports().keySet());
+        if (!stars.isEmpty()) collectNames(names, new HashSet<>());
+        for (String name : names) {
+          Cell cell = resolveExport(name, new HashSet<>());
+          if (cell != null && cell != AMBIGUOUS) exports.put(name, cell);
+        }
+      }
+
+      Cell namespaceCell() {
+        if (namespaceBinding == null) namespaceBinding = new Cell(true, namespaceReference());
+        return namespaceBinding;
+      }
+
       final ModuleCode source;
       Obj namespace;
       boolean evaluated;
@@ -3417,9 +3481,9 @@ public final class Engine {
         if (namespaceReference().extensible) {
           namespace.properties.put(tagKey, "Module");
           namespace.setAttributes(tagKey, Attributes.FIXED);
-          for (String name : new TreeSet<>(source.exports().keySet())) {
-            Cell cell = env.cells.get(source.exports().get(name));
-            if (cell == null) throw new Error("ResolutionError", "Unresolved export " + name);
+          for (var entry : exports.entrySet()) {
+            String name = entry.getKey();
+            Cell cell = entry.getValue();
             namespace.properties.put(name, cell);
             namespace.setAttributes(name, new Attributes(true, true, false));
           }
@@ -3482,7 +3546,15 @@ public final class Engine {
           return previous;
         }
         var order = new ArrayList<ModuleInstance>();
-        var root = link(new ModuleSource(id, resolver.source(id)), this, order, 0);
+        ModuleInstance root;
+        Set<String> existing = new HashSet<>(modules.keySet());
+        try {
+          root = link(new ModuleSource(id, resolver.source(id)), this, order, 0);
+          for (var instance : order) instance.bindImports();
+        } catch (Error error) {
+          modules.keySet().retainAll(existing);
+          throw error;
+        }
         // Cyclic namespace imports can refer to bindings linked later in the graph.
         for (ModuleInstance instance : order) if (instance.namespace != null) instance.namespace();
         for (ModuleInstance instance : order) instance.evaluateModule();
@@ -3549,7 +3621,7 @@ public final class Engine {
     private Map<String, Object> runGraph(String entry, ModuleResolver resolver) {
       ModuleInstance root = (ModuleInstance) boundary(() -> new Graph(resolver).load(entry));
       Map<String, Object> values = new LinkedHashMap<>();
-      root.source.exports().forEach((key, id) -> values.put(key, root.env.resolve(id).value));
+      root.exports.forEach((key, cell) -> values.put(key, cell.get()));
       return Collections.unmodifiableMap(values);
     }
 
@@ -3561,8 +3633,17 @@ public final class Engine {
       if (graph.containsKey(input.id())) return graph.get(input.id());
       if (input.source() == null)
         throw new Error("ResolutionError", "Missing module " + input.id());
-      ModuleInstance instance =
-          new ModuleInstance(new Compiler(input.source(), isTypeScript(input.id())).module());
+      ModuleCode parsed;
+      try {
+        parsed = new Compiler(input.source(), isTypeScript(input.id())).module();
+      } catch (Error error) {
+        if (depth == 0 || error.origin != Error.Origin.EARLY) throw error;
+        throw new Error(
+            "SyntaxError",
+            "Dependency " + input.id() + " failed parsing: " + error.getMessage(),
+            Error.Origin.LINKAGE);
+      }
+      ModuleInstance instance = new ModuleInstance(parsed);
       graph.put(input.id(), instance);
       instance.env.cells.put("@origin", new Cell(true, new Origin(context, input.id())));
       for (Dependency dep : instance.source.dependencies()) {
@@ -3571,19 +3652,12 @@ public final class Engine {
         ModuleInstance target = graph.get(id);
         if (target == null)
           target = link(new ModuleSource(id, resolver.source(id)), context, order, depth + 1);
+        if (dep.star()) instance.stars.add(target);
         for (var spec : dep.imports().entrySet()) {
-          if (spec.getValue().equals("*")) {
-            instance.env.cells.put(spec.getKey(), new Cell(true, target.namespaceReference()));
-            instance.env.imports.add(spec.getKey());
-            continue;
-          }
-          String local = target.source.exports().get(spec.getValue());
-          if (local == null)
-            throw new Error("ResolutionError", "Missing export " + spec.getValue());
-          Cell original = target.env.cells.get(local);
-          if (original == null) throw new Error("ResolutionError", "Unresolved cyclic import");
-          instance.env.cells.put(spec.getKey(), original);
-          instance.env.imports.add(spec.getKey());
+          String local = spec.getKey();
+          instance.env.imports.add(local);
+          if (spec.getValue().equals("*")) instance.env.cells.put(local, target.namespaceCell());
+          else instance.imports.put(local, new ImportRef(target, spec.getValue()));
         }
       }
       order.add(instance);

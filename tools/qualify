@@ -45,7 +45,7 @@ if 'verified_negative' in summary:
             if variants.get(key) != 'harness-pass' or key in seen:
                 raise SystemExit('Invalid negative evidence for '+str(key))
             if detail or summary.get('negative_schema',1) >= 2:
-                origins = {'parse': {'EARLY'}, 'runtime': {'GUEST_ERROR','UNINITIALIZED'}}
+                origins = {'resolution': {'LINKAGE'}, 'parse': {'EARLY'}, 'runtime': {'GUEST_ERROR','UNINITIALIZED'}}
                 if len(detail)!=2 or detail[0] not in origins.get(phase,()) or not detail[1].startswith(error+':'):
                     raise SystemExit('Mismatched error origin for '+str(key))
             seen.add(key)
@@ -66,7 +66,7 @@ if metric:=summary.get('strict_language'):
 if summary.get('global_helper'):
     lines.extend(['','The runner uses globalThis in the Test262 fnGlobalObject helper. Guest sources remain strict.'])
 if negative_counts:
-    lines.extend(['',f"Successful variants include {negative_counts['parse']:,} parse and {negative_counts['runtime']:,} runtime negatives. The preview includes the individual cases in `verified-negative.tsv.gz`."])
+    lines.extend(['',f"Successful variants include {negative_counts['parse']:,} parse, {negative_counts['resolution']:,} resolution and {negative_counts['runtime']:,} runtime negatives. The preview includes the individual cases in `verified-negative.tsv.gz`."])
 lines.extend(['', summary['system']+' · '+summary['java'],'',
               '| Workload | Median ns | Median allocated bytes |','| --- | ---: | ---: |'])
 for key, ns in summary['median_ns'].items():
