@@ -384,6 +384,19 @@ public class Checks {
             "main",
             "import f,{y} from 'b';import {b} from 'a';export default f+y+b.y;");
     eq(8d, new Engine.Realm().runModule("main", reexport::get).get("default"));
+    var deferred =
+        Map.of(
+            "a",
+            "import defer * as ns from 'b';import defer * as again from 'b'; export const"
+                + " ok=ns===again && ns.then===undefined && globalThis.runs===undefined && ns.x===1"
+                + " && again.x===1 && globalThis.runs===1;",
+            "b",
+            "globalThis.runs=(globalThis.runs||0)+1;export const x=globalThis.runs;export let"
+                + " then=1;");
+    eq(true, new Engine.Realm().runModule("a", deferred::get).get("ok"));
+    fails(
+        "TypeError",
+        () -> new Engine.Realm().runModule("a", id -> "import defer * as self from 'a';self.x;"));
     fileChecks();
     typedCalls();
     // Exercise a jump spanning several generated methods in both directions.

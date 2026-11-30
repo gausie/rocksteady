@@ -600,9 +600,9 @@ final class Compiler {
     builder.instructions.set(i, new Instruction(x.op, x.dest, x.left, x.right, data, x.offset));
   }
 
-  record Dependency(String source, Map<String, String> imports, boolean star) {
+  record Dependency(String source, Map<String, String> imports, boolean star, boolean deferred) {
     Dependency(String source, Map<String, String> imports) {
-      this(source, imports, false);
+      this(source, imports, false, false);
     }
   }
 
@@ -646,6 +646,17 @@ final class Compiler {
                   return !token.equals("from");
                 });
     if (erased) advance();
+    boolean deferred =
+        token.equals("defer")
+            && probe(
+                () -> {
+                  advance();
+                  return token.equals("*");
+                });
+    if (deferred) {
+      if (!source.startsWith("defer", pos)) throw early("Escaped defer keyword");
+      advance();
+    }
     Map<String, String> names = new LinkedHashMap<>();
     if (decoded == null) {
       boolean primary = !token.equals("*") && !token.equals("{");
@@ -685,7 +696,7 @@ final class Compiler {
       need("from");
     }
     if (decoded == null) throw syntax("Expected module specifier");
-    if (!erased) dependencies.add(new Dependency(decoded, Map.copyOf(names)));
+    if (!erased) dependencies.add(new Dependency(decoded, Map.copyOf(names), false, deferred));
     advance();
     endItem();
   }
@@ -695,7 +706,7 @@ final class Compiler {
       String alias = take("as") ? (take("default") ? "default" : name()) : null;
       need("from");
       if (decoded == null) throw syntax("Expected module specifier");
-      if (alias == null) dependencies.add(new Dependency(decoded, Map.of(), true));
+      if (alias == null) dependencies.add(new Dependency(decoded, Map.of(), true, false));
       else {
         String local = "@namespace:" + alias;
         export(alias, local);

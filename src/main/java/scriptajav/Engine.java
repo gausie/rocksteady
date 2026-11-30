@@ -578,14 +578,18 @@ public final class Engine {
     }
 
     boolean has(Object key) {
-      for (Obj current = this; current != null; current = current.prototype)
+      for (Obj current = this; current != null; current = current.prototype) {
+        if (current instanceof Realm.ModuleNamespace ns) ns.observe(key);
         if (current.properties.containsKey(key)) return true;
+      }
       return false;
     }
 
     Object get(Object key) {
-      for (Obj current = this; current != null; current = current.prototype)
+      for (Obj current = this; current != null; current = current.prototype) {
+        if (current instanceof Realm.ModuleNamespace ns) ns.observe(key);
         if (current.properties.containsKey(key)) return current.properties.get(key);
+      }
       return UNDEFINED;
     }
 
@@ -968,6 +972,9 @@ public final class Engine {
 
     private void initialize(Obj target, List<Element> fields) {
       if (fields == null) return;
+      if (target instanceof ModuleNamespace
+          && fields.stream().anyMatch(e -> e.key instanceof Brand))
+        throw new Error("TypeError", "Cannot install private elements on a module namespace");
       for (Element e : fields)
         if (e.kind != Op.INIT && e.kind != Op.ENTER) installMethod(target, e);
       for (Element e : fields) {
@@ -1632,6 +1639,17 @@ public final class Engine {
     }
 
     private void applyDescription(Obj target, Object key, Description desc) {
+      if (target instanceof ModuleNamespace ns && key instanceof String) {
+        if (!ns.owns(key)
+            || desc.getter != EMPTY
+            || desc.setter != EMPTY
+            || Boolean.TRUE.equals(desc.configurable)
+            || Boolean.FALSE.equals(desc.enumerable)
+            || Boolean.FALSE.equals(desc.writable)
+            || desc.value != EMPTY && !Objects.equals(desc.value, read(ns, key)))
+          throw new Error("TypeError", "Cannot redefine module export");
+        return;
+      }
       if (target instanceof BinaryData.Typed t && t.indexed(key)) {
         if (!t.validIndex(key)
             || desc.getter != EMPTY
@@ -1700,6 +1718,8 @@ public final class Engine {
       if (test && o.extensible) return false;
       o.extensible = false;
       for (Object key : keys(o)) {
+        if (o instanceof ModuleNamespace && freeze && !test && key instanceof String)
+          throw new Error("TypeError", "Cannot freeze namespace with exports");
         var attr = o.attributes(key);
         boolean data = !(o.properties.get(key) instanceof Accessor);
         if (test) {
@@ -3373,9 +3393,30 @@ public final class Engine {
       }
     }
 
-    private final class ModuleNamespace extends Obj {
-      ModuleNamespace() {
+    final class ModuleNamespace extends Obj {
+      private final ModuleInstance deferred;
+
+      ModuleNamespace(ModuleInstance deferred) {
         super(Realm.this, null);
+        this.deferred = deferred;
+      }
+
+      void observe(Object key) {
+        if (deferred == null || !(key instanceof String name) || name.equals("then")) return;
+        if (!deferred.evaluated && !deferred.ready(new HashSet<>()))
+          throw new Error("TypeError", "Module cannot be evaluated synchronously");
+        if (!deferred.evaluated)
+          boundary(
+              () -> {
+                deferred.evaluateModule();
+                return UNDEFINED;
+              });
+      }
+
+      @Override
+      Attributes attributes(Object key) {
+        observe(key);
+        return super.attributes(key);
       }
 
       @Override
@@ -3385,6 +3426,7 @@ public final class Engine {
 
       @Override
       List<String> ownNames() {
+        observe("");
         // Namespace keys were inserted in export-name order, including numeric strings.
         List<String> names = new ArrayList<>();
         for (Object key : properties.keySet()) if (key instanceof String name) names.add(name);
@@ -3393,6 +3435,7 @@ public final class Engine {
 
       @Override
       boolean owns(Object key) {
+        observe(key);
         if (properties.get(key) instanceof Cell cell) cell.get();
         return super.owns(key);
       }
@@ -3402,6 +3445,8 @@ public final class Engine {
         return false;
       }
     }
+
+    private record ModuleEdge(ModuleInstance target, boolean deferred) {}
 
     private record ImportRef(ModuleInstance module, String name) {}
 
@@ -3468,21 +3513,53 @@ public final class Engine {
       }
 
       final ModuleCode source;
+      final List<ModuleEdge> edges = new ArrayList<>();
+      final boolean topLevelAwait;
+      boolean evaluating;
+      Cell deferredBinding;
+
+      Cell deferredCell() {
+        if (deferredBinding == null) deferredBinding = new Cell(true, new ModuleNamespace(this));
+        return deferredBinding;
+      }
+
+      boolean ready(Set<ModuleInstance> seen) {
+        if (evaluated || !seen.add(this)) return true;
+        if (evaluating || topLevelAwait) return false;
+        for (var edge : edges) if (!edge.target.ready(seen)) return false;
+        return true;
+      }
+
+      void evaluateAsyncDependencies(Set<ModuleInstance> seen) {
+        if (evaluated || evaluating || !seen.add(this)) return;
+        if (topLevelAwait) evaluateModule();
+        else for (var edge : edges) edge.target.evaluateAsyncDependencies(seen);
+      }
+
       Obj namespace;
       boolean evaluated;
       Error failed;
 
       Obj namespaceReference() {
-        if (namespace == null) namespace = new ModuleNamespace();
+        if (namespace == null) namespace = new ModuleNamespace(null);
         return namespace;
       }
 
       Obj namespace() {
-        if (namespaceReference().extensible) {
-          namespace.properties.put(tagKey, "Module");
+        return populate(namespaceReference(), false);
+      }
+
+      Obj deferredNamespace() {
+        return populate((Obj) deferredCell().value, true);
+      }
+
+      private Obj populate(Obj namespace, boolean deferred) {
+        if (namespace.extensible) {
+          namespace.properties.put(tagKey, deferred ? "Deferred Module" : "Module");
           namespace.setAttributes(tagKey, Attributes.FIXED);
           for (var entry : exports.entrySet()) {
             String name = entry.getKey();
+            if (deferred && name.equals("then")) continue;
             Cell cell = entry.getValue();
             namespace.properties.put(name, cell);
             namespace.setAttributes(name, new Attributes(true, true, false));
@@ -3494,10 +3571,14 @@ public final class Engine {
 
       void evaluateModule() {
         if (failed != null) throw failed;
-        if (evaluated) return;
-        evaluated = true;
+        if (evaluated || evaluating) return;
+        evaluating = true;
         try {
-          if (frame.code.instructions().stream().anyMatch(i -> i.op() == Op.YIELD)) {
+          for (var edge : edges) {
+            if (edge.deferred) edge.target.evaluateAsyncDependencies(new HashSet<>());
+            else edge.target.evaluateModule();
+          }
+          if (topLevelAwait) {
             Promise completion = new Promise();
             runAsync(frame, completion);
             while (!completion.settled && !jobs.isEmpty()) {
@@ -3507,9 +3588,12 @@ public final class Engine {
             if (!completion.settled) throw new Error("ResolutionError", "Pending top-level await");
             if (completion.rejected) throw Error.guest(completion.result);
           } else execute(frame);
+          evaluated = true;
         } catch (Error e) {
           failed = e;
           throw e;
+        } finally {
+          evaluating = false;
         }
       }
 
@@ -3519,6 +3603,7 @@ public final class Engine {
       ModuleInstance(ModuleCode source) {
         this.source = source;
         env.imports = new HashSet<>();
+        topLevelAwait = source.code().instructions().stream().anyMatch(i -> i.op() == Op.YIELD);
         frame = new Frame(source.code(), env, Frame.DISCARD);
         frame.pc = 1;
         enter(frame, source.code().instructions().getFirst().data());
@@ -3539,10 +3624,15 @@ public final class Engine {
       }
 
       ModuleInstance load(String id) {
+        return load(id, false);
+      }
+
+      ModuleInstance load(String id, boolean deferred) {
         if (id == null) throw new Error("ResolutionError", "Unknown module");
         ModuleInstance previous = modules.get(id);
         if (previous != null) {
-          if (previous.failed != null) throw previous.failed;
+          if (deferred) previous.evaluateAsyncDependencies(new HashSet<>());
+          else previous.evaluateModule();
           return previous;
         }
         var order = new ArrayList<ModuleInstance>();
@@ -3556,8 +3646,12 @@ public final class Engine {
           throw error;
         }
         // Cyclic namespace imports can refer to bindings linked later in the graph.
-        for (ModuleInstance instance : order) if (instance.namespace != null) instance.namespace();
-        for (ModuleInstance instance : order) instance.evaluateModule();
+        for (ModuleInstance instance : order) {
+          if (instance.namespace != null) instance.namespace();
+          if (instance.deferredBinding != null) instance.deferredNamespace();
+        }
+        if (deferred) root.evaluateAsyncDependencies(new HashSet<>());
+        else root.evaluateModule();
         return root;
       }
     }
@@ -3604,7 +3698,9 @@ public final class Engine {
                 String id = origin.graph.resolver.resolve(origin.id, spec);
                 if (i.data().equals("source"))
                   throw new Error("SyntaxError", "Module has no source representation");
-                p.resolve(origin.graph.load(id).namespace(), false);
+                boolean deferred = i.data().equals("defer");
+                ModuleInstance module = origin.graph.load(id, deferred);
+                p.resolve(deferred ? module.deferredNamespace() : module.namespace(), false);
               } catch (Error e) {
                 reject(
                     p,
@@ -3652,11 +3748,14 @@ public final class Engine {
         ModuleInstance target = graph.get(id);
         if (target == null)
           target = link(new ModuleSource(id, resolver.source(id)), context, order, depth + 1);
+        instance.edges.add(new ModuleEdge(target, dep.deferred()));
         if (dep.star()) instance.stars.add(target);
         for (var spec : dep.imports().entrySet()) {
           String local = spec.getKey();
           instance.env.imports.add(local);
-          if (spec.getValue().equals("*")) instance.env.cells.put(local, target.namespaceCell());
+          if (spec.getValue().equals("*"))
+            instance.env.cells.put(
+                local, dep.deferred() ? target.deferredCell() : target.namespaceCell());
           else instance.imports.put(local, new ImportRef(target, spec.getValue()));
         }
       }
@@ -4553,9 +4652,10 @@ public final class Engine {
         t.write(key, r[b]);
         return;
       }
+      if (o instanceof ModuleNamespace) throw new Error("TypeError", "Read-only namespace");
       Object current = o.get(key);
       if (current instanceof Cell mapped) {
-        if (mapped.constant || o instanceof ModuleNamespace) {
+        if (mapped.constant) {
           throw new Error("TypeError", "Read-only property");
         }
         if (o.properties.containsKey(key)) mapped.value = r[b];

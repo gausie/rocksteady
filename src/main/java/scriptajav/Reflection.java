@@ -107,6 +107,7 @@ final class Reflection extends Obj {
       t.write(key, value);
       return true;
     }
+    if (obj instanceof Realm.ModuleNamespace) return false;
     Object current = obj.get(key);
     if (current instanceof Accessor ac) {
       if (ac.write() == null) return false;
