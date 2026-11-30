@@ -78,8 +78,198 @@ final class RegexSyntax {
     }
   }
 
+  private static int escapeEnd(String s, int i) {
+    if (s.startsWith("{", i + 1)) {
+      int start = i + 2;
+      int value = 0;
+      for (int j = start; j < s.length(); j++) {
+        if (s.charAt(j) == '}' && j > start) return j;
+        int d = Character.digit(s.charAt(j), 16);
+        if (d < 0 || s.charAt(j) > 127 || (value = value * 16 + d) > 0x10ffff)
+          reject("Invalid Unicode escape");
+      }
+      reject("Incomplete Unicode escape");
+    }
+    int end = i + (s.charAt(i) == 'u' ? 4 : 2);
+    for (int j = i + 1; j <= end; j++)
+      if (j >= s.length() || s.charAt(j) > 127 || Character.digit(s.charAt(j), 16) < 0)
+        reject("Invalid hexadecimal escape");
+    return end;
+  }
+
+  private static String groupName(String s, int from, int end) {
+    if (end <= from) reject("Incomplete capture name");
+    StringBuilder decoded = new StringBuilder();
+    for (int i = from; i < end; i++) {
+      char c = s.charAt(i);
+      if (c != 92) {
+        decoded.append(c);
+        continue;
+      }
+      if (++i >= end || s.charAt(i) != 'u') reject("Invalid capture escape");
+      int last = escapeEnd(s, i);
+      boolean braced = s.charAt(i + 1) == '{';
+      if (last >= end) reject("Incomplete capture escape");
+      int cp = Integer.parseInt(s, i + (braced ? 2 : 1), last + (braced ? 0 : 1), 16);
+      decoded.appendCodePoint(cp);
+      i = last;
+    }
+    for (int j = 0; j < decoded.length(); ) {
+      int cp = decoded.codePointAt(j);
+      if (!(j == 0 ? Compiler.idStart(cp) : Compiler.idPart(cp))) reject("Invalid capture name");
+      j += Character.charCount(cp);
+    }
+    return decoded.toString();
+  }
+
+  private static final java.util.regex.Pattern COUNT =
+      java.util.regex.Pattern.compile("[{]([0-9]++)(?:,([0-9]*+))?[}]");
+
+  private static boolean digits(char c) {
+    return c >= '0' && c <= '9';
+  }
+
+  // Check the grammar before lowering. A Java Pattern failure by itself is
+  // insufficient evidence of a JavaScript early error.
+  private static void structure(String s, boolean unicode, boolean sets) {
+    ArrayDeque<Boolean> assertions = new ArrayDeque<>();
+    Set<String> names = new HashSet<>();
+    List<Integer> references = new ArrayList<>();
+    boolean atom = false;
+    int captures = 0, maxReference = 0, cls = 0;
+    boolean hasAlternation = s.indexOf('|') >= 0;
+    for (int i = 0; i < s.length(); i++) {
+      char c = s.charAt(i);
+      if (c == 92) {
+        if (++i == s.length()) reject("Unterminated escape");
+        char esc = s.charAt(i);
+        atom =
+            cls > 0
+                || esc != 'b' && esc != 'B' && (!unicode || esc != 'A' && esc != 'z' && esc != 'Z');
+        if (esc == 'k' && cls == 0) {
+          references.add(i);
+          continue;
+        }
+        if (!unicode) continue;
+        if (esc == 'u' || esc == 'x') {
+          i = escapeEnd(s, i);
+          continue;
+        }
+        if (esc == 'p' || esc == 'P' || sets && esc == 'q') {
+          if (!s.startsWith("{", i + 1)) reject("Missing character property");
+          int end = s.indexOf('}', i + 2);
+          if (end < 0) reject("Incomplete property");
+          i = end;
+          continue;
+        }
+        if (digits(esc)) {
+          if (esc == '0') {
+            if (i + 1 < s.length() && digits(s.charAt(i + 1))) reject("Legacy decimal escape");
+          } else {
+            if (cls > 0) reject("Decimal escape in class");
+            int n = esc - '0';
+            while (i + 1 < s.length() && digits(s.charAt(i + 1)))
+              n = Math.min(100000, n * 10 + s.charAt(++i) - '0');
+            maxReference = Math.max(maxReference, n);
+          }
+          continue;
+        }
+        if (esc == 'c') {
+          if (++i >= s.length() || s.charAt(i) > 127 || !Character.isLetter(s.charAt(i)))
+            reject("Invalid control escape");
+          continue;
+        }
+        if (cls > 0 && !sets && "wWdDsS".indexOf(esc) >= 0) {
+          if (i + 2 < s.length() && s.charAt(i + 1) == '-' && s.charAt(i + 2) != ']')
+            reject("Class escape starts range");
+          if (i >= 3
+              && s.charAt(i - 2) == '-'
+              && s.charAt(i - 3) != '['
+              && !s.startsWith("[^", i - 4)
+              && s.charAt(i - 3) != 92) reject("Class escape ends range");
+        }
+        if ("bfnrtvdswDSW^$.*+?()[]{}|/".indexOf(esc) < 0
+            && esc != 92
+            && !(cls == 0 && "BAzZ".indexOf(esc) >= 0)
+            && !(cls > 0 && (sets || esc == '-'))) reject("Invalid Unicode identity escape");
+        continue;
+      }
+      if (c == '[' && (cls == 0 || sets)) {
+        cls++;
+        continue;
+      }
+      if (cls > 0) {
+        if (c == ']') cls--;
+        atom = true;
+        continue;
+      }
+      if (c == '(') {
+        boolean assertion = false;
+        if (!s.startsWith("?", i + 1)) captures++;
+        else if (s.startsWith("(?<=", i) || s.startsWith("(?<!", i)) {
+          assertion = true;
+          i += 3;
+        } else if (s.startsWith("(?=", i) || s.startsWith("(?!", i)) {
+          assertion = unicode;
+          i += 2;
+        } else if (s.startsWith("(?<", i)) {
+          int end = s.indexOf('>', i + 3);
+          String name = groupName(s, i + 3, end);
+          if (!names.add(name) && !hasAlternation) reject("Duplicate group name");
+          captures++;
+          i = end;
+        } else {
+          int colon = s.indexOf(':', i + 2);
+          if (colon < 0) reject("Invalid group prefix");
+          i = colon;
+        }
+        assertions.push(assertion);
+        atom = false;
+        continue;
+      }
+      if (c == ')') {
+        if (assertions.isEmpty()) reject("Unmatched closing parenthesis");
+        atom = !assertions.pop();
+        continue;
+      }
+      if (c == '{') {
+        var count = COUNT.matcher(s).region(i, s.length());
+        if (!count.lookingAt()) {
+          if (unicode) reject("Invalid quantifier");
+          atom = true;
+          continue;
+        }
+        String lo = count.group(1), hi = count.group(2);
+        if (hi != null && !hi.isEmpty()) {
+          lo = lo.replaceFirst("^0+", "");
+          hi = hi.replaceFirst("^0+", "");
+          if (lo.length() > hi.length() || lo.length() == hi.length() && lo.compareTo(hi) > 0)
+            reject("Reversed quantifier bounds");
+        }
+        i = count.end() - 1;
+      }
+      if (c == '*' || c == '+' || c == '?' || c == '{') {
+        if (!atom) reject("Invalid quantifier target");
+        if (s.startsWith("?", i + 1)) i++;
+        atom = false;
+        continue;
+      }
+      if (unicode && (c == '}' || c == ']')) reject("Unexpected pattern delimiter");
+      atom = c != '|' && c != '$' && c != '^';
+    }
+    if (!assertions.isEmpty() || cls > 0) reject("Unclosed regular expression group or class");
+    if (maxReference > captures) reject("Unknown capture index");
+    if (unicode || !names.isEmpty())
+      for (int i : references) {
+        if (!s.startsWith("<", i + 1)) reject("Incomplete named reference");
+        String name = groupName(s, i + 2, s.indexOf('>', i + 2));
+        if (!names.contains(name)) reject("Unknown named reference");
+      }
+  }
+
   static void validate(String source, String flags) {
     boolean sets = flags.contains("v"), unicode = sets || flags.contains("u");
+    structure(source, unicode, sets);
     boolean cls = false, negative = false;
     for (int i = 0; i < source.length(); i++) {
       char ch = source.charAt(i);

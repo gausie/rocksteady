@@ -274,11 +274,11 @@ final class Compiler {
     throw early("Unterminated string");
   }
 
-  private static boolean idStart(int c) {
+  static boolean idStart(int c) {
     return c == '$' || c == '_' || Character.isUnicodeIdentifierStart(c);
   }
 
-  private static boolean idPart(int c) {
+  static boolean idPart(int c) {
     return idStart(c)
         || c == 0x200c
         || c == 0x200d
@@ -2358,6 +2358,8 @@ final class Compiler {
         int start = end;
         while (end < source.length() && idPart(source.codePointAt(end)))
           end += Character.charCount(source.codePointAt(end));
+        if (end < source.length() && source.charAt(end) == 92)
+          throw early("Escaped regular expression flag");
         String flags = source.substring(start, end);
         advance();
         return emit(Op.REGEXP, builder.alloc(), 0, 0, new Regex.Literal(body, flags));
@@ -2417,6 +2419,7 @@ final class Compiler {
   }
 
   private int primary(int min) {
+    if (token.equals(".")) throw early("Member access requires a base expression");
     if (token.equals("++") || token.equals("--")) {
       String op = advance();
       int start = mark();

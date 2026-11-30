@@ -35,8 +35,7 @@ final class Regex extends Obj {
         throw new Error("SyntaxError", "Invalid regular expression flags", Error.Origin.EARLY);
       flags = sorted.toString();
       if (source.length() > 65536) throw new Error("RangeError", "Pattern too large");
-      if (source.indexOf("(?") >= 0 || flags.contains("u") || flags.contains("v"))
-        RegexSyntax.validate(source, flags);
+      RegexSyntax.validate(source, flags);
     }
   }
 
@@ -50,6 +49,22 @@ final class Regex extends Obj {
       char c = source.charAt(i);
       if (c == 92 && i + 1 < source.length()) {
         char next = source.charAt(++i);
+        if (next == '0'
+            && (i + 1 == source.length()
+                || source.charAt(i + 1) < '0'
+                || source.charAt(i + 1) > '9')) {
+          out.append((char) 92).append("x00");
+          continue;
+        }
+        if (!cls && next == 'k' && source.startsWith("<", i + 1)) {
+          int end = source.indexOf('>', i + 2);
+          if (end >= 0 && source.indexOf("(?" + source.substring(i + 1, end + 1)) > i) {
+            // A capture that has not participated yet matches the empty string.
+            out.append("(?:)");
+            i = end;
+            continue;
+          }
+        }
         if (cls
             && unicode
             && "wWdDsS".indexOf(next) >= 0
@@ -97,7 +112,9 @@ final class Regex extends Obj {
     super(r, r.regexPrototype);
     this.literal = literal;
     int flags =
-        (flag('i') ? Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE : 0)
+        (flag('i')
+                ? Pattern.CASE_INSENSITIVE | (flag('u') || flag('v') ? Pattern.UNICODE_CASE : 0)
+                : 0)
             | (flag('s') ? Pattern.DOTALL : 0)
             | (flag('m') ? Pattern.MULTILINE : 0);
     try {
