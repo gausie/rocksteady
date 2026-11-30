@@ -721,12 +721,36 @@ final class Compiler {
       return;
     }
     if (take("default")) {
-      declare("*default*", new Binding(true, null));
-      boolean declaration = token.equals("class") || token.equals("function") || asyncFunction();
-      int value = named("default");
-      emit(Op.INIT, 0, value, 0, "*default*");
-      export("default", "*default*");
-      if (!declaration) endItem();
+      // Declaration exports retain their local live binding. An expression
+      // instead initializes a distinct cell when the module body executes.
+      boolean async = asyncFunction();
+      if (token.equals("function") || async) {
+        int start = pos;
+        if (async) advance();
+        need("function");
+        boolean generator = take("*");
+        String id = token.equals("(") ? "*default*" : name();
+        declare(id, new Binding(false, function(generator, async, start)));
+        export("default", id);
+      } else if (take("class")) {
+        if (token.equals("{") || token.equals("extends")) {
+          declare("*default*", new Binding(true, null));
+          int cls = classBody(false);
+          emit(Op.NAME, cls, cls, 0, "default");
+          emit(Op.INIT, 0, cls, 0, "*default*");
+          export("default", "*default*");
+        } else {
+          String id = token;
+          classBody(true);
+          export("default", id);
+        }
+      } else {
+        declare("*default*", new Binding(true, null));
+        int value = named("default");
+        emit(Op.INIT, 0, value, 0, "*default*");
+        export("default", "*default*");
+        endItem();
+      }
       return;
     }
     if (!Set.of("var", "const", "let", "function", "async", "class").contains(token))
@@ -988,13 +1012,14 @@ final class Compiler {
           for (String local : d.imports.keySet())
             if (!declared.add(local)) throw early("Duplicate import " + local);
         for (String id : exports.values())
-          if (!declared.contains(id)) throw syntax("Missing binding " + id);
+          if (!declared.contains(id)) throw early("Missing export binding " + id);
       }
     } else need("}");
     finishResources(cleanups);
     for (String id : builder.varScopes.pop()) {
       Binding b = scope.get(id);
-      if (b != null && (b.function == null || start != 0)) throw early("Conflicting var " + id);
+      if (b != null && (b.function == null || start != 0 || script && dependencies != null))
+        throw early("Conflicting var " + id);
     }
     patch(start, Map.copyOf(scope));
     // Only nested blocks with lexical declarations allocate an environment.

@@ -3362,7 +3362,9 @@ public final class Engine {
         Binding binding = entry.getValue();
         Object v =
             binding.function() == null ? EMPTY : new Closure(this, binding.function(), f.env);
-        if (v instanceof Closure fn) fn.properties.put("name", entry.getKey());
+        if (v instanceof Closure fn)
+          fn.properties.put(
+              "name", entry.getKey().equals("*default*") ? "default" : entry.getKey());
         var cell = new Cell(binding.constant(), v);
         cell.variable = binding.function() != null;
         f.env.cells.put(entry.getKey(), cell);

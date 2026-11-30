@@ -348,6 +348,18 @@ public class Checks {
     fails("SyntaxError", () -> eval("for(let x of []){var x;}"));
     fails("ReferenceError", () -> eval("let x=[1];for(let x of x){}"));
     eq(Engine.UNDEFINED, eval("42;for(let x of []){}"));
+    eq(
+        2d,
+        new Engine.Realm()
+            .runModule("a", id -> "f(); export default function f(){f=2;}")
+            .get("default"));
+    eq(
+        "default",
+        new Engine.Realm()
+            .runModule(
+                "a", id -> "import f from 'a';export const n=f.name; export default function(){}")
+            .get("n"));
+    fails("SyntaxError", () -> new Engine.Realm().runModule("a", id -> "var f; function f(){}"));
     fileChecks();
     typedCalls();
     // Exercise a jump spanning several generated methods in both directions.
