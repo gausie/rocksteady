@@ -3796,7 +3796,7 @@ public final class Engine {
         for (var spec : dep.imports().entrySet()) {
           String local = spec.getKey();
           instance.env.imports.add(local);
-          if (spec.getValue().equals("*")) {
+          if (local.equals(dep.namespace())) {
             instance.env.cells.put(
                 local, dep.deferred() ? target.deferredCell() : target.namespaceCell());
             if (dep.type() != null) {

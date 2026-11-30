@@ -601,7 +601,17 @@ final class Compiler {
   }
 
   record Dependency(
-      String source, Map<String, String> imports, boolean star, boolean deferred, String type) {}
+      String source,
+      Map<String, String> imports,
+      boolean star,
+      boolean deferred,
+      String type,
+      String namespace) {
+    Dependency(
+        String source, Map<String, String> imports, boolean star, boolean deferred, String type) {
+      this(source, imports, star, deferred, type, null);
+    }
+  }
 
   private String importAttributes() {
     if (!take("with")) return null;
@@ -643,7 +653,14 @@ final class Compiler {
   }
 
   private void endItem() {
-    if (!take(";") && !lineBefore && !token.isEmpty()) throw syntax("Expected ;");
+    if (!take(";") && !lineBefore && !token.isEmpty()) {
+      if (dependencies != null
+          && (token.equals(",")
+              || decoded != null
+              || identifier(token)
+              || Character.isDigit(token.charAt(0)))) throw early("Missing module item separator");
+      throw syntax("Expected ;");
+    }
   }
 
   private boolean importExpression() {
@@ -653,6 +670,25 @@ final class Compiler {
               advance();
               return token.equals("(") || token.equals(".");
             });
+  }
+
+  private boolean moduleWord(String word) {
+    if (!token.equals(word)) return false;
+    if (!source.startsWith(word, pos)) throw early("Escaped module keyword");
+    advance();
+    return true;
+  }
+
+  private String moduleName() {
+    if (decoded == null) {
+      if (!identifier(token)) throw syntax("Expected module name");
+      return advance();
+    }
+    String value = decoded;
+    if (value.codePoints().anyMatch(ch -> ch >= 0xd800 && ch <= 0xdfff))
+      throw early("Unpaired surrogate in module name");
+    advance();
+    return value;
   }
 
   private void importItem() {
@@ -676,6 +712,7 @@ final class Compiler {
       if (!source.startsWith("defer", pos)) throw early("Escaped defer keyword");
       advance();
     }
+    String namespace = null;
     Map<String, String> names = new LinkedHashMap<>();
     if (decoded == null) {
       boolean primary = !token.equals("*") && !token.equals("{");
@@ -683,8 +720,9 @@ final class Compiler {
       if (primary && !take(",")) {
         // The default binding is the entire import clause.
       } else if (take("*")) {
-        need("as");
-        if (names.putIfAbsent(name(), "*") != null) throw early("Duplicate import");
+        if (!moduleWord("as")) throw early("Missing namespace alias");
+        namespace = name();
+        if (names.putIfAbsent(namespace, "*") != null) throw early("Duplicate import");
       } else if (take("{")) {
         while (!take("}")) {
           if (ts
@@ -696,15 +734,19 @@ final class Compiler {
                   })) {
             advance();
             name();
-            if (take("as")) name();
+            if (moduleWord("as")) name();
             if (!take(",")) {
               need("}");
               break;
             }
             continue;
           }
-          String external = take("default") ? "default" : name();
-          String local = take("as") ? name() : external;
+          boolean literal = decoded != null;
+          String external = moduleName();
+          boolean alias = moduleWord("as");
+          if (!alias && (literal || reserved(external)))
+            throw early("Import requires a local binding");
+          String local = alias ? name() : external;
           if (names.putIfAbsent(local, external) != null) throw early("Duplicate import");
           if (!take(",")) {
             need("}");
@@ -712,20 +754,24 @@ final class Compiler {
           }
         }
       } else throw early("Invalid import clause");
-      need("from");
+      if (!moduleWord("from")) throw syntax("Missing module source");
     }
     if (decoded == null) throw syntax("Expected module specifier");
     String spec = decoded;
     advance();
     String type = importAttributes();
-    if (!erased) dependencies.add(new Dependency(spec, Map.copyOf(names), false, deferred, type));
+    if (!erased) {
+      if (names.containsKey("eval") || names.containsKey("arguments"))
+        throw early("Restricted import binding");
+      dependencies.add(new Dependency(spec, Map.copyOf(names), false, deferred, type, namespace));
+    }
     endItem();
   }
 
   private void exportItem() {
     if (take("*")) {
-      String alias = take("as") ? (take("default") ? "default" : name()) : null;
-      need("from");
+      String alias = moduleWord("as") ? moduleName() : null;
+      if (!moduleWord("from")) throw early("Missing module source");
       if (decoded == null) throw syntax("Expected module specifier");
       String spec = decoded;
       advance();
@@ -734,16 +780,17 @@ final class Compiler {
       else {
         String local = "@namespace:" + alias;
         export(alias, local);
-        dependencies.add(new Dependency(spec, Map.of(local, "*"), false, false, type));
+        dependencies.add(new Dependency(spec, Map.of(local, "*"), false, false, type, local));
       }
       endItem();
       return;
     }
+    if (decoded != null) throw early("Unexpected string after export");
     if (typeDeclaration()) return;
     if (ts && take("type")) {
       if (!token.equals("{")) throw syntax("Expected type export");
       group();
-      if (take("from")) {
+      if (moduleWord("from")) {
         if (decoded == null) throw syntax("Expected module specifier");
         advance();
       }
@@ -752,16 +799,18 @@ final class Compiler {
     }
     if (take("{")) {
       Map<String, String> list = new LinkedHashMap<>();
+      boolean needsSource = false;
       while (!take("}")) {
-        String local = take("default") ? "default" : name();
-        String external = take("as") ? (take("default") ? "default" : name()) : local;
+        needsSource |= decoded != null;
+        String local = moduleName();
+        String external = moduleWord("as") ? moduleName() : local;
         if (list.putIfAbsent(external, local) != null) throw early("Duplicate export");
         if (!take(",")) {
           need("}");
           break;
         }
       }
-      if (take("from")) {
+      if (moduleWord("from")) {
         if (decoded == null) throw syntax("Expected module specifier");
         Map<String, String> mapping = new LinkedHashMap<>();
         list.forEach(
@@ -773,7 +822,10 @@ final class Compiler {
         String spec = decoded;
         advance();
         dependencies.add(new Dependency(spec, mapping, false, false, importAttributes()));
-      } else list.forEach(this::export);
+      } else {
+        if (needsSource) throw early("String export requires a module source");
+        list.forEach(this::export);
+      }
       endItem();
       return;
     }
@@ -789,6 +841,8 @@ final class Compiler {
         String id = token.equals("(") ? "*default*" : name();
         declare(id, new Binding(false, function(generator, async, start)));
         export("default", id);
+        if (!lineBefore && token.equals("("))
+          throw early("Invocation after default function declaration");
       } else if (take("class")) {
         if (token.equals("{") || token.equals("extends")) {
           declare("*default*", new Binding(true, null));
@@ -1651,6 +1705,8 @@ final class Compiler {
   }
 
   private void statementBody(boolean declarations, boolean forInitializer) {
+    if (dependencies != null && (source.startsWith("<!--", pos) || source.startsWith("-->", pos)))
+      throw early("HTML comment in module");
     if (identifier(token)
         && (!reserved(token) || token.equals("yield") || token.equals("await"))
         && probe(

@@ -410,6 +410,16 @@ public class Checks {
         () ->
             new Engine.Realm()
                 .runModule("a", id -> "import 'x' with {type:'text','type':'json'};"));
+    var quoted =
+        Map.of(
+            "a",
+            "import {'*' as value,if as n} from 'b';export default value+n;",
+            "b",
+            "let x=20,y=22;export {x as '*',y as if};");
+    eq(42d, new Engine.Realm().runModule("a", quoted::get).get("default"));
+    fails(
+        "SyntaxError",
+        () -> new Engine.Realm().runModule("a", id -> "import {x as eval} from 'a';"));
     fileChecks();
     typedCalls();
     // Exercise a jump spanning several generated methods in both directions.
