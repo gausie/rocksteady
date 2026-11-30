@@ -3615,7 +3615,41 @@ public final class Engine {
       return runGraph(entry, resolver);
     }
 
+    private record DataModule(String id, String type) {}
+
     private final class Graph {
+      final Map<DataModule, ModuleInstance> dataModules = new HashMap<>();
+
+      ModuleInstance dataModule(String id, String type) {
+        if (id == null) throw new Error("ResolutionError", "Unknown module");
+        if (!type.equals("json") && !type.equals("text"))
+          throw new Error("TypeError", "Unsupported module type " + type);
+        DataModule key = new DataModule(id, type);
+        var existing = dataModules.get(key);
+        if (existing != null) return existing;
+        String text = resolver.source(id);
+        if (text == null) throw new Error("ResolutionError", "Missing module " + id);
+        Object value = text;
+        if (type.equals("json")) {
+          try {
+            value = Json.module(Realm.this, text);
+          } catch (Error e) {
+            if (!e.kind.equals("SyntaxError")) throw e;
+            throw new Error("SyntaxError", "Invalid JSON module " + id, Error.Origin.LINKAGE);
+          }
+        }
+        ModuleInstance module =
+            new ModuleInstance(
+                new ModuleCode(
+                    new Compiler("").compile(), List.of(), Map.of("default", "*default*")));
+        Cell cell = new Cell(true, value);
+        module.env.cells.put("*default*", cell);
+        module.exports.put("default", cell);
+        module.evaluated = true;
+        dataModules.put(key, module);
+        return module;
+      }
+
       final ModuleResolver resolver;
       final Map<String, ModuleInstance> modules = new LinkedHashMap<>();
 
@@ -3681,16 +3715,21 @@ public final class Engine {
       f.regs[i.dest()] = p;
       try {
         String spec = string(f.regs[i.left()]);
+        String type = null;
         if (i.right() >= 0 && f.regs[i.right()] != UNDEFINED) {
           Obj opts = requireObject(f.regs[i.right()]);
           Object attributes = read(opts, "with");
           if (attributes != UNDEFINED) {
             Obj attrs = requireObject(attributes);
-            for (String key : attrs.ownNames())
-              if (attrs.enumerable(key) && !(read(attrs, key) instanceof String))
+            for (String key : attrs.ownNames()) {
+              if (!attrs.enumerable(key)) continue;
+              if (!(read(attrs, key) instanceof String attr))
                 throw new Error("TypeError", "Invalid import attribute");
+              if (key.equals("type")) type = attr;
+            }
           }
         }
+        String moduleType = type;
         jobs.addLast(
             () -> {
               try {
@@ -3699,7 +3738,10 @@ public final class Engine {
                 if (i.data().equals("source"))
                   throw new Error("SyntaxError", "Module has no source representation");
                 boolean deferred = i.data().equals("defer");
-                ModuleInstance module = origin.graph.load(id, deferred);
+                ModuleInstance module =
+                    moduleType == null
+                        ? origin.graph.load(id, deferred)
+                        : origin.graph.dataModule(id, moduleType);
                 p.resolve(deferred ? module.deferredNamespace() : module.namespace(), false);
               } catch (Error e) {
                 reject(
@@ -3745,7 +3787,8 @@ public final class Engine {
       for (Dependency dep : instance.source.dependencies()) {
         String id = resolver.resolve(input.id(), dep.source());
         if (id == null) throw new Error("ResolutionError", "Unknown specifier " + dep.source());
-        ModuleInstance target = graph.get(id);
+        ModuleInstance target =
+            dep.type() == null ? graph.get(id) : context.dataModule(id, dep.type());
         if (target == null)
           target = link(new ModuleSource(id, resolver.source(id)), context, order, depth + 1);
         instance.edges.add(new ModuleEdge(target, dep.deferred()));
@@ -3753,10 +3796,14 @@ public final class Engine {
         for (var spec : dep.imports().entrySet()) {
           String local = spec.getKey();
           instance.env.imports.add(local);
-          if (spec.getValue().equals("*"))
+          if (spec.getValue().equals("*")) {
             instance.env.cells.put(
                 local, dep.deferred() ? target.deferredCell() : target.namespaceCell());
-          else instance.imports.put(local, new ImportRef(target, spec.getValue()));
+            if (dep.type() != null) {
+              if (dep.deferred()) target.deferredNamespace();
+              else target.namespace();
+            }
+          } else instance.imports.put(local, new ImportRef(target, spec.getValue()));
         }
       }
       order.add(instance);

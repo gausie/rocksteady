@@ -600,10 +600,29 @@ final class Compiler {
     builder.instructions.set(i, new Instruction(x.op, x.dest, x.left, x.right, data, x.offset));
   }
 
-  record Dependency(String source, Map<String, String> imports, boolean star, boolean deferred) {
-    Dependency(String source, Map<String, String> imports) {
-      this(source, imports, false, false);
+  record Dependency(
+      String source, Map<String, String> imports, boolean star, boolean deferred, String type) {}
+
+  private String importAttributes() {
+    if (!take("with")) return null;
+    need("{");
+    Set<String> seen = new HashSet<>();
+    String type = null;
+    while (!take("}")) {
+      if (decoded == null && !identifier(token)) throw early("Invalid import attribute key");
+      String key = decoded == null ? token : decoded;
+      advance();
+      if (!seen.add(key)) throw early("Duplicate import attribute " + key);
+      need(":");
+      if (decoded == null) throw early("Import attribute requires a string");
+      if (key.equals("type")) type = decoded;
+      advance();
+      if (!take(",")) {
+        need("}");
+        break;
+      }
     }
+    return type;
   }
 
   record ModuleCode(Code code, List<Dependency> dependencies, Map<String, String> exports) {}
@@ -696,8 +715,10 @@ final class Compiler {
       need("from");
     }
     if (decoded == null) throw syntax("Expected module specifier");
-    if (!erased) dependencies.add(new Dependency(decoded, Map.copyOf(names), false, deferred));
+    String spec = decoded;
     advance();
+    String type = importAttributes();
+    if (!erased) dependencies.add(new Dependency(spec, Map.copyOf(names), false, deferred, type));
     endItem();
   }
 
@@ -706,13 +727,15 @@ final class Compiler {
       String alias = take("as") ? (take("default") ? "default" : name()) : null;
       need("from");
       if (decoded == null) throw syntax("Expected module specifier");
-      if (alias == null) dependencies.add(new Dependency(decoded, Map.of(), true, false));
+      String spec = decoded;
+      advance();
+      String type = importAttributes();
+      if (alias == null) dependencies.add(new Dependency(spec, Map.of(), true, false, type));
       else {
         String local = "@namespace:" + alias;
         export(alias, local);
-        dependencies.add(new Dependency(decoded, Map.of(local, "*")));
+        dependencies.add(new Dependency(spec, Map.of(local, "*"), false, false, type));
       }
-      advance();
       endItem();
       return;
     }
@@ -747,8 +770,9 @@ final class Compiler {
               mapping.put(key, local);
               export(external, key);
             });
-        dependencies.add(new Dependency(decoded, mapping));
+        String spec = decoded;
         advance();
+        dependencies.add(new Dependency(spec, mapping, false, false, importAttributes()));
       } else list.forEach(this::export);
       endItem();
       return;

@@ -158,6 +158,10 @@ final class Json {
     return r.invokeCallback(fn, holder, key, v, ctx);
   }
 
+  static Object module(Realm r, String source) {
+    return new Json(r, source).parse(UNDEFINED, false);
+  }
+
   private Object parse(Object fn, boolean raw) {
     Obj root = new Obj(r, r.objectPrototype);
     boolean revive = typeOf(fn).equals("function");

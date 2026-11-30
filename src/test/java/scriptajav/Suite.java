@@ -111,7 +111,10 @@ public class Suite {
             public String resolve(String from, String spec) {
               if (!(spec.startsWith("./") || spec.startsWith("../"))) return null;
               Path target = Path.of(from).resolveSibling(spec).normalize();
-              return target.startsWith(root) && target.toString().endsWith(".js")
+              return target.startsWith(root)
+                      && (target.toString().endsWith(".js")
+                          || target.toString().endsWith("_FIXTURE.json")
+                          || target.toString().endsWith("_FIXTURE"))
                   ? target.toString()
                   : null;
             }

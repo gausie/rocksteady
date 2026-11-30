@@ -397,6 +397,19 @@ public class Checks {
     fails(
         "TypeError",
         () -> new Engine.Realm().runModule("a", id -> "import defer * as self from 'a';self.x;"));
+    var dataModules =
+        Map.of(
+            "a",
+            "import j from 'data' with {type:'json'};import t from 'data' with {type:'text'};export"
+                + " default j[0]+t;",
+            "data",
+            "[12]");
+    eq("12[12]", new Engine.Realm().runModule("a", dataModules::get).get("default"));
+    fails(
+        "SyntaxError",
+        () ->
+            new Engine.Realm()
+                .runModule("a", id -> "import 'x' with {type:'text','type':'json'};"));
     fileChecks();
     typedCalls();
     // Exercise a jump spanning several generated methods in both directions.
