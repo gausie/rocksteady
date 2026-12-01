@@ -3098,6 +3098,14 @@ public final class Engine {
       return boundary(
           () -> {
             Compiler parser = new Compiler(text);
+            if (caller != null) {
+              Set<String> privateNames = new HashSet<>();
+              for (Env e = caller.env; e != null; e = e.parent)
+                for (var entry : e.cells.entrySet())
+                  if (entry.getKey().startsWith("#") && entry.getValue().value instanceof Brand)
+                    privateNames.add(entry.getKey());
+              parser.evalContext(privateNames, caller.code.classInitializer());
+            }
             if (caller != null && caller.callee != null) {
               parser.directFunctionEval = !caller.code.arrow();
               parser.allowSuperProperty = caller.home() != null;

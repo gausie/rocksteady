@@ -87,13 +87,23 @@ final class Compiler {
       boolean async,
       boolean usesArguments,
       boolean arrow,
+      boolean classInitializer,
       Set<String> vars,
       int registers,
       List<Instruction> instructions,
       SourceSpan span) {
     Code withSpan(SourceSpan span) {
       return new Code(
-          params, generator, async, usesArguments, arrow, vars, registers, instructions, span);
+          params,
+          generator,
+          async,
+          usesArguments,
+          arrow,
+          classInitializer,
+          vars,
+          registers,
+          instructions,
+          span);
     }
   }
 
@@ -879,6 +889,18 @@ final class Compiler {
     for (String id : scope.keySet()) if (count-- <= 0) export(id, id);
   }
 
+  private Set<String> enclosingPrivateNames = Set.of();
+
+  void evalContext(Set<String> privateNames, boolean initializer) {
+    enclosingPrivateNames = privateNames;
+    builder.classInitializer = initializer;
+  }
+
+  private void usePrivate(String id) {
+    if (!privateUses.isEmpty()) privateUses.peek().add(id);
+    else if (!enclosingPrivateNames.contains(id)) throw early("Undeclared private name");
+  }
+
   Code compile() {
     block(true);
     return finish(List.of());
@@ -986,6 +1008,7 @@ final class Compiler {
         builder.async,
         builder.usesArguments,
         builder.arrow,
+        builder.classInitializer,
         Set.copyOf(builder.vars),
         builder.registers,
         List.copyOf(builder.instructions),
@@ -1249,12 +1272,13 @@ final class Compiler {
     var uses = privateUses.pop();
     uses.removeAll(privateKeys.keySet());
     if (!privateUses.isEmpty()) privateUses.peek().addAll(uses);
-    else if (!uses.isEmpty()) throw early("Undeclared private name");
+    else if (!enclosingPrivateNames.containsAll(uses)) throw early("Undeclared private name");
     boolean implicit = constructor == null;
     if (constructor == null)
       constructor =
           new Code(
               List.of(),
+              false,
               false,
               false,
               false,
@@ -1771,7 +1795,7 @@ final class Compiler {
     }
     if (take("for")) {
       boolean await = builder.async && take("await");
-      need("(");
+      if (!take("(")) throw early("Missing opening parenthesis in statement");
       boolean resource = resourceStart(true);
       boolean asyncResource = resource && resourcePrefix();
       if (token.startsWith("#")) throw early("Private identifier in loop head");
@@ -1791,7 +1815,16 @@ final class Compiler {
         forEachLoop(await, resource, asyncResource, labels);
         return;
       }
-      if (await) throw syntax("Expected for-await-of");
+      if (await) {
+        if ((resource || Set.of("let", "const", "var").contains(token))
+            && probe(
+                () -> {
+                  if (!resource) advance();
+                  scanLoopTarget(true);
+                  return token.equals("=") || token.equals(",");
+                })) throw early("for await requires a single uninitialized binding");
+        throw syntax("Expected for-await-of");
+      }
       var outer = scope;
       List<Cleanup> resources = resource ? new ArrayList<>() : null;
       boolean lexical = resource || token.equals("let") || token.equals("const");
@@ -1846,7 +1879,7 @@ final class Compiler {
       iterationBody(loop, labels, Set.of());
       patch(step, mark());
       need("while");
-      need("(");
+      if (!take("(")) throw early("Missing opening parenthesis in statement");
       int test = expression(1);
       need(")");
       take(";");
@@ -1855,7 +1888,7 @@ final class Compiler {
       return;
     }
     if (take("switch")) {
-      need("(");
+      if (!take("(")) throw early("Missing opening parenthesis in statement");
       int input = expression(1);
       need(")");
       need("{");
@@ -1967,7 +2000,7 @@ final class Compiler {
       return;
     }
     if (take("if")) {
-      need("(");
+      if (!take("(")) throw early("Missing opening parenthesis in statement");
       int cond = expression(1);
       need(")");
       int branch = mark();
@@ -1984,7 +2017,7 @@ final class Compiler {
     }
     if (take("while")) {
       int start = mark();
-      need("(");
+      if (!take("(")) throw early("Missing opening parenthesis in statement");
       int cond = expression(1);
       need(")");
       int branch = mark();
@@ -2161,10 +2194,10 @@ final class Compiler {
         };
     int r;
     if (token.startsWith("#")) {
-      if (min > 8 || privateUses.isEmpty()) throw early("Invalid private identifier");
+      if (min > 8) throw early("Invalid private identifier");
       String id = advance();
       if (!take("in")) throw early("Expected in after private identifier");
-      privateUses.peek().add(id);
+      usePrivate(id);
       if (ARROW.matcher(source).region(pos, source.length()).lookingAt())
         throw early("Invalid private membership operand");
       r = emit(Op.PRIVATE_IN, builder.alloc(), expression(9), 0, id);
@@ -2717,10 +2750,8 @@ final class Compiler {
         } else {
           if (!optional) need(".");
           if (parent && token.startsWith("#")) throw early("Private access on super");
-          if (token.startsWith("#") && privateUses.isEmpty())
-            throw early("Private access outside class");
-          if (token.startsWith("#") && !privateUses.isEmpty()) {
-            privateUses.peek().add(token);
+          if (token.startsWith("#")) {
+            usePrivate(token);
             key = new PrivateName(advance());
           } else {
             if (!identifier(token)) throw syntax("Expected property identifier");

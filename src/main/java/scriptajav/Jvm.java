@@ -138,6 +138,7 @@ final class Jvm {
         false,
         false,
         code.arrow(),
+        code.classInitializer(),
         code.vars(),
         regs,
         List.copyOf(ops),

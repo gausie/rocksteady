@@ -435,6 +435,9 @@ public class Checks {
     eq("", eval("let k=Symbol(); ({[k](){}})[k].name;"));
     eq("ab", eval("let obj={... 'ab'};obj[0]+obj[1];"));
     fails("TypeError", () -> eval("class C { static ['prototype'](){} }"));
+    eq(4d, eval("class C { #x=4; y=eval('this.#x'); } new C().y;"));
+    fails("SyntaxError", () -> eval("class C { #x=4; y=(0,eval)('this.#x'); } new C();"));
+    fails("SyntaxError", () -> eval("class C { static y=eval('arguments'); }"));
     fileChecks();
     typedCalls();
     // Exercise a jump spanning several generated methods in both directions.
