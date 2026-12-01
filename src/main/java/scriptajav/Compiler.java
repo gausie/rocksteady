@@ -1094,10 +1094,11 @@ final class Compiler {
     builder.varScopes.push(new HashSet<>());
     scope = new LinkedHashMap<>();
     int start = mark();
-    emit(Op.ENTER, 0, 0, 0, null);
+    boolean parameterBody = builder.nonSimple && builder.varScopes.size() == 1;
+    emit(Op.ENTER, 0, parameterBody ? 1 : 0, 0, null);
 
     List<Cleanup> cleanups = null;
-    boolean directives = start == 0 || builder.nonSimple && builder.varScopes.size() == 1;
+    boolean directives = start == 0 || parameterBody;
     while (!token.isEmpty() && !token.equals("}")) {
       if (typeDeclaration()) continue;
       if (script
@@ -1152,7 +1153,8 @@ final class Compiler {
     finishResources(cleanups);
     for (String id : builder.varScopes.pop()) {
       Binding b = scope.get(id);
-      if (b != null && (b.function == null || start != 0 || script && dependencies != null))
+      if (b != null
+          && (b.function == null || start != 0 && !parameterBody || script && dependencies != null))
         throw early("Conflicting var " + id);
     }
     patch(start, Map.copyOf(scope));
@@ -1528,7 +1530,8 @@ final class Compiler {
         params.clear();
         var previous = scope;
         scope = new LinkedHashMap<>();
-        emit(Op.ENTER, 0, 0, 0, null);
+        // Defer var instantiation until the body enters its own scope.
+        emit(Op.ENTER, 0, 0, 1, null);
         while (!take(")")) {
           boolean rest = take("...");
           boolean defaulted =

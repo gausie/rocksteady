@@ -3117,7 +3117,7 @@ public final class Engine {
             frame.evalHome = caller == null ? null : caller.home();
             frame.receiver = caller == null ? globalObject : caller.receiver;
             frame.pc = 1;
-            enter(frame, code.instructions().getFirst().data());
+            enter(frame, code.instructions().getFirst());
             return execute(frame);
           });
     }
@@ -3375,16 +3375,19 @@ public final class Engine {
     }
 
     @SuppressWarnings("unchecked")
-    private void enter(Frame f, Object data) {
-      var bindings = (Map<String, Binding>) data;
-      if (bindings.isEmpty() && (f.pc != 1 || f.code.vars().isEmpty())) return;
+    private void enter(Frame f, Instruction instruction) {
+      var bindings = (Map<String, Binding>) instruction.data();
+      boolean parameterBody = instruction.left() != 0;
+      boolean instantiateVars =
+          (parameterBody || f.pc == 1 && instruction.right() == 0) && !f.code.vars().isEmpty();
+      if (bindings.isEmpty() && !instantiateVars) return;
       if (f.pc != 1) f.env = new Env(f.env);
       for (var entry : bindings.entrySet()) {
         var existing = f.env.cells.get(entry.getKey());
         if (existing != null && !(entry.getValue().function() != null && existing.variable))
           throw new Error("SyntaxError", "Duplicate " + entry.getKey());
       }
-      if (f.pc == 1) {
+      if (instantiateVars) {
         for (String id : f.code.vars()) {
           var prior = f.env.cells.get(id);
           if (f.env == globals && prior != null && !prior.variable)
@@ -3392,6 +3395,10 @@ public final class Engine {
         }
         for (String id : f.code.vars()) {
           Cell variable = f.env.cells.computeIfAbsent(id, k -> new Cell(false, UNDEFINED));
+          if (parameterBody) {
+            Cell parameter = f.env.parent.cells.get(id);
+            if (parameter != null) variable.value = parameter.value;
+          }
           variable.variable = true;
           if (f.env == globals) globalObject.properties.put(id, variable);
         }
@@ -3623,7 +3630,7 @@ public final class Engine {
         topLevelAwait = source.code().instructions().stream().anyMatch(i -> i.op() == Op.YIELD);
         frame = new Frame(source.code(), env, Frame.DISCARD);
         frame.pc = 1;
-        enter(frame, source.code().instructions().getFirst().data());
+        enter(frame, source.code().instructions().getFirst());
       }
     }
 
@@ -4444,9 +4451,7 @@ public final class Engine {
     }
 
     void opENTER(Frame f) {
-      var i = next(f);
-      var data = i.data();
-      enter(f, data);
+      enter(f, next(f));
     }
 
     void opREGEXP(Frame f) {

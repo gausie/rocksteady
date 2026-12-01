@@ -438,6 +438,8 @@ public class Checks {
     eq(4d, eval("class C { #x=4; y=eval('this.#x'); } new C().y;"));
     fails("SyntaxError", () -> eval("class C { #x=4; y=(0,eval)('this.#x'); } new C();"));
     fails("SyntaxError", () -> eval("class C { static y=eval('arguments'); }"));
+    eq(1d, eval("let x=1; function f(read=()=>x){var x=2;return read()} f();"));
+    eq(7d, eval("function f(x=3, read=()=>x){var x; ++x; return read()+x} f();"));
     fileChecks();
     typedCalls();
     // Exercise a jump spanning several generated methods in both directions.
