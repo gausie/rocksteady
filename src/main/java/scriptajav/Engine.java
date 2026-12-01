@@ -255,8 +255,14 @@ public final class Engine {
     }
 
     public String toString() {
-      return "Symbol(" + description + ")";
+      return "Symbol(" + (description == null ? "" : description) + ")";
     }
+  }
+
+  static String functionName(Object key) {
+    if (key instanceof Symbol sym)
+      return sym.description == null ? "" : "[" + sym.description + "]";
+    return String.valueOf(key);
   }
 
   static Object propertyKey(Object value) {
@@ -1031,8 +1037,9 @@ public final class Engine {
           key = scope.cells.computeIfAbsent(name, k -> new Cell(true, new Brand())).value;
         } else {
           if (key instanceof Integer slot) key = propertyKey(registers[slot]);
-          name =
-              key instanceof Symbol symbol ? "[" + symbol.description + "]" : String.valueOf(key);
+          if (spec.isStatic() && "prototype".equals(key))
+            throw new Error("TypeError", "Invalid static class element");
+          name = functionName(key);
         }
         Closure fn = spec.code() == null ? null : new Closure(this, spec.code(), scope);
         if (fn != null) {
@@ -3217,7 +3224,7 @@ public final class Engine {
               "Symbol",
               0,
               (receiver, args) ->
-                  new Symbol(args.length == 0 || args[0] == UNDEFINED ? "" : string(args[0])));
+                  new Symbol(args.length == 0 || args[0] == UNDEFINED ? null : string(args[0])));
       install("Symbol", symbol);
       wrapper(symbol, symbolPrototype, new Symbol(""));
       symbol.construct = null;
@@ -4381,8 +4388,10 @@ public final class Engine {
       for (Object key : (List<?>) i.data())
         skip.add(key instanceof Integer n ? propertyKey(r[n]) : key);
       Obj copy = i.right() == 1 ? (Obj) r[i.dest()] : new Obj(this, objectPrototype);
-      if (r[i.left()] instanceof Obj src) {
-        for (Object key : new ArrayList<>(src.properties.keySet()))
+      Object source = r[i.left()];
+      if (source != null && source != UNDEFINED) {
+        Obj src = box(source);
+        for (Object key : Reflection.keys(src))
           if (!skip.contains(key) && src.enumerable(key)) copy.write(key, read(src, key));
       }
       r[i.dest()] = copy;
@@ -4838,7 +4847,7 @@ public final class Engine {
       Closure fn = (Closure) f.regs[i.left()];
       if (!"".equals(fn.properties.get("name"))) return;
       Object key = i.data() instanceof Integer slot ? propertyKey(f.regs[slot]) : i.data();
-      String name = key instanceof Symbol sym ? "[" + sym.description + "]" : String.valueOf(key);
+      String name = functionName(key);
       fn.properties.put("name", (i.right() == 1 ? "get " : i.right() == 2 ? "set " : "") + name);
     }
 

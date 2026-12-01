@@ -430,6 +430,11 @@ public class Checks {
     fails("SyntaxError", () -> Engine.compile("/[a-\\d]/u;"));
     eq(true, eval("/\\k<a>(?<a>x)/.test('x');"));
     eq(true, eval("/\\0/u.test(String.fromCharCode(0));"));
+    eq(true, eval("/ς/i.test('σ') && !/k/i.test('K') && /k/iu.test('K');"));
+    eq("x", eval("let x; x ??= ()=>0; x.name;"));
+    eq("", eval("let k=Symbol(); ({[k](){}})[k].name;"));
+    eq("ab", eval("let obj={... 'ab'};obj[0]+obj[1];"));
+    fails("TypeError", () -> eval("class C { static ['prototype'](){} }"));
     fileChecks();
     typedCalls();
     // Exercise a jump spanning several generated methods in both directions.

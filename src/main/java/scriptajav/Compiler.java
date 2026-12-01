@@ -2235,10 +2235,10 @@ final class Compiler {
       int receiver = ref.op == Op.GET ? -1 : ref.right > 0 ? ref.right - 1 : ref.left;
       if (take("=")) {
         builder.instructions.removeLast();
-        r = receiver < 0 ? named((String) ref.data) : expression(1);
+        r = expression(1);
         if (receiver < 0) emit(Op.SET, 0, r, 0, ref.data);
         else emit(Op.PUT, 0, receiver, r, ref.data);
-      } else r = compound(r, receiver, ref.data);
+      } else r = compound(r, receiver, ref.data, false);
     }
     depth--;
     return r;
@@ -2298,7 +2298,7 @@ final class Compiler {
     };
   }
 
-  private int compound(int old, int receiver, Object key) {
+  private int compound(int old, int receiver, Object key, boolean infer) {
     if (receiver >= 0 && key instanceof Integer) key = normalizeKey().data;
     String assignment = advance();
     String op = assignment.substring(0, assignment.length() - 1);
@@ -2310,7 +2310,7 @@ final class Compiler {
       jump = mark();
       emit(branch, 0, old, 0, null);
     }
-    int rhs = expression(1);
+    int rhs = infer && branch != null ? named((String) key) : expression(1);
     if (branch != null) emit(Op.MOVE, result, rhs, 0, null);
     else emit(Op.BINARY, result, old, rhs, op);
     if (receiver < 0) emit(Op.SET, 0, result, 0, key);
@@ -2682,7 +2682,7 @@ final class Compiler {
         return rhs;
       }
       r = emit(Op.GET, builder.alloc(), 0, 0, id);
-      if (!construct && min == 1 && COMPOUND.contains(token)) return compound(r, -1, id);
+      if (!construct && min == 1 && COMPOUND.contains(token)) return compound(r, -1, id, true);
     }
     int receiver = -1;
     List<Integer> guards = null;
@@ -2737,7 +2737,8 @@ final class Compiler {
         receiver = parent ? emit(Op.THIS, builder.alloc(), 0, 0, null) : r;
         r = emit(Op.PROPERTY, builder.alloc(), r, parent ? receiver + 1 : 0, key);
         parent = false;
-        if (!construct && min == 1 && COMPOUND.contains(token)) return compound(r, receiver, key);
+        if (!construct && min == 1 && COMPOUND.contains(token))
+          return compound(r, receiver, key, false);
       } else if (!construct && !lineBefore && (token.equals("++") || token.equals("--"))) {
         if (guards != null) throw early("Invalid optional update");
         return update(r, advance(), false);

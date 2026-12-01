@@ -42,7 +42,20 @@ final class Regex extends Obj {
   private final Literal literal;
   private final Pattern pattern;
 
-  private static String translate(String source, boolean unicode) {
+  // Legacy ignoreCase folds one UTF-16 unit and never maps non-ASCII to ASCII.
+  private static final class LegacyCase {
+    static final Map<Character, StringBuilder> variants = new HashMap<>();
+
+    static {
+      for (int n = 128; n <= Character.MAX_VALUE; n++) {
+        char c = (char) n, upper = Character.toUpperCase(c);
+        if (upper >= 128 && upper != c && String.valueOf(c).toUpperCase(Locale.ROOT).length() == 1)
+          variants.computeIfAbsent(upper, k -> new StringBuilder().append(upper)).append(c);
+      }
+    }
+  }
+
+  private static String translate(String source, boolean unicode, boolean ignoreCase) {
     StringBuilder out = new StringBuilder();
     boolean cls = false;
     for (int i = 0; i < source.length(); i++) {
@@ -102,6 +115,14 @@ final class Regex extends Obj {
         if (c == '[' && cls) out.append((char) 92);
         if (c == '[') cls = true;
         if (c == ']') cls = false;
+        if (ignoreCase && !unicode && !cls && c >= 128) {
+          char upper = Character.toUpperCase(c);
+          var variants = LegacyCase.variants.get(upper);
+          if (variants != null && variants.indexOf(String.valueOf(c)) >= 0) {
+            out.append('[').append(variants).append(']');
+            continue;
+          }
+        }
         out.append(c);
       }
     }
@@ -118,7 +139,8 @@ final class Regex extends Obj {
             | (flag('s') ? Pattern.DOTALL : 0)
             | (flag('m') ? Pattern.MULTILINE : 0);
     try {
-      pattern = Pattern.compile(translate(literal.source, flag('u') || flag('v')), flags);
+      pattern =
+          Pattern.compile(translate(literal.source, flag('u') || flag('v'), flag('i')), flags);
     } catch (IllegalArgumentException e) {
       throw syntax();
     } catch (StackOverflowError e) {
