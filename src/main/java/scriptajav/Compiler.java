@@ -2184,7 +2184,8 @@ final class Compiler {
       if (builder.formal) throw early("Yield in generator parameters");
       if (!lineBefore && take("*")) {
         int it = emit(Op.ITER, builder.alloc(), expression(1), builder.async ? 1 : 0, null);
-        int start = mark(), item = emit(Op.PULL, builder.alloc(), it, 0, null);
+        int returning = builder.alloc();
+        int start = mark(), item = emit(Op.PULL, builder.alloc(), it, returning, "delegate");
         if (builder.async) item = emit(Op.YIELD, builder.alloc(), item, 0, "await");
         int done = emit(Op.PROPERTY, builder.alloc(), item, 0, "done");
         int value = emit(Op.PROPERTY, builder.alloc(), item, 0, "value");
@@ -2194,6 +2195,10 @@ final class Compiler {
         emit(Op.YIELD, builder.alloc(), yielded, it, "delegate");
         emit(Op.JUMP, 0, 0, 0, start);
         patch(exit, mark());
+        int normal = mark();
+        emit(Op.FALSE, 0, returning, 0, null);
+        emit(Op.RETURN, 0, value, 0, null);
+        patch(normal, mark());
         depth--;
         return value;
       }

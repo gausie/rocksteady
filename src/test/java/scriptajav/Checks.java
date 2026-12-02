@@ -444,6 +444,13 @@ public class Checks {
     fails("SyntaxError", () -> eval("for(false;false){}"));
     fails("SyntaxError", () -> eval("let x=0; x\n++;"));
     fails("SyntaxError", () -> eval("let x=0; ({x=1});"));
+    eq(
+        8d,
+        eval(
+            "function* g(){yield* {[Symbol.iterator](){return this},next(){return"
+                + " {value:1}},return(x){return {value:x+1,done:true}}};return 0}let"
+                + " i=g();i.next();i.return(7).value;"));
+    eq(3d, eval("function* g(){yield* [1,2];return 0}let i=g();i.next();i.return(3).value;"));
     fileChecks();
     typedCalls();
     // Exercise a jump spanning several generated methods in both directions.

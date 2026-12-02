@@ -1549,9 +1549,7 @@ public final class Engine {
       try {
         int slot = frame.yieldSlot;
         frame.yieldSlot = -1;
-        if (slot >= 0
-            && "delegate".equals(frame.suspension().data())
-            && !operation.equals("return")) {
+        if (slot >= 0 && "delegate".equals(frame.suspension().data())) {
           Cursor delegate = (Cursor) frame.regs[frame.suspension().right()];
           delegate.operation = operation;
           delegate.input = input;
@@ -4300,7 +4298,22 @@ public final class Engine {
       String op = it.operation;
       it.operation = null;
       Obj item;
-      if ("throw".equals(op)) {
+      boolean returning = "return".equals(op);
+      if ("delegate".equals(i.data())) {
+        f.regs[i.right()] = returning;
+        // The first delegated next receives one explicit undefined argument.
+        if (op == null) {
+          op = "next";
+          it.input = UNDEFINED;
+        }
+      }
+      if (returning) {
+        Object fn = it.iterator == null ? UNDEFINED : read(it.iterator, "return");
+        item =
+            fn == null || fn == UNDEFINED
+                ? iteration(it.input, true)
+                : requireObject(invokeCallback(fn, it.iterator, it.input));
+      } else if ("throw".equals(op)) {
         Object fn = it.iterator == null ? UNDEFINED : read(it.iterator, "throw");
         if (fn == null || fn == UNDEFINED) {
           it.close();
