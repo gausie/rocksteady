@@ -1149,7 +1149,7 @@ final class Compiler {
         for (String id : exports.values())
           if (!declared.contains(id)) throw early("Missing export binding " + id);
       }
-    } else need("}");
+    } else if (!take("}")) throw early("Unterminated block");
     finishResources(cleanups);
     for (String id : builder.varScopes.pop()) {
       Binding b = scope.get(id);
@@ -1643,6 +1643,11 @@ final class Compiler {
     for (int exit : loop.exits) patch(exit, mark());
   }
 
+  private void forSeparator() {
+    if (token.equals(")") || identifier(token)) throw early("Missing for loop separator");
+    need(";");
+  }
+
   private void scanLoopTarget(boolean declaration) {
     if (pattern() || !declaration && token.equals("(")) bindingGroup();
     else if (!declaration && token.equals("this")) advance();
@@ -1848,18 +1853,24 @@ final class Compiler {
       } else if (token.equals("var")) statementBody(false, true);
       else if (!take(";")) {
         expression(1);
-        need(";");
+        while (take(",")) expression(1);
+        forSeparator();
       }
       int test = mark();
       int cond = token.equals(";") ? value(true) : expression(1);
-      need(";");
+      while (take(",")) cond = expression(1);
+      forSeparator();
       int done = mark();
       emit(Op.FALSE, 0, cond, 0, null);
       int body = mark();
       emit(Op.JUMP, 0, 0, 0, null);
       int step = mark();
       if (lexical && !resource) emit(Op.REBIND, 0, 0, 0, null);
-      if (!token.equals(")")) expression(1);
+      if (!token.equals(")")) {
+        expression(1);
+        while (take(",")) expression(1);
+      }
+      if (token.equals(";")) throw early("Extra for loop separator");
       need(")");
       emit(Op.JUMP, 0, 0, 0, test);
       patch(body, mark());
@@ -2096,6 +2107,12 @@ final class Compiler {
       if (builder == scriptBuilder && dependencies == null) emit(Op.RESULT, 0, r, 0, null);
     }
     if (forInitializer && token.equals("of")) throw early("Initializer in for-of declaration");
+    if (!lineBefore
+        && !token.isEmpty()
+        && (token.equals(":")
+            || token.startsWith("'")
+            || token.startsWith("\"")
+            || Character.isDigit(token.charAt(0)))) throw early("Missing statement separator");
     if (!take(";") && !lineBefore && !token.equals("}") && !token.isEmpty())
       throw syntax("Expected ;");
   }
@@ -2632,6 +2649,9 @@ final class Compiler {
           v = emit(Op.FUNCTION, builder.alloc(), r, 1, method);
           emit(Op.NAME, v, v, define == Op.GETTER ? 1 : define == Op.SETTER ? 2 : 0, key);
         } else {
+          if (token.equals("=")) throw early("Initialized shorthand outside assignment pattern");
+          if (identifier(token) || token.equals("[") || token.equals("*") || token.equals(";"))
+            throw early("Missing separator after shorthand property");
           if (!(key instanceof String) || gen || async) throw syntax("Missing property value");
           v = emit(Op.GET, builder.alloc(), 0, 0, key);
         }
@@ -2711,6 +2731,10 @@ final class Compiler {
                     : new java.math.BigInteger(literal.substring(2), radix).doubleValue());
       }
     } else {
+      if (switch (token) {
+        case ";", ",", ")", "]", "}", "=", "=>", "...", "?", "??", "*", ">", "&", ":" -> true;
+        default -> false;
+      }) throw early("Missing operand before " + token);
       String id = name();
       if (!construct && min == 1 && take("=")) {
         int rhs = named(id);

@@ -440,6 +440,10 @@ public class Checks {
     fails("SyntaxError", () -> eval("class C { static y=eval('arguments'); }"));
     eq(1d, eval("let x=1; function f(read=()=>x){var x=2;return read()} f();"));
     eq(7d, eval("function f(x=3, read=()=>x){var x; ++x; return read()+x} f();"));
+    eq(6d, eval("let x,y; for(x=0,y=0; x,y<3; ++y,x+=2){} x;"));
+    fails("SyntaxError", () -> eval("for(false;false){}"));
+    fails("SyntaxError", () -> eval("let x=0; x\n++;"));
+    fails("SyntaxError", () -> eval("let x=0; ({x=1});"));
     fileChecks();
     typedCalls();
     // Exercise a jump spanning several generated methods in both directions.
