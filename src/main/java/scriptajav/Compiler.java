@@ -857,7 +857,7 @@ final class Compiler {
         if (token.equals("{") || token.equals("extends")) {
           declare("*default*", new Binding(true, null));
           int cls = classBody(false);
-          emit(Op.NAME, cls, cls, 0, "default");
+          inferClassName("default");
           emit(Op.INIT, 0, cls, 0, "*default*");
           export("default", "*default*");
         } else {
@@ -1169,8 +1169,24 @@ final class Compiler {
 
   record ClassMethod(Object name, boolean isStatic, Op kind, Code code) {}
 
+  enum InferredName {
+    FIELD
+  }
+
+  private void inferClassName(Object key) {
+    ClassBody body = (ClassBody) builder.instructions.getLast().data;
+    patch(
+        mark() - 1,
+        new ClassBody(null, key, body.constructor, body.methods, body.base, body.implicit));
+  }
+
   record ClassBody(
-      String name, Code constructor, List<ClassMethod> methods, int base, boolean implicit) {}
+      String name,
+      Object inferredName,
+      Code constructor,
+      List<ClassMethod> methods,
+      int base,
+      boolean implicit) {}
 
   private int classBody(boolean declaration) {
     int classStart = lastEnd - 5;
@@ -1178,6 +1194,8 @@ final class Compiler {
       throw early("Missing class name");
     String id = (token.equals("{") || token.equals("extends")) && !declaration ? null : name();
     if (declaration) declare(id, new Binding(false, null));
+    // The class name is in the temporal dead zone during heritage and computed keys.
+    if (id != null) emit(Op.ENTER, 0, 0, 0, Map.of(id, new Binding(true, null)));
     if (ts && token.equals("<")) group();
     int base = take("extends") ? expression(13) : -1;
     if (ts && take("implements")) {
@@ -1221,7 +1239,8 @@ final class Compiler {
           && probe(
               () -> {
                 advance();
-                return !Set.of("(", "=", ";", "}").contains(token);
+                return !(lineBefore && token.equals("*"))
+                    && !Set.of("(", "=", ";", "}").contains(token);
               })) kind = advance().equals("get") ? Op.GETTER : Op.SETTER;
       Object key;
       if (take("[")) {
@@ -1248,7 +1267,7 @@ final class Compiler {
           builder = new Builder();
           builder.classInitializer = true;
           emit(Op.ENTER, 0, 0, 0, Map.of());
-          int val = expression(1);
+          int val = named(InferredName.FIELD);
           emit(Op.RETURN, 0, val, 0, null);
           init = finish(List.of());
           builder = parent;
@@ -1296,7 +1315,8 @@ final class Compiler {
             builder.alloc(),
             0,
             0,
-            new ClassBody(id, constructor, List.copyOf(methods), base, implicit));
+            new ClassBody(id, null, constructor, List.copyOf(methods), base, implicit));
+    if (id != null) emit(Op.LEAVE, 0, 0, 0, null);
     if (declaration) emit(Op.INIT, 0, result, 0, id);
     return result;
   }
@@ -1340,7 +1360,8 @@ final class Compiler {
         && (mark() == start + 1 || classExpression && last.op == Op.CLASS)
         && (last.op == Op.FUNCTION && last.data instanceof Code
             || last.op == Op.CLASS && ((ClassBody) last.data).name == null)) {
-      emit(Op.NAME, result, result, 0, key);
+      if (last.op == Op.CLASS) inferClassName(key);
+      else emit(Op.NAME, result, result, 0, key);
     }
     return result;
   }

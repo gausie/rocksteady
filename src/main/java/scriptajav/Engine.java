@@ -998,12 +998,21 @@ public final class Engine {
       }
     }
 
-    private Closure createClass(ClassBody body, Env outer, Object[] registers) {
+    private Object nameKey(Frame frame, Object key) {
+      if (key == InferredName.FIELD) return frame.callee.properties.get("name");
+      return key instanceof Integer slot ? propertyKey(frame.regs[slot]) : key;
+    }
+
+    private Closure createClass(ClassBody body, Frame frame) {
+      Env outer = frame.env;
+      Object[] registers = frame.regs;
       Env scope = new Env(outer);
       Closure ctor = new Closure(this, body.constructor(), scope);
       ctor.classConstructor = true;
-      if (body.name() != null) scope.cells.put(body.name(), new Cell(true, ctor));
-      ctor.properties.put("name", body.name() == null ? "" : body.name());
+      if (body.name() != null) outer.cells.get(body.name()).value = ctor;
+      Object keyName =
+          body.inferredName() == null ? body.name() : nameKey(frame, body.inferredName());
+      ctor.properties.put("name", keyName == null ? "" : functionName(keyName));
       ctor.setAttributes("name", Attributes.INFO);
       Obj prototype = (Obj) ctor.get("prototype");
       ctor.home = prototype;
@@ -4865,14 +4874,14 @@ public final class Engine {
       var d = i.dest();
       var data = i.data();
       var r = f.regs;
-      r[d] = createClass((ClassBody) data, f.env, r);
+      r[d] = createClass((ClassBody) data, f);
     }
 
     void opNAME(Frame f) {
       var i = next(f);
       Closure fn = (Closure) f.regs[i.left()];
       if (!"".equals(fn.properties.get("name"))) return;
-      Object key = i.data() instanceof Integer slot ? propertyKey(f.regs[slot]) : i.data();
+      Object key = nameKey(f, i.data());
       String name = functionName(key);
       fn.properties.put("name", (i.right() == 1 ? "get " : i.right() == 2 ? "set " : "") + name);
     }

@@ -451,6 +451,13 @@ public class Checks {
                 + " {value:1}},return(x){return {value:x+1,done:true}}};return 0}let"
                 + " i=g();i.next();i.return(7).value;"));
     eq(3d, eval("function* g(){yield* [1,2];return 0}let i=g();i.next();i.return(3).value;"));
+    eq("C", eval("let C=class {static id=this.name};C.id;"));
+    eq("x", eval("class C{ ['x']=()=>1 }new C().x.name;"));
+    eq(
+        true,
+        eval(
+            "let read;class A{}class B extends (read=()=>B,A){}let"
+                + " saved=B;B=null;read()===saved;"));
     fileChecks();
     typedCalls();
     // Exercise a jump spanning several generated methods in both directions.
