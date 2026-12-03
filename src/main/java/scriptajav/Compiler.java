@@ -1019,6 +1019,15 @@ final class Compiler {
     if (id.equals("eval") || id.equals("arguments")) throw early("Restricted binding");
     var previous = scope.putIfAbsent(id, binding);
     if (previous == null) return;
+    // Top-level function declarations are var-scoped in scripts and function bodies.
+    if (previous.function != null
+        && binding.function != null
+        && builder.varScopes.size() == 1
+        && (builder != scriptBuilder || dependencies == null)
+        && (!builder.classInitializer || builder.arrow)) {
+      scope.put(id, binding);
+      return;
+    }
     throw early("Duplicate binding " + id);
   }
 
@@ -1618,10 +1627,11 @@ final class Compiler {
     builder.method = method;
     builder.derivedConstructor = derived;
     builder.formal = true;
+    if (!token.equals("(")) throw early("Missing function parameter list");
     var params = parameters();
     builder.formal = false;
     annotation();
-    need("{");
+    if (!take("{")) throw early("Missing function body");
     block(false);
     for (String p : params)
       if (p.equals("arguments") || p.equals("eval")) throw early("Restricted parameter");

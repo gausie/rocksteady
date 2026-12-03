@@ -458,6 +458,13 @@ public class Checks {
         eval(
             "let read;class A{}class B extends (read=()=>B,A){}let"
                 + " saved=B;B=null;read()===saved;"));
+    eq(2d, eval("function f(){return 1} let x=f();function f(){return 2} x;"));
+    fails("SyntaxError", () -> eval("{function f(){} function f(){}}"));
+    eq(
+        false,
+        eval(
+            "function f(){} f.prototype;"
+                + " Object.getOwnPropertyDescriptor(f,'prototype').configurable;"));
     fileChecks();
     typedCalls();
     // Exercise a jump spanning several generated methods in both directions.
