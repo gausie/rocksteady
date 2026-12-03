@@ -202,6 +202,16 @@ public final class Engine {
 
   private static final class Brand {}
 
+  private static final class DerivedThis {
+    final Closure constructor, target;
+    Object value = EMPTY;
+
+    DerivedThis(Closure constructor, Closure target) {
+      this.constructor = constructor;
+      this.target = target;
+    }
+  }
+
   private record Element(Object key, Op kind, Closure fn) {}
 
   private static final class Closure extends Obj {
@@ -963,6 +973,15 @@ public final class Engine {
     private void installMethod(Obj target, Element member) {
       Object key = member.key;
       Closure fn = member.fn;
+      if (key instanceof Brand) {
+        Object old = target.properties.get(key);
+        if (!target.extensible
+            || old != null
+                && !(old instanceof Accessor a
+                    && (member.kind == Op.GETTER && a.read == null
+                        || member.kind == Op.SETTER && a.write == null)))
+          throw new Error("TypeError", "Cannot install private member");
+      }
       if (member.kind == Op.DEFINE) target.properties.put(key, fn);
       else {
         Accessor prior =
@@ -989,13 +1008,19 @@ public final class Engine {
         if (e.kind == Op.ENTER) invokeCallback(e.fn, target);
         if (e.kind == Op.INIT) {
           Object v = e.fn == null ? UNDEFINED : invokeCallback(e.fn, target);
-          if (!(e.key instanceof Brand)
-              && !target.extensible
-              && !target.properties.containsKey(e.key))
-            throw new Error("TypeError", "Cannot add field");
-          target.properties.put(e.key, v);
-          if (e.key instanceof Brand)
+          if (e.key instanceof Brand) {
+            if (!target.extensible || target.properties.containsKey(e.key))
+              throw new Error("TypeError", "Cannot install private field");
+            target.properties.put(e.key, v);
             target.setAttributes(e.key, new Attributes(true, false, false));
+          } else if (target instanceof Reflection || target.properties.containsKey(e.key)) {
+            Obj descriptor = new Obj(this, null);
+            describeNumber(descriptor, v);
+            define(target, e.key, descriptor);
+          } else {
+            if (!target.extensible) throw new Error("TypeError", "Cannot add field");
+            target.properties.put(e.key, v);
+          }
         }
       }
     }
@@ -1005,13 +1030,14 @@ public final class Engine {
       return key instanceof Integer slot ? propertyKey(frame.regs[slot]) : key;
     }
 
-    private Closure createClass(ClassBody body, Frame frame) {
+    private Closure createClass(ClassBody body, Frame frame, boolean privateScope) {
       Env outer = frame.env;
       Object[] registers = frame.regs;
       Env scope = new Env(outer);
       Closure ctor = new Closure(this, body.constructor(), scope);
       ctor.classConstructor = true;
-      if (body.name() != null) outer.cells.get(body.name()).value = ctor;
+      if (body.name() != null)
+        (privateScope ? outer.parent : outer).cells.get(body.name()).value = ctor;
       Object keyName =
           body.inferredName() == null ? body.name() : nameKey(frame, body.inferredName());
       ctor.properties.put("name", keyName == null ? "" : functionName(keyName));
@@ -1024,9 +1050,7 @@ public final class Engine {
         Object base = registers[body.base()];
         if (base == null) prototype.prototype = null;
         else {
-          if (!(base instanceof Closure
-              || base instanceof Builtin
-              || base instanceof ErrorConstructor))
+          if (!(base instanceof Obj candidate && constructor(candidate)))
             throw new Error("TypeError", "Invalid superclass");
           Obj parent = (Obj) base;
           Object proto = read(parent, "prototype");
@@ -1045,7 +1069,7 @@ public final class Engine {
         String name;
         if (key instanceof PrivateName p) {
           name = p.id();
-          key = scope.cells.computeIfAbsent(name, k -> new Cell(true, new Brand())).value;
+          key = scope.resolve(name).value;
         } else {
           if (key instanceof Integer slot) key = propertyKey(registers[slot]);
           if (spec.isStatic() && "prototype".equals(key))
@@ -2152,16 +2176,23 @@ public final class Engine {
             if (!typeOf(fn).equals("function")) throw new Error("TypeError", "Expected callable");
             Object receiver = arg(args, 0);
             int count = Math.max(0, args.length - 1);
-            return new Builtin(
-                this,
-                "bound",
-                0,
-                (ignored, rest) -> {
+            java.util.function.Function<Object[], Object[]> combine =
+                rest -> {
                   Object[] values = new Object[count + rest.length];
                   if (count != 0) System.arraycopy(args, 1, values, 0, count);
                   System.arraycopy(rest, 0, values, count, rest.length);
-                  return invokeCallback(fn, receiver, values);
-                });
+                  return values;
+                };
+            Builtin bound =
+                new Builtin(
+                    this,
+                    "bound",
+                    0,
+                    (ignored, rest) -> invokeCallback(fn, receiver, combine.apply(rest)));
+            if (fn instanceof Obj target && constructor(target))
+              bound.construct =
+                  (ignored, rest) -> constructReflect(target, combine.apply(rest), target);
+            return bound;
           });
     }
 
@@ -3244,7 +3275,10 @@ public final class Engine {
                   new Symbol(args.length == 0 || args[0] == UNDEFINED ? null : string(args[0])));
       install("Symbol", symbol);
       wrapper(symbol, symbolPrototype, new Symbol(""));
-      symbol.construct = null;
+      symbol.construct =
+          (self, args) -> {
+            throw new Error("TypeError", "Symbol is not a constructor");
+          };
       Map<String, Symbol> registry = new HashMap<>();
       method(
           symbol,
@@ -3414,6 +3448,10 @@ public final class Engine {
       }
       for (var entry : bindings.entrySet()) {
         Binding binding = entry.getValue();
+        if (entry.getKey().startsWith("#")) {
+          f.env.cells.put(entry.getKey(), new Cell(true, new Brand()));
+          continue;
+        }
         Object v =
             binding.function() == null ? EMPTY : new Closure(this, binding.function(), f.env);
         if (v instanceof Closure fn)
@@ -4630,7 +4668,7 @@ public final class Engine {
     private void prepareConstruction(Frame f, Object[] args, Closure target) {
       f.constructing = true;
       if (f.callee.derived) {
-        f.receiver = EMPTY;
+        f.receiver = new DerivedThis(f.callee, target);
         if (f.env == f.callee.outer) f.env = new Env(f.env);
         f.env.cells.put("@target", new Cell(true, target));
         if (f.callee.implicit) superCall(f, args);
@@ -4642,10 +4680,10 @@ public final class Engine {
     }
 
     private Object superCall(Frame f, Object[] args) {
-      if (!f.constructing || f.callee == null || !f.callee.derived)
+      if (!(f.receiver instanceof DerivedThis binding))
         throw new Error("ReferenceError", "Invalid super call");
-      Closure target = (Closure) f.env.resolve("@target").get();
-      Obj base = f.callee.prototype;
+      Closure target = binding.target;
+      Obj base = binding.constructor.prototype;
       Object value;
       if (base instanceof Closure c) {
         value =
@@ -4669,9 +4707,9 @@ public final class Engine {
         if (value instanceof Obj obj && target.get("prototype") instanceof Obj proto)
           obj.prototype = proto;
       }
-      if (f.receiver != EMPTY) throw new Error("ReferenceError", "Duplicate super call");
-      f.receiver = requireObject(value);
-      initialize((Obj) value, f.callee.initializers);
+      if (binding.value != EMPTY) throw new Error("ReferenceError", "Duplicate super call");
+      binding.value = requireObject(value);
+      initialize((Obj) value, binding.constructor.initializers);
       return value;
     }
 
@@ -4692,11 +4730,12 @@ public final class Engine {
     }
 
     void opTHIS(Frame f) {
-      if (f.receiver == EMPTY) throw new Error("ReferenceError", "Must call super first");
+      Object receiver = f.receiver instanceof DerivedThis binding ? binding.value : f.receiver;
+      if (receiver == EMPTY) throw new Error("ReferenceError", "Must call super first");
       var i = next(f);
       var d = i.dest();
       var r = f.regs;
-      r[d] = f.receiver;
+      r[d] = receiver;
     }
 
     void opDEFINE(Frame f) {
@@ -4739,7 +4778,7 @@ public final class Engine {
           throw new Error("TypeError", "Invalid private receiver");
       }
       if (!(r[a] instanceof Obj o)) throw new Error("TypeError", "Expected object");
-      if (o instanceof Reflection proxy) {
+      if (!(key instanceof Brand) && o instanceof Reflection proxy) {
         if (!proxy.store(key, r[b])) throw new Error("TypeError", "Proxy rejected assignment");
         return;
       }
@@ -4748,7 +4787,7 @@ public final class Engine {
         return;
       }
       if (o instanceof ModuleNamespace) throw new Error("TypeError", "Read-only namespace");
-      Object current = o.get(key);
+      Object current = key instanceof Brand ? o.properties.get(key) : o.get(key);
       if (current instanceof Cell mapped) {
         if (mapped.constant) {
           throw new Error("TypeError", "Read-only property");
@@ -4771,6 +4810,9 @@ public final class Engine {
           setter.caller = f;
           f.child = setter;
         }
+      } else if (key instanceof Brand) {
+        if (!o.attributes(key).writable) throw new Error("TypeError", "Private method");
+        o.properties.put(key, r[b]);
       } else if ((o.extensible || o.properties.containsKey(key)) && o.writable(key)) {
         if (o.array) o.write(key, r[b], true);
         else o.write(key, r[b]);
@@ -4842,7 +4884,7 @@ public final class Engine {
         return;
       }
       if (r[a] instanceof Obj o) {
-        Object value = o.get(key);
+        Object value = key instanceof Brand ? o.properties.get(key) : o.get(key);
         if (value instanceof Cell mapped) {
           r[d] = mapped.get();
           return;
@@ -4876,7 +4918,8 @@ public final class Engine {
       var d = i.dest();
       var data = i.data();
       var r = f.regs;
-      r[d] = createClass((ClassBody) data, f);
+      r[d] = createClass((ClassBody) data, f, i.left() != 0);
+      if (i.left() != 0) f.env = f.env.parent;
     }
 
     void opNAME(Frame f) {
@@ -5230,8 +5273,8 @@ public final class Engine {
                     || f.result instanceof Error)) {
               if (f.callee.derived && f.result != UNDEFINED)
                 throw new Error("TypeError", "Invalid derived constructor return");
-              if (f.receiver == EMPTY) throw new Error("ReferenceError", "Missing super call");
-              f.result = f.receiver;
+              f.result = f.receiver instanceof DerivedThis binding ? binding.value : f.receiver;
+              if (f.result == EMPTY) throw new Error("ReferenceError", "Missing super call");
             }
             if (top == null) return f.result;
             if (f.dest != Frame.DISCARD) top.regs[f.dest] = f.result;

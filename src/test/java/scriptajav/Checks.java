@@ -465,6 +465,23 @@ public class Checks {
         eval(
             "function f(){} f.prototype;"
                 + " Object.getOwnPropertyDescriptor(f,'prototype').configurable;"));
+    eq(
+        true,
+        eval(
+            "class B{} class C extends B{constructor(){let"
+                + " f=()=>this;(()=>super())();this.ok=f()===this}}new C().ok;"));
+    fails(
+        "TypeError",
+        () ->
+            eval(
+                "class B{constructor(o){return o}}class C extends B{#x;}let o={};new C(o);new"
+                    + " C(o);"));
+    eq(
+        4d,
+        eval(
+            "let x;class B{constructor(){return new"
+                + " Proxy({},{defineProperty(o,k,d){x=d.value;return true}})}}class C extends"
+                + " B{y=4}new C();x;"));
     fileChecks();
     typedCalls();
     // Exercise a jump spanning several generated methods in both directions.

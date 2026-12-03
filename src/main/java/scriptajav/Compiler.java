@@ -1212,8 +1212,10 @@ final class Compiler {
         type();
       } while (take(","));
     }
-    need("{");
+    if (!take("{")) throw early("Invalid class heritage or missing class body");
     var methods = new ArrayList<ClassMethod>();
+    int privateScope = mark();
+    emit(Op.ENTER, 0, 0, 0, null);
     privateUses.push(new HashSet<>());
     Map<String, Boolean> privateStatic = new HashMap<>();
     Map<String, Set<Op>> privateKeys = new HashMap<>();
@@ -1299,6 +1301,9 @@ final class Compiler {
         methods.add(new ClassMethod(key, isStatic, kind, code));
       }
     }
+    var privateBindings = new LinkedHashMap<String, Binding>();
+    for (String key : privateKeys.keySet()) privateBindings.put(key, new Binding(true, null));
+    patch(privateScope, Map.copyOf(privateBindings));
     var uses = privateUses.pop();
     uses.removeAll(privateKeys.keySet());
     if (!privateUses.isEmpty()) privateUses.peek().addAll(uses);
@@ -1322,7 +1327,7 @@ final class Compiler {
         emit(
             Op.CLASS,
             builder.alloc(),
-            0,
+            privateKeys.isEmpty() ? 0 : 1,
             0,
             new ClassBody(id, null, constructor, List.copyOf(methods), base, implicit));
     if (id != null) emit(Op.LEAVE, 0, 0, 0, null);
@@ -1687,7 +1692,7 @@ final class Compiler {
       while (true) {
         if (token.equals("(") || token.equals("[")) bindingGroup();
         else if (take(".")) {
-          if (!identifier(token)) throw syntax("Expected property");
+          if (!identifier(token) && !token.startsWith("#")) throw syntax("Expected property");
           advance();
         } else break;
       }
@@ -2122,7 +2127,8 @@ final class Compiler {
         emit(Op.INIT, 0, r, 0, id);
       } while (take(","));
     } else if (token.equals("return")) {
-      if (scope == null || builder == root) throw early("Illegal return");
+      if (scope == null || builder == root || builder.classInitializer && !builder.arrow)
+        throw early("Illegal return");
       advance();
       boolean newline = lineBefore;
       int r =
