@@ -482,6 +482,24 @@ public class Checks {
             "let x;class B{constructor(){return new"
                 + " Proxy({},{defineProperty(o,k,d){x=d.value;return true}})}}class C extends"
                 + " B{y=4}new C();x;"));
+    eq(
+        8d,
+        eval(
+            "function inc(_,ctx){return {init:x=>x+1}} function twice(f){return function(){return"
+                + " 2*f.call(this)}} class C{@inc accessor x=3; @twice getX(){return this.x}}new"
+                + " C().getX();"));
+    eq(
+        "C",
+        eval(
+            "function tag(value,ctx){ctx.addInitializer(function(){this.tag=ctx.name})}@tag class"
+                + " C{} C.tag;"));
+    eq(
+        2d,
+        eval(
+            "let read;function inspect(_,ctx){read=ctx.access.get}class C{@inspect #x=2}read(new"
+                + " C());"));
+    fails("TypeError", () -> eval("function bad(){return 3}@bad class C{}"));
+    eq("X", eval("const X=(class {});X.name;"));
     fileChecks();
     typedCalls();
     // Exercise a jump spanning several generated methods in both directions.

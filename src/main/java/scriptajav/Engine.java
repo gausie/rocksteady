@@ -212,7 +212,11 @@ public final class Engine {
     }
   }
 
-  private record Element(Object key, Op kind, Closure fn) {}
+  private record Element(Object key, Op kind, Object fn, List<Object> transforms) {
+    Element(Object key, Op kind, Object fn) {
+      this(key, kind, fn, List.of());
+    }
+  }
 
   private static final class Closure extends Obj {
     final Code code;
@@ -972,7 +976,7 @@ public final class Engine {
 
     private void installMethod(Obj target, Element member) {
       Object key = member.key;
-      Closure fn = member.fn;
+      Object fn = member.fn;
       if (key instanceof Brand) {
         Object old = target.properties.get(key);
         if (!target.extensible
@@ -1008,6 +1012,7 @@ public final class Engine {
         if (e.kind == Op.ENTER) invokeCallback(e.fn, target);
         if (e.kind == Op.INIT) {
           Object v = e.fn == null ? UNDEFINED : invokeCallback(e.fn, target);
+          for (Object transform : e.transforms) v = invokeCallback(transform, target, v);
           if (e.key instanceof Brand) {
             if (!target.extensible || target.properties.containsKey(e.key))
               throw new Error("TypeError", "Cannot install private field");
@@ -1030,7 +1035,174 @@ public final class Engine {
       return key instanceof Integer slot ? propertyKey(frame.regs[slot]) : key;
     }
 
-    private Closure createClass(ClassBody body, Frame frame, boolean privateScope) {
+    private Object checkedDecoratorFunction(Object value) {
+      if (!typeOf(value).equals("function"))
+        throw new Error("TypeError", "Expected decorator function");
+      return value;
+    }
+
+    private Object decorate(
+        Decorator decorator,
+        Object[] registers,
+        Object value,
+        String kind,
+        Object name,
+        ClassMethod member,
+        Object key,
+        List<Element> extra) {
+      Obj context = new Obj(this, objectPrototype);
+      context.write("kind", kind);
+      context.write("name", name);
+      if (member != null) {
+        context.write("static", member.isStatic());
+        boolean hidden = key instanceof Brand;
+        context.write("private", hidden);
+        Obj access = new Obj(this, objectPrototype);
+        context.write("access", access);
+        method(
+            access,
+            "has",
+            1,
+            (self, args) -> {
+              Obj o = requireObject(arg(args, 0));
+              return hidden ? o.properties.containsKey(key) : o.has(key);
+            });
+        if (!kind.equals("setter"))
+          method(
+              access,
+              "get",
+              1,
+              (self, args) -> {
+                Obj o = requireObject(arg(args, 0));
+                if (!hidden) return read(o, key);
+                if (!o.properties.containsKey(key))
+                  throw new Error("TypeError", "Invalid private receiver");
+                Object v = o.properties.get(key);
+                return v instanceof Accessor a ? invokeCallback(a.read, o) : v;
+              });
+        if (!kind.equals("method") && !kind.equals("getter"))
+          method(
+              access,
+              "set",
+              2,
+              (self, args) -> {
+                Obj o = requireObject(arg(args, 0));
+                Object v = arg(args, 1);
+                if (!hidden) assign(o, key, v);
+                else if (!o.properties.containsKey(key))
+                  throw new Error("TypeError", "Invalid private receiver");
+                else if (o.properties.get(key) instanceof Accessor a) invokeCallback(a.write, o, v);
+                else o.properties.put(key, v);
+                return UNDEFINED;
+              });
+      }
+      boolean[] open = {true};
+      method(
+          context,
+          "addInitializer",
+          1,
+          (self, args) -> {
+            if (!open[0]) throw new Error("TypeError", "Decorator has returned");
+            extra.add(new Element(null, Op.ENTER, checkedDecoratorFunction(arg(args, 0))));
+            return UNDEFINED;
+          });
+      try {
+        return invokeCallback(
+            registers[decorator.function()],
+            decorator.receiver() < 0 ? UNDEFINED : registers[decorator.receiver()],
+            value,
+            context);
+      } finally {
+        open[0] = false;
+      }
+    }
+
+    private void decoratedMember(
+        ClassMethod spec,
+        Object[] registers,
+        Object key,
+        String name,
+        Closure fn,
+        Obj home,
+        List<Element> fields,
+        List<Element> leading) {
+      boolean field = spec.kind() == Op.INIT;
+      String kind =
+          spec.accessor()
+              ? "accessor"
+              : switch (spec.kind()) {
+                case GETTER -> "getter";
+                case SETTER -> "setter";
+                case INIT -> "field";
+                default -> "method";
+              };
+      List<Element> extra = field ? new ArrayList<>() : leading;
+      List<Object> transforms = new ArrayList<>();
+      Object current = field ? UNDEFINED : fn;
+      Object storage = key;
+      Obj pair = null;
+      if (spec.accessor()) {
+        Brand slot = new Brand();
+        storage = slot;
+        pair = new Obj(this, objectPrototype);
+        method(
+            pair,
+            "get",
+            0,
+            (self, args) -> {
+              Obj o = requireObject(self);
+              if (!o.properties.containsKey(slot))
+                throw new Error("TypeError", "Invalid accessor receiver");
+              return o.properties.get(slot);
+            });
+        method(
+            pair,
+            "set",
+            1,
+            (self, args) -> {
+              Obj o = requireObject(self);
+              if (!o.properties.containsKey(slot))
+                throw new Error("TypeError", "Invalid accessor receiver");
+              o.properties.put(slot, arg(args, 0));
+              return UNDEFINED;
+            });
+        current = pair;
+      }
+      for (Decorator dec : spec.decorators()) {
+        Object replacement =
+            decorate(
+                dec, registers, current, kind, key instanceof Brand ? name : key, spec, key, extra);
+        if (replacement == UNDEFINED) continue;
+        if (spec.accessor()) {
+          Obj result = requireObject(replacement);
+          for (String prop : List.of("get", "set", "init")) {
+            Object v = read(result, prop);
+            if (v == UNDEFINED) continue;
+            checkedDecoratorFunction(v);
+            if (prop.equals("init")) transforms.addFirst(v);
+            else pair.write(prop, v);
+          }
+        } else if (field) transforms.addFirst(checkedDecoratorFunction(replacement));
+        else current = checkedDecoratorFunction(replacement);
+      }
+      if (pair != null) {
+        for (Op op : List.of(Op.GETTER, Op.SETTER)) {
+          Element e = new Element(key, op, pair.get(op == Op.GETTER ? "get" : "set"));
+          if (key instanceof Brand) fields.add(e);
+          else installMethod(home, e);
+        }
+      }
+      if (field) {
+        fields.add(new Element(storage, Op.INIT, fn, List.copyOf(transforms)));
+        fields.addAll(extra);
+      } else {
+        Element e = new Element(key, spec.kind(), current);
+        if (key instanceof Brand) fields.add(e);
+        else installMethod(home, e);
+      }
+    }
+
+    private Object createClass(ClassBody body, Frame frame, boolean privateScope) {
       Env outer = frame.env;
       Object[] registers = frame.regs;
       Env scope = new Env(outer);
@@ -1064,6 +1236,7 @@ public final class Engine {
       prototype.setAttributes("constructor", Attributes.METHOD);
       var statics = new ArrayList<Element>();
       ctor.initializers = new ArrayList<>();
+      List<Element> beforeStatic = null, beforeInstance = null;
       for (ClassMethod spec : body.methods()) {
         Object key = spec.name();
         String name;
@@ -1085,13 +1258,45 @@ public final class Engine {
               (spec.kind() == Op.GETTER ? "get " : spec.kind() == Op.SETTER ? "set " : "") + name);
           fn.setAttributes("name", Attributes.INFO);
         }
+        if (spec.accessor() || !spec.decorators().isEmpty()) {
+          if (beforeStatic == null) {
+            beforeStatic = new ArrayList<>();
+            beforeInstance = new ArrayList<>();
+          }
+          decoratedMember(
+              spec,
+              registers,
+              key,
+              name,
+              fn,
+              spec.isStatic() ? ctor : prototype,
+              spec.isStatic() ? statics : ctor.initializers,
+              spec.isStatic() ? beforeStatic : beforeInstance);
+          continue;
+        }
         Element e = new Element(key, spec.kind(), fn);
         if (spec.kind() == Op.INIT || spec.kind() == Op.ENTER || key instanceof Brand)
           (spec.isStatic() ? statics : ctor.initializers).add(e);
         else installMethod(spec.isStatic() ? ctor : prototype, e);
       }
+      if (beforeStatic != null) {
+        statics.addAll(0, beforeStatic);
+        ctor.initializers.addAll(0, beforeInstance);
+      }
+      Obj result = ctor;
+      if (body.decorators().isEmpty()) {
+        initialize(ctor, statics);
+        return ctor;
+      }
+      List<Element> extra = new ArrayList<>();
+      for (Decorator dec : body.decorators()) {
+        Object replacement =
+            decorate(dec, registers, result, "class", ctor.get("name"), null, null, extra);
+        if (replacement != UNDEFINED) result = requireObject(checkedDecoratorFunction(replacement));
+      }
       initialize(ctor, statics);
-      return ctor;
+      initialize(result, extra);
+      return result;
     }
 
     boolean constructor(Obj o) {

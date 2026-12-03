@@ -147,7 +147,7 @@ final class Compiler {
           "&=", "^=");
   private static final Pattern TOKEN =
       Pattern.compile(
-          "[.][.][.]|[a-zA-Z_$][a-zA-Z_$0-9]*|(?:0[xX][0-9a-fA-F](?:_?[0-9a-fA-F])*+|0[bB][01](?:_?[01])*+|0[oO][0-7](?:_?[0-7])*+|0|[1-9](?:_?[0-9])*+)n|0[xX][0-9a-fA-F](?:_?[0-9a-fA-F])*+|0[bB][01](?:_?[01])*+|0[oO][0-7](?:_?[0-7])*+|(?:[0-9](?:_?[0-9])*+(?:\\.(?:[0-9](?:_?[0-9])*+)?)?|\\.[0-9](?:_?[0-9])*+)(?:[Ee][+-]?[0-9](?:_?[0-9])*+)?|[+][+]|--|>>>=?|>>=?|<<=?|[*][*]=?|[+*/%&|^-]=|&&=?|[|][|]=?|[?][?]=?|[~&|^]|[?][.](?![0-9])|[?]|=>|===?|!==?|<=|>=|\\[|\\]|[:(){}.,;=+*/%<>!-]");
+          "[.][.][.]|[a-zA-Z_$][a-zA-Z_$0-9]*|(?:0[xX][0-9a-fA-F](?:_?[0-9a-fA-F])*+|0[bB][01](?:_?[01])*+|0[oO][0-7](?:_?[0-7])*+|0|[1-9](?:_?[0-9])*+)n|0[xX][0-9a-fA-F](?:_?[0-9a-fA-F])*+|0[bB][01](?:_?[01])*+|0[oO][0-7](?:_?[0-7])*+|(?:[0-9](?:_?[0-9])*+(?:\\.(?:[0-9](?:_?[0-9])*+)?)?|\\.[0-9](?:_?[0-9])*+)(?:[Ee][+-]?[0-9](?:_?[0-9])*+)?|[+][+]|--|>>>=?|>>=?|<<=?|[*][*]=?|[+*/%&|^-]=|&&=?|[|][|]=?|[?][?]=?|[~&|^]|[?][.](?![0-9])|[?]|=>|===?|!==?|<=|>=|\\[|\\]|[@:(){}.,;=+*/%<>!-]");
   private static final Set<String> RESERVED =
       Set.of(
           ("break case catch class const continue debugger default delete do else enum export"
@@ -1176,7 +1176,66 @@ final class Compiler {
 
   private final Deque<Set<String>> privateUses = new ArrayDeque<>();
 
-  record ClassMethod(Object name, boolean isStatic, Op kind, Code code) {}
+  private List<Integer> callArguments() {
+    var args = new ArrayList<Integer>();
+    if (!take(")")) {
+      do {
+        if (take("...")) args.add(emit(Op.SPREAD, builder.alloc(), expression(1), 0, null));
+        else args.add(expression(1));
+      } while (take(",") && !token.equals(")"));
+      need(")");
+    }
+    return List.copyOf(args);
+  }
+
+  record Decorator(int function, int receiver) {}
+
+  record ClassMethod(
+      Object name,
+      boolean isStatic,
+      Op kind,
+      Code code,
+      List<Decorator> decorators,
+      boolean accessor) {}
+
+  private List<Decorator> decorators() {
+    if (!token.equals("@")) return List.of();
+    var list = new ArrayList<Decorator>();
+    while (take("@")) {
+      int fn, receiver = -1;
+      if (take("(")) {
+        fn = expression(1);
+        need(")");
+      } else {
+        fn = emit(Op.GET, builder.alloc(), 0, 0, name());
+        while (take(".")) {
+          Object key;
+          if (token.startsWith("#")) {
+            usePrivate(token);
+            key = new PrivateName(advance());
+          } else {
+            if (!identifier(token)) throw early("Expected decorator property");
+            key = advance();
+          }
+          receiver = fn;
+          fn = emit(Op.PROPERTY, builder.alloc(), receiver, 0, key);
+        }
+        if (take("(")) {
+          var args = callArguments();
+          fn = emit(Op.CALL, builder.alloc(), fn, receiver, args);
+          receiver = -1;
+        }
+      }
+      list.add(new Decorator(fn, receiver));
+    }
+    return list.reversed().stream().toList();
+  }
+
+  private int decoratedClass(boolean declaration) {
+    var decorators = decorators();
+    if (!take("class")) throw early("Expected decorated class");
+    return classBody(declaration, decorators);
+  }
 
   enum InferredName {
     FIELD
@@ -1186,7 +1245,8 @@ final class Compiler {
     ClassBody body = (ClassBody) builder.instructions.getLast().data;
     patch(
         mark() - 1,
-        new ClassBody(null, key, body.constructor, body.methods, body.base, body.implicit));
+        new ClassBody(
+            null, key, body.constructor, body.methods, body.base, body.implicit, body.decorators));
   }
 
   record ClassBody(
@@ -1195,9 +1255,14 @@ final class Compiler {
       Code constructor,
       List<ClassMethod> methods,
       int base,
-      boolean implicit) {}
+      boolean implicit,
+      List<Decorator> decorators) {}
 
   private int classBody(boolean declaration) {
+    return classBody(declaration, List.of());
+  }
+
+  private int classBody(boolean declaration, List<Decorator> decorators) {
     int classStart = lastEnd - 5;
     if (declaration && (token.equals("{") || token.equals("extends")))
       throw early("Missing class name");
@@ -1222,6 +1287,7 @@ final class Compiler {
     Code constructor = null;
     while (!take("}")) {
       if (take(";")) continue;
+      var annotations = decorators();
       boolean isStatic =
           token.equals("static")
               && source.startsWith(token, pos)
@@ -1232,18 +1298,29 @@ final class Compiler {
                   });
       if (isStatic) advance();
       if (isStatic && take("{")) {
+        if (!annotations.isEmpty()) throw early("Decorated static block");
         Builder parent = builder;
         builder = new Builder();
         builder.classInitializer = true;
         block(false);
-        methods.add(new ClassMethod(null, true, Op.ENTER, finish(List.of())));
+        methods.add(new ClassMethod(null, true, Op.ENTER, finish(List.of()), List.of(), false));
         builder = parent;
         continue;
       }
+      boolean accessor =
+          token.equals("accessor")
+              && source.startsWith("accessor", pos)
+              && probe(
+                  () -> {
+                    advance();
+                    return !lineBefore && !Set.of("(", "=", ";", "}").contains(token);
+                  });
+      if (accessor) advance();
       int methodStart = pos;
-      boolean async = methodAsync(), gen = take("*");
+      boolean async = !accessor && methodAsync(), gen = take("*");
       Op kind = Op.DEFINE;
       if (!async
+          && !accessor
           && !gen
           && source.startsWith(token, pos)
           && (token.equals("get") || token.equals("set"))
@@ -1285,11 +1362,13 @@ final class Compiler {
         }
         if (!take(";") && !lineBefore && !token.equals("}"))
           throw early("Missing class field separator");
-        methods.add(new ClassMethod(key, isStatic, Op.INIT, init));
+        methods.add(new ClassMethod(key, isStatic, Op.INIT, init, annotations, accessor));
         continue;
       }
+      if (accessor) throw early("Accessor requires a field");
       boolean constructorKey = !isStatic && key.equals("constructor");
-      if (constructorKey && (gen || async)) throw early("Invalid class constructor");
+      if (constructorKey && (gen || async || !annotations.isEmpty()))
+        throw early("Invalid class constructor");
       Code code = function(gen, async, methodStart, true, constructorKey && base >= 0);
       if (kind == Op.GETTER && !code.params.isEmpty()
           || kind == Op.SETTER && code.params.size() != 1) throw early("Invalid accessor arity");
@@ -1298,7 +1377,7 @@ final class Compiler {
         constructor = code;
       } else {
         if (isStatic && key.equals("prototype")) throw early("Invalid static property");
-        methods.add(new ClassMethod(key, isStatic, kind, code));
+        methods.add(new ClassMethod(key, isStatic, kind, code, annotations, false));
       }
     }
     var privateBindings = new LinkedHashMap<String, Binding>();
@@ -1329,7 +1408,7 @@ final class Compiler {
             builder.alloc(),
             privateKeys.isEmpty() ? 0 : 1,
             0,
-            new ClassBody(id, null, constructor, List.copyOf(methods), base, implicit));
+            new ClassBody(id, null, constructor, List.copyOf(methods), base, implicit, decorators));
     if (id != null) emit(Op.LEAVE, 0, 0, 0, null);
     if (declaration) emit(Op.INIT, 0, result, 0, id);
     return result;
@@ -1365,7 +1444,15 @@ final class Compiler {
   record NamedFunction(String id, Code code) {}
 
   private int named(Object key) {
-    boolean classExpression = token.equals("class");
+    boolean classExpression =
+        token.equals("class")
+            || token.equals("@")
+            || token.equals("(")
+                && probe(
+                    () -> {
+                      while (take("(")) {}
+                      return token.equals("class") || token.equals("@");
+                    });
     int start = mark();
     int result = expression(1);
     var last = builder.instructions.getLast();
@@ -2077,6 +2164,10 @@ final class Compiler {
     }
     if (!declarations && (token.equals("function") || asyncFunction()))
       throw early("Function declaration in single statement");
+    if (declarations && token.equals("@")) {
+      decoratedClass(true);
+      return;
+    }
     if (declarations && take("class")) {
       classBody(true);
       return;
@@ -2707,7 +2798,8 @@ final class Compiler {
           break;
         }
       }
-    } else if (take("class")) r = classBody(false);
+    } else if (token.equals("@")) r = decoratedClass(false);
+    else if (take("class")) r = classBody(false);
     else if (builder.async && take("await")) {
       if (builder.formal) throw early("Await in async parameters");
       if (Set.of(";", ")", "]", "}", ",", ":", "").contains(token))
@@ -2846,14 +2938,7 @@ final class Compiler {
         var ref = builder.instructions.getLast();
         boolean direct = !construct && ref.op == Op.GET && ref.dest == r && "eval".equals(ref.data);
         if (direct) builder.usesArguments = true;
-        var args = new ArrayList<Integer>();
-        if (!take(")")) {
-          do {
-            if (take("...")) args.add(emit(Op.SPREAD, builder.alloc(), expression(1), 0, null));
-            else args.add(expression(1));
-          } while (take(",") && !token.equals(")"));
-          need(")");
-        }
+        var args = callArguments();
         r =
             emit(
                 construct ? Op.CONSTRUCT : direct ? Op.EVAL : Op.CALL,
