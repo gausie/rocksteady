@@ -2668,6 +2668,8 @@ final class Compiler {
               return token.equals("(")
                   || take(".") && (token.equals("defer") || token.equals("source"));
             })) throw early("Import call is not a constructor");
+    if (token.equals("import") && !source.startsWith("import", pos))
+      throw early("Escaped import keyword");
     if (!construct && take("import")) {
       dynamicImport = true;
       String mode = take(".") ? advance() : "evaluation";
@@ -2800,7 +2802,9 @@ final class Compiler {
       }
     } else if (token.equals("@")) r = decoratedClass(false);
     else if (take("class")) r = classBody(false);
-    else if (builder.async && take("await")) {
+    else if (builder.async && token.equals("await")) {
+      if (!source.startsWith("await", pos)) throw early("Escaped await keyword");
+      advance();
       if (builder.formal) throw early("Await in async parameters");
       if (Set.of(";", ")", "]", "}", ",", ":", "").contains(token))
         throw early("Missing await operand");
@@ -2937,7 +2941,11 @@ final class Compiler {
       } else if (take("(")) {
         var ref = builder.instructions.getLast();
         boolean direct = !construct && ref.op == Op.GET && ref.dest == r && "eval".equals(ref.data);
-        if (direct) builder.usesArguments = true;
+        if (direct) {
+          builder.usesArguments = true;
+          // Direct eval can introduce import() even if this script contains none.
+          dynamicImport = true;
+        }
         var args = callArguments();
         r =
             emit(

@@ -508,6 +508,14 @@ public class Checks {
     fails(
         "Cancelled",
         () -> new Engine.Realm(1000).run(Engine.compile("function f(){return f()} f()")));
+    var importsRealm = new Engine.Realm();
+    importsRealm.run(
+        Engine.compile("var seen;eval(\"import('value')\").then(m=>seen=String(m));"),
+        "main",
+        id -> "export function toString(){return 'ok'}");
+    importsRealm.drainJobs();
+    eq("ok", importsRealm.run(Engine.compile("seen;")));
+    fails("SyntaxError", () -> Engine.compile("im" + (char) 92 + "u0070ort('file')"));
     fileChecks();
     typedCalls();
     // Exercise a jump spanning several generated methods in both directions.

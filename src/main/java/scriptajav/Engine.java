@@ -324,9 +324,7 @@ public final class Engine {
   static Object ordinaryPrimitive(Obj obj, boolean stringFirst) {
     for (int i = 0; i < 2; i++) {
       String key = (i == 0) == stringFirst ? "toString" : "valueOf";
-      Object fn = obj.get(key);
-      if (fn instanceof Accessor a)
-        fn = a.read == null ? UNDEFINED : obj.owner.invokeCallback(a.read, obj);
+      Object fn = obj.owner.read(obj, key);
       if (!typeOf(fn).equals("function")) continue;
       Object result = obj.owner.invokeCallback(fn, obj);
       if (!(result instanceof Obj || result instanceof Host || result instanceof Error))
@@ -656,10 +654,15 @@ public final class Engine {
   private static final class Env {
     Set<String> imports = Set.of();
     final Env parent;
-    final Map<String, Cell> cells = new HashMap<>();
+    final Map<String, Cell> cells;
 
     Env(Env parent) {
+      this(parent, new HashMap<>());
+    }
+
+    Env(Env parent, Map<String, Cell> cells) {
       this.parent = parent;
+      this.cells = cells;
     }
 
     Cell writable(String id) {
@@ -3638,7 +3641,7 @@ public final class Engine {
       if (instantiateVars) {
         for (String id : f.code.vars()) {
           var prior = f.env.cells.get(id);
-          if (f.env == globals && prior != null && !prior.variable)
+          if (f.env.cells == globals.cells && prior != null && !prior.variable)
             throw new Error("SyntaxError", "Duplicate " + id);
         }
         for (String id : f.code.vars()) {
@@ -3648,7 +3651,7 @@ public final class Engine {
             if (parameter != null) variable.value = parameter.value;
           }
           variable.variable = true;
-          if (f.env == globals) globalObject.properties.put(id, variable);
+          if (f.env.cells == globals.cells) globalObject.properties.put(id, variable);
         }
       }
       for (var entry : bindings.entrySet()) {
@@ -3665,7 +3668,8 @@ public final class Engine {
         var cell = new Cell(binding.constant(), v);
         cell.variable = binding.function() != null;
         f.env.cells.put(entry.getKey(), cell);
-        if (f.env == globals && cell.variable) globalObject.properties.put(entry.getKey(), cell);
+        if (f.env.cells == globals.cells && cell.variable)
+          globalObject.properties.put(entry.getKey(), cell);
       }
     }
 
@@ -3815,6 +3819,17 @@ public final class Engine {
       Obj namespace;
       boolean evaluated;
       Error failed;
+      List<ModuleInstance> importers;
+
+      // An already executed member of a cycle shares its root's failure.
+      // Only follow eager edges. Deferred importers may never touch this namespace.
+      void recordFailure(Error error) {
+        if (failed != null) return;
+        failed = error;
+        if (importers != null)
+          for (var importer : importers)
+            if (importer.evaluated || importer.evaluating) importer.recordFailure(error);
+      }
 
       Obj namespaceReference() {
         if (namespace == null) namespace = new ModuleNamespace(null);
@@ -3866,7 +3881,7 @@ public final class Engine {
           } else execute(frame);
           evaluated = true;
         } catch (Error e) {
-          failed = e;
+          recordFailure(e);
           throw e;
         } finally {
           evaluating = false;
@@ -3933,6 +3948,34 @@ public final class Engine {
         this.resolver = resolver;
       }
 
+      // Jobs run while a module is suspended at top-level await. Queue concurrent
+      // requests in arrival order until the first evaluation has completed.
+      final Map<String, List<Promise>> pendingImports = new HashMap<>();
+
+      void importNamespace(String id, Promise promise) {
+        if (id == null) throw new Error("TypeError", "Unknown module");
+        List<Promise> requests = pendingImports.get(id);
+        if (requests != null) {
+          requests.add(promise);
+          return;
+        }
+        requests = new ArrayList<>();
+        requests.add(promise);
+        pendingImports.put(id, requests);
+        Obj namespace;
+        try {
+          namespace = load(id).namespace();
+        } catch (Error e) {
+          Error failure =
+              e.kind.equals("ResolutionError") ? new Error("TypeError", e.getMessage()) : e;
+          for (Promise p : requests) reject(p, failure);
+          return;
+        } finally {
+          pendingImports.remove(id);
+        }
+        for (Promise p : requests) p.resolve(namespace, false);
+      }
+
       ModuleInstance load(String id) {
         return load(id, false);
       }
@@ -3957,6 +4000,11 @@ public final class Engine {
         }
         // Cyclic namespace imports can refer to bindings linked later in the graph.
         for (ModuleInstance instance : order) {
+          for (var edge : instance.edges)
+            if (!edge.deferred) {
+              if (edge.target.importers == null) edge.target.importers = new ArrayList<>();
+              edge.target.importers.add(instance);
+            }
           if (instance.namespace != null) instance.namespace();
           if (instance.deferredBinding != null) instance.deferredNamespace();
         }
@@ -4014,6 +4062,10 @@ public final class Engine {
                 if (i.data().equals("source"))
                   throw new Error("SyntaxError", "Module has no source representation");
                 boolean deferred = i.data().equals("defer");
+                if (!deferred && moduleType == null) {
+                  origin.graph.importNamespace(id, p);
+                  return;
+                }
                 ModuleInstance module =
                     moduleType == null
                         ? origin.graph.load(id, deferred)
@@ -4161,8 +4213,11 @@ public final class Engine {
       if (!script.dynamicImport) return run(script);
       return boundary(
           () -> {
-            Env env = new Env(globals);
-            env.cells.put("@origin", new Cell(true, new Origin(new Graph(resolver), id)));
+            // Each script captures its own resolver, while global declarations
+            // remain visible to other scripts and indirect eval in this realm.
+            Env origin = new Env(null);
+            origin.cells.put("@origin", new Cell(true, new Origin(new Graph(resolver), id)));
+            Env env = new Env(origin, globals.cells);
             Frame f = new Frame(script.code, env, Frame.SCRIPT);
             f.receiver = globalObject;
             return execute(f);
