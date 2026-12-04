@@ -508,6 +508,17 @@ public class Checks {
     fails(
         "Cancelled",
         () -> new Engine.Realm(1000).run(Engine.compile("function f(){return f()} f()")));
+    var liveImports = new Engine.Realm();
+    liveImports.run(
+        Engine.compile(
+            "let seen=false;Promise.all([import('counter'),import('counter')]).then(([a,b])=>{seen=a===b&&runs===1&&a.x===1&&update()===2&&b.x===2});"),
+        "entry",
+        id -> "globalThis.runs=(globalThis.runs||0)+1;export let x=1;globalThis.update=()=>++x;");
+    liveImports.drainJobs();
+    eq(true, liveImports.run(Engine.compile("seen;")));
+    eq("number", eval("globalThis.added=1;added++;typeof added;"));
+    fails(
+        "ReferenceError", () -> eval("globalThis.removed=1;delete globalThis.removed;removed=2;"));
     var importsRealm = new Engine.Realm();
     importsRealm.run(
         Engine.compile("var seen;eval(\"import('value')\").then(m=>seen=String(m));"),

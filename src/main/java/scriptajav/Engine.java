@@ -684,7 +684,7 @@ public final class Engine {
           throw new Error("ReferenceError", "Uninitialized " + id, Error.Origin.UNINITIALIZED);
         return c;
       }
-      throw new Error("ReferenceError", "Unknown " + id);
+      return null;
     }
 
     Cell resolve(String id) {
@@ -5012,7 +5012,7 @@ public final class Engine {
       var r = f.regs;
 
       Cell cell = f.env.find((String) data);
-      r[d] = cell == null ? "undefined" : typeOf(cell.get());
+      r[d] = typeOf(cell == null ? read(globalObject, data) : cell.get());
     }
 
     void opMOVE(Frame f) {
@@ -5060,7 +5060,10 @@ public final class Engine {
       var d = i.dest();
       var data = i.data();
       var r = f.regs;
-      r[d] = f.env.resolve((String) data).get();
+      Cell cell = f.env.find((String) data);
+      if (cell != null) r[d] = cell.get();
+      else if (globalObject.has(data)) r[d] = read(globalObject, data);
+      else throw new Error("ReferenceError", "Unknown " + data);
     }
 
     void opSET(Frame f) {
@@ -5070,6 +5073,11 @@ public final class Engine {
       var r = f.regs;
 
       var cell = f.env.writable((String) data);
+      if (cell == null) {
+        if (!globalObject.has(data)) throw new Error("ReferenceError", "Unknown " + data);
+        assign(globalObject, data, r[a]);
+        return;
+      }
       if (cell.constant) throw new Error("TypeError", "Assignment to constant " + data);
       cell.value = r[a];
     }
