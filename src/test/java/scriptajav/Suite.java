@@ -18,13 +18,6 @@ public class Suite {
             key -> {
               try {
                 String source = Files.readString(Path.of("test262/harness", key));
-                // The upstream helper uses a sloppy Function solely to obtain the global object.
-                if (key.equals("fnGlobalObject.js")) {
-                  String legacy = "Function(\"return this;\")()";
-                  if (!source.contains(legacy))
-                    throw new IllegalStateException("Review changed global helper");
-                  source = source.replace(legacy, "globalThis");
-                }
                 return Optional.of(Engine.compile(source));
               } catch (Engine.Error e) {
                 return Optional.empty();
@@ -55,6 +48,16 @@ public class Suite {
 
   static String run(
       String source, Map<String, Object> meta, List<?> flags, Path file, StringBuilder evidence) {
+    return run(source, meta, flags, file, evidence, null);
+  }
+
+  static String run(
+      String source,
+      Map<String, Object> meta,
+      List<?> flags,
+      Path file,
+      StringBuilder evidence,
+      StrictProfile.Run profile) {
     Map<?, ?> negative = (Map<?, ?>) meta.getOrDefault("negative", Map.of());
     Object phase = negative.get("phase");
     boolean module = flags.contains("module");
@@ -101,8 +104,10 @@ public class Suite {
       setup(realm);
       if (async) realm.run(include("doneprintHandle.js"));
       try {
-        for (Object name : (List<?>) meta.getOrDefault("includes", List.of()))
-          realm.run(include(name.toString()));
+        for (Object name : (List<?>) meta.getOrDefault("includes", List.of())) {
+          String replacement = profile == null ? null : profile.lookup("harness/" + name);
+          realm.run(replacement == null ? include(name.toString()) : Engine.compile(replacement));
+        }
       } catch (Engine.Error e) {
         return "unsupported-harness";
       }
@@ -124,6 +129,15 @@ public class Suite {
             public String source(String id) {
               if (id.equals(file.toString())) return source;
               try {
+                if (profile != null) {
+                  String replacement =
+                      profile.lookup(
+                          "test/"
+                              + root.relativize(Path.of(id))
+                                  .toString()
+                                  .replace(java.io.File.separatorChar, '/'));
+                  if (replacement != null) return replacement;
+                }
                 var path = Path.of(id).toRealPath();
                 return path.startsWith(root.toRealPath()) ? Files.readString(path) : null;
               } catch (java.io.IOException e) {
@@ -159,7 +173,10 @@ public class Suite {
 
   public static void main(String[] args) throws Exception {
     var output = Path.of("build", args.length == 0 ? "suite.tsv" : args[0]);
+    var profile = new StrictProfile();
     try (var out = Files.newBufferedWriter(output);
+        var differences =
+            Files.newBufferedWriter(output.resolveSibling(output.getFileName() + ".profile.tsv"));
         var verified =
             Files.newBufferedWriter(output.resolveSibling(output.getFileName() + ".negative.tsv"));
         var files = Files.walk(root)) {
@@ -184,16 +201,16 @@ public class Suite {
                             ? List.of("default")
                             : List.of("default", "strict");
         for (String mode : modes) {
+          var variant =
+              new StrictProfile.Variant(
+                  root.relativize(file).toString().replace(java.io.File.separatorChar, '/'), mode);
+          var original =
+              mode.equals("strict") || mode.equals("module") ? profile.new Run(false) : null;
+          String input = mode.equals("strict") ? "'use strict';\n" + source : source;
           String status;
           StringBuilder evidence = meta.containsKey("negative") ? new StringBuilder() : null;
           try {
-            status =
-                run(
-                    mode.equals("strict") ? "'use strict';\n" + source : source,
-                    meta,
-                    flags,
-                    file,
-                    evidence);
+            status = run(input, meta, flags, file, evidence, original);
           } catch (RuntimeException | StackOverflowError e) {
             status = "runner-" + e.getClass().getSimpleName();
           }
@@ -209,9 +226,21 @@ public class Suite {
                     + "\t"
                     + evidence
                     + "\n");
-          out.write(root.relativize(file) + "\t" + mode + "\t" + status + "\n");
+          out.write(variant.path() + "\t" + mode + "\t" + status + "\n");
+          if (original == null) continue;
+          String prefix = variant.path() + "\t" + mode + "\t" + status + "\t";
+          if (profile.exclusions.containsKey(variant)) {
+            profile.seen.add(variant);
+            differences.write(prefix + "excluded\t" + profile.exclusions.get(variant) + "\n");
+          } else if (!original.used.isEmpty()) {
+            var shadow = profile.new Run(true);
+            String actual = run(input, meta, flags, file, null, shadow);
+            differences.write(prefix + actual + "\t" + String.join(",", shadow.used) + "\n");
+          }
         }
       }
     }
+    if (!profile.seen.equals(profile.exclusions.keySet()))
+      throw new IllegalStateException("Review missing excluded variants");
   }
 }

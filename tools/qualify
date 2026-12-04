@@ -63,6 +63,10 @@ lines = ['# Scriptajav qualification', '', 'Commit `'+sha+'`', '',
 lines.extend(f'| {status} | {n:,} |' for status,n in counts.most_common())
 if metric:=summary.get('strict_language'):
     lines.extend(['',f"Strict scripts and modules under test/language/ passed {metric['passes']:,} of {metric['variants']:,} variants ({metric['percent']:.2f}%)."])
+if profile:=summary.get('compatibility'):
+    lines.extend(['','Strict compatibility is reported separately from the upstream release gate.'])
+    for name,metric in profile.items():
+        lines.append(f"- {name.title()} passed {metric['passes']:,} of {metric['variants']:,} ({metric['percent']:.2f}%), including {metric['adapted']} additional passes with reviewed replacements and {metric['excluded']} exclusions from the denominator.")
 if summary.get('global_helper'):
     lines.extend(['','The runner uses globalThis in the Test262 fnGlobalObject helper. Guest sources remain strict.'])
 if negative_counts:
@@ -95,6 +99,8 @@ with tempfile.TemporaryDirectory() as tmp:
         bundle.write(report,archive.stem+'/QUALIFICATION.md')
         bundle.write(metrics/'summary.json',archive.stem+'/metrics.json')
         bundle.write(metrics/'suite.tsv.gz',archive.stem+'/suite.tsv.gz')
+        if 'compatibility' in summary:
+            bundle.write(metrics/'strict-profile.tsv.gz',archive.stem+'/strict-profile.tsv.gz')
         if (metrics/'verified-negative.tsv.gz').exists():
             bundle.write(metrics/'verified-negative.tsv.gz',archive.stem+'/verified-negative.tsv.gz')
         bundle.extractall(tmp)

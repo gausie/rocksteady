@@ -66,6 +66,7 @@ tasks.register('verifyGeneric', JavaExec) {
     args 'generic.tsv'
     doLast {
         if (file('build/suite.tsv').bytes != file('build/generic.tsv').bytes ||
+            file('build/suite.tsv.profile.tsv').bytes != file('build/generic.tsv.profile.tsv').bytes ||
             file('build/suite.tsv.negative.tsv').bytes != file('build/generic.tsv.negative.tsv').bytes) {
             throw new GradleException('Optimized and generic variant results differ')
         }
@@ -81,6 +82,7 @@ tasks.register('verifyEager', JavaExec) {
     args 'eager.tsv'
     doLast {
         if (file('build/suite.tsv').bytes != file('build/eager.tsv').bytes ||
+            file('build/suite.tsv.profile.tsv').bytes != file('build/eager.tsv.profile.tsv').bytes ||
             file('build/suite.tsv.negative.tsv').bytes != file('build/eager.tsv.negative.tsv').bytes) {
             throw new GradleException('Tiered and eager variant results differ')
         }

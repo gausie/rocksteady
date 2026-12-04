@@ -1163,13 +1163,22 @@ public class Checks {
       }
     }
     eq(7, count);
+    var profile = new StrictProfile();
+    var includes = Map.<String, Object>of("includes", List.of("fnGlobalObject.js"));
+    String check =
+        "assert.sameValue(fnGlobalObject(),globalThis);assert.sameValue(Function('return"
+            + " this;')(),undefined);";
+    eq("fail", Suite.run(check, includes, List.of()));
     eq(
         "harness-pass",
         Suite.run(
-            "assert.sameValue(fnGlobalObject(),globalThis);assert.sameValue(Function('return"
-                + " this;')(),undefined);",
-            Map.of("includes", List.of("fnGlobalObject.js")),
-            List.of()));
+            check,
+            includes,
+            List.of(),
+            Suite.root.resolve("entry.js"),
+            null,
+            profile.new Run(true)));
+    eq("fail", Suite.run(check, includes, List.of()));
     eq(
         "harness-pass",
         Suite.run(

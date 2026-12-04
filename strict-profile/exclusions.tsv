@@ -1,0 +1,29 @@
+236722a95a26ae37d89b5a2ae1ee32fa5936cadb8c40a1e36ec381bdc16cd48c	language/eval-code/indirect/always-non-strict.js	strict	Requires with and implicit global assignment in indirect eval
+7270b912abc8428efd826bfe9dc098dd963ba878623ea2a80961903d6fc0626a	language/eval-code/indirect/non-definable-global-function.js	strict	Requires indirect eval to reject declarations against restricted global properties
+ca08b70986c89729f5e6ac6cc8d6dbb965ba00fcbb7a9106627125d58950a83b	language/eval-code/indirect/non-definable-global-generator.js	strict	Requires indirect eval to reject declarations against restricted global properties
+a73e08fad3d88b9ad790da92bbf255365cdbd6d348759e64f1caf26f0256d058	language/eval-code/indirect/non-definable-global-var.js	strict	Requires a global var declaration on a non-extensible global object
+045e0e81bbc08bf23b6fe7e51b42187eb791280004d6b6c55dc926068d418c06	language/eval-code/indirect/realm.js	strict	Requires indirect eval to create a variable on another realm’s global object
+faa3ab5d1486de56b9cfd843f95ef5dcfad2475a8a147677f6564e4935b9f676	language/eval-code/indirect/var-env-func-init-global-new.js	strict	Requires indirect eval function declarations to create or update global bindings
+b7fd1a2d4204aee259bea82a9ecd16f72966cf1c0281f5ad78bfb84dee98e230	language/eval-code/indirect/var-env-func-init-global-update-configurable.js	strict	Requires indirect eval function declarations to create or update global bindings
+6e916b55962048ce784af650fcb16f1a78e8bab61689ea805f20bf37254f3edc	language/eval-code/indirect/var-env-func-init-global-update-non-configurable.js	strict	Requires indirect eval function declarations to create or update global bindings
+ed094932817614d5d0ea7bd5394ae8a1d9755e68a0d434fa65e3caed56651aa8	language/eval-code/indirect/var-env-func-init-multi.js	strict	Requires indirect eval function declarations to create or update global bindings
+648c1b37a651d2c9879133a9431a14b0a8d7e576925c9947ac053704df98923c	language/eval-code/indirect/var-env-func-non-strict.js	strict	Requires indirect eval function declarations to create or update global bindings
+8e1e59dfdc7776dcb5c08346ee39b788c0991a965b384913813a2af4741dd23a	language/eval-code/indirect/var-env-global-lex-non-strict.js	strict	Requires an indirect eval var declaration to conflict with a global lexical binding
+9a001f113d4436a9e4675e6a85cef04edece5de45289251abbe184ba1255de18	language/eval-code/indirect/var-env-var-init-global-exstng.js	strict	Requires indirect eval var declarations to create or update global bindings
+3a5ce18fff52bb66c638ab27e2c11e0c49abebe60b0ca9ba1faa9a089c91fc63	language/eval-code/indirect/var-env-var-init-global-new.js	strict	Requires indirect eval var declarations to create or update global bindings
+e648932c81c7b8037d3666d9adaa9e366bdfd2ccd65852d180dd1133830f9944	language/eval-code/indirect/var-env-var-non-strict.js	strict	Requires indirect eval var declarations to create or update global bindings
+e96479cd7eb9b7d343c6d9cd4a5955a5756216014946ad0568bc8dfa5de78135	language/expressions/this/S11.1.1_A4.1.js	strict	Requires a dynamically constructed function to receive the global object as this
+ad8ea82c131026779b0edfecb67d4dc6b4de546dd07642464d9ea8c09f21a409	language/function-code/10.4.3-1-13-s.js	strict	Requires a dynamically constructed function to receive the global object as this
+763095b80abae27f23e4e9b71a4975d3d3561c77c4e65695f68d3580a8a2c385	language/function-code/10.4.3-1-13gs.js	strict	Requires a dynamically constructed function to receive the global object as this
+f156615db8f8543bb7596782fc224282b938f8ad236450867590185bc520eb26	language/function-code/10.4.3-1-15-s.js	strict	Requires a dynamically constructed function to receive the global object as this
+6b92e7d09c6e430365b1969760f7b9827d5e4f8735604d67cf7079834d2d4503	language/function-code/10.4.3-1-15gs.js	strict	Requires a dynamically constructed function to receive the global object as this
+78dc248a3bc06895d0b17022d1c0e25d5e5e13106280862761b4e59dd17ff4ca	language/statements/function/13.0-12-s.js	strict	Requires the Function constructor to permit binding or assigning eval or arguments
+947eddddc0bdcd38d137d6f3157e849925dcbb012872ba796fb06ebf5f730d0d	language/statements/function/13.0_4-17gs.js	strict	Requires the Function constructor to permit binding or assigning eval or arguments
+5e6e37a3af179c10d4b3abfa71acee662fbe444039870923bbb4f8cd74cacc34	language/statements/variable/12.2.1-5-s.js	strict	Requires the Function constructor to permit binding or assigning eval or arguments
+9b88f813a13eea62b014674511801f1ae14afda77d5b3f025aa5192baaf88deb	language/statements/variable/12.2.1-6-s.js	strict	Requires the Function constructor to permit binding or assigning eval or arguments
+7280df67664ad4eeb42f9392d1ef1b21deff6487e8fb92fb9e4b110638315fbb	language/statements/variable/12.2.1-16-s.js	strict	Requires the Function constructor to permit binding or assigning eval or arguments
+36500112417971399138cf8addc39eb696d6c2fc9abcf074d2ba79ce68007dc4	language/statements/variable/12.2.1-17-s.js	strict	Requires the Function constructor to permit binding or assigning eval or arguments
+984badc49fad1459d7321ae279457d5fdeb91b2dce6355e0a3d0d44aef733ce9	language/statements/variable/12.2.1-9-s.js	strict	Requires indirect eval to permit binding or assigning eval or arguments
+4062cb95c2ebaf42ca9fbe5e0788d98e4e9b4b90092143119ed439de74aa39d7	language/statements/variable/12.2.1-10-s.js	strict	Requires indirect eval to permit binding or assigning eval or arguments
+e10339a4f5d5d65330494b5a4b10cbf678a7a6ad71947beb701737e8f5a65025	language/statements/variable/12.2.1-20-s.js	strict	Requires indirect eval to permit binding or assigning eval or arguments
+efba0167efcc36dd0104c6d209edfba162806e0e6fc4e53ce0ba8eee2cca35d2	language/statements/variable/12.2.1-21-s.js	strict	Requires indirect eval to permit binding or assigning eval or arguments

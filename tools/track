@@ -30,6 +30,7 @@ with tempfile.TemporaryDirectory() as tmp:
     log = subprocess.check_output(['./gradlew','-q','check','conformance','suite','benchmarks'],cwd=tmp,text=True,timeout=300)
     startup=json.loads(subprocess.check_output(['tools/file-benchmarks','--aot'],cwd=tmp,text=True,timeout=120))
     rows = (project/'build/suite.tsv').read_text()
+    differences = (project/'build/suite.tsv.profile.tsv').read_text()
     negatives = (project/'build/suite.tsv.negative.tsv').read_text()
 
 def parse(data):
@@ -60,7 +61,7 @@ for workload in ('order','loop','object'):
         if len(timings[name]) != 15 or len(allocations[name]) != 15:
             raise SystemExit('Incomplete benchmark ' + name)
 verified = collections.Counter(row.split('\t')[2] for row in negatives.splitlines())
-summary = dict(related_realms=True,language_budget=20000000,global_helper="globalThis",negative_schema=2,verified_negative=verified,file_startup=startup,harness="upstream",commit=sha,test262=pin,files=len(expected),variants=len(cases),
+summary = dict(related_realms=True,language_budget=20000000,negative_schema=2,verified_negative=verified,file_startup=startup,harness="upstream",commit=sha,test262=pin,files=len(expected),variants=len(cases),
     counts=collections.Counter(cases.values()),areas={},ns_per_invocation=timings,
     protocol="3x5-jvm",bind_ns=bindings,bytes_per_invocation=allocations,
     median_bytes={k:statistics.median(v) for k,v in allocations.items()},
@@ -81,11 +82,31 @@ for scope,prefix in [('strict_language','language/'),('strict_overall','')]:
     passed=sum(c['harness-pass'] for c in strict.values())
     summary[scope]=dict(passes=passed,variants=total,unresolved=total-passed,
                         percent=100*passed/total,modes=strict)
+# The release gate and historical raw fields always use the upstream report.
+changes={}
+for line in differences.splitlines():
+    path,mode,original,result,reason=line.split('\t')
+    key=path,mode
+    if key in changes or mode not in ('strict','module') or cases.get(key)!=original or not reason:
+        raise SystemExit('Inconsistent compatibility evidence '+line)
+    changes[key]=result
+summary['compatibility']={}
+for scope,prefix in [('language','language/'),('overall','')]:
+    selected={k:changes.get(k,v) for k,v in cases.items()
+              if k[0].startswith(prefix) and k[1] in ('strict','module')}
+    excluded=sum(v=='excluded' for v in selected.values())
+    total=len(selected)-excluded
+    passed=sum(v=='harness-pass' for v in selected.values())
+    adapted=sum(v=='harness-pass' and cases[k]!='harness-pass' for k,v in selected.items())
+    summary['compatibility'][scope]=dict(passes=passed,variants=total,unresolved=total-passed,
+        percent=100*passed/total,adapted=adapted,excluded=excluded,
+        rerun=sum(k in changes and v!='excluded' for k,v in selected.items()),
+        outcomes=collections.Counter(v for v in selected.values() if v!='excluded'))
 parents=git('show','-s','--format=%P',sha).split()
 if parents and (base/parents[0]/'summary.json').exists():
     prev=base/parents[0]
     previous=json.loads((prev/'summary.json').read_text())
-    if previous['test262']==pin and previous.get('harness')==summary['harness']:
+    if previous['test262']==pin and previous.get('harness')==summary['harness'] and previous.get('global_helper')==summary.get('global_helper'):
         with gzip.open(prev/'suite.tsv.gz','rt') as f:
             old=parse(f.read())
         for label,a,b in [('gained',cases,old),('lost',old,cases)]:
@@ -94,6 +115,8 @@ if parents and (base/parents[0]/'summary.json').exists():
             summary['strict_overall'][label]=sum(mode in ('strict','module') for _,mode in changed)
 dest=base/sha
 dest.mkdir(exist_ok=True)
+with gzip.open(dest/'strict-profile.tsv.gz','wt') as f:
+    f.write(differences)
 with gzip.open(dest/'suite.tsv.gz','wt') as f:
     f.write(rows)
 with gzip.open(dest/'verified-negative.tsv.gz','wt') as f:
