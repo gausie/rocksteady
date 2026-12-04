@@ -342,9 +342,27 @@ final class BinaryData {
           int n = b.size();
           int start = relative(arg(a, 0), n), end = arg(a, 1) == UNDEFINED ? n : relative(a[1], n);
           b.check();
-          Buffer out = new Buffer(r, proto, Math.max(end - start, 0), -1, shared);
+          int count = Math.max(end - start, 0);
+          Object constructor = r.read(b, "constructor");
+          Object species =
+              constructor == UNDEFINED
+                  ? UNDEFINED
+                  : r.read(r.requireObject(constructor), r.speciesKey);
+          Buffer out;
+          if (species == UNDEFINED || species == null || species == ctor)
+            out = new Buffer(r, proto, count, -1, shared);
+          else {
+            Obj selected = r.requireObject(species);
+            if (!r.constructor(selected)) throw type();
+            out =
+                checked(
+                    r.constructReflect(selected, new Object[] {(double) count}, selected), shared);
+            out.check();
+            if (out == b || out.size() < count) throw type();
+          }
+          b.check();
           if (b.size() > start)
-            System.arraycopy(b.bytes, start, out.bytes, 0, Math.min(b.size() - start, out.size()));
+            System.arraycopy(b.bytes, start, out.bytes, 0, Math.min(b.size() - start, count));
           return out;
         });
     if (shared) return;

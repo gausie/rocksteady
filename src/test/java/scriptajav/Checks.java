@@ -516,6 +516,14 @@ public class Checks {
     importsRealm.drainJobs();
     eq("ok", importsRealm.run(Engine.compile("seen;")));
     fails("SyntaxError", () -> Engine.compile("im" + (char) 92 + "u0070ort('file')"));
+    eq(true, eval("class W extends WeakRef{}let o={};new W(o).deref()===o;"));
+    eq(true, eval("class B extends ArrayBuffer{}new B(3).slice(1) instanceof B;"));
+    eq("4.20e+1", eval("class N extends Number{}new N(42).toExponential(2);"));
+    eq(
+        6d,
+        eval(
+            "class G extends (function*(){}).constructor{}let g=new G('a','yield"
+                + " a*2');g(3).next().value;"));
     fileChecks();
     typedCalls();
     // Exercise a jump spanning several generated methods in both directions.

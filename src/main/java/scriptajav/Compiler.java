@@ -1693,15 +1693,16 @@ final class Compiler {
     return params;
   }
 
-  static Code dynamicFunction(String parameters, String body) {
+  static Code dynamicFunction(String parameters, String body, boolean generator) {
     String prefix = "(" + parameters + "\n)";
     Compiler check = new Compiler(prefix);
     check.parameters();
     if (!check.token.isEmpty()) throw check.syntax("Invalid function parameters");
     Compiler parser = new Compiler(prefix + "{\n" + body + "\n}");
-    Code code = parser.function(false, false, 0);
+    Code code = parser.function(generator, false, 0);
     if (!parser.token.isEmpty()) throw parser.syntax("Invalid function body");
-    String full = "function anonymous" + prefix + " {\n" + body + "\n}";
+    String full =
+        (generator ? "function* anonymous" : "function anonymous") + prefix + " {\n" + body + "\n}";
     return code.withSpan(new SourceSpan(full, 0, full.length()));
   }
 

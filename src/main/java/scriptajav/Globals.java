@@ -2,7 +2,7 @@ package scriptajav;
 
 import static scriptajav.Engine.*;
 
-import java.math.BigInteger;
+import java.math.*;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.regex.*;
@@ -12,6 +12,24 @@ final class Globals {
   private static final Pattern FLOAT =
       Pattern.compile(
           "[+-]?(?:Infinity|(?:[0-9]++(?:[.][0-9]*+)?|[.][0-9]++)(?:[Ee][+-]?[0-9]++)?)");
+
+  static String formatDecimal(double n, Object fraction, boolean exponential) {
+    int digits = fraction == UNDEFINED ? 0 : integer(fraction);
+    if (exponential && !Double.isFinite(n)) return display(n);
+    if (digits < 0 || digits > 100) throw new Error("RangeError", "Invalid fraction digits");
+    if (!exponential && (!Double.isFinite(n) || Math.abs(n) >= 1e21)) return display(n);
+    String sign = n < 0 ? "-" : "";
+    BigDecimal exact = new BigDecimal(Math.abs(n));
+    if (!exponential) return sign + exact.setScale(digits, RoundingMode.HALF_UP).toPlainString();
+    BigDecimal rounded =
+        fraction == UNDEFINED
+            ? BigDecimal.valueOf(Math.abs(n)).stripTrailingZeros()
+            : exact.round(new MathContext(digits + 1, RoundingMode.HALF_UP));
+    int exponent = rounded.signum() == 0 ? 0 : rounded.precision() - rounded.scale() - 1;
+    BigDecimal coefficient = rounded.movePointLeft(exponent);
+    if (fraction != UNDEFINED) coefficient = coefficient.setScale(digits);
+    return sign + coefficient.toPlainString() + "e" + (exponent < 0 ? "" : "+") + exponent;
+  }
 
   static void numbers(Realm r, Obj num) {
     r.method(

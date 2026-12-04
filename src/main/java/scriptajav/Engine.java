@@ -232,7 +232,11 @@ public final class Engine {
     List<Element> initializers;
 
     Closure(Realm owner, Code code, Env outer) {
-      super(owner, owner.functionPrototype);
+      super(
+          owner,
+          code.generator() && !code.async()
+              ? owner.generatorFunctionPrototype()
+              : owner.functionPrototype);
       this.code = code;
       this.outer = outer;
       int arity = 0;
@@ -251,9 +255,13 @@ public final class Engine {
       if ((key.equals("caller") || key.equals("arguments")) && !properties.containsKey(key))
         throw new Error("TypeError", "Restricted function property");
       if (!method && !code.arrow() && key.equals("prototype") && !properties.containsKey(key)) {
-        Obj proto = new Obj(owner, owner.objectPrototype);
-        proto.properties.put("constructor", this);
-        proto.setAttributes("constructor", Attributes.METHOD);
+        boolean generator = code.generator() && !code.async();
+        Obj proto =
+            new Obj(owner, generator ? owner.syncGeneratorPrototype : owner.objectPrototype);
+        if (!generator) {
+          proto.properties.put("constructor", this);
+          proto.setAttributes("constructor", Attributes.METHOD);
+        }
         properties.put(key, proto);
         setAttributes(key, Attributes.LENGTH);
       }
@@ -542,6 +550,8 @@ public final class Engine {
     }
 
     void write(Object key, Object value, boolean strict) {
+      if (this instanceof Builtin && key.equals("prototype") && !properties.containsKey(key))
+        setAttributes(key, Attributes.DEFAULT);
       if (array) {
         if (key.equals("length")) {
           double size = number(value);
@@ -839,6 +849,7 @@ public final class Engine {
               if (--remaining < 0 || Thread.currentThread().isInterrupted()) cancel();
               jobs.removeFirst().run();
             }
+            if (keptTargets != null) keptTargets.clear();
             return UNDEFINED;
           });
     }
@@ -1714,7 +1725,25 @@ public final class Engine {
 
     private Obj generatorPrototype, syncGeneratorPrototype;
 
-    private Generator generator(Frame frame) {
+    private Obj generatorFunctionPrototype;
+
+    private Obj generatorFunctionPrototype() {
+      if (generatorFunctionPrototype == null) {
+        generatorPrototypes(false);
+        generatorFunctionPrototype = new Obj(this, functionPrototype);
+        Builtin ctor = dynamicConstructor(true);
+        ctor.properties.put("prototype", generatorFunctionPrototype);
+        generatorFunctionPrototype.properties.put("constructor", ctor);
+        generatorFunctionPrototype.setAttributes("constructor", Attributes.INFO);
+        generatorFunctionPrototype.properties.put("prototype", syncGeneratorPrototype);
+        generatorFunctionPrototype.setAttributes("prototype", Attributes.INFO);
+        generatorFunctionPrototype.properties.put(tagKey, "GeneratorFunction");
+        generatorFunctionPrototype.setAttributes(tagKey, Attributes.INFO);
+      }
+      return generatorFunctionPrototype;
+    }
+
+    private void generatorPrototypes(boolean async) {
       if (generatorPrototype == null) {
         generatorPrototype = new Obj(this, objectPrototype);
         for (String operation : List.of("next", "return", "throw"))
@@ -1734,7 +1763,7 @@ public final class Engine {
                 return response;
               });
       }
-      if (!frame.code.async() && syncGeneratorPrototype == null) {
+      if (!async && syncGeneratorPrototype == null) {
         syncGeneratorPrototype = new Obj(this, iterators());
         syncGeneratorPrototype.properties.put(tagKey, "Generator");
         syncGeneratorPrototype.setAttributes(tagKey, Attributes.INFO);
@@ -1743,13 +1772,20 @@ public final class Engine {
           syncGeneratorPrototype.setAttributes(name, Attributes.METHOD);
         }
       }
+    }
+
+    private Generator generator(Frame frame) {
+      generatorPrototypes(frame.code.async());
       if (!frame.code.params().isEmpty()
           && (frame.code.params().getFirst().startsWith("@")
               || frame.code.params().getFirst().startsWith("..."))) {
         boundary(() -> execute(frame));
         frame.yieldSlot = -1;
       }
-      return new Generator(this, frame);
+      Generator result = new Generator(this, frame);
+      if (!frame.code.async() && frame.callee.get("prototype") instanceof Obj proto)
+        result.prototype = proto;
+      return result;
     }
 
     Obj iteration(Object value, boolean done) {
@@ -2195,6 +2231,25 @@ public final class Engine {
       f.regs[i.dest()] = array;
     }
 
+    private Builtin dynamicConstructor(boolean generator) {
+      Builtin functionConstructor =
+          new Builtin(
+              this,
+              generator ? "GeneratorFunction" : "Function",
+              1,
+              (s, a) -> {
+                StringJoiner params = new StringJoiner(",");
+                for (int i = 0; i < a.length - 1; i++) params.add(string(a[i]));
+                String body = a.length == 0 ? "" : string(a[a.length - 1]);
+                Code code = Compiler.dynamicFunction(params.toString(), body, generator);
+                Closure fn = new Closure(this, code, globals);
+                fn.properties.put("name", "anonymous");
+                return fn;
+              });
+      functionConstructor.construct = functionConstructor.body;
+      return functionConstructor;
+    }
+
     private void objects() {
       objectConstructor =
           new Builtin(
@@ -2235,6 +2290,21 @@ public final class Engine {
           "propertyIsEnumerable",
           1,
           (self, args) -> box(self).enumerable(propertyKey(arg(args, 0))));
+      for (boolean getter : List.of(true, false)) {
+        method(
+            objectPrototype,
+            getter ? "__lookupGetter__" : "__lookupSetter__",
+            1,
+            (self, args) -> {
+              Obj object = box(self);
+              Object key = propertyKey(arg(args, 0));
+              for (Obj proto = object; proto != null; proto = Reflection.proto(proto)) {
+                Object descriptor = Reflection.desc(proto, key);
+                if (descriptor instanceof Obj desc) return desc.get(getter ? "get" : "set");
+              }
+              return UNDEFINED;
+            });
+      }
       method(objectPrototype, "valueOf", 0, (self, args) -> box(self));
       method(
           objectPrototype,
@@ -2320,21 +2390,7 @@ public final class Engine {
             if (arg(a, 1) != UNDEFINED) defineMany(obj, a[1]);
             return obj;
           });
-      Builtin functionConstructor =
-          new Builtin(
-              this,
-              "Function",
-              1,
-              (s, a) -> {
-                StringJoiner params = new StringJoiner(",");
-                for (int i = 0; i < a.length - 1; i++) params.add(string(a[i]));
-                String body = a.length == 0 ? "" : string(a[a.length - 1]);
-                Code code = Compiler.dynamicFunction(params.toString(), body);
-                Closure fn = new Closure(this, code, globals);
-                fn.properties.put("name", "anonymous");
-                return fn;
-              });
-      functionConstructor.construct = functionConstructor.body;
+      Builtin functionConstructor = dynamicConstructor(false);
       method(
           functionPrototype,
           "toString",
@@ -3178,6 +3234,17 @@ public final class Engine {
       install("Number", num);
       wrapper(num, numberPrototype, 0d);
       Globals.numbers(this, num);
+      for (String format : List.of("toFixed", "toExponential"))
+        method(
+            numberPrototype,
+            format,
+            1,
+            (self, args) -> {
+              Object value = self == numberPrototype ? 0d : self instanceof Box b ? b.value : self;
+              if (!(value instanceof Double n))
+                throw new Error("TypeError", "Invalid number receiver");
+              return Globals.formatDecimal(n, arg(args, 0), format.equals("toExponential"));
+            });
       for (Obj proto : List.of(numberPrototype, bigIntPrototype))
         method(
             proto,
@@ -3427,6 +3494,59 @@ public final class Engine {
       return suppressedError.invoke(newer, older);
     }
 
+    // WeakRef targets are kept alive through the current job checkpoint.
+    private Set<Object> keptTargets;
+
+    private static final class WeakTarget extends Obj {
+      final java.lang.ref.WeakReference<Object> ref;
+
+      WeakTarget(Realm realm, Obj prototype, Object value) {
+        super(realm, prototype);
+        ref = new java.lang.ref.WeakReference<>(value);
+      }
+    }
+
+    private void weakRefs() {
+      Obj proto = new Obj(this, objectPrototype);
+      Builtin ctor =
+          new Builtin(
+              this,
+              "WeakRef",
+              1,
+              (s, args) -> {
+                throw new Error("TypeError", "WeakRef requires new");
+              });
+      keptTargets = Collections.newSetFromMap(new IdentityHashMap<>());
+      ctor.construct =
+          (s, args) -> {
+            Object value = arg(args, 0);
+            if (!(value instanceof Obj
+                || value instanceof Host
+                || value instanceof Symbol sym && !sym.registered))
+              throw new Error("TypeError", "Invalid WeakRef target");
+            keptTargets.add(value);
+            return new WeakTarget(this, proto, value);
+          };
+      ctor.properties.put("prototype", proto);
+      proto.properties.put("constructor", ctor);
+      proto.setAttributes("constructor", Attributes.METHOD);
+      proto.properties.put(tagKey, "WeakRef");
+      proto.setAttributes(tagKey, Attributes.INFO);
+      method(
+          proto,
+          "deref",
+          0,
+          (s, args) -> {
+            if (!(s instanceof WeakTarget target))
+              throw new Error("TypeError", "Invalid WeakRef receiver");
+            Object value = target.ref.get();
+            if (value == null) return UNDEFINED;
+            keptTargets.add(value);
+            return value;
+          });
+      install("WeakRef", ctor);
+    }
+
     public Realm(long budget, Execution execution) {
       this.execution = Objects.requireNonNull(execution);
       if (budget < 1) throw new IllegalArgumentException();
@@ -3457,6 +3577,7 @@ public final class Engine {
       defer("Iterator", this::iterators);
       for (String name : List.of("Map", "WeakMap", "Set", "WeakSet"))
         defer(name, () -> Keyed.install(this, name));
+      defer("WeakRef", this::weakRefs);
       defer("Proxy Reflect", () -> Reflection.install(this));
       defer("JSON", () -> Json.install(this));
       defer("Intl", this::international);
@@ -4984,6 +5105,8 @@ public final class Engine {
     void opSUPER(Frame f) {
       var i = next(f);
       if ((boolean) i.data()) {
+        if (f.receiver instanceof DerivedThis binding && binding.value == EMPTY)
+          throw new Error("ReferenceError", "Missing super call");
         if (f.home() == null) throw new Error("ReferenceError", "Missing home object");
         f.regs[i.dest()] = f.home().prototype;
       } else f.regs[i.dest()] = new Builtin(this, "super", 0, (s, a) -> superCall(f, a));
