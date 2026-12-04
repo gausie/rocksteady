@@ -83,6 +83,8 @@ public class Suite {
     realm.namespace(
         "$262",
         Map.of(
+            "createRealm",
+            a -> realm.createRelatedRealm(),
             "detachArrayBuffer",
             a -> {
               if (a.length == 0) throw new Engine.Error("TypeError", "Missing buffer");

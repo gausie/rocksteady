@@ -1159,6 +1159,18 @@ public class Checks {
                 + " this;')(),undefined);",
             Map.of("includes", List.of("fnGlobalObject.js")),
             List.of()));
+    eq(
+        "harness-pass",
+        Suite.run(
+            "let r=$262.createRealm();assert.notSameValue(r.global.TypeError,TypeError);assert.sameValue(r.evalScript('1+2'),3);let"
+                + " other=r.global.Function('throw new"
+                + " TypeError()');assert.throws(r.global.TypeError,other);",
+            Map.of(),
+            List.of()));
+    eq(
+        "limit",
+        Suite.run(
+            "let child=$262.createRealm();child.evalScript('for(;;){}');", Map.of(), List.of()));
     var parseNegative =
         Map.<String, Object>of("negative", Map.of("phase", "parse", "type", "SyntaxError"));
     var resolutionNegative =

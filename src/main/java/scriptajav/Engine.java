@@ -968,6 +968,8 @@ public final class Engine {
     }
 
     Object invokeCallback(Object fn, Object receiver, Object... args) {
+      if (fn instanceof Obj foreign && foreign.owner != this)
+        return callRelated(foreign, receiver, args, false);
       if (fn instanceof Reflection proxy)
         return boundary(() -> proxy.invoke(receiver, args, false));
       if (fn instanceof Builtin nativeFn)
@@ -3705,6 +3707,47 @@ public final class Engine {
       bind(name, new NumericHost(callback));
     }
 
+    // Only the embedding harness can link realms. Independent Java hosts keep
+    // the existing ownership checks for imports, exports and calls.
+    private Realm family = this;
+
+    Obj createRelatedRealm() {
+      check();
+      Realm child = new Realm(budget, execution);
+      child.family = family;
+      Obj record = new Obj(this, objectPrototype);
+      record.write("global", child.globalObject);
+      child.method(
+          record, "evalScript", 1, (self, args) -> child.run(Engine.compile(string(arg(args, 0)))));
+      return record;
+    }
+
+    private Object callRelated(Obj fn, Object receiver, Object[] args, boolean construct) {
+      Realm target = fn.owner;
+      if (target.family != family) throw new Error("TypeError", "Unrelated realm");
+      target.check();
+      // Nested realm calls share the caller's remaining steps and nesting limit,
+      // including callbacks that re-enter a suspended realm.
+      int suspended = target.nesting;
+      target.nesting = nesting;
+      target.remaining = remaining;
+      try {
+        if (construct) return target.boundary(() -> target.constructReflect(fn, args, fn));
+        return target.invokeCallback(fn, receiver, args);
+      } catch (Error e) {
+        if (e.kind.equals("Cancelled")) cancel();
+        if (e.thrown == e) {
+          Cell cell = target.globals.cells.get(e.kind);
+          if (cell != null && cell.get() instanceof ErrorConstructor ctor)
+            e.thrown = ctor.invoke(e.getMessage());
+        }
+        throw e;
+      } finally {
+        remaining = target.remaining;
+        target.nesting = suspended;
+      }
+    }
+
     public void namespace(String name, Map<String, Host> methods) {
       bind(name, new Namespace(Map.copyOf(methods)));
     }
@@ -5384,6 +5427,10 @@ public final class Engine {
           else all.add(value);
         }
         args = all.toArray();
+      }
+      if (r[a] instanceof Obj foreign && foreign.owner != this) {
+        r[d] = callRelated(foreign, b < 0 ? UNDEFINED : r[b], args, i.op() == Op.CONSTRUCT);
+        return;
       }
       if (r[a] instanceof Closure fn && fn.classConstructor && i.op() != Op.CONSTRUCT)
         throw new Error("TypeError", "Class requires new");
