@@ -160,6 +160,8 @@ it back. Dashes indicate workloads introduced after a commit. The pricing
 workload is present across the entire history. Compare counts only
 within a single Test262 pin and review changes to the runner itself.
 
+The Test262 runner allows 20 million steps per language evaluation to cover deep tail calls, exhaustive Unicode loops and elapsed-time checks. Other Test262 directories retain 100,000 steps. Host defaults are unchanged. The dashboard marks the budget change because some new passes reflect longer runs.
+
 ## Live local dashboard
 
 The primary target is 100% of the `strict` and `module` variants under Test262 `test/language/`. The `strict_language` metric records both breakdowns. Default and raw runs remain in the wider scores. The numerator counts only `harness-pass`. Every other outcome stays in the denominator, including limits and unverified negatives. The dashboard compares Language with Overall across the same two modes. Overall covers all directories, including staging and Intl. The dashboard reconstructs older measurements from local variant archives. The full unfiltered scores remain in Git notes and `tools/history`. New metrics notes also record `core_language`. The full suite and its gain and loss counts remain separate.

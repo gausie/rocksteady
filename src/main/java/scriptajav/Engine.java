@@ -726,7 +726,7 @@ public final class Engine {
     static final int HOST_CALL = -1;
     final Code code;
     final Object[] regs;
-    final int dest;
+    int dest;
     Env env;
     int pc;
     int depth;
@@ -5457,6 +5457,14 @@ public final class Engine {
           };
     }
 
+    private static boolean canTailCall(Frame f) {
+      if (f.constructing || !f.program.tailCall(f.pc - 1)) return false;
+      for (ActiveTry t = f.active; t != null; t = t.parent) {
+        if (!t.cleaning && (!t.caught || t.handler.cleanup() >= 0)) return false;
+      }
+      return true;
+    }
+
     private Object execute(Frame first) {
       if (first.callee != null && first.callee.classConstructor && !first.constructing)
         throw new Error("TypeError", "Class requires new");
@@ -5499,7 +5507,10 @@ public final class Engine {
           if (f.child != null) {
             top = f.child;
             f.child = null;
-            depth++;
+            if (canTailCall(f)) {
+              top.caller = f.caller;
+              top.dest = f.dest;
+            } else depth++;
           }
 
         } catch (Error e) {

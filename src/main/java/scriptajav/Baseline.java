@@ -32,6 +32,38 @@ final class Baseline {
   private final MethodHandle[] chunks;
 
   private final BitSet numericCalls = new BitSet();
+  private BitSet tailCalls;
+
+  boolean tailCall(int pc) {
+    return tailCalls != null && tailCalls.get(pc);
+  }
+
+  // Follow the result through the moves and forward jumps at conditional
+  // and logical expression joins. No other observable work may follow.
+  private static boolean returnsCall(List<Compiler.Instruction> code, int pc, int result) {
+    while (pc < code.size()) {
+      var next = code.get(pc);
+      switch (next.op()) {
+        case RETURN -> {
+          return next.left() == result;
+        }
+        case MOVE -> {
+          if (next.left() != result) return false;
+          result = next.dest();
+          pc++;
+        }
+        case JUMP -> {
+          int target = (int) next.data();
+          if (target <= pc) return false;
+          pc = target;
+        }
+        default -> {
+          return false;
+        }
+      }
+    }
+    return false;
+  }
 
   boolean numericCall(int pc) {
     return numericCalls.get(pc);
@@ -60,6 +92,10 @@ final class Baseline {
                     && numbers.get(i.right())
                     && Set.of("+", "-", "*", "/", "%").contains(i.data()));
         case CALL -> {
+          if (!code.async() && !code.generator() && returnsCall(code.instructions(), pc + 1, d)) {
+            if (tailCalls == null) tailCalls = new BitSet();
+            tailCalls.set(pc);
+          }
           var args = (List<?>) i.data();
           if (!args.isEmpty()
               && args.size() <= 2

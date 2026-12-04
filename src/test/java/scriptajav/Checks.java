@@ -500,6 +500,14 @@ public class Checks {
                 + " C());"));
     fails("TypeError", () -> eval("function bad(){return 3}@bad class C{}"));
     eq("X", eval("const X=(class {});X.name;"));
+    eq(1d, eval("function f(n){return n?g(n-1):1}function g(n){return f(n)} f(10000);"));
+    eq(
+        2d,
+        eval("function fail(){throw 1}function f(){try{return fail()}catch(e){return e+1}}f();"));
+    eq(3d, eval("function g(){return 1}function f(){try{return g()}finally{return 3}}f();"));
+    fails(
+        "Cancelled",
+        () -> new Engine.Realm(1000).run(Engine.compile("function f(){return f()} f()")));
     fileChecks();
     typedCalls();
     // Exercise a jump spanning several generated methods in both directions.

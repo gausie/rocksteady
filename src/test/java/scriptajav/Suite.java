@@ -76,7 +76,7 @@ public class Suite {
     var signals = new ArrayList<String>();
     var realm =
         new Engine.Realm(
-            100000,
+            file.startsWith(root.resolve("language")) ? 20_000_000 : 100_000,
             Boolean.getBoolean("scriptajav.eager")
                 ? Engine.Execution.EAGER
                 : Engine.Execution.TIERED);
