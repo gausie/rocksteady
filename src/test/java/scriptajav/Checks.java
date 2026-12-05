@@ -625,6 +625,16 @@ public class Checks {
     eq(true, eval("/[\\p{Script=Sidetic}]/u.test(String.fromCodePoint(0x10940))"));
     eq(true, eval("/\\p{General_Category=Letter}/u.test('λ')"));
     fails("SyntaxError", () -> eval("/[a-\\p{Hex}]/u"));
+    eq("M04L", eval("new Temporal.PlainDate(2020,5,23,'chinese').monthCode;"));
+    eq(13d, eval("new Temporal.PlainDate(2023,3,23,'dangi').monthsInYear;"));
+    eq(
+        0d,
+        eval(
+            "let d=Temporal.PlainDate.from('2021-01-31');d.until('2021-02-28',{largestUnit:'month'}).months;"));
+    eq(
+        2d,
+        eval(
+            "let d=Temporal.PlainDate.from('2021-01-01');d.until('2021-02-23',{smallestUnit:'month',roundingMode:'halfExpand'}).months;"));
     fileChecks();
     typedCalls();
     // Exercise a jump spanning several generated methods in both directions.

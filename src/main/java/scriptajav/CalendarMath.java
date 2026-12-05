@@ -19,7 +19,18 @@ enum CalendarMath {
   ISLAMIC_CIVIL,
   ISLAMIC_TBLA,
   ISLAMIC_UMALQURA,
+  CHINESE,
+  DANGI,
   HEBREW;
+
+  boolean eastAsian() {
+    return this == CHINESE || this == DANGI;
+  }
+
+  boolean hasEra() {
+    return this != ISO8601 && !eastAsian();
+  }
+
   final String id = name().toLowerCase(Locale.ROOT).replace('_', '-');
 
   static CalendarMath parse(String id) {
@@ -64,6 +75,7 @@ enum CalendarMath {
             LocalDate.of(this == COPTIC ? 284 : 8, 8, this == COPTIC ? 29 : 27).toEpochDay();
         yield epoch + 365L * (n - 1) + Math.floorDiv(n, 4);
       }
+      case CHINESE, DANGI -> Lunisolar.of(this).start(y);
       case HEBREW -> LocalDate.of(2023, 9, 16).toEpochDay() + rosh(y) - rosh(5784);
       case PERSIAN -> LocalDate.of(2021, 3, 21).toEpochDay() + persianDays(y) - persianDays(1400);
       case ISLAMIC_TBLA, ISLAMIC_CIVIL, ISLAMIC_UMALQURA -> {
@@ -78,6 +90,7 @@ enum CalendarMath {
 
   long serial(int y) {
     return switch (this) {
+      case CHINESE, DANGI -> Lunisolar.of(this).serial(y);
       case HEBREW -> hebrewMonths(y);
       case COPTIC, ETHIOPIC, ETHIOAA -> 13L * y;
       default -> 12L * y;
@@ -102,6 +115,7 @@ enum CalendarMath {
       case COPTIC, ETHIOPIC, ETHIOAA -> m == 13 ? days(y) - 360 : 30;
       case INDIAN -> m == 1 ? days(y) - 335 : m <= 6 ? 31 : 30;
       case PERSIAN -> m <= 6 ? 31 : m == 12 ? days(y) - 336 : 30;
+      case CHINESE, DANGI -> Lunisolar.of(this).length(y, m);
       case HEBREW -> {
         if (m == 2) yield days(y) % 10 == 5 ? 30 : 29;
         if (m == 3) yield days(y) % 10 == 3 ? 29 : 30;
@@ -113,7 +127,8 @@ enum CalendarMath {
   }
 
   int yearContaining(long n, boolean month) {
-    if (month && this != HEBREW) return Math.toIntExact(Math.floorDiv(n, months(1)));
+    if (month && this != HEBREW && !eastAsian())
+      return Math.toIntExact(Math.floorDiv(n, months(1)));
     int lo = -399999, hi = 399999;
     while (lo + 1 < hi) {
       int mid = (lo + hi) >> 1;
@@ -148,6 +163,13 @@ enum CalendarMath {
   }
 
   String code(int y, int m) {
+    if (eastAsian()) {
+      int leap = Lunisolar.of(this).leap(y);
+      if (leap != 0 && m > leap) {
+        m--;
+        if (m == leap) return "M" + (m < 10 ? "0" : "") + m + "L";
+      }
+    }
     if (this == HEBREW && months(y) == 13 && m >= 6) {
       if (m == 6) return "M05L";
       m--;
@@ -156,12 +178,56 @@ enum CalendarMath {
   }
 
   int month(int y, String code, boolean constrain) {
+    if (eastAsian()) {
+      if (!code.matches("M(0[1-9]|1[0-2])L?")) throw invalid();
+      int m = Integer.parseInt(code.substring(1, 3));
+      int leap = Lunisolar.of(this).leap(y);
+      if (code.endsWith("L")) {
+        if (leap == m) return m + 1;
+        if (!constrain) throw invalid();
+      }
+      return leap != 0 && m > leap ? m + 1 : m;
+    }
     if (this == HEBREW && code.equals("M05L") && (months(y) == 13 || constrain)) return 6;
     if (!code.matches("M(0[1-9]|1[0-3])")) throw invalid();
     int m = Integer.parseInt(code.substring(1));
     if (this == HEBREW && months(y) == 13 && m >= 6) m++;
     if (m > months(y)) throw invalid();
     return m;
+  }
+
+  // TC39 Intl Era and MonthCode, NonISOMonthDayToISOReferenceDate, Table 6.
+  // Search by ISO reference year, since the end of a lunar year can be in January.
+  LocalDate referenceDate(String code, int day, boolean constrain) {
+    if (!code.matches("M(0[1-9]|1[0-2])L?") || day < 1 || (!constrain && day > 30)) throw invalid();
+    day = Math.min(day, 30);
+    int n = Integer.parseInt(code.substring(1, 3));
+    if (code.endsWith("L")) {
+      int year =
+          switch (n) {
+            case 2 -> day == 30 ? 0 : 1947;
+            case 3 -> day == 30 ? 1955 : 1966;
+            case 4 -> day == 30 ? 1944 : 1963;
+            case 5 -> day == 30 ? 1952 : 1971;
+            case 6 -> day == 30 ? 1941 : 1960;
+            case 7 -> day == 30 ? 1938 : 1968;
+            case 8 -> day == 30 ? 0 : 1957;
+            case 9 -> day == 30 ? 0 : 2014;
+            case 10 -> day == 30 ? 0 : 1984;
+            case 11 -> day == 30 ? 0 : 2033;
+            default -> 0;
+          };
+      if (year != 0) return date(year, month(year, code, false), day, false);
+      if (!constrain) throw invalid();
+      code = code.substring(0, 3);
+    }
+    for (int y = 1972; y >= 1900; y--) {
+      int m = month(y, code, false);
+      if (day > length(y, m)) continue;
+      LocalDate date = date(y, m, day, false);
+      if (date.getYear() <= 1972) return date;
+    }
+    throw invalid();
   }
 
   LocalDate shift(LocalDate date, long years, long months, boolean constrain) {
@@ -185,7 +251,7 @@ enum CalendarMath {
 
   String era(LocalDate date, int y) {
     return switch (this) {
-      case ISO8601 -> null;
+      case ISO8601, CHINESE, DANGI -> null;
       case JAPANESE, GREGORY -> {
         if (this == JAPANESE)
           for (int i = TRANSITIONS.length - 1; i >= 0; i--)
