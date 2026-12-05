@@ -132,7 +132,7 @@ final class Compiler {
     int registers;
     Loop loop;
     int tryDepth;
-    boolean generator, async, usesArguments, arrow, topArrow;
+    boolean generator, async, usesArguments, arrow, topArrow, awaitRestricted;
     final Deque<Set<String>> varScopes = new ArrayDeque<>();
     final Set<String> vars = new HashSet<>();
 
@@ -285,14 +285,55 @@ final class Compiler {
   }
 
   static boolean idStart(int c) {
-    return c == '$' || c == '_' || Character.isUnicodeIdentifierStart(c);
+    // Unicode 17 DerivedCoreProperties.txt ID_Start delta from Java 25.
+    return c == '$'
+        || c == '_'
+        || c != 0x2e2f
+            && (Character.isUnicodeIdentifierStart(c)
+                || c >= 0x88f
+                    && (c == 0x88f
+                        || c == 0xc5c
+                        || c == 0xcdc
+                        || c >= 0xa7ce && c <= 0xa7cf
+                        || c == 0xa7d2
+                        || c == 0xa7d4
+                        || c == 0xa7f1
+                        || c >= 0x10940 && c <= 0x10959
+                        || c >= 0x10ec5 && c <= 0x10ec7
+                        || c >= 0x11db0 && c <= 0x11ddb
+                        || c >= 0x16ea0 && c <= 0x16eb8
+                        || c >= 0x16ebb && c <= 0x16ed3
+                        || c >= 0x16ff2 && c <= 0x16ff6
+                        || c >= 0x187f8 && c <= 0x187ff
+                        || c >= 0x18d09 && c <= 0x18d1e
+                        || c >= 0x18d80 && c <= 0x18df2
+                        || c >= 0x1e6c0 && c <= 0x1e6de
+                        || c >= 0x1e6e0 && c <= 0x1e6e2
+                        || c >= 0x1e6e4 && c <= 0x1e6e5
+                        || c >= 0x1e6e7 && c <= 0x1e6ed
+                        || c >= 0x1e6f0 && c <= 0x1e6f4
+                        || c >= 0x1e6fe && c <= 0x1e6ff
+                        || c >= 0x2b73a && c <= 0x2b73f
+                        || c >= 0x2cea2 && c <= 0x2cead
+                        || c >= 0x323b0 && c <= 0x33479));
   }
 
   static boolean idPart(int c) {
     return idStart(c)
-        || c == 0x200c
-        || c == 0x200d
-        || Character.isUnicodeIdentifierPart(c) && !Character.isIdentifierIgnorable(c);
+        || c != 0x2e2f
+            && Character.isUnicodeIdentifierPart(c)
+            && !Character.isIdentifierIgnorable(c)
+        || c >= 0x1acf
+            && (c >= 0x1acf && c <= 0x1add
+                || c >= 0x1ae0 && c <= 0x1aeb
+                || c >= 0x200c && c <= 0x200d
+                || c >= 0x10efa && c <= 0x10efb
+                || c >= 0x11b60 && c <= 0x11b67
+                || c >= 0x11de0 && c <= 0x11de9
+                || c == 0x1e6e3
+                || c == 0x1e6e6
+                || c >= 0x1e6ee && c <= 0x1e6ef
+                || c == 0x1e6f5);
   }
 
   private static boolean identifier(String text) {
@@ -368,7 +409,7 @@ final class Compiler {
         end++;
         continue;
       }
-      if (source.startsWith("//", end)) {
+      if (source.startsWith("//", end) || end == 0 && source.startsWith("#!")) {
         end += 2;
         while (end < source.length() && !terminator(source.charAt(end))) end++;
         continue;
@@ -384,6 +425,7 @@ final class Compiler {
         token = scanId();
         return old;
       }
+      if (c == 0x2e2f || c == 0x180e) throw early("Invalid source character");
       if (!lexer.region(pos, source.length()).lookingAt()) throw syntax("Unexpected character");
       token = lexer.group();
       if (token.indexOf('_') >= 0 && !identifier(token)) {
@@ -557,7 +599,10 @@ final class Compiler {
     return switch (id) {
       case "yield" -> true;
       case "await" ->
-          builder.async || dependencies != null || builder.classInitializer && !builder.arrow;
+          builder.async
+              || builder.awaitRestricted
+              || dependencies != null
+              || builder.classInitializer && !builder.arrow;
       case "let",
           "static",
           "implements",
@@ -839,6 +884,8 @@ final class Compiler {
       endItem();
       return;
     }
+    if (token.equals("default") && !source.startsWith(token, pos))
+      throw early("Escaped default export");
     if (take("default")) {
       // Declaration exports retain their local live binding. An expression
       // instead initializes a distinct cell when the module body executes.
@@ -1809,6 +1856,7 @@ final class Compiler {
     int source = expression(1);
     if (!keys && token.equals(",")) throw early("Comma in for-of source");
     if (keys) while (take(",")) source = expression(1);
+    if (token.equals(";")) throw early("Unexpected loop separator after iteration source");
     need(")");
     int body = pos;
     int endHead = mark();
@@ -1861,6 +1909,7 @@ final class Compiler {
   }
 
   private void statementBody(boolean declarations, boolean forInitializer) {
+    if (token.isEmpty()) throw early("Missing statement body");
     if (dependencies != null && (source.startsWith("<!--", pos) || source.startsWith("-->", pos)))
       throw early("HTML comment in module");
     if (identifier(token)
@@ -1918,6 +1967,11 @@ final class Compiler {
         throw syntax("Expected ;");
       return;
     }
+    if (take("debugger")) {
+      if (!take(";") && !lineBefore && !token.equals("}") && !token.isEmpty())
+        throw early("Missing debugger separator");
+      return;
+    }
     if (take(";")) return;
     if (take("{")) {
       block(false);
@@ -1955,6 +2009,7 @@ final class Compiler {
                   scanLoopTarget(true);
                   return token.equals("=") || token.equals(",");
                 })) throw early("for await requires a single uninitialized binding");
+        if (token.equals("import")) throw early("Invalid import loop target");
         throw syntax("Expected for-await-of");
       }
       var outer = scope;
@@ -2016,7 +2071,7 @@ final class Compiler {
       Loop loop = new Loop(env, step, builder.tryDepth, new ArrayList<>());
       iterationBody(loop, labels, Set.of());
       patch(step, mark());
-      need("while");
+      if (!take("while")) throw early("Missing while after do body");
       if (!take("(")) throw early("Missing opening parenthesis in statement");
       int test = expression(1);
       need(")");
@@ -2028,8 +2083,9 @@ final class Compiler {
     if (take("switch")) {
       if (!take("(")) throw early("Missing opening parenthesis in statement");
       int input = expression(1);
+      while (take(",")) input = expression(1);
       need(")");
-      need("{");
+      if (!take("{")) throw early("Missing switch block");
       var previousScope = scope;
       scope = new LinkedHashMap<>();
       builder.varScopes.push(new HashSet<>());
@@ -2044,12 +2100,13 @@ final class Compiler {
         if (take("case")) {
           if (mismatch >= 0) patch(mismatch, mark());
           int candidate = expression(1);
+          while (take(",")) candidate = expression(1);
           need(":");
           int equal = emit(Op.BINARY, builder.alloc(), input, candidate, "===");
           mismatch = mark();
           emit(Op.FALSE, 0, equal, 0, null);
         } else {
-          need("default");
+          if (!take("default")) throw early("Expected switch clause");
           need(":");
           if (otherwise >= 0) throw early("Duplicate default");
           if (mismatch < 0) {
@@ -2178,7 +2235,7 @@ final class Compiler {
     if (async) advance();
     if (declarations && take("function")) {
       boolean generator = take("*");
-      if (token.equals("(")) throw early("Missing function name");
+      if (token.equals("(") || token.equals("=")) throw early("Missing function name");
       String id = name();
       declare(id, new Binding(false, function(generator, async, fnStart)));
       return;
@@ -2194,6 +2251,7 @@ final class Compiler {
           declarationPattern("var");
           continue;
         }
+        if (Set.of("=", "--", "++").contains(token)) throw early("Invalid variable binding");
         String id = name();
         annotation();
         if (id.equals("eval") || id.equals("arguments")) throw early("Restricted var binding");
@@ -2242,8 +2300,13 @@ final class Compiler {
             || token.startsWith("'")
             || token.startsWith("\"")
             || Character.isDigit(token.charAt(0)))) throw early("Missing statement separator");
-    if (!take(";") && !lineBefore && !token.equals("}") && !token.isEmpty())
+    if (!take(";") && !lineBefore && !token.equals("}") && !token.isEmpty()) {
+      if (identifier(token)
+          || COMPOUND.contains(token)
+          || Set.of("++", "--", "*", "|", "&&", ">>", "=>").contains(token))
+        throw early("Invalid statement continuation");
       throw syntax("Expected ;");
+    }
   }
 
   private final Builder root = builder;
@@ -2263,7 +2326,10 @@ final class Compiler {
     int arrowStart = pos;
     boolean async = false;
     var params = new ArrayList<String>();
+    boolean escapedAsync = token.equals("async") && !source.startsWith("async", pos);
     if (take("async")) {
+      if (!token.equals("=>") && (lineBefore || escapedAsync))
+        throw early("Invalid async arrow prefix");
       if (token.equals("=>")) params.add("async");
       else async = true;
     }
@@ -2276,10 +2342,15 @@ final class Compiler {
     builder.derivedConstructor = parent.derivedConstructor;
     builder.classInitializer = parent.classInitializer;
     builder.topArrow = parent == scriptBuilder || parent.topArrow;
+    builder.formal = true;
+    builder.awaitRestricted =
+        parent.async || parent.awaitRestricted || parent.classInitializer && !parent.arrow;
     if (params.isEmpty()) {
       if (token.equals("(")) params.addAll(parameters());
       else params.add(name());
     }
+    builder.formal = false;
+    builder.awaitRestricted = false;
     annotation();
     if (params.contains("eval") || params.contains("arguments"))
       throw early("Restricted arrow parameter");
@@ -2464,15 +2535,13 @@ final class Compiler {
 
   private boolean asyncFunction() {
     if (!token.equals("async")) return false;
-    int saved = end;
-    boolean previous = lineBefore;
-    advance();
-    boolean found = !lineBefore && token.equals("function");
-    token = "async";
-    end = saved;
-    pos = saved - 5;
-    lineBefore = previous;
-    decoded = null;
+    boolean found =
+        probe(
+            () -> {
+              advance();
+              return !lineBefore && token.equals("function");
+            });
+    if (found && !source.startsWith("async", pos)) throw early("Escaped async keyword");
     return found;
   }
 
@@ -2659,6 +2728,11 @@ final class Compiler {
       }
       return value(true);
     }
+    if ((token.equals("new")
+            || token.equals("true")
+            || token.equals("false")
+            || token.equals("null"))
+        && !source.startsWith(token, pos)) throw early("Escaped keyword");
     boolean construct = take("new");
     boolean parent = false;
     if (construct
@@ -2671,9 +2745,15 @@ final class Compiler {
             })) throw early("Import call is not a constructor");
     if (token.equals("import") && !source.startsWith("import", pos))
       throw early("Escaped import keyword");
-    if (!construct && take("import")) {
+    if (construct && token.equals("new")) {
+      enter();
+      r = primary(14);
+      depth--;
+    } else if (take("import")) {
       dynamicImport = true;
-      String mode = take(".") ? advance() : "evaluation";
+      boolean phase = take(".");
+      if (phase && !source.startsWith(token, pos)) throw early("Escaped import phase");
+      String mode = phase ? advance() : "evaluation";
       if (mode.equals("meta")) {
         if (dependencies == null) throw early("import.meta outside module");
         r = emit(Op.IMPORT, builder.alloc(), 0, 0, mode);
@@ -2696,6 +2776,7 @@ final class Compiler {
     } else if (construct && take(".")) {
       if ((builder == scriptBuilder || builder.topArrow) && !directFunctionEval)
         throw early("new.target outside function");
+      if (!source.startsWith("target", pos)) throw early("Invalid new.target");
       need("target");
       construct = false;
       r = emit(Op.NEW_TARGET, builder.alloc(), 0, 0, null);
@@ -2717,6 +2798,7 @@ final class Compiler {
         } while (take(","));
         r = emit(Op.MOVE, builder.alloc(), r, 0, null);
       }
+      if (token.equals(";")) throw early("Statement in parentheses");
       need(")");
     } else if (take("this")) r = emit(Op.THIS, builder.alloc(), 0, 0, null);
     else if (take("[")) {
@@ -2754,6 +2836,7 @@ final class Compiler {
           continue;
         }
         int methodStart = pos;
+        boolean shorthand = identifier(token) && !reserved(token);
         boolean accessorKeyword =
             (token.equals("get") || token.equals("set")) && source.startsWith(token, pos);
         boolean async = methodAsync();
@@ -2788,7 +2871,8 @@ final class Compiler {
           if (token.equals("=")) throw early("Initialized shorthand outside assignment pattern");
           if (identifier(token) || token.equals("[") || token.equals("*") || token.equals(";"))
             throw early("Missing separator after shorthand property");
-          if (!(key instanceof String) || gen || async) throw syntax("Missing property value");
+          if (!shorthand || !(key instanceof String) || gen || async)
+            throw early("Invalid shorthand property");
           v = emit(Op.GET, builder.alloc(), 0, 0, key);
         }
         if (colon && key.equals("__proto__")) {
@@ -2797,6 +2881,8 @@ final class Compiler {
           emit(Op.PROTO, 0, r, v, null);
         } else emit(define, 0, r, v, key);
         if (!take(",")) {
+          if (token.equals(";") || token.equals("++") || token.equals("--"))
+            throw early("Invalid object separator");
           need("}");
           break;
         }
@@ -2816,7 +2902,11 @@ final class Compiler {
       boolean async = take("async");
       need("function");
       boolean gen = take("*");
-      String id = token.equals("(") || ts && token.equals("<") ? null : name();
+      if (async && token.equals("await")) throw early("Invalid async function name");
+      String id =
+          token.equals("(") || ts && token.equals("<")
+              ? null
+              : token.equals("await") && !async && dependencies == null ? advance() : name();
       var code = function(gen, async, methodStart);
       if (("eval".equals(id) || "arguments".equals(id))) throw early("Restricted function name");
       r = emit(Op.FUNCTION, builder.alloc(), 0, 0, id == null ? code : new NamedFunction(id, code));
@@ -2920,7 +3010,7 @@ final class Compiler {
             usePrivate(token);
             key = new PrivateName(advance());
           } else {
-            if (!identifier(token)) throw syntax("Expected property identifier");
+            if (!identifier(token)) throw early("Invalid property name after dot");
             key = advance();
           }
         }

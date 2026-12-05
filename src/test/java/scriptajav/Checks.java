@@ -535,6 +535,10 @@ public class Checks {
         eval(
             "class G extends (function*(){}).constructor{}let g=new G('a','yield"
                 + " a*2');g(3).next().value;"));
+    eq(3d, eval("#!js\nlet ࢏=3;࢏;"));
+    fails("SyntaxError", () -> eval("({true});"));
+    fails("SyntaxError", () -> eval("async (a=await=>0)=>0;"));
+    fails("SyntaxError", () -> eval("do\nwhile(false)"));
     fileChecks();
     typedCalls();
     // Exercise a jump spanning several generated methods in both directions.
