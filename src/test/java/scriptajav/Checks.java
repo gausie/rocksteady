@@ -560,6 +560,20 @@ public class Checks {
     eq(4d, eval("let x={set a(v){this.b=v}}, y={__proto__:x,f(){super.a=4}};y.f();y.b;"));
     eq(2d, eval("Object.defineProperty(Number.prototype,'n',{get(){return this}}); (2).n;"));
     fails("TypeError", () -> eval("Math.PI=0;"));
+    String byteImport = "import data from 'bytes' with {type:'bytes'};";
+    eq(
+        195d,
+        new Engine.Realm()
+            .runModule(
+                "main", id -> id.equals("main") ? byteImport + "export default data[0];" : "é")
+            .get("default"));
+    for (String write :
+        List.of("data[0]=0", "new DataView(data.buffer).setUint8(0,1)", "data.buffer.transfer()"))
+      fails(
+          "TypeError",
+          () ->
+              new Engine.Realm()
+                  .runModule("main", id -> id.equals("main") ? byteImport + write : "a"));
     fileChecks();
     typedCalls();
     // Exercise a jump spanning several generated methods in both directions.

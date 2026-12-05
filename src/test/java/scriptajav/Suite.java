@@ -125,10 +125,22 @@ public class Suite {
               Path target = Path.of(from).resolveSibling(spec).normalize();
               return target.startsWith(root)
                       && (target.toString().endsWith(".js")
-                          || target.toString().endsWith("_FIXTURE.json")
+                          || target
+                              .getFileName()
+                              .toString()
+                              .matches(".*_FIXTURE[.](json|bin|txt|png)")
                           || target.toString().endsWith("_FIXTURE"))
                   ? target.toString()
                   : null;
+            }
+
+            public byte[] bytes(String id) {
+              try {
+                var path = Path.of(id).toRealPath();
+                return path.startsWith(root.toRealPath()) ? Files.readAllBytes(path) : null;
+              } catch (java.io.IOException e) {
+                return null;
+              }
             }
 
             public String source(String id) {

@@ -667,6 +667,11 @@ public final class Engine {
   public interface ModuleResolver {
     String source(String id);
 
+    default byte[] bytes(String id) {
+      String text = source(id);
+      return text == null ? null : text.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+    }
+
     default String resolve(String from, String specifier) {
       return specifier;
     }
@@ -2678,6 +2683,7 @@ public final class Engine {
           "next",
           0,
           (ignored, args) -> {
+            if (index[0] >= 0 && source instanceof BinaryData.Typed typed) typed.check();
             if (index[0] < 0 || index[0] >= lengthOf(source)) {
               index[0] = -1;
               return iteration(UNDEFINED, true);
@@ -3473,6 +3479,13 @@ public final class Engine {
           });
     }
 
+    private BinaryData binary;
+
+    private BinaryData binaryData() {
+      if (binary == null) binary = new BinaryData(this);
+      return binary;
+    }
+
     private final Env globals = new Env(null);
     private final long budget;
     private long remaining;
@@ -3629,7 +3642,7 @@ public final class Engine {
           "ArrayBuffer SharedArrayBuffer DataView Int8Array Uint8Array Uint8ClampedArray Int16Array"
               + " Uint16Array Int32Array Uint32Array Float16Array Float32Array Float64Array"
               + " BigInt64Array BigUint64Array Atomics",
-          () -> new BinaryData(this));
+          this::binaryData);
     }
 
     private void symbols() {
@@ -4148,20 +4161,27 @@ public final class Engine {
 
       ModuleInstance dataModule(String id, String type) {
         if (id == null) throw new Error("ResolutionError", "Unknown module");
-        if (!type.equals("json") && !type.equals("text"))
+        if (!type.equals("json") && !type.equals("text") && !type.equals("bytes"))
           throw new Error("TypeError", "Unsupported module type " + type);
         DataModule key = new DataModule(id, type);
         var existing = dataModules.get(key);
         if (existing != null) return existing;
-        String text = resolver.source(id);
-        if (text == null) throw new Error("ResolutionError", "Missing module " + id);
-        Object value = text;
-        if (type.equals("json")) {
-          try {
-            value = Json.module(Realm.this, text);
-          } catch (Error e) {
-            if (!e.kind.equals("SyntaxError")) throw e;
-            throw new Error("SyntaxError", "Invalid JSON module " + id, Error.Origin.LINKAGE);
+        Object value;
+        if (type.equals("bytes")) {
+          byte[] bytes = resolver.bytes(id);
+          if (bytes == null) throw new Error("ResolutionError", "Missing module " + id);
+          value = binaryData().immutableBytes(bytes);
+        } else {
+          String text = resolver.source(id);
+          if (text == null) throw new Error("ResolutionError", "Missing module " + id);
+          value = text;
+          if (type.equals("json")) {
+            try {
+              value = Json.module(Realm.this, text);
+            } catch (Error e) {
+              if (!e.kind.equals("SyntaxError")) throw e;
+              throw new Error("SyntaxError", "Invalid JSON module " + id, Error.Origin.LINKAGE);
+            }
           }
         }
         ModuleInstance module =
@@ -4417,6 +4437,14 @@ public final class Engine {
                   return null;
                 return target.toString();
               } catch (IOException | InvalidPathException e) {
+                return null;
+              }
+            }
+
+            public byte[] bytes(String name) {
+              try {
+                return Files.readAllBytes(Path.of(name));
+              } catch (IOException e) {
                 return null;
               }
             }

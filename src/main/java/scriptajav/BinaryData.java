@@ -98,6 +98,7 @@ final class BinaryData {
 
   static final class Buffer extends Obj {
     byte[] bytes;
+    boolean immutable;
     final boolean shared;
     final int maximum;
 
@@ -124,7 +125,7 @@ final class BinaryData {
   }
 
   static Object detach(Object input) {
-    if (!(input instanceof Buffer buffer) || buffer.shared) throw type();
+    if (!(input instanceof Buffer buffer) || buffer.shared || buffer.immutable) throw type();
     buffer.bytes = null;
     return UNDEFINED;
   }
@@ -231,6 +232,7 @@ final class BinaryData {
         super.write(key, v);
         return;
       }
+      if (buffer.immutable) throw type();
       long bits = kind.encode(v);
       if (validIndex(key))
         kind.store(
@@ -366,6 +368,7 @@ final class BinaryData {
           return out;
         });
     if (shared) return;
+    getter(proto, "immutable", (s, a) -> checked(s, false).immutable);
     getter(proto, "detached", (s, a) -> checked(s, false).bytes == null);
     r.method(ctor, "isView", 1, (s, a) -> arg(a, 0) instanceof View);
     for (String name : List.of("transfer", "transferToFixedLength"))
@@ -375,6 +378,7 @@ final class BinaryData {
           0,
           (s, a) -> {
             Buffer b = checked(s, false);
+            if (b.immutable) throw type();
             int n = arg(a, 0) == UNDEFINED ? b.size() : indexOf(a[0]);
             b.check();
             Buffer out = new Buffer(r, proto, n, name.equals("transfer") ? b.maximum : -1, false);
@@ -442,10 +446,18 @@ final class BinaryData {
                 if (index + kind.bytes > v.size()) throw range();
                 ByteBuffer bytes = v.buffer.access(truth(arg(a, write ? 2 : 1)));
                 if (!write) return kind.load(bytes, index + v.offset);
+                if (v.buffer.immutable) throw type();
                 kind.store(bytes, index + v.offset, bits);
                 return UNDEFINED;
               });
         }
+  }
+
+  Typed immutableBytes(byte[] data) {
+    Typed result = allocate(Kind.Uint8, data.length);
+    System.arraycopy(data, 0, result.buffer.bytes, 0, data.length);
+    result.buffer.immutable = true;
+    return result;
   }
 
   private Typed allocate(Kind kind, long length) {
@@ -802,6 +814,7 @@ final class BinaryData {
                   }
                   default -> value;
                 };
+            if (t.buffer.immutable) throw type();
             k.store(data, location, result);
             return op.equals("store") ? converted : old;
           });
@@ -852,6 +865,7 @@ final class BinaryData {
             String input = (String) a[0];
             if (input.length() > MAX * 2) throw range();
             int capacity = create ? MAX : t.count(), read = 0, written = 0;
+            if (!create && t.buffer.immutable) throw type();
             byte[] bytes = create ? new byte[Math.min(input.length(), MAX)] : t.buffer.bytes;
             int start = create ? 0 : t.offset;
             if (hex) {
