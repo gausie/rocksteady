@@ -123,7 +123,7 @@ final class Compiler {
   private record Loop(int env, int step, int tryDepth, List<Integer> exits) {}
 
   static class Builder {
-    boolean classInitializer, method, derivedConstructor, nonSimple, formal;
+    boolean classInitializer, method, derivedConstructor, nonSimple, formal, noIn;
     Map<String, Loop> labels;
     List<String> pendingLabels;
     Loop iteration;
@@ -2014,6 +2014,7 @@ final class Compiler {
       }
       var outer = scope;
       List<Cleanup> resources = resource ? new ArrayList<>() : null;
+      builder.noIn = true;
       boolean lexical = resource || token.equals("let") || token.equals("const");
       if (lexical) {
         scope = new LinkedHashMap<>();
@@ -2035,6 +2036,7 @@ final class Compiler {
         while (take(",")) expression(1);
         forSeparator();
       }
+      builder.noIn = false;
       int test = mark();
       int cond = token.equals(";") ? value(true) : expression(1);
       while (take(",")) cond = expression(1);
@@ -2426,7 +2428,12 @@ final class Compiler {
       if (ARROW.matcher(source).region(pos, source.length()).lookingAt())
         throw early("Invalid private membership operand");
       r = emit(Op.PRIVATE_IN, builder.alloc(), expression(9), 0, id);
-    } else r = primary(min);
+    } else {
+      boolean previous = builder.noIn;
+      builder.noIn = false;
+      r = primary(min);
+      builder.noIn = previous;
+    }
     boolean logical = false, coalescing = false;
     if (unary && token.equals("**")) throw early("Unary exponent base requires parentheses");
     while (true) {
@@ -2450,6 +2457,7 @@ final class Compiler {
             default -> 0;
           };
       if (p < min) break;
+      if (builder.noIn && token.equals("in")) throw early("Invalid in operator in for initializer");
       String op = advance();
       if (p == 2 || p == 3) {
         if (op.equals("??")) coalescing = true;
@@ -2471,7 +2479,10 @@ final class Compiler {
     if (min == 1 && take("?")) {
       int branch = mark();
       emit(Op.FALSE, 0, r, 0, null);
+      boolean previous = builder.noIn;
+      builder.noIn = false;
       int yes = expression(1);
+      builder.noIn = previous;
       need(":");
       int dest = emit(Op.MOVE, builder.alloc(), yes, 0, null);
       int jump = mark();
@@ -2679,6 +2690,7 @@ final class Compiler {
     if (token.equals("++") || token.equals("--")) {
       String op = advance();
       int start = mark();
+      if (token.isEmpty()) throw early("Missing update operand");
       int operand = expression(13);
       for (int i = start; i < mark(); i++) {
         var ins = builder.instructions.get(i);

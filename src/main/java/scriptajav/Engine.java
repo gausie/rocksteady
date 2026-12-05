@@ -204,10 +204,11 @@ public final class Engine {
   private static final class Brand {}
 
   private static final class DerivedThis {
-    final Closure constructor, target;
+    final Closure constructor;
+    final Obj target;
     Object value = EMPTY;
 
-    DerivedThis(Closure constructor, Closure target) {
+    DerivedThis(Closure constructor, Obj target) {
       this.constructor = constructor;
       this.target = target;
     }
@@ -228,6 +229,7 @@ public final class Engine {
     int calls;
 
     Object lexicalThis;
+    Obj lexicalTarget;
     boolean classConstructor, method, derived, implicit;
     Obj home;
     List<Element> initializers;
@@ -754,6 +756,7 @@ public final class Engine {
 
     int yieldSlot = -1;
     boolean constructing;
+    Obj newTarget;
     Object receiver = UNDEFINED;
 
     Frame(Code code, Env env, int dest) {
@@ -1344,7 +1347,7 @@ public final class Engine {
             && iteratorPrototype != null
             && fn != newTarget) value = new Obj(this, iteratorPrototype);
         else throw new Error("TypeError", "Invalid constructor");
-      } else value = constructUser(fn, args);
+      } else return constructWithTarget(fn, args, newTarget);
       if (fn != newTarget
           && value instanceof Obj o
           && read(newTarget, "prototype") instanceof Obj proto
@@ -1357,6 +1360,10 @@ public final class Engine {
     }
 
     private Object constructUser(Object fn, Object... args) {
+      return constructWithTarget(fn, args, null);
+    }
+
+    private Object constructWithTarget(Object fn, Object[] args, Obj target) {
       if (!(fn instanceof Closure c)
           || c.method
           || c.code.async()
@@ -1365,7 +1372,7 @@ public final class Engine {
       return boundary(
           () -> {
             Frame called = frame(fn, args, Frame.DISCARD);
-            prepareConstruction(called, args, c);
+            prepareConstruction(called, args, target == null ? c : target);
             return execute(called);
           });
     }
@@ -3433,6 +3440,7 @@ public final class Engine {
             Code code = parser.compile();
             Env scope = new Env(caller == null ? globals : caller.env);
             Frame frame = new Frame(code, scope, Frame.SCRIPT);
+            if (caller != null) frame.newTarget = caller.newTarget;
             frame.evalHome = caller == null ? null : caller.home();
             frame.receiver = caller == null ? globalObject : caller.receiver;
             frame.pc = 1;
@@ -4662,7 +4670,10 @@ public final class Engine {
     }
 
     private Frame prepare(Frame result, Closure c) {
-      if (c.code.arrow()) result.receiver = c.lexicalThis;
+      if (c.code.arrow()) {
+        result.receiver = c.lexicalThis;
+        result.newTarget = c.lexicalTarget;
+      }
       result.callee = c;
       return result;
     }
@@ -5135,15 +5146,15 @@ public final class Engine {
       r[d] = new Literal(this);
     }
 
-    private void prepareConstruction(Frame f, Object[] args, Closure target) {
+    private void prepareConstruction(Frame f, Object[] args, Obj target) {
       f.constructing = true;
+      f.newTarget = target;
       if (f.callee.derived) {
         f.receiver = new DerivedThis(f.callee, target);
-        if (f.env == f.callee.outer) f.env = new Env(f.env);
-        f.env.cells.put("@target", new Cell(true, target));
+
         if (f.callee.implicit) superCall(f, args);
       } else {
-        Object proto = target.get("prototype");
+        Object proto = read(target, "prototype");
         f.receiver = new Obj(this, proto instanceof Obj o ? o : objectPrototype);
         initialize((Obj) f.receiver, f.callee.initializers);
       }
@@ -5152,7 +5163,7 @@ public final class Engine {
     private Object superCall(Frame f, Object[] args) {
       if (!(f.receiver instanceof DerivedThis binding))
         throw new Error("ReferenceError", "Invalid super call");
-      Closure target = binding.target;
+      Obj target = binding.target;
       Obj base = binding.constructor.prototype;
       Object value;
       if (base instanceof Closure c) {
@@ -5185,10 +5196,7 @@ public final class Engine {
 
     void opNEW_TARGET(Frame f) {
       var i = next(f);
-      f.regs[i.dest()] =
-          !f.constructing
-              ? UNDEFINED
-              : f.callee.derived ? f.env.resolve("@target").get() : f.callee;
+      f.regs[i.dest()] = f.newTarget == null ? UNDEFINED : f.newTarget;
     }
 
     void opSUPER(Frame f) {
@@ -5420,6 +5428,7 @@ public final class Engine {
       if (fn.method) fn.home = (Obj) r[i.left()];
       if (fn.code.arrow()) {
         fn.lexicalThis = f.receiver;
+        fn.lexicalTarget = f.newTarget;
         fn.home = f.home();
       }
       r[d] = fn;

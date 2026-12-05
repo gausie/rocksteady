@@ -548,6 +548,14 @@ public class Checks {
         Map.of("negative", Map.of("phase", "runtime", "type", "Test262Error"));
     eq("harness-pass", Suite.run("throw new Test262Error();", harnessNegative, List.of()));
     eq("fail", Suite.run("throw {name:'Test262Error'};", harnessNegative, List.of()));
+    eq(
+        true,
+        eval(
+            "function F(){this.fn=()=>new.target} function G(){}"
+                + " Reflect.construct(F,[],G).fn()===G;"));
+    eq(true, eval("function F(){this.t=eval('new.target')} new F().t===F;"));
+    fails("SyntaxError", () -> eval("for(let x=1 in {};false;){}"));
+    eq(1d, eval("for(let x=(1 in {});x;){} 1;"));
     fileChecks();
     typedCalls();
     // Exercise a jump spanning several generated methods in both directions.
