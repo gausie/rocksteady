@@ -544,10 +544,6 @@ public class Checks {
     eq(
         false,
         eval("var declared; Object.getOwnPropertyDescriptor(globalThis,'declared').configurable;"));
-    Map<String, Object> harnessNegative =
-        Map.of("negative", Map.of("phase", "runtime", "type", "Test262Error"));
-    eq("harness-pass", Suite.run("throw new Test262Error();", harnessNegative, List.of()));
-    eq("fail", Suite.run("throw {name:'Test262Error'};", harnessNegative, List.of()));
     eq(
         true,
         eval(
@@ -1252,6 +1248,10 @@ public class Checks {
       }
     }
     eq(7, count);
+    Map<String, Object> harnessNegative =
+        Map.of("negative", Map.of("phase", "runtime", "type", "Test262Error"));
+    eq("harness-pass", Suite.run("throw new Test262Error();", harnessNegative, List.of()));
+    eq("fail", Suite.run("throw {name:'Test262Error'};", harnessNegative, List.of()));
     var profile = new StrictProfile();
     var includes = Map.<String, Object>of("includes", List.of("fnGlobalObject.js"));
     String check =
@@ -1298,6 +1298,10 @@ public class Checks {
     eq("compile-error", Suite.run("function f(...x,y){}", runtimeNegative, List.of()));
     eq("harness-pass", Suite.run("x;let x;", runtimeNegative, List.of()));
     eq("unverified-negative", Suite.run("unavailableHost;", runtimeNegative, List.of()));
+    String reviewed =
+        Files.readString(Suite.root.resolve("language/statements/switch/scope-lex-class.js"));
+    eq("harness-pass", Suite.run(reviewed, runtimeNegative, List.of()));
+    eq("unverified-negative", Suite.run(reviewed + "\n", runtimeNegative, List.of()));
     eq(
         "harness-pass",
         Suite.run(
