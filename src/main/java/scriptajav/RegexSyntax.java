@@ -63,16 +63,9 @@ final class RegexSyntax {
       }
       case "sc", "scx", "Script", "Script_Extensions" -> {
         if (!v.matches("[A-Z][A-Za-z0-9]*(_[A-Za-z0-9]+)*")) reject("Invalid script spelling");
-        // Script data may be newer than the installed JDK. Leave unknown scripts to lowering.
-        try {
-          var script = Character.UnicodeScript.forName(v);
-          if (v.length() != 4
-              && !v.equals("Qaai")
-              && !v.equals("Qaac")
-              && !v.equals("Hrkt")
-              && !v.equalsIgnoreCase(script.name())) reject("Invalid script alias");
-        } catch (IllegalArgumentException ignored) {
-        }
+        if (UnicodeProperties.lookup(value) == null
+            && !Set.of("Hrkt", "Katakana_Or_Hiragana").contains(v))
+          reject("Unknown Unicode script");
       }
       default -> reject("Unicode property does not accept a value");
     }
@@ -159,6 +152,15 @@ final class RegexSyntax {
           if (!s.startsWith("{", i + 1)) reject("Missing character property");
           int end = s.indexOf('}', i + 2);
           if (end < 0) reject("Incomplete property");
+          if (cls > 0 && !sets) {
+            if (end + 2 < s.length() && s.charAt(end + 1) == '-' && s.charAt(end + 2) != ']')
+              reject("Property escape starts range");
+            if (i >= 3
+                && s.charAt(i - 2) == '-'
+                && s.charAt(i - 3) != '['
+                && !s.startsWith("[^", i - 4)
+                && s.charAt(i - 3) != 92) reject("Property escape ends range");
+          }
           i = end;
           continue;
         }

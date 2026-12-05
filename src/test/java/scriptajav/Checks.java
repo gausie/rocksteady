@@ -620,6 +620,11 @@ public class Checks {
             "b",
             "import 'leaf';globalThis.log+='b';");
     eq("lab", new Engine.Realm().runModule("root", cycle::get).get("default"));
+    eq(true, eval("/^\\p{scx=Grek}+$/u.test('·')"));
+    eq(false, eval("/^\\p{Script=Greek}+$/u.test('·')"));
+    eq(true, eval("/[\\p{Script=Sidetic}]/u.test(String.fromCodePoint(0x10940))"));
+    eq(true, eval("/\\p{General_Category=Letter}/u.test('λ')"));
+    fails("SyntaxError", () -> eval("/[a-\\p{Hex}]/u"));
     fileChecks();
     typedCalls();
     // Exercise a jump spanning several generated methods in both directions.

@@ -2,6 +2,7 @@ package scriptajav;
 
 import java.nio.file.*;
 import java.util.*;
+import java.util.concurrent.*;
 import org.yaml.snakeyaml.*;
 import org.yaml.snakeyaml.constructor.SafeConstructor;
 
@@ -47,7 +48,7 @@ public class Suite {
   static final Path root = Path.of("test262/test");
   static final Yaml yaml = new Yaml(new SafeConstructor(new LoaderOptions()));
 
-  private static final Map<String, Optional<Engine.Script>> harness = new HashMap<>();
+  private static final Map<String, Optional<Engine.Script>> harness = new ConcurrentHashMap<>();
 
   static Engine.Script include(String name) {
     return harness
@@ -117,7 +118,9 @@ public class Suite {
     var signals = new ArrayList<String>();
     var realm =
         new Engine.Realm(
-            file.startsWith(root.resolve("language")) ? 20_000_000 : 100_000,
+            largeUnicodeInput(meta)
+                ? 100_000_000
+                : file.startsWith(root.resolve("language")) ? 20_000_000 : 100_000,
             Boolean.getBoolean("scriptajav.eager")
                 ? Engine.Execution.EAGER
                 : Engine.Execution.TIERED);
@@ -243,10 +246,76 @@ public class Suite {
     }
   }
 
+  private static boolean largeUnicodeInput(Map<String, Object> meta) {
+    return meta.get("includes") instanceof List<?> includes && includes.contains("regExpUtils.js");
+  }
+
+  // Only independent large input tests run concurrently. Emit the three logs in
+  // original traversal order, with bounded lookahead even for very long cases.
+  private static final class Rows {
+    StringBuilder out = new StringBuilder(),
+        verified = new StringBuilder(),
+        differences = new StringBuilder();
+
+    void write(java.io.Writer results, java.io.Writer evidence, java.io.Writer profile)
+        throws java.io.IOException {
+      results.append(out);
+      evidence.append(verified);
+      profile.append(differences);
+    }
+
+    void evaluate(
+        StrictProfile profile,
+        StrictProfile.Variant variant,
+        Path file,
+        String mode,
+        String source,
+        Map<String, Object> meta,
+        List<?> flags) {
+      var original = mode.equals("strict") || mode.equals("module") ? profile.new Run(false) : null;
+      String input = mode.equals("strict") ? "'use strict';\n" + source : source;
+      String status;
+      StringBuilder evidence = meta.containsKey("negative") ? new StringBuilder() : null;
+      try {
+        status = run(input, meta, flags, file, evidence, original);
+      } catch (RuntimeException | StackOverflowError e) {
+        status = "runner-" + e.getClass().getSimpleName();
+      }
+      if (status.equals("harness-pass") && meta.get("negative") instanceof Map<?, ?> negative)
+        verified.append(
+            root.relativize(file)
+                + "\t"
+                + mode
+                + "\t"
+                + negative.get("phase")
+                + "\t"
+                + negative.get("type")
+                + "\t"
+                + evidence
+                + "\n");
+      out.append(variant.path() + "\t" + mode + "\t" + status + "\n");
+      if (original == null) return;
+      String prefix = variant.path() + "\t" + mode + "\t" + status + "\t";
+      if (profile.exclusions.containsKey(variant)) {
+        synchronized (profile.seen) {
+          profile.seen.add(variant);
+        }
+        differences.append(prefix + "excluded\t" + profile.exclusions.get(variant) + "\n");
+      } else if (!original.used.isEmpty()) {
+        var shadow = profile.new Run(true);
+        String actual = run(input, meta, flags, file, null, shadow);
+        differences.append(prefix + actual + "\t" + String.join(",", shadow.used) + "\n");
+      }
+    }
+  }
+
   public static void main(String[] args) throws Exception {
     var output = Path.of("build", args.length == 0 ? "suite.tsv" : args[0]);
     var profile = new StrictProfile();
-    try (var out = Files.newBufferedWriter(output);
+    var pending = new ArrayDeque<FutureTask<Rows>>();
+    try (var workers =
+            Executors.newFixedThreadPool(Math.min(6, Runtime.getRuntime().availableProcessors()));
+        var out = Files.newBufferedWriter(output);
         var differences =
             Files.newBufferedWriter(output.resolveSibling(output.getFileName() + ".profile.tsv"));
         var verified =
@@ -276,41 +345,20 @@ public class Suite {
           var variant =
               new StrictProfile.Variant(
                   root.relativize(file).toString().replace(java.io.File.separatorChar, '/'), mode);
-          var original =
-              mode.equals("strict") || mode.equals("module") ? profile.new Run(false) : null;
-          String input = mode.equals("strict") ? "'use strict';\n" + source : source;
-          String status;
-          StringBuilder evidence = meta.containsKey("negative") ? new StringBuilder() : null;
-          try {
-            status = run(input, meta, flags, file, evidence, original);
-          } catch (RuntimeException | StackOverflowError e) {
-            status = "runner-" + e.getClass().getSimpleName();
-          }
-          if (status.equals("harness-pass") && meta.get("negative") instanceof Map<?, ?> negative)
-            verified.write(
-                root.relativize(file)
-                    + "\t"
-                    + mode
-                    + "\t"
-                    + negative.get("phase")
-                    + "\t"
-                    + negative.get("type")
-                    + "\t"
-                    + evidence
-                    + "\n");
-          out.write(variant.path() + "\t" + mode + "\t" + status + "\n");
-          if (original == null) continue;
-          String prefix = variant.path() + "\t" + mode + "\t" + status + "\t";
-          if (profile.exclusions.containsKey(variant)) {
-            profile.seen.add(variant);
-            differences.write(prefix + "excluded\t" + profile.exclusions.get(variant) + "\n");
-          } else if (!original.used.isEmpty()) {
-            var shadow = profile.new Run(true);
-            String actual = run(input, meta, flags, file, null, shadow);
-            differences.write(prefix + actual + "\t" + String.join(",", shadow.used) + "\n");
-          }
+          var task =
+              new FutureTask<Rows>(
+                  () -> {
+                    Rows rows = new Rows();
+                    rows.evaluate(profile, variant, file, mode, source, meta, flags);
+                    return rows;
+                  });
+          if (largeUnicodeInput(meta)) workers.execute(task);
+          else task.run();
+          pending.addLast(task);
+          if (pending.size() >= 24) pending.removeFirst().get().write(out, verified, differences);
         }
       }
+      while (!pending.isEmpty()) pending.removeFirst().get().write(out, verified, differences);
     }
     if (!profile.seen.equals(profile.exclusions.keySet()))
       throw new IllegalStateException("Review missing excluded variants");

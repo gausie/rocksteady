@@ -95,12 +95,12 @@ final class Regex extends Obj {
           int end = source.indexOf('}', i + 1);
           if (end < 0) throw syntax();
           String value = source.substring(i + 2, end);
-          if (next == 'u') next = 'x';
-          else if (value.startsWith("Script_Extensions=") || value.startsWith("scx="))
-            value = "sc=" + value.substring(value.indexOf('=') + 1);
-          else if (value.indexOf('=') < 0 && value.length() > 2 && !value.equals("ASCII"))
-            value = "Is" + value;
-          out.append((char) 92).append(next).append('{').append(value).append('}');
+          if (next == 'u') out.append((char) 92).append("x{").append(value).append('}');
+          else {
+            UnicodeProperties prop = UnicodeProperties.lookup(value);
+            if (prop == null) throw syntax();
+            prop.appendTo(out, next == 'P');
+          }
           i = end;
           continue;
         }
@@ -225,9 +225,33 @@ final class Regex extends Obj {
     }
   }
 
+  // Avoid walking a chain of range predicates per character for whole-string
+  // membership tests. Consume the same budget as a linear UTF-16 scan.
+  private static final Pattern MEMBERSHIP =
+      Pattern.compile("\\^" + "[\\\\]([pP])[{]([A-Za-z_0-9=]+)[}][+]\\$");
+
   private Object exec(String text, boolean test) {
     boolean update = flag('g') || flag('y');
     int start = Math.max(0, integer(get("lastIndex")));
+    if (test
+        && !update
+        && !flag('m')
+        && !flag('i')
+        && (flag('u') || flag('v'))
+        && literal.source.startsWith("^")) {
+      var check = MEMBERSHIP.matcher(literal.source);
+      if (check.matches()) {
+        BitSet set = UnicodeProperties.lookup(check.group(2)).characters();
+        boolean negative = check.group(1).equals("P");
+        for (int i = 0; i < text.length(); ) {
+          int cp = text.codePointAt(i);
+          owner.charge(Character.charCount(cp));
+          if (set.get(cp) == negative) return false;
+          i += Character.charCount(cp);
+        }
+        return !text.isEmpty();
+      }
+    }
     Matcher m = find(text, update ? start : 0, flag('y'));
     if (update) index(m == null ? 0 : m.end());
     if (test) return m != null;

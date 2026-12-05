@@ -1,0 +1,78 @@
+#!/usr/bin/env python3
+"""Generate RegExp character sets from https://www.unicode.org/Public/17.0.0/ucd/UCD.zip."""
+from collections import defaultdict
+from pathlib import Path
+from zipfile import ZipFile
+import itertools
+import sys
+
+archive = ZipFile(sys.argv[1])
+if not archive.read('Scripts.txt').startswith(b'# Scripts-17.0.0.txt'):
+    sys.exit('Expected Unicode 17.0.0')
+
+def rows(name):
+    for raw in archive.read(name+'.txt').decode().splitlines():
+        line = raw.partition('#')[0].strip()
+        if line:
+            yield [part.strip() for part in line.split(';')]
+
+def ranges(name):
+    for field, prop, *_ in rows(name):
+        ends = field.split('..')
+        yield range(int(ends[0], 16), int(ends[-1], 16)+1), prop
+
+def encode(points):
+    for _, group in itertools.groupby(enumerate(sorted(points)), lambda pair: pair[1]-pair[0]):
+        end = start = next(group)[1]
+        for _, end in group:
+            pass
+        yield f'{start:x}' if start == end else f'{start:x}-{end:x}'
+
+lines = []
+def register(aliases, points):
+    if points:
+        lines.append(','.join(aliases)+'\t'+','.join(encode(points)))
+
+aliases = list(rows('PropertyValueAliases'))
+categories = defaultdict(set)
+for span, name in ranges('extracted/DerivedGeneralCategory'):
+    categories[name].update(span)
+    categories[name[0]].update(span)
+    if name in ('Ll','Lt','Lu'):
+        categories['LC'].update(span)
+for prop, *names in aliases:
+    if prop == 'gc':
+        register(names, categories[names[0]])
+
+register(['Any'], range(0x110000))
+register(['Assigned'], set(range(0x110000))-categories['Cn'])
+register(['ASCII'], range(128))
+binary = defaultdict(set)
+for file in ('PropList','DerivedCoreProperties','extracted/DerivedBinaryProperties',
+             'DerivedNormalizationProps','emoji/emoji-data'):
+    for span, name in ranges(file):
+        if file != 'DerivedNormalizationProps' or name == 'Changes_When_NFKC_Casefolded':
+            binary[name].update(span)
+for short, name, *others in rows('PropertyAliases'):
+    if name in binary:
+        register([short,name,*others], binary[name])
+
+scripts = defaultdict(set)
+scripts['Unknown'].update(range(0x110000))
+for span, name in ranges('Scripts'):
+    scripts[name].update(span)
+    scripts['Unknown'].difference_update(span)
+extensions = defaultdict(set)
+overrides = set()
+for span, names in ranges('ScriptExtensions'):
+    overrides.update(span)
+    for name in names.split():
+        extensions[name].update(span)
+for prop, short, name, *others in aliases:
+    if prop == 'sc':
+        base = scripts[name]
+        names = [short,name,*others]
+        register(['sc='+n for n in names], base)
+        register(['scx='+n for n in names], (base-overrides)|extensions[short])
+
+Path('src/main/resources/scriptajav/unicode17.tsv').write_text('\n'.join(sorted(lines))+'\n')
