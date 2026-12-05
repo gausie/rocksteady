@@ -86,6 +86,8 @@ public class Suite {
     realm.namespace(
         "$262",
         Map.of(
+            "evalScript",
+            a -> realm.run(Engine.compile(Engine.string(a.length == 0 ? Engine.UNDEFINED : a[0]))),
             "createRealm",
             a -> realm.createRelatedRealm(),
             "detachArrayBuffer",
@@ -100,8 +102,11 @@ public class Suite {
             signals.add(msg);
           return Engine.UNDEFINED;
         });
+    Object harnessErrorPrototype = null;
     if (!flags.contains("raw")) {
       setup(realm);
+      if ("Test262Error".equals(negative.get("type")))
+        harnessErrorPrototype = realm.run(Engine.compile("Test262Error.prototype"));
       if (async) realm.run(include("doneprintHandle.js"));
       try {
         for (Object name : (List<?>) meta.getOrDefault("includes", List.of())) {
@@ -159,11 +164,20 @@ public class Suite {
           && "resolution".equals(phase)
           && e.kind.equals(negative.get("type"))) return verified(e, evidence);
       if (e.kind.equals("ResolutionError")) return "resolution-error";
+      if ("runtime".equals(phase)
+          && harnessErrorPrototype != null
+          && e.kind.equals("Throw")
+          && e.thrown instanceof Engine.Obj obj
+          && obj.prototype == harnessErrorPrototype)
+        return verified(
+            new Engine.Error(
+                "Test262Error", "Harness error instance", Engine.Error.Origin.GUEST_ERROR),
+            evidence);
       if (e.kind.equals("Throw")) return "fail";
       if (e.kind.equals("Cancelled")) return "limit";
       if (!"runtime".equals(phase) || !e.kind.equals(negative.get("type"))) return "runtime-error";
       return switch (e.origin) {
-        case UNINITIALIZED, GUEST_ERROR -> verified(e, evidence);
+        case GLOBAL_DECLARATION, UNINITIALIZED, GUEST_ERROR -> verified(e, evidence);
         default -> "unverified-negative";
       };
     } catch (AssertionError e) {

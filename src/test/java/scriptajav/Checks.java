@@ -539,6 +539,15 @@ public class Checks {
     fails("SyntaxError", () -> eval("({true});"));
     fails("SyntaxError", () -> eval("async (a=await=>0)=>0;"));
     fails("SyntaxError", () -> eval("do\nwhile(false)"));
+    eq(true, eval("1 instanceof {[Symbol.hasInstance](x){return x===1}}"));
+    eq("function", eval("let Array; typeof globalThis.Array;"));
+    eq(
+        false,
+        eval("var declared; Object.getOwnPropertyDescriptor(globalThis,'declared').configurable;"));
+    Map<String, Object> harnessNegative =
+        Map.of("negative", Map.of("phase", "runtime", "type", "Test262Error"));
+    eq("harness-pass", Suite.run("throw new Test262Error();", harnessNegative, List.of()));
+    eq("fail", Suite.run("throw {name:'Test262Error'};", harnessNegative, List.of()));
     fileChecks();
     typedCalls();
     // Exercise a jump spanning several generated methods in both directions.

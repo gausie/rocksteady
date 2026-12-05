@@ -32,6 +32,7 @@ public final class Engine {
       EARLY,
       LINKAGE,
       UNINITIALIZED,
+      GLOBAL_DECLARATION,
       GUEST_ERROR
     }
 
@@ -818,6 +819,7 @@ public final class Engine {
 
     final Symbol disposeKey = new Symbol("Symbol.dispose"),
         asyncDisposeKey = new Symbol("Symbol.asyncDispose");
+    final Symbol hasInstanceKey = new Symbol("Symbol.hasInstance");
     final Symbol primitiveKey = new Symbol("Symbol.toPrimitive");
     final Symbol matchKey = new Symbol("Symbol.match"),
         searchKey = new Symbol("Symbol.search"),
@@ -3587,6 +3589,10 @@ public final class Engine {
       defer("RegExp", this::regexes);
       defer("Date", () -> DateValue.install(this));
       bind("Infinity", Double.POSITIVE_INFINITY);
+      for (String id : List.of("undefined", "NaN", "Infinity")) {
+        globalObject.setAttributes(id, Attributes.FIXED);
+        globals.cells.get(id).variable = true;
+      }
       defer(
           "ArrayBuffer SharedArrayBuffer DataView Int8Array Uint8Array Uint8ClampedArray Int16Array"
               + " Uint16Array Int32Array Uint32Array Float16Array Float32Array Float64Array"
@@ -3661,7 +3667,9 @@ public final class Engine {
                                         ? splitKey
                                         : key.equals("toPrimitive")
                                             ? primitiveKey
-                                            : new Symbol("Symbol." + key));
+                                            : key.equals("hasInstance")
+                                                ? hasInstanceKey
+                                                : new Symbol("Symbol." + key));
         symbol.setAttributes(key, Attributes.FIXED);
       }
 
@@ -3797,15 +3805,38 @@ public final class Engine {
           (parameterBody || f.pc == 1 && instruction.right() == 0) && !f.code.vars().isEmpty();
       if (bindings.isEmpty() && !instantiateVars) return;
       if (f.pc != 1) f.env = new Env(f.env);
+      boolean global = f.env.cells == globals.cells;
       for (var entry : bindings.entrySet()) {
-        var existing = f.env.cells.get(entry.getKey());
+        String name = entry.getKey();
+        var existing = f.env.cells.get(name);
+        if (global) {
+          boolean function = entry.getValue().function() != null;
+          if (function && !globalObject.extensible && !globalObject.properties.containsKey(name))
+            throw new Error(
+                "TypeError", "Nonextensible global object", Error.Origin.GLOBAL_DECLARATION);
+          if (globalObject.properties.containsKey(name)) {
+            Attributes flags = globalObject.attributes(name);
+            if (!flags.configurable && (!function || !flags.writable || !flags.enumerable))
+              throw new Error(
+                  function ? "TypeError" : "SyntaxError",
+                  "Restricted global " + name,
+                  Error.Origin.GLOBAL_DECLARATION);
+          }
+          if (existing != null && existing.intrinsic) {
+            existing.get();
+            continue;
+          }
+        }
         if (existing != null && !(entry.getValue().function() != null && existing.variable))
           throw new Error("SyntaxError", "Duplicate " + entry.getKey());
       }
       if (instantiateVars) {
         for (String id : f.code.vars()) {
           var prior = f.env.cells.get(id);
-          if (f.env.cells == globals.cells && prior != null && !prior.variable)
+          if (global && !globalObject.extensible && !globalObject.properties.containsKey(id))
+            throw new Error(
+                "TypeError", "Nonextensible global object", Error.Origin.GLOBAL_DECLARATION);
+          if (global && prior != null && !prior.variable)
             throw new Error("SyntaxError", "Duplicate " + id);
         }
         for (String id : f.code.vars()) {
@@ -3815,7 +3846,12 @@ public final class Engine {
             if (parameter != null) variable.value = parameter.value;
           }
           variable.variable = true;
-          if (f.env.cells == globals.cells) globalObject.properties.put(id, variable);
+          if (global) {
+            if (!globalObject.properties.containsKey(id)) {
+              globalObject.properties.put(id, variable);
+              globalObject.setAttributes(id, new Attributes(true, true, false));
+            }
+          }
         }
       }
       for (var entry : bindings.entrySet()) {
@@ -3832,8 +3868,10 @@ public final class Engine {
         var cell = new Cell(binding.constant(), v);
         cell.variable = binding.function() != null;
         f.env.cells.put(entry.getKey(), cell);
-        if (f.env.cells == globals.cells && cell.variable)
+        if (global && cell.variable) {
           globalObject.properties.put(entry.getKey(), cell);
+          globalObject.setAttributes(entry.getKey(), new Attributes(true, true, false));
+        }
       }
     }
 
@@ -5914,6 +5952,11 @@ public final class Engine {
       return target.has(key);
     }
     if (op.equals("instanceof")) {
+      if (y instanceof Obj rhs) {
+        Object method = rhs.owner.read(rhs, rhs.owner.hasInstanceKey);
+        if (method != null && method != UNDEFINED)
+          return truth(rhs.owner.invokeCallback(method, rhs, x));
+      }
       if (y instanceof Builtin b && b == b.owner.objectConstructor) {
         if (!(x instanceof Obj o)) return false;
         for (Obj p = o.prototype; p != null; p = p.prototype)
@@ -5931,10 +5974,11 @@ public final class Engine {
         }
         return x instanceof Error e && (ctor.kind.equals("Error") || ctor.kind.equals(e.kind));
       }
-      if (!(y instanceof Obj fn) || !(fn instanceof Closure || fn instanceof Builtin))
+      if (!(y instanceof Obj fn)
+          || !(fn instanceof Closure || fn instanceof Builtin || fn == fn.owner.functionPrototype))
         throw new Error("TypeError", "Expected constructor");
       if (!(x instanceof Obj o)) return false;
-      if (!(fn.get("prototype") instanceof Obj proto))
+      if (!(fn.owner.read(fn, "prototype") instanceof Obj proto))
         throw new Error("TypeError", "Invalid prototype");
       for (Obj p = o.prototype; p != null; p = p.prototype) if (p == proto) return true;
       return false;
