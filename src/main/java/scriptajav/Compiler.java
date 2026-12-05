@@ -207,15 +207,20 @@ final class Compiler {
   }
 
   private String scanString(char quote) {
+    return scanString(quote, false);
+  }
+
+  private String scanString(char quote, boolean tagged) {
+    boolean invalid = false;
     var out = new StringBuilder();
     end++;
     while (end < source.length()) {
       char c = source.charAt(end++);
-      if (c == quote) return out.toString();
+      if (c == quote) return invalid ? null : out.toString();
       if (quote == 96) {
         if (c == '$' && source.startsWith("{", end)) {
           end++;
-          return out.toString();
+          return invalid ? null : out.toString();
         }
         if (c == 13) {
           if (end < source.length() && source.charAt(end) == 10) end++;
@@ -238,47 +243,54 @@ final class Compiler {
         if (escape == '\r' && end < source.length() && source.charAt(end) == '\n') end++;
         continue;
       }
-      switch (escape) {
-        case 'b' -> out.append('\b');
-        case 't' -> out.append('\t');
-        case 'n' -> out.append('\n');
-        case 'v' -> out.append((char) 11);
-        case 'f' -> out.append('\f');
-        case 'r' -> out.append('\r');
-        case 'x' -> out.append((char) hex(2));
-        case 'u' -> {
-          if (!source.startsWith("{", end)) {
-            out.append((char) hex(4));
-            break;
-          }
-          end++;
-          int start = end, cp = 0;
-          while (end < source.length() && source.charAt(end) != '}') {
-            cp = cp * 16 + hex(1);
-            if (cp > Character.MAX_CODE_POINT) throw early("Invalid Unicode code point");
-          }
-          if (end == start || end == source.length()) throw early("Incomplete Unicode escape");
-          end++;
-          out.appendCodePoint(cp);
-        }
-        default -> {
-          if (escape >= '0' && escape <= '9') {
-            boolean decimal = end < source.length() && Character.isDigit(source.charAt(end));
-            if ((escape != '0' || decimal)) throw early("Legacy numeric escape");
-            if (escape < '8') {
-              int octal = escape - '0';
-              for (int i = 1; i < 3 && octal < 32 && end < source.length(); i++) {
-                char next = source.charAt(end);
-                if (next < '0' || next > '7') break;
-                octal = octal * 8 + next - '0';
-                end++;
-              }
-              out.append((char) octal);
+      int resume = end;
+      try {
+        switch (escape) {
+          case 'b' -> out.append('\b');
+          case 't' -> out.append('\t');
+          case 'n' -> out.append('\n');
+          case 'v' -> out.append((char) 11);
+          case 'f' -> out.append('\f');
+          case 'r' -> out.append('\r');
+          case 'x' -> out.append((char) hex(2));
+          case 'u' -> {
+            if (!source.startsWith("{", end)) {
+              out.append((char) hex(4));
               break;
             }
+            end++;
+            int start = end, cp = 0;
+            while (end < source.length() && source.charAt(end) != '}') {
+              cp = cp * 16 + hex(1);
+              if (cp > Character.MAX_CODE_POINT) throw early("Invalid Unicode code point");
+            }
+            if (end == start || end == source.length()) throw early("Incomplete Unicode escape");
+            end++;
+            out.appendCodePoint(cp);
           }
-          out.append(escape);
+          default -> {
+            if (escape >= '0' && escape <= '9') {
+              boolean decimal = end < source.length() && Character.isDigit(source.charAt(end));
+              if ((escape != '0' || decimal)) throw early("Legacy numeric escape");
+              if (escape < '8') {
+                int octal = escape - '0';
+                for (int i = 1; i < 3 && octal < 32 && end < source.length(); i++) {
+                  char next = source.charAt(end);
+                  if (next < '0' || next > '7') break;
+                  octal = octal * 8 + next - '0';
+                  end++;
+                }
+                out.append((char) octal);
+                break;
+              }
+            }
+            out.append(escape);
+          }
         }
+      } catch (Engine.Error error) {
+        if (!tagged) throw error;
+        invalid = true;
+        end = resume;
       }
     }
     throw early("Unterminated string");
@@ -1467,6 +1479,34 @@ final class Compiler {
     advance();
   }
 
+  private void skipTemplate() {
+    enter();
+    while (true) {
+      end--;
+      scanString((char) 96, true);
+      boolean done = source.charAt(end - 1) == 96;
+      advance();
+      if (done) break;
+      boolean operand = true;
+      while (!token.equals("}")) {
+        if (token.isEmpty()) throw syntax("Missing interpolation end");
+        if (token.equals("`")) {
+          skipTemplate();
+          operand = false;
+        } else if (Set.of("(", "[", "{").contains(token)) {
+          bindingGroup();
+          operand = false;
+        } else if (operand && (token.equals("/") || token.equals("/="))) {
+          scanRegex();
+          operand = false;
+        } else
+          operand =
+              Set.of("+", "-", "*", "/", "=", "?", ":", ",", "=>", "&&", "||").contains(advance());
+      }
+    }
+    depth--;
+  }
+
   private void bindingGroup() {
     enter();
     String close =
@@ -1478,7 +1518,8 @@ final class Compiler {
     while (!take(close)) {
       if (token.isEmpty() || Set.of(")", "]", "}").contains(token))
         throw syntax("Missing " + close);
-      if (Set.of("(", "[", "{").contains(token)) bindingGroup();
+      if (token.equals("`")) skipTemplate();
+      else if (Set.of("(", "[", "{").contains(token)) bindingGroup();
       else advance();
     }
     depth--;
@@ -1741,16 +1782,21 @@ final class Compiler {
     return params;
   }
 
-  static Code dynamicFunction(String parameters, String body, boolean generator) {
+  static Code dynamicFunction(String parameters, String body, boolean generator, boolean async) {
     String prefix = "(" + parameters + "\n)";
     Compiler check = new Compiler(prefix);
     check.parameters();
     if (!check.token.isEmpty()) throw check.syntax("Invalid function parameters");
     Compiler parser = new Compiler(prefix + "{\n" + body + "\n}");
-    Code code = parser.function(generator, false, 0);
+    Code code = parser.function(generator, async, 0);
     if (!parser.token.isEmpty()) throw parser.syntax("Invalid function body");
     String full =
-        (generator ? "function* anonymous" : "function anonymous") + prefix + " {\n" + body + "\n}";
+        (async ? "async " : "")
+            + (generator ? "function* anonymous" : "function anonymous")
+            + prefix
+            + " {\n"
+            + body
+            + "\n}";
     return code.withSpan(new SourceSpan(full, 0, full.length()));
   }
 
@@ -2608,6 +2654,11 @@ final class Compiler {
   }
 
   private int regex() {
+    var literal = scanRegex();
+    return emit(Op.REGEXP, builder.alloc(), 0, 0, literal);
+  }
+
+  private Regex.Literal scanRegex() {
     int begin = pos + 1;
     end = begin;
     boolean bracket = false;
@@ -2630,17 +2681,17 @@ final class Compiler {
           throw early("Escaped regular expression flag");
         String flags = source.substring(start, end);
         advance();
-        return emit(Op.REGEXP, builder.alloc(), 0, 0, new Regex.Literal(body, flags));
+        return new Regex.Literal(body, flags);
       }
     }
     throw early("Unterminated regular expression");
   }
 
-  record Template(List<String> cooked, List<String> raw) {}
+  record Template(List<Object> cooked, List<String> raw) {}
 
   private int tagged(int fn, int receiver) {
     var args = new ArrayList<Integer>();
-    var cooked = new ArrayList<String>();
+    var cooked = new ArrayList<Object>();
     var raw = new ArrayList<String>();
     int site = mark();
     int array = emit(Op.TEMPLATE, builder.alloc(), 0, 0, null);
@@ -2648,9 +2699,9 @@ final class Compiler {
     while (true) {
       int begin = end;
       end--;
-      String value = scanString((char) 96);
+      String value = scanString((char) 96, true);
       boolean done = source.charAt(end - 1) == 96;
-      cooked.add(value);
+      cooked.add(value == null ? Engine.UNDEFINED : value);
       raw.add(
           source
               .substring(begin, end - (done ? 1 : 2))

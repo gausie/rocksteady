@@ -574,6 +574,9 @@ public class Checks {
           () ->
               new Engine.Realm()
                   .runModule("main", id -> id.equals("main") ? byteImport + write : "a"));
+    eq("object", eval("typeof Object.getPrototypeOf(async function*(){})"));
+    eq(Engine.UNDEFINED, eval("(s=>s[0])`\\01`"));
+    eq("[)]", eval("((a= `${/[)]/.source}`)=>a)()"));
     fileChecks();
     typedCalls();
     // Exercise a jump spanning several generated methods in both directions.

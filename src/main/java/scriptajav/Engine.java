@@ -238,9 +238,9 @@ public final class Engine {
     Closure(Realm owner, Code code, Env outer) {
       super(
           owner,
-          code.generator() && !code.async()
-              ? owner.generatorFunctionPrototype()
-              : owner.functionPrototype);
+          code.async()
+              ? owner.asyncPrototype(code.generator())
+              : code.generator() ? owner.generatorFunctionPrototype() : owner.functionPrototype);
       this.code = code;
       this.outer = outer;
       if (code.generator()) {
@@ -1748,14 +1748,32 @@ public final class Engine {
     }
 
     private Obj generatorPrototype, syncGeneratorPrototype;
+    private Obj generatorFunctionPrototype, asyncFunctionPrototype, asyncGeneratorFunctionPrototype;
 
-    private Obj generatorFunctionPrototype;
+    private Obj asyncPrototype(boolean generator) {
+      Obj proto = generator ? asyncGeneratorFunctionPrototype : asyncFunctionPrototype;
+      if (proto != null) return proto;
+      proto = new Obj(this, functionPrototype);
+      Builtin ctor = dynamicConstructor(generator, true);
+      ctor.properties.put("prototype", proto);
+      proto.properties.put("constructor", ctor);
+      proto.setAttributes("constructor", Attributes.INFO);
+      proto.properties.put(tagKey, ctor.get("name"));
+      proto.setAttributes(tagKey, Attributes.INFO);
+      if (generator) {
+        generatorPrototypes(true);
+        proto.properties.put("prototype", generatorPrototype);
+        proto.setAttributes("prototype", Attributes.INFO);
+        asyncGeneratorFunctionPrototype = proto;
+      } else asyncFunctionPrototype = proto;
+      return proto;
+    }
 
     private Obj generatorFunctionPrototype() {
       if (generatorFunctionPrototype == null) {
         generatorPrototypes(false);
         generatorFunctionPrototype = new Obj(this, functionPrototype);
-        Builtin ctor = dynamicConstructor(true);
+        Builtin ctor = dynamicConstructor(true, false);
         ctor.properties.put("prototype", generatorFunctionPrototype);
         generatorFunctionPrototype.properties.put("constructor", ctor);
         generatorFunctionPrototype.setAttributes("constructor", Attributes.INFO);
@@ -2254,17 +2272,17 @@ public final class Engine {
       f.regs[i.dest()] = array;
     }
 
-    private Builtin dynamicConstructor(boolean generator) {
+    private Builtin dynamicConstructor(boolean generator, boolean async) {
       Builtin functionConstructor =
           new Builtin(
               this,
-              generator ? "GeneratorFunction" : "Function",
+              (async ? "Async" : "") + (generator ? "GeneratorFunction" : "Function"),
               1,
               (s, a) -> {
                 StringJoiner params = new StringJoiner(",");
                 for (int i = 0; i < a.length - 1; i++) params.add(string(a[i]));
                 String body = a.length == 0 ? "" : string(a[a.length - 1]);
-                Code code = Compiler.dynamicFunction(params.toString(), body, generator);
+                Code code = Compiler.dynamicFunction(params.toString(), body, generator, async);
                 Closure fn = new Closure(this, code, globals);
                 fn.properties.put("name", "anonymous");
                 return fn;
@@ -2413,7 +2431,7 @@ public final class Engine {
             if (arg(a, 1) != UNDEFINED) defineMany(obj, a[1]);
             return obj;
           });
-      Builtin functionConstructor = dynamicConstructor(false);
+      Builtin functionConstructor = dynamicConstructor(false, false);
       Builtin reject =
           new Builtin(
               this,
@@ -3516,6 +3534,7 @@ public final class Engine {
           "toString",
           0,
           (s, a) -> {
+            if (s instanceof Error error) return error.getMessage();
             Obj obj = requireObject(s);
             Object name = read(obj, "name");
             String n = name == UNDEFINED ? "Error" : string(name);
@@ -5401,7 +5420,12 @@ public final class Engine {
           r[d] = ctor == null ? UNDEFINED : ctor.get();
           return;
         }
-        r[d] = key.equals("name") ? err.kind : key.equals("message") ? err.getMessage() : UNDEFINED;
+        if (key.equals("name")) r[d] = err.kind;
+        else if (key.equals("message")) r[d] = err.getMessage().substring(err.kind.length() + 2);
+        else {
+          errors();
+          r[d] = baseError.proto.get(key);
+        }
         return;
       }
       if (r[a] instanceof Double || r[a] instanceof Boolean || r[a] instanceof Symbol) {
