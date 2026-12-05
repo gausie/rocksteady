@@ -635,6 +635,14 @@ public class Checks {
         2d,
         eval(
             "let d=Temporal.PlainDate.from('2021-01-01');d.until('2021-02-23',{smallestUnit:'month',roundingMode:'halfExpand'}).months;"));
+    eq(
+        1.5d,
+        eval("Temporal.Duration.from('P45D').total({unit:'months',relativeTo:'2021-01-01'});"));
+    eq(
+        23d,
+        eval(
+            "Temporal.Duration.from('P1D').total({unit:'hours',relativeTo:'2021-03-14T00:00[America/New_York]'});"));
+    eq(-125d, eval("Temporal.Instant.from('1970-01-01T00+00:00:00.125').epochMilliseconds;"));
     fileChecks();
     typedCalls();
     // Exercise a jump spanning several generated methods in both directions.
