@@ -641,7 +641,7 @@ public final class Engine {
     }
   }
 
-  private record Namespace(Map<String, Host> methods) {}
+  private record Namespace(Map<String, ?> methods) {}
 
   private record Deferred(Runnable init) {}
 
@@ -668,6 +668,11 @@ public final class Engine {
   @FunctionalInterface
   public interface ModuleResolver {
     String source(String id);
+
+    /** Opt in to an opaque source object for a host-defined module. */
+    default boolean hasSourceObject(String id) {
+      return false;
+    }
 
     default byte[] bytes(String id) {
       String text = source(id);
@@ -3864,6 +3869,32 @@ public final class Engine {
       bind(name, new Namespace(Map.copyOf(methods)));
     }
 
+    private Builtin sourceConstructor;
+
+    private Builtin sourceConstructor() {
+      if (sourceConstructor == null) {
+        sourceConstructor =
+            new Builtin(
+                this,
+                "AbstractModuleSource",
+                0,
+                (self, args) -> {
+                  throw new Error("TypeError", "Abstract module source");
+                });
+        Obj proto = new Obj(this, objectPrototype);
+        proto.properties.put("constructor", sourceConstructor);
+        proto.setAttributes("constructor", Attributes.METHOD);
+        sourceConstructor.properties.put("prototype", proto);
+      }
+      return sourceConstructor;
+    }
+
+    void namespaceWithSourceConstructor(String name, Map<String, Host> methods) {
+      Map<String, Object> entries = new HashMap<>(methods);
+      entries.put("AbstractModuleSource", sourceConstructor());
+      bind(name, new Namespace(Map.copyOf(entries)));
+    }
+
     private void bind(String name, Object value) {
       check();
       boolean intrinsic =
@@ -4215,6 +4246,21 @@ public final class Engine {
     private record DataModule(String id, String type) {}
 
     private final class Graph {
+      private final Map<String, Cell> sources = new HashMap<>();
+
+      Cell sourceBinding(String id) {
+        if (id == null) throw new Error("TypeError", "Unresolved module source");
+        return sources.computeIfAbsent(
+            id,
+            key -> {
+              if (!resolver.hasSourceObject(key))
+                throw new Error(
+                    "SyntaxError", "Module has no source representation", Error.Origin.LINKAGE);
+              return new Cell(
+                  true, new Obj(Realm.this, (Obj) sourceConstructor().get("prototype")));
+            });
+      }
+
       final Map<DataModule, ModuleInstance> dataModules = new HashMap<>();
 
       ModuleInstance dataModule(String id, String type) {
@@ -4372,8 +4418,10 @@ public final class Engine {
               try {
                 if (origin == null) throw new Error("TypeError", "No module resolver");
                 String id = origin.graph.resolver.resolve(origin.id, spec);
-                if (i.data().equals("source"))
-                  throw new Error("SyntaxError", "Module has no source representation");
+                if (i.data().equals("source")) {
+                  p.resolve(origin.graph.sourceBinding(id).get(), false);
+                  return;
+                }
                 boolean deferred = i.data().equals("defer");
                 if (!deferred && moduleType == null) {
                   origin.graph.importNamespace(id, p);
@@ -4428,6 +4476,12 @@ public final class Engine {
       for (Dependency dep : instance.source.dependencies()) {
         String id = resolver.resolve(input.id(), dep.source());
         if (id == null) throw new Error("ResolutionError", "Unknown specifier " + dep.source());
+        if (dep.sourcePhase()) {
+          String local = dep.imports().keySet().iterator().next();
+          instance.env.imports.add(local);
+          instance.env.cells.put(local, context.sourceBinding(id));
+          continue;
+        }
         ModuleInstance target =
             dep.type() == null ? graph.get(id) : context.dataModule(id, dep.type());
         if (target == null)

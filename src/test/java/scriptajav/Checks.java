@@ -587,6 +587,23 @@ public class Checks {
     fails("ReferenceError", () -> eval("switch(0){default:let x=1;} x;"));
     fails("ReferenceError", () -> eval("x=(globalThis.x=1);"));
     eq(3d, eval("let x; x=(globalThis.x=1)+2;x;"));
+    eq(
+        true,
+        new Engine.Realm()
+            .runModule(
+                "main",
+                new Engine.ModuleResolver() {
+                  public boolean hasSourceObject(String id) {
+                    return id.equals("opaque");
+                  }
+
+                  public String source(String id) {
+                    if (!id.equals("main")) throw new AssertionError("Source import executed");
+                    return "import source a from 'opaque'; import source b from 'opaque'; export"
+                               + " default a===b;";
+                  }
+                })
+            .get("default"));
     fileChecks();
     typedCalls();
     // Exercise a jump spanning several generated methods in both directions.

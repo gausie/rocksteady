@@ -121,7 +121,7 @@ public class Suite {
             Boolean.getBoolean("scriptajav.eager")
                 ? Engine.Execution.EAGER
                 : Engine.Execution.TIERED);
-    realm.namespace(
+    realm.namespaceWithSourceConstructor(
         "$262",
         Map.of(
             "evalScript",
@@ -158,7 +158,12 @@ public class Suite {
     try {
       Engine.ModuleResolver resolver =
           new Engine.ModuleResolver() {
+            public boolean hasSourceObject(String id) {
+              return id.equals("<module source>");
+            }
+
             public String resolve(String from, String spec) {
+              if (hasSourceObject(spec)) return spec;
               if (!(spec.startsWith("./") || spec.startsWith("../"))) return null;
               Path target = Path.of(from).resolveSibling(spec).normalize();
               return target.startsWith(root)

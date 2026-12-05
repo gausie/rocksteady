@@ -674,7 +674,18 @@ final class Compiler {
       boolean star,
       boolean deferred,
       String type,
-      String namespace) {
+      String namespace,
+      boolean sourcePhase) {
+    Dependency(
+        String source,
+        Map<String, String> imports,
+        boolean star,
+        boolean deferred,
+        String type,
+        String namespace) {
+      this(source, imports, star, deferred, type, namespace, false);
+    }
+
     Dependency(
         String source, Map<String, String> imports, boolean star, boolean deferred, String type) {
       this(source, imports, star, deferred, type, null);
@@ -769,6 +780,16 @@ final class Compiler {
                   return !token.equals("from");
                 });
     if (erased) advance();
+    boolean sourcePhase =
+        token.equals("source")
+            && probe(
+                () -> {
+                  advance();
+                  if (!identifier(token)) return false;
+                  advance();
+                  return token.equals("from");
+                });
+    if (sourcePhase) moduleWord("source");
     boolean deferred =
         token.equals("defer")
             && probe(
@@ -831,7 +852,8 @@ final class Compiler {
     if (!erased) {
       if (names.containsKey("eval") || names.containsKey("arguments"))
         throw early("Restricted import binding");
-      dependencies.add(new Dependency(spec, Map.copyOf(names), false, deferred, type, namespace));
+      dependencies.add(
+          new Dependency(spec, Map.copyOf(names), false, deferred, type, namespace, sourcePhase));
     }
     endItem();
   }
