@@ -116,6 +116,10 @@ final class Reflection extends Obj {
       return true;
     }
     if (!obj.writable(key) || !(receiver instanceof Obj out)) return false;
+    if (out instanceof Realm.ModuleNamespace ns) {
+      ns.owns(key);
+      return false;
+    }
     if (out instanceof Reflection proxy) {
       Obj desc = new Obj(r, r.objectPrototype);
       desc.write("value", value);

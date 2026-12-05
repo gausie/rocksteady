@@ -2330,11 +2330,11 @@ final class Compiler {
         throw early("Illegal return");
       advance();
       boolean newline = lineBefore;
-      int r =
-          newline || token.equals(";") || token.equals("}")
-              ? value(Engine.UNDEFINED)
-              : expression(1);
+      boolean bare = newline || token.equals(";") || token.equals("}");
+      int r = bare ? value(Engine.UNDEFINED) : expression(1);
       if (!newline) while (take(",")) r = expression(1);
+      if (builder.async && builder.generator && !bare)
+        r = emit(Op.YIELD, builder.alloc(), r, 0, "await");
       emit(Op.RETURN, 0, r, 0, null);
       if (newline) return;
     } else {
@@ -2437,13 +2437,13 @@ final class Compiler {
         int start = mark(), item = emit(Op.PULL, builder.alloc(), it, returning, "delegate");
         if (builder.async) item = emit(Op.YIELD, builder.alloc(), item, 0, "await");
         int done = emit(Op.PROPERTY, builder.alloc(), item, 0, "done");
-        int value = emit(Op.PROPERTY, builder.alloc(), item, 0, "value");
         int exit = mark();
         emit(Op.TRUE, 0, done, 0, null);
-        int yielded = builder.async ? emit(Op.YIELD, builder.alloc(), value, 0, "await") : value;
+        int yielded = builder.async ? emit(Op.PROPERTY, builder.alloc(), item, 0, "value") : item;
         emit(Op.YIELD, builder.alloc(), yielded, it, "delegate");
         emit(Op.JUMP, 0, 0, 0, start);
         patch(exit, mark());
+        int value = emit(Op.PROPERTY, builder.alloc(), item, 0, "value");
         int normal = mark();
         emit(Op.FALSE, 0, returning, 0, null);
         emit(Op.RETURN, 0, value, 0, null);

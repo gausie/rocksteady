@@ -577,6 +577,13 @@ public class Checks {
     eq("object", eval("typeof Object.getPrototypeOf(async function*(){})"));
     eq(Engine.UNDEFINED, eval("(s=>s[0])`\\01`"));
     eq("[)]", eval("((a= `${/[)]/.source}`)=>a)()"));
+    eq(
+        true,
+        eval(
+            "let item={done:false,get value(){throw 1}},it={[Symbol.iterator](){return"
+                + " this},next(){return item}};function* f(){yield* it} f().next()===item;"));
+    eq("a", eval("let s='',obj={a:1,b:2};for(let k in obj){delete obj.b;s+=k} s;"));
+    eq(Engine.UNDEFINED, eval("do{try{39}finally{break}}while(false)"));
     fileChecks();
     typedCalls();
     // Exercise a jump spanning several generated methods in both directions.

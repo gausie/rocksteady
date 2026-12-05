@@ -615,7 +615,7 @@ public final class Engine {
       List<String> result = new ArrayList<>();
       for (Obj o = this; o != null; o = o.prototype)
         for (String name : o.ownNames()) if (seen.add(name) && o.enumerable(name)) result.add(name);
-      return result.iterator();
+      return result.stream().filter(this::has).iterator();
     }
 
     boolean has(Object key) {
@@ -783,7 +783,8 @@ public final class Engine {
 
   private static final class Generator extends Obj {
     Frame suspended;
-    Realm.Promise pending;
+    ArrayDeque<Runnable> requests;
+    boolean draining, busy;
     boolean running, started, async;
 
     Generator(Realm owner, Frame frame) {
@@ -1052,7 +1053,9 @@ public final class Engine {
               throw new Error("TypeError", "Cannot install private field");
             target.properties.put(e.key, v);
             target.setAttributes(e.key, new Attributes(true, false, false));
-          } else if (target instanceof Reflection || target.properties.containsKey(e.key)) {
+          } else if (target instanceof Reflection
+              || target instanceof ModuleNamespace
+              || target.properties.containsKey(e.key)) {
             Obj descriptor = new Obj(this, null);
             describeNumber(descriptor, v);
             define(target, e.key, descriptor);
@@ -1787,7 +1790,11 @@ public final class Engine {
 
     private void generatorPrototypes(boolean async) {
       if (generatorPrototype == null) {
-        generatorPrototype = new Obj(this, objectPrototype);
+        Obj asyncIteratorPrototype = new Obj(this, objectPrototype);
+        asyncIteratorPrototype.properties.put(
+            asyncIteratorKey, new Builtin(this, "[Symbol.asyncIterator]", 0, (self, args) -> self));
+        asyncIteratorPrototype.setAttributes(asyncIteratorKey, Attributes.METHOD);
+        generatorPrototype = new Obj(this, asyncIteratorPrototype);
         for (String operation : List.of("next", "return", "throw"))
           method(
               generatorPrototype,
@@ -1797,11 +1804,28 @@ public final class Engine {
                 if (!(receiver instanceof Generator g) || g.owner != this || g.running)
                   throw new Error("TypeError", "Invalid or executing generator");
                 if (!g.async) return boundary(() -> resume(g, operation, arg(args, 0)));
-                Promise response = new Promise(), previous = g.pending;
-                g.pending = response;
-                Runnable run = () -> resumeAsync(g, operation, arg(args, 0), response);
-                if (previous != null && !previous.settled) previous.observe(run);
-                else run.run();
+                Promise response = new Promise();
+                if (g.requests == null) g.requests = new ArrayDeque<>();
+                g.requests.add(
+                    () -> {
+                      Object input = arg(args, 0);
+                      if (operation.equals("return")) {
+                        try {
+                          Promise awaited = resolved(input);
+                          awaited.observe(
+                              () ->
+                                  resumeAsync(
+                                      g,
+                                      awaited.rejected ? "throw" : "return",
+                                      awaited.result,
+                                      response));
+                        } catch (Error e) {
+                          reject(response, e);
+                          g.busy = false;
+                        }
+                      } else resumeAsync(g, operation, input, response);
+                    });
+                drainGenerator(g);
                 return response;
               });
       }
@@ -1836,6 +1860,19 @@ public final class Engine {
       return result;
     }
 
+    private void drainGenerator(Generator g) {
+      if (g.draining) return;
+      g.draining = true;
+      try {
+        while (!g.busy && !g.requests.isEmpty()) {
+          g.busy = true;
+          g.requests.remove().run();
+        }
+      } finally {
+        g.draining = false;
+      }
+    }
+
     private void resumeAsync(Generator g, String operation, Object input, Promise response) {
       try {
         Obj item = (Obj) boundary(() -> resume(g, operation, input));
@@ -1845,16 +1882,14 @@ public final class Engine {
           Promise awaited = resolved(value);
           awaited.observe(
               () -> resumeAsync(g, awaited.rejected ? "throw" : "next", awaited.result, response));
-        } else if (frame == null && value instanceof Promise returned) {
-          returned.observe(
-              () ->
-                  response.resolve(
-                      returned.rejected ? returned.result : iteration(returned.result, true),
-                      returned.rejected));
-        } else response.resolve(item, false);
+          return;
+        }
+        response.resolve(item, false);
       } catch (Error e) {
         reject(response, e);
       }
+      g.busy = false;
+      drainGenerator(g);
     }
 
     private Obj resume(Generator g, String operation, Object input) {
@@ -1884,6 +1919,8 @@ public final class Engine {
           }
         Object result = execute(frame);
         if (frame.yieldSlot >= 0) g.suspended = frame;
+        if (!g.async && g.suspended != null && "delegate".equals(frame.suspension().data()))
+          return requireObject(result);
         return iteration(result, g.suspended == null);
       } finally {
         g.running = false;
@@ -4771,6 +4808,7 @@ public final class Engine {
           t.pendingReturn = returned;
           t.pendingError = error;
           t.completion = f.result;
+          f.result = UNDEFINED;
           f.pc = h.cleanup();
           return true;
         }
@@ -4817,7 +4855,7 @@ public final class Engine {
       int index;
       boolean done;
 
-      boolean asyncFromSync;
+      boolean async, asyncFromSync;
       boolean stepping;
       String operation;
       Object input;
@@ -4828,15 +4866,15 @@ public final class Engine {
       }
 
       Cursor(Object source, boolean async) {
-        asyncFromSync = async;
+        this.async = asyncFromSync = async;
         this.source = source;
         if (source instanceof String) return;
-        Obj obj = requireObject(source);
+        Obj obj = box(source);
         Object method = async ? read(obj, asyncIteratorKey) : UNDEFINED;
         if (method == UNDEFINED || method == null) method = read(obj, iteratorKey);
         else asyncFromSync = false;
         if (method == arrayValues && obj.array) return;
-        if (method != UNDEFINED) iterator = requireObject(invokeCallback(method, obj));
+        if (method != UNDEFINED) iterator = requireObject(invokeCallback(method, source));
         else if (obj instanceof Generator g && (async || !g.async)) {
           iterator = obj;
           asyncFromSync = async && !g.async;
@@ -4903,6 +4941,16 @@ public final class Engine {
       }
       if (returning) {
         Object fn = it.iterator == null ? UNDEFINED : read(it.iterator, "return");
+        if (it.async && !it.asyncFromSync && (fn == null || fn == UNDEFINED)) {
+          Promise input = resolved(it.input), completion = new Promise();
+          input.observe(
+              () ->
+                  completion.resolve(
+                      input.rejected ? input.result : iteration(input.result, true),
+                      input.rejected));
+          f.regs[i.dest()] = completion;
+          return;
+        }
         item =
             fn == null || fn == UNDEFINED
                 ? iteration(it.input, true)
@@ -4923,7 +4971,14 @@ public final class Engine {
                     : invokeCallback(it.advance, it.iterator, it.input));
       if (it.asyncFromSync) {
         boolean done = truth(read(item, "done"));
-        Promise value = resolved(read(item, "value")), wrapped = new Promise();
+        Promise value, wrapped = new Promise();
+        try {
+          value = resolved(read(item, "value"));
+        } catch (Error error) {
+          reject(wrapped, error);
+          f.regs[i.dest()] = wrapped;
+          return;
+        }
         value.observe(
             () ->
                 wrapped.resolve(
@@ -5669,6 +5724,7 @@ public final class Engine {
           t.pendingJump = jump;
           t.remainingHandlers = handlers;
           t.completion = f.result;
+          f.result = UNDEFINED;
           f.pc = t.handler.cleanup();
           return;
         }
