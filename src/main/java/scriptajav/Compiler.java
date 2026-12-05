@@ -2447,7 +2447,11 @@ final class Compiler {
   }
 
   private int assignment(String id, boolean inferName) {
-    int resolved = emit(Op.RESOLVE, builder.alloc(), 0, 0, id);
+    // A declaration in the current scope already determines the reference.
+    int resolved =
+        builder.vars.contains(id) || scope != null && scope.containsKey(id)
+            ? -1
+            : emit(Op.RESOLVE, builder.alloc(), 0, 0, id);
     int rhs = inferName ? named(id) : expression(1);
     emit(Op.SET, 0, rhs, resolved + 1, id);
     return rhs;

@@ -600,10 +600,30 @@ public class Checks {
                   public String source(String id) {
                     if (!id.equals("main")) throw new AssertionError("Source import executed");
                     return "import source a from 'opaque'; import source b from 'opaque'; export"
-                               + " default a===b;";
+                        + " default a===b;";
                   }
                 })
             .get("default"));
+    var siblings =
+        Map.of(
+            "root",
+            "import 'wait'; import 'sibling'; export default globalThis.log;",
+            "wait",
+            "globalThis.log='a';await 0;globalThis.log+='c';",
+            "sibling",
+            "globalThis.log+='b';");
+    eq("abc", new Engine.Realm().runModule("root", siblings::get).get("default"));
+    var cycle =
+        Map.of(
+            "root",
+            "import 'a'; import 'b';export default globalThis.log;",
+            "a",
+            "import 'leaf';await 1;globalThis.log+='a';",
+            "leaf",
+            "import 'a'; globalThis.log='';await 0;globalThis.log+='l';",
+            "b",
+            "import 'leaf';globalThis.log+='b';");
+    eq("lab", new Engine.Realm().runModule("root", cycle::get).get("default"));
     fileChecks();
     typedCalls();
     // Exercise a jump spanning several generated methods in both directions.

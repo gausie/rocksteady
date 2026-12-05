@@ -4147,10 +4147,14 @@ public final class Engine {
         return true;
       }
 
-      void evaluateAsyncDependencies(Set<ModuleInstance> seen) {
-        if (evaluated || evaluating || !seen.add(this)) return;
-        if (topLevelAwait) evaluateModule();
-        else for (var edge : edges) edge.target.evaluateAsyncDependencies(seen);
+      // Deferred edges start only the async dependencies. Walk through completed
+      // synchronous members too, since their cycle root may still be suspended.
+      void collectAsync(Set<ModuleInstance> seen, Set<Promise> waits) {
+        if (!seen.add(this)) return;
+        if (topLevelAwait || completion != null) {
+          Promise wait = evaluateModule();
+          if (wait != null) waits.add(wait);
+        } else for (var edge : edges) edge.target.collectAsync(seen, waits);
       }
 
       Obj namespace;
@@ -4197,31 +4201,78 @@ public final class Engine {
         return namespace;
       }
 
-      void evaluateModule() {
+      Promise completion;
+      ModuleInstance cycleRoot;
+      int discovery, ancestor;
+      boolean onStack;
+
+      Promise evaluateModule() {
+        return evaluateModule(new ArrayDeque<>());
+      }
+
+      // Finish a strongly connected component after its root has visited all
+      // dependencies. Imports from outside the cycle wait for that root.
+      void finishVisit(ArrayDeque<ModuleInstance> stack) {
+        if (ancestor != discovery) return;
+        ModuleInstance member;
+        do {
+          member = stack.pop();
+          member.onStack = false;
+          member.cycleRoot = this;
+        } while (member != this);
+      }
+
+      // A back edge during the synchronous DFS sees no completion. Once a module
+      // suspends, subsequent importers subscribe to the same completion in order.
+      Promise evaluateModule(ArrayDeque<ModuleInstance> stack) {
+        if (cycleRoot != null && cycleRoot != this) return cycleRoot.evaluateModule(stack);
         if (failed != null) throw failed;
-        if (evaluated || evaluating) return;
+        if (evaluated) return null;
+        if (evaluating) return completion;
         evaluating = true;
+        discovery = ancestor = stack.size();
+        stack.push(this);
+        onStack = true;
         try {
+          Set<Promise> waits = new LinkedHashSet<>();
           for (var edge : edges) {
-            if (edge.deferred) edge.target.evaluateAsyncDependencies(new HashSet<>());
-            else edge.target.evaluateModule();
-          }
-          if (topLevelAwait) {
-            Promise completion = new Promise();
-            runAsync(frame, completion);
-            while (!completion.settled && !jobs.isEmpty()) {
-              tick();
-              jobs.removeFirst().run();
+            if (edge.deferred) edge.target.collectAsync(new HashSet<>(), waits);
+            else {
+              Promise wait = edge.target.evaluateModule(stack);
+              if (edge.target.onStack) ancestor = Math.min(ancestor, edge.target.ancestor);
+              if (wait != null) waits.add(wait);
             }
-            if (!completion.settled) throw new Error("ResolutionError", "Pending top-level await");
-            if (completion.rejected) throw Error.guest(completion.result);
-          } else execute(frame);
-          evaluated = true;
+          }
+          if (waits.isEmpty() && !topLevelAwait) {
+            execute(frame);
+            finishVisit(stack);
+            evaluated = true;
+            evaluating = false;
+            return null;
+          }
+          completion = new Promise();
+          finishVisit(stack);
+          completion.observe(
+              () -> {
+                evaluating = false;
+                if (completion.rejected) recordFailure(Error.guest(completion.result));
+                else evaluated = true;
+              });
+          afterDependencies(
+              waits,
+              completion,
+              () -> {
+                if (topLevelAwait) runAsync(frame, completion);
+                else {
+                  execute(frame);
+                  completion.resolve(UNDEFINED, false);
+                }
+              });
+          return completion;
         } catch (Error e) {
+          evaluating = false;
           recordFailure(e);
           throw e;
-        } finally {
-          evaluating = false;
         }
       }
 
@@ -4244,6 +4295,32 @@ public final class Engine {
     }
 
     private record DataModule(String id, String type) {}
+
+    // The host entry point alone pumps jobs. An import job must never drain
+    // unrelated jobs recursively while its own dependency is suspended.
+    private void afterDependencies(Set<Promise> waits, Promise result, Runnable start) {
+      if (waits.isEmpty()) {
+        start.run();
+        return;
+      }
+      int[] remaining = {waits.size()};
+      for (Promise dependency : waits)
+        dependency.observe(
+            () -> {
+              if (result.settled) return;
+              if (dependency.rejected) {
+                result.resolve(dependency.result, true);
+                return;
+              }
+              if (--remaining[0] == 0) {
+                try {
+                  start.run();
+                } catch (Error e) {
+                  reject(result, e);
+                }
+              }
+            });
+    }
 
     private final class Graph {
       private final Map<String, Cell> sources = new HashMap<>();
@@ -4307,46 +4384,38 @@ public final class Engine {
         this.resolver = resolver;
       }
 
-      // Jobs run while a module is suspended at top-level await. Queue concurrent
-      // requests in arrival order until the first evaluation has completed.
-      final Map<String, List<Promise>> pendingImports = new HashMap<>();
-
-      void importNamespace(String id, Promise promise) {
-        if (id == null) throw new Error("TypeError", "Unknown module");
-        List<Promise> requests = pendingImports.get(id);
-        if (requests != null) {
-          requests.add(promise);
-          return;
+      void importNamespace(String id, Promise promise, boolean deferred) {
+        ModuleInstance root = linked(id);
+        Set<Promise> waits = new LinkedHashSet<>();
+        if (deferred) root.collectAsync(new HashSet<>(), waits);
+        else {
+          Promise wait = root.evaluateModule();
+          if (wait != null) waits.add(wait);
         }
-        requests = new ArrayList<>();
-        requests.add(promise);
-        pendingImports.put(id, requests);
-        Obj namespace;
-        try {
-          namespace = load(id).namespace();
-        } catch (Error e) {
-          Error failure =
-              e.kind.equals("ResolutionError") ? new Error("TypeError", e.getMessage()) : e;
-          for (Promise p : requests) reject(p, failure);
-          return;
-        } finally {
-          pendingImports.remove(id);
-        }
-        for (Promise p : requests) p.resolve(namespace, false);
+        afterDependencies(
+            waits,
+            promise,
+            () -> promise.resolve(deferred ? root.deferredNamespace() : root.namespace(), false));
       }
 
       ModuleInstance load(String id) {
-        return load(id, false);
+        ModuleInstance root = linked(id);
+        Promise wait = root.evaluateModule();
+        if (wait != null) {
+          while (!wait.settled && !jobs.isEmpty()) {
+            tick();
+            jobs.removeFirst().run();
+          }
+          if (!wait.settled) throw new Error("ResolutionError", "Pending top-level await");
+          if (wait.rejected) throw Error.guest(wait.result);
+        }
+        return root;
       }
 
-      ModuleInstance load(String id, boolean deferred) {
+      ModuleInstance linked(String id) {
         if (id == null) throw new Error("ResolutionError", "Unknown module");
         ModuleInstance previous = modules.get(id);
-        if (previous != null) {
-          if (deferred) previous.evaluateAsyncDependencies(new HashSet<>());
-          else previous.evaluateModule();
-          return previous;
-        }
+        if (previous != null) return previous;
         var order = new ArrayList<ModuleInstance>();
         ModuleInstance root;
         Set<String> existing = new HashSet<>(modules.keySet());
@@ -4367,8 +4436,7 @@ public final class Engine {
           if (instance.namespace != null) instance.namespace();
           if (instance.deferredBinding != null) instance.deferredNamespace();
         }
-        if (deferred) root.evaluateAsyncDependencies(new HashSet<>());
-        else root.evaluateModule();
+
         return root;
       }
     }
@@ -4423,14 +4491,11 @@ public final class Engine {
                   return;
                 }
                 boolean deferred = i.data().equals("defer");
-                if (!deferred && moduleType == null) {
-                  origin.graph.importNamespace(id, p);
+                if (moduleType == null) {
+                  origin.graph.importNamespace(id, p, deferred);
                   return;
                 }
-                ModuleInstance module =
-                    moduleType == null
-                        ? origin.graph.load(id, deferred)
-                        : origin.graph.dataModule(id, moduleType);
+                ModuleInstance module = origin.graph.dataModule(id, moduleType);
                 p.resolve(deferred ? module.deferredNamespace() : module.namespace(), false);
               } catch (Error e) {
                 reject(
