@@ -242,6 +242,8 @@ public class Checks {
         eval(
             "let s='', d=new"
                 + " DisposableStack();d.defer(()=>s+='a');d.defer(()=>s+='b');d.move().dispose();s;"));
+    fails("RangeError", () -> eval("Intl.getCanonicalLocales('de-1996-1996');"));
+    fails("RangeError", () -> eval("Intl.getCanonicalLocales('no-nyn');"));
     eq("en-US", eval("Intl.getCanonicalLocales(['en-us','en-US']).join();"));
     eq(
         "1,234.50",
@@ -643,6 +645,14 @@ public class Checks {
         eval(
             "Temporal.Duration.from('P1D').total({unit:'hours',relativeTo:'2021-03-14T00:00[America/New_York]'});"));
     eq(-125d, eval("Temporal.Instant.from('1970-01-01T00+00:00:00.125').epochMilliseconds;"));
+    eq(
+        "12/30/2011",
+        eval(
+            "Temporal.PlainDate.from('2011-12-30').toLocaleString('en-US',{timeZone:'Pacific/Apia'});"));
+    eq(
+        "1969",
+        eval(
+            "new Intl.DateTimeFormat('en-US',{year:'numeric',timeZone:'America/New_York'}).format(Temporal.Instant.from('1970-01-01T00Z'));"));
     fileChecks();
     typedCalls();
     // Exercise a jump spanning several generated methods in both directions.

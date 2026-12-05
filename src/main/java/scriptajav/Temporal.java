@@ -102,7 +102,7 @@ final class Temporal {
     return z instanceof ZoneOffset o ? offset(o) : z.getId();
   }
 
-  private static final class Value extends Obj {
+  static final class Value extends Obj {
     final String kind;
     final LocalDateTime dt;
     final ZoneId zone;
@@ -1254,8 +1254,10 @@ final class Temporal {
         throw type();
       case "toString":
       case "toJSON":
-      case "toLocaleString":
         return format(t, name.equals("toString") ? x : UNDEFINED);
+      case "toLocaleString":
+        if (k.equals(DUR)) return format(t, UNDEFINED);
+        return r.international().localTemporal(t, a);
       case "equals":
         {
           Value b = from(k, x, UNDEFINED);

@@ -90,19 +90,23 @@ final class Intl {
   static Locale parse(String tag) {
     if (!tag.matches("(?i)(?:[a-z]{2,3}|[a-z]{5,8})(?:-[a-z0-9]{1,8})*")) throw bad();
     Set<String> singles = new HashSet<>(), variants = new HashSet<>();
-    boolean ext = false;
+    boolean ext = false, language = true;
     for (String part : tag.toLowerCase(Locale.ROOT).split("-")) {
+      if (language) {
+        language = false;
+        continue;
+      }
       if (part.equals("x")) break;
       if (part.length() == 1) {
         if (!singles.add(part)) throw bad();
         ext = true;
-      } else if (!ext && part.length() >= 5 && !variants.add(part)) throw bad();
+      } else if (!ext
+          && (part.length() >= 5 || part.length() == 4 && Character.isDigit(part.charAt(0)))
+          && !variants.add(part)) throw bad();
     }
     try {
       Locale l = new Locale.Builder().setLanguageTag(tag).build();
-      if (!l.getLanguage().isEmpty()
-          && !l.getLanguage().equalsIgnoreCase(tag.split("-")[0])
-          && tag.matches("(?i)[a-z]{2,3}-[a-z]{3}(-.*)?")) throw bad();
+      if (tag.matches("(?i)[a-z]{2,3}-[a-z]{3}(-.*)?")) throw bad();
       return l;
     } catch (IllformedLocaleException e) {
       throw bad();
@@ -156,6 +160,15 @@ final class Intl {
   Value check(Object v, String kind) {
     if (v instanceof Value t && t.kind.equals(kind)) return t;
     throw type();
+  }
+
+  Object localTemporal(Temporal.Value t, Object[] args) {
+    Value formatter = new Value(r.objectPrototype, "DateTimeFormat", arg(args, 0), arg(args, 1));
+    if (t.kind.equals("ZonedDateTime")) {
+      if (formatter.explicitZone) throw type();
+      formatter.settings.put("timeZone", t.zone.getId());
+    }
+    return formatter.temporalDate(t, null);
   }
 
   Object localDate(double t, String method, Object[] args) {
@@ -575,13 +588,24 @@ final class Intl {
       return (int) d;
     }
 
+    boolean defaultDate, explicitZone, twelveHour;
+
     void dateOptions() {
-      String cal = setting("calendar", "gregory", null);
+      String cal =
+          setting(
+              "calendar",
+              Objects.requireNonNullElse(locale.getUnicodeLocaleType("ca"), "gregory"),
+              null);
       if (!cal.matches("[a-zA-Z0-9]{3,8}(-[a-zA-Z0-9]{3,8})*")) throw bad();
       numbering();
       Object hour = r.read(opts, "hour12");
       setting("hourCycle", null, "h11 h12 h23 h24");
-      String zone = setting("timeZone", ZoneId.systemDefault().getId(), null);
+      String zone = setting("timeZone", null, null);
+      explicitZone = zone != null;
+      if (!explicitZone) {
+        zone = ZoneId.systemDefault().getId();
+        settings.put("timeZone", zone);
+      }
       try {
         ZoneId.of(zone);
       } catch (DateTimeException e) {
@@ -614,18 +638,123 @@ final class Intl {
       matcher(opts, "formatMatcher", "basic");
       String ds = setting("dateStyle", null, "full long medium short"),
           ts = setting("timeStyle", null, "full long medium short");
+      defaultDate = ds == null && ts == null && !components;
       if (ds != null || ts != null) {
         if (components) throw type();
       } else if (!components)
         for (String n : List.of("year", "month", "day")) settings.put(n, "numeric");
-      if (settings.containsKey("hour") || ts != null)
-        settings.put("hour12", hour == UNDEFINED ? locale.getCountry().equals("US") : truth(hour));
+      String cycle = getOption("hourCycle");
+      twelveHour =
+          hour != UNDEFINED
+              ? truth(hour)
+              : cycle != null
+                  ? cycle.startsWith("h1")
+                  : DateFormat.getTimeInstance(DateFormat.SHORT, locale)
+                          instanceof SimpleDateFormat f
+                      && f.toPattern().contains("a");
+      if (settings.containsKey("hour") || ts != null) settings.put("hour12", twelveHour);
+    }
+
+    String temporalDate(Temporal.Value t, List<Obj> parts) {
+      String kind = t.kind;
+      boolean instant = t.epoch != null,
+          time = kind.equals("PlainTime"),
+          ym = kind.equals("PlainYearMonth"),
+          md = kind.equals("PlainMonthDay");
+      if (!instant
+          && !time
+          && (ym || md || t.cal != CalendarMath.ISO8601)
+          && !t.cal.id.equals(getOption("calendar"))) throw bad();
+      boolean clock = instant || time || kind.equals("PlainDateTime");
+
+      Instant point =
+          instant
+              ? t.epoch
+              : (time
+                      ? LocalDate.of(1970, 1, 1).atTime(t.dt.toLocalTime())
+                      : clock ? t.dt : t.dt.toLocalDate().atTime(12, 0))
+                  .toInstant(ZoneOffset.UTC);
+      Map<String, Object> fields = new LinkedHashMap<>(settings);
+      if (!instant) {
+        fields.remove("timeZoneName");
+        fields.put("timeZone", "UTC");
+      }
+      boolean defaults =
+          defaultDate
+              || Collections.disjoint(
+                  fields.keySet(),
+                  List.of(
+                      "year",
+                      "month",
+                      "day",
+                      "weekday",
+                      "hour",
+                      "minute",
+                      "second",
+                      "fractionalSecondDigits",
+                      "dayPeriod",
+                      "timeStyle",
+                      "dateStyle"));
+      if (defaults && !time)
+        for (String n : List.of("year", "month", "day")) fields.put(n, "numeric");
+      if (!clock)
+        for (String n :
+            List.of(
+                "hour",
+                "minute",
+                "second",
+                "dayPeriod",
+                "fractionalSecondDigits",
+                "timeStyle",
+                "hour12")) fields.remove(n);
+      if (time)
+        for (String n : List.of("year", "month", "day", "era", "weekday", "dateStyle"))
+          fields.remove(n);
+      if (ym || md) {
+        fields.remove("weekday");
+        fields.remove(ym ? "day" : "year");
+        if (md) fields.remove("era");
+        if (fields.remove("dateStyle") != null) {
+          fields.put("month", "numeric");
+          fields.put(ym ? "year" : "day", "numeric");
+        }
+      }
+      if (defaults && clock) {
+        for (String n : List.of("hour", "minute", "second")) fields.put(n, "numeric");
+        fields.put("hour12", twelveHour);
+        if (kind.equals("ZonedDateTime")) fields.put("timeZoneName", "short");
+      }
+      if (Collections.disjoint(
+          fields.keySet(),
+          List.of(
+              "year",
+              "month",
+              "day",
+              "weekday",
+              "era",
+              "hour",
+              "minute",
+              "second",
+              "fractionalSecondDigits",
+              "dayPeriod",
+              "timeStyle",
+              "dateStyle",
+              "timeZoneName"))) throw type();
+      return renderDate(point.toEpochMilli(), fields, parts);
     }
 
     String date(Object x, List<Obj> parts) {
+      if (x instanceof Temporal.Value t) {
+        if (t.kind.equals("Duration") || t.kind.equals("ZonedDateTime")) throw type();
+        return temporalDate(t, parts);
+      }
       double d = x == UNDEFINED ? System.currentTimeMillis() : number(x);
       if (!(Math.abs(d) <= 8.64e15)) throw bad();
-      int ds = dateStyle("dateStyle"), ts = dateStyle("timeStyle");
+      return renderDate((long) d, settings, parts);
+    }
+
+    String renderDate(long d, Map<String, Object> fields, List<Obj> parts) {
+      int ds = dateStyle(fields, "dateStyle"), ts = dateStyle(fields, "timeStyle");
       DateFormat f;
       if (ds >= 0 || ts >= 0)
         f =
@@ -648,7 +777,7 @@ final class Intl {
             Comparator.comparingInt(
                 n -> patternOrder.indexOf(n.equals("month") ? 'M' : n.charAt(0))));
         for (String n : order) {
-          String v = getOption(n);
+          String v = (String) fields.get(n);
           if (v != null)
             date.add(
                 switch (n) {
@@ -663,27 +792,34 @@ final class Intl {
                   default -> v.equals("2-digit") ? "dd" : "d";
                 });
         }
-        boolean twelve = Boolean.TRUE.equals(settings.get("hour12"));
-        if (settings.containsKey("hour")) time.add(twelve ? "h" : "HH");
-        if (settings.containsKey("minute")) time.add("mm");
-        if (settings.containsKey("second")) time.add("ss");
+        boolean twelve = Boolean.TRUE.equals(fields.get("hour12"));
+        if (fields.containsKey("hour")) time.add(twelve ? "h" : "HH");
+        if (fields.containsKey("minute")) time.add("mm");
+        if (fields.containsKey("second")) time.add("ss");
         String pattern =
-            ((settings.containsKey("weekday") ? "EEEE " : "")
+            ((fields.containsKey("weekday") ? "EEEE " : "")
                     + date
-                    + " "
+                    + (fields.containsKey("era") ? " G" : "")
+                    + (date.length() > 0 && time.length() > 0 && locale.getLanguage().equals("en")
+                        ? ", "
+                        : " ")
                     + time
-                    + (twelve ? " a" : "")
-                    + (settings.containsKey("timeZoneName") ? " z" : ""))
+                    + (twelve && time.length() > 0
+                        ? (locale.getLanguage().equals("en") ? "\u202fa" : " a")
+                        : "")
+                    + (fields.containsKey("timeZoneName") ? " z" : ""))
                 .trim();
         f = new SimpleDateFormat(pattern, locale);
       }
-      f.setTimeZone(TimeZone.getTimeZone(ZoneId.of(getOption("timeZone"))));
-      return formatted(f, new Date((long) d), parts);
+      if (f.getCalendar() instanceof GregorianCalendar g)
+        g.setGregorianChange(new Date(Long.MIN_VALUE));
+      f.setTimeZone(TimeZone.getTimeZone(ZoneId.of((String) fields.get("timeZone"))));
+      return formatted(f, new Date(d), parts);
     }
 
-    int dateStyle(String n) {
+    int dateStyle(Map<String, Object> fields, String n) {
       return List.of("full", "long", "medium", "short")
-          .indexOf(Objects.toString(settings.get(n), ""));
+          .indexOf(Objects.toString(fields.get(n), ""));
     }
 
     String numeric(Object x, List<Obj> parts) {
@@ -791,6 +927,7 @@ final class Intl {
             else if (attr instanceof DateFormat.Field field)
               type =
                   switch (field.getCalendarField()) {
+                    case Calendar.ERA -> "era";
                     case Calendar.YEAR -> "year";
                     case Calendar.MONTH -> "month";
                     case Calendar.DATE -> "day";
@@ -985,8 +1122,10 @@ final class Intl {
       if (n.contains("Range")) {
         if (x == UNDEFINED || y == UNDEFINED) throw type();
         if (kind.equals("DateTimeFormat")) Temporal.checkRange(x, y);
-        if (!(x instanceof BigInteger)) x = number(x);
-        if (!(y instanceof BigInteger)) y = number(y);
+        if (!kind.equals("DateTimeFormat") || !(x instanceof Temporal.Value)) {
+          if (!(x instanceof BigInteger)) x = number(x);
+          if (!(y instanceof BigInteger)) y = number(y);
+        }
         if (Double.valueOf(Double.NaN).equals(x) || Double.valueOf(Double.NaN).equals(y))
           throw bad();
         List<Obj> right = parts == null ? null : new ArrayList<>();
