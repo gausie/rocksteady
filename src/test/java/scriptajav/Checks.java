@@ -653,6 +653,12 @@ public class Checks {
         "1969",
         eval(
             "new Intl.DateTimeFormat('en-US',{year:'numeric',timeZone:'America/New_York'}).format(Temporal.Instant.from('1970-01-01T00Z'));"));
+    eq(
+        "1,a,2,x",
+        eval("Iterator.zip([[1,2],['a']],{mode:'longest',padding:[0,'x']}).toArray().join();"));
+    eq("a2", eval("Iterator.zipKeyed({x:['a'],y:[2]}).map(v=>v.x+v.y).join();"));
+    fails("TypeError", () -> eval("Iterator.zip([[1],[]],{mode:'strict'}).next();"));
+    eq(true, eval("Iterator.from([1,2,3]).includes(3,2);"));
     fileChecks();
     typedCalls();
     // Exercise a jump spanning several generated methods in both directions.

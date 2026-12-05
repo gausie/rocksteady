@@ -160,7 +160,7 @@ it back. Dashes indicate workloads introduced after a commit. The pricing
 workload is present across the entire history. Compare counts only
 within a single Test262 pin and review changes to the runner itself.
 
-The Test262 runner allows 20 million steps per language evaluation to cover deep tail calls, exhaustive Unicode loops and elapsed-time checks. Tests including `regExpUtils.js` get 100 million steps to build and scan strings spanning all Unicode code points. Other tests get one million steps to cover long built-in checks such as resizable buffer and URI conversion loops. Host defaults are unchanged. The dashboard marks the budget change because some new passes reflect longer runs.
+The Test262 runner allows 20 million steps per language evaluation to cover deep tail calls, exhaustive Unicode loops and elapsed-time checks. Tests including `regExpUtils.js` get 100 million steps to build and scan strings spanning all Unicode code points. The combinatorial iterator tests using `iteratorZipUtils.js` share the 20 million step allowance. Other tests get one million steps to cover long built-in checks such as resizable buffer and URI conversion loops. Host defaults are unchanged. The dashboard marks the budget change because some new passes reflect longer runs.
 
 ## Live local dashboard
 

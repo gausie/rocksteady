@@ -1368,7 +1368,7 @@ public final class Engine {
         else if (b == promiseConstructor) value = constructPromise(arg(args, 0));
         else if (b.get("prototype") == iteratorPrototype
             && iteratorPrototype != null
-            && fn != newTarget) value = new Obj(this, iteratorPrototype);
+            && fn != newTarget) value = new Obj(this, newTarget.owner.iterators());
         else throw new Error("TypeError", "Invalid constructor");
       } else return constructWithTarget(fn, args, newTarget);
       if (fn != newTarget
@@ -2099,7 +2099,7 @@ public final class Engine {
       return test ? true : o;
     }
 
-    private void assign(Obj obj, Object key, Object value) {
+    void assign(Obj obj, Object key, Object value) {
       if (obj instanceof Reflection) {
         obj.write(key, value);
         return;
@@ -2736,29 +2736,49 @@ public final class Engine {
       else assign(target, Long.toString(to), read(source, key));
     }
 
+    private Obj arrayIteratorPrototype;
+
+    private final class ArrayIterator extends Obj {
+      final Obj source;
+      final String kind;
+      long index;
+
+      ArrayIterator(Obj source, String kind) {
+        super(Realm.this, arrayIteratorPrototype);
+        this.source = source;
+        this.kind = kind;
+      }
+
+      Obj advance() {
+        if (index >= 0 && source instanceof BinaryData.Typed typed) typed.check();
+        if (index < 0 || index >= lengthOf(source)) {
+          index = -1;
+          return iteration(UNDEFINED, true);
+        }
+        long i = index++;
+        if (kind.equals("keys")) return iteration((double) i, false);
+        Object value = read(source, Long.toString(i));
+        return iteration(
+            kind.equals("entries") ? elements(new Object[] {(double) i, value}) : value, false);
+      }
+    }
+
     Obj arrayIterator(Object self, String kind) {
-      Obj source = box(self);
-      Obj it = new Obj(this, iterators());
-      long[] index = {0};
-      method(
-          it,
-          "next",
-          0,
-          (ignored, args) -> {
-            if (index[0] >= 0 && source instanceof BinaryData.Typed typed) typed.check();
-            if (index[0] < 0 || index[0] >= lengthOf(source)) {
-              index[0] = -1;
-              return iteration(UNDEFINED, true);
-            }
-            long i = index[0]++;
-            if (kind.equals("keys")) return iteration((double) i, false);
-            Object value = read(source, Long.toString(i));
-            return iteration(
-                kind.equals("entries") ? elements(new Object[] {(double) i, value}) : value, false);
-          });
-      it.properties.put(
-          iteratorKey, new Builtin(this, "[Symbol.iterator]", 0, (receiver, args) -> receiver));
-      return it;
+      if (arrayIteratorPrototype == null) {
+        arrayIteratorPrototype = new Obj(this, iterators());
+        arrayIteratorPrototype.properties.put(tagKey, "Array Iterator");
+        arrayIteratorPrototype.setAttributes(tagKey, Attributes.INFO);
+        method(
+            arrayIteratorPrototype,
+            "next",
+            0,
+            (receiver, args) -> {
+              if (!(receiver instanceof ArrayIterator it))
+                throw new Error("TypeError", "Expected array iterator");
+              return it.advance();
+            });
+      }
+      return new ArrayIterator(box(self), kind);
     }
 
     Object arrayFrom(Object self, Object[] args) {
@@ -2772,9 +2792,7 @@ public final class Engine {
               && !fn.code.async()
               && !fn.code.generator();
       boolean iterable =
-          input instanceof String
-              || input instanceof Generator
-              || input instanceof Obj obj && obj.has(iteratorKey);
+          input instanceof String || input instanceof Generator || box(input).has(iteratorKey);
       Obj src = iterable ? null : box(input);
       long length = iterable ? 0 : lengthOf(src);
       if (!construct && length > 4294967295L) throw new Error("RangeError", "Array length");
@@ -3720,6 +3738,23 @@ public final class Engine {
                   new Symbol(args.length == 0 || args[0] == UNDEFINED ? null : string(args[0])));
       install("Symbol", symbol);
       wrapper(symbol, symbolPrototype, new Symbol(""));
+      symbolPrototype.properties.put(
+          "description",
+          new Accessor(
+              new Builtin(
+                  this,
+                  "get description",
+                  0,
+                  (self, a) -> {
+                    Object raw = self instanceof Box box ? box.value : self;
+                    if (!(raw instanceof Symbol key))
+                      throw new Error("TypeError", "Expected symbol");
+                    return key.description == null ? UNDEFINED : key.description;
+                  }),
+              null));
+      symbolPrototype.setAttributes("description", Attributes.INFO);
+      symbolPrototype.properties.put(tagKey, "Symbol");
+      symbolPrototype.setAttributes(tagKey, Attributes.INFO);
       symbol.construct =
           (self, args) -> {
             throw new Error("TypeError", "Symbol is not a constructor");
@@ -5588,7 +5623,7 @@ public final class Engine {
       f.regs[i.dest()] = propertyKey(f.regs[i.left()]);
     }
 
-    private Object primitiveRead(Object property, Object receiver) {
+    Object primitiveRead(Object property, Object receiver) {
       if (property instanceof Accessor ac)
         return ac.read() == null ? UNDEFINED : invokeCallback(ac.read(), receiver);
       return property;
