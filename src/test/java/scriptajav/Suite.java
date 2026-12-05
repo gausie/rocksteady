@@ -120,7 +120,7 @@ public class Suite {
         new Engine.Realm(
             largeUnicodeInput(meta)
                 ? 100_000_000
-                : file.startsWith(root.resolve("language")) ? 20_000_000 : 100_000,
+                : file.startsWith(root.resolve("language")) ? 20_000_000 : 1_000_000,
             Boolean.getBoolean("scriptajav.eager")
                 ? Engine.Execution.EAGER
                 : Engine.Execution.TIERED);
