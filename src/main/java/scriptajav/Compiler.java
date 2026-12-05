@@ -24,6 +24,7 @@ final class Compiler {
     COPY,
     VALUE,
     GET,
+    RESOLVE,
     SET,
     INIT,
     LOCALS,
@@ -994,7 +995,7 @@ final class Compiler {
     // Both backends execute the same control flow and pay the same instruction
     // budget. Generic mode retains its property lookups and environment cells.
     if (!SPECIALIZE) {
-      compactLocals();
+      compactLocals(params, bindings);
       return;
     }
     Map<String, Integer> locals = new HashMap<>();
@@ -1027,12 +1028,12 @@ final class Compiler {
           };
       code.set(i, replacement);
     }
-    compactLocals();
+    compactLocals(params, bindings);
   }
 
   // These functions have one fixed lexical environment. Remap every branch
   // (including the end sentinel) when discarding scope and completion bookkeeping.
-  private void compactLocals() {
+  private void compactLocals(List<String> params, Map<String, Binding> bindings) {
     var original = builder.instructions;
     int[] target = new int[original.size() + 1];
     List<Instruction> kept = new ArrayList<>(original.size());
@@ -1042,6 +1043,10 @@ final class Compiler {
       switch (ins.op) {
         case ENTER -> {
           if (pc == 0) kept.add(ins);
+        }
+        case RESOLVE -> {
+          // Local references always exist. Preserve TDZ and const errors at PutValue.
+          if (!params.contains(ins.data) && !bindings.containsKey(ins.data)) kept.add(ins);
         }
         case RESULT, SAVE_ENV -> {}
         case EXIT_LOOP -> kept.add(new Instruction(Op.JUMP, 0, 0, 0, ins.data, ins.offset));
@@ -2419,6 +2424,13 @@ final class Compiler {
     return emit(Op.FUNCTION, builder.alloc(), 0, 0, code);
   }
 
+  private int assignment(String id, boolean inferName) {
+    int resolved = emit(Op.RESOLVE, builder.alloc(), 0, 0, id);
+    int rhs = inferName ? named(id) : expression(1);
+    emit(Op.SET, 0, rhs, resolved + 1, id);
+    return rhs;
+  }
+
   private int expression(int min) {
     enter();
     if (min == 1
@@ -2551,9 +2563,11 @@ final class Compiler {
       int receiver = ref.op == Op.GET ? -1 : ref.right > 0 ? ref.right - 1 : ref.left;
       if (take("=")) {
         builder.instructions.removeLast();
-        r = expression(1);
-        if (receiver < 0) emit(Op.SET, 0, r, 0, ref.data);
-        else emit(Op.PUT, ref.right, ref.left, r, ref.data);
+        if (receiver < 0) r = assignment((String) ref.data, false);
+        else {
+          r = expression(1);
+          emit(Op.PUT, ref.right, ref.left, r, ref.data);
+        }
       } else r = compound(r, receiver, ref.data, false);
     }
     depth--;
@@ -3035,9 +3049,7 @@ final class Compiler {
       }) throw early("Missing operand before " + token);
       String id = name();
       if (!construct && min == 1 && take("=")) {
-        int rhs = named(id);
-        emit(Op.SET, 0, rhs, 0, id);
-        return rhs;
+        return assignment(id, true);
       }
       r = emit(Op.GET, builder.alloc(), 0, 0, id);
       if (!construct && min == 1 && COMPOUND.contains(token)) return compound(r, -1, id, true);

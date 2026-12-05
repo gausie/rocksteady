@@ -32,6 +32,8 @@ public final class Engine {
       EARLY,
       LINKAGE,
       UNINITIALIZED,
+      UNBOUND_READ,
+      UNBOUND_WRITE,
       GLOBAL_DECLARATION,
       GUEST_ERROR
     }
@@ -5239,7 +5241,22 @@ public final class Engine {
       Cell cell = f.env.find((String) data);
       if (cell != null) r[d] = cell.get();
       else if (globalObject.has(data)) r[d] = read(globalObject, data);
-      else throw new Error("ReferenceError", "Unknown " + data);
+      else
+        throw new Error(
+            "ReferenceError",
+            "Unknown " + data + " at offset " + i.offset(),
+            Error.Origin.UNBOUND_READ);
+    }
+
+    void opRESOLVE(Frame f) {
+      var i = next(f);
+      String name = (String) i.data();
+      for (Env env = f.env; env != null; env = env.parent)
+        if (env.cells.containsKey(name)) {
+          f.regs[i.dest()] = true;
+          return;
+        }
+      f.regs[i.dest()] = globalObject.has(name);
     }
 
     void opSET(Frame f) {
@@ -5248,6 +5265,9 @@ public final class Engine {
       var data = i.data();
       var r = f.regs;
 
+      if (i.right() != 0 && Boolean.FALSE.equals(r[i.right() - 1]))
+        throw new Error(
+            "ReferenceError", "Unresolvable assignment " + data, Error.Origin.UNBOUND_WRITE);
       var cell = f.env.writable((String) data);
       if (cell == null) {
         if (!globalObject.has(data)) throw new Error("ReferenceError", "Unknown " + data);

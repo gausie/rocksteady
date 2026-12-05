@@ -584,6 +584,9 @@ public class Checks {
                 + " this},next(){return item}};function* f(){yield* it} f().next()===item;"));
     eq("a", eval("let s='',obj={a:1,b:2};for(let k in obj){delete obj.b;s+=k} s;"));
     eq(Engine.UNDEFINED, eval("do{try{39}finally{break}}while(false)"));
+    fails("ReferenceError", () -> eval("switch(0){default:let x=1;} x;"));
+    fails("ReferenceError", () -> eval("x=(globalThis.x=1);"));
+    eq(3d, eval("let x; x=(globalThis.x=1)+2;x;"));
     fileChecks();
     typedCalls();
     // Exercise a jump spanning several generated methods in both directions.

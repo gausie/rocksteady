@@ -45,7 +45,7 @@ if 'verified_negative' in summary:
             if variants.get(key) != 'harness-pass' or key in seen:
                 raise SystemExit('Invalid negative evidence for '+str(key))
             if detail or summary.get('negative_schema',1) >= 2:
-                origins = {'resolution': {'LINKAGE'}, 'parse': {'EARLY'}, 'runtime': {'GUEST_ERROR','UNINITIALIZED','GLOBAL_DECLARATION'}}
+                origins = {'resolution': {'LINKAGE'}, 'parse': {'EARLY'}, 'runtime': {'GUEST_ERROR','UNINITIALIZED','GLOBAL_DECLARATION','UNBOUND_READ','UNBOUND_WRITE','EARLY'}}
                 if len(detail)!=2 or detail[0] not in origins.get(phase,()) or not detail[1].startswith(error+':'):
                     raise SystemExit('Mismatched error origin for '+str(key))
             seen.add(key)

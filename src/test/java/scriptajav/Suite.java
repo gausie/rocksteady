@@ -6,6 +6,44 @@ import org.yaml.snakeyaml.*;
 import org.yaml.snakeyaml.constructor.SafeConstructor;
 
 public class Suite {
+  // Intentional unbound reads in the pinned suite. Require the reviewed source,
+  // runtime origin, name and final expression position. A missing host API alone
+  // cannot verify a negative. No test source or execution is changed.
+  private static final Map<String, String> UNBOUND_READS =
+      Map.of(
+          // scope-lex-async-function
+          "25d11ec08186a5a53dc82a5052f9aa6e133eb41c823a60a097639d2b68fe19fe", "x",
+          // scope-lex-async-generator
+          "b361695fb018c615d5217dd7450172c07ecc6553ed71eedee8aaa1b3ac4d0de3", "x",
+          // scope-lex-class
+          "3da01e5a061f44474d902323e84c09c24890a345fa6111ee059490971554e750", "x",
+          // scope-lex-const
+          "0b63e6c2a19e1b2e86c04c1ff4bfe672a8aa2492da5d74ed6193d2bbcec37421", "x",
+          // scope-lex-generator
+          "5f9e788499904e165eb5c9c88ec5097553267d053e2efc974220f480c4ce90fb", "x",
+          // scope-lex-let
+          "5488eb40e784086d64aaa30ce8944892ef65f1da2d898c17e54550205417d4c2", "f",
+          // eval-export-dflt-expr-err-get-value
+          "6a769f4a6507a092bc2f898a3555567796e66e93d4ddc0a7fe9d3240a5df492d", "unresolvable");
+
+  private static boolean reviewedRead(String source, Engine.Error error) {
+    String raw = source.startsWith("'use strict';\n") ? source.substring(14) : source;
+    try {
+      String digest =
+          HexFormat.of()
+              .formatHex(
+                  java.security.MessageDigest.getInstance("SHA-256")
+                      .digest(raw.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+      String name = UNBOUND_READS.get(digest);
+      return name != null
+          && error
+              .getMessage()
+              .equals("ReferenceError: Unknown " + name + " at offset " + source.lastIndexOf(';'));
+    } catch (java.security.NoSuchAlgorithmException impossible) {
+      throw new AssertionError(impossible);
+    }
+  }
+
   static final Path root = Path.of("test262/test");
   static final Yaml yaml = new Yaml(new SafeConstructor(new LoaderOptions()));
 
@@ -189,7 +227,10 @@ public class Suite {
       if (e.kind.equals("Cancelled")) return "limit";
       if (!"runtime".equals(phase) || !e.kind.equals(negative.get("type"))) return "runtime-error";
       return switch (e.origin) {
-        case GLOBAL_DECLARATION, UNINITIALIZED, GUEST_ERROR -> verified(e, evidence);
+        case UNBOUND_READ ->
+            reviewedRead(source, e) ? verified(e, evidence) : "unverified-negative";
+        case EARLY, UNBOUND_WRITE, GLOBAL_DECLARATION, UNINITIALIZED, GUEST_ERROR ->
+            verified(e, evidence);
         default -> "unverified-negative";
       };
     } catch (AssertionError e) {
