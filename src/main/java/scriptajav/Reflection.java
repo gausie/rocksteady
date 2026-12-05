@@ -93,7 +93,7 @@ final class Reflection extends Obj {
     return present;
   }
 
-  private static boolean put(Realm r, Obj obj, Object key, Object value, Object receiver) {
+  static boolean put(Realm r, Obj obj, Object key, Object value, Object receiver) {
     if (obj instanceof Reflection proxy) {
       Object fn = proxy.trap("set");
       if (fn != null) {
@@ -108,6 +108,7 @@ final class Reflection extends Obj {
       return true;
     }
     if (obj instanceof Realm.ModuleNamespace) return false;
+    if (!obj.owns(key) && obj.prototype != null) return put(r, obj.prototype, key, value, receiver);
     Object current = obj.get(key);
     if (current instanceof Accessor ac) {
       if (ac.write() == null) return false;

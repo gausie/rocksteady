@@ -121,7 +121,8 @@ public final class Engine {
     NativeBody construct;
 
     Builtin(Realm realm, String name, int length, NativeBody body) {
-      super(realm, realm.functionPrototype);
+      super(
+          realm, realm.functionPrototype == null ? realm.objectPrototype : realm.functionPrototype);
       this.body = body;
       properties.put("name", name);
       properties.put("length", (double) length);
@@ -242,6 +243,13 @@ public final class Engine {
               : owner.functionPrototype);
       this.code = code;
       this.outer = outer;
+      if (code.generator()) {
+        owner.generatorPrototypes(code.async());
+        properties.put(
+            "prototype",
+            new Obj(owner, code.async() ? owner.generatorPrototype : owner.syncGeneratorPrototype));
+        setAttributes("prototype", Attributes.LENGTH);
+      }
       int arity = 0;
       for (String param : code.params()) {
         if (param.startsWith("@=") || param.startsWith("...")) break;
@@ -838,7 +846,7 @@ public final class Engine {
 
     final Symbol splitKey = new Symbol("Symbol.split"), replaceKey = new Symbol("Symbol.replace");
     final Symbol tagKey = new Symbol("Symbol.toStringTag");
-    final Obj functionPrototype = new Obj(this, objectPrototype);
+    final Obj functionPrototype = new Builtin(this, "", 0, (self, args) -> UNDEFINED);
     final Obj globalObject = new Obj(this, objectPrototype);
     private final ArrayDeque<Runnable> jobs = new ArrayDeque<>();
     final Obj promisePrototype = new Obj(this, objectPrototype);
@@ -1794,8 +1802,7 @@ public final class Engine {
         frame.yieldSlot = -1;
       }
       Generator result = new Generator(this, frame);
-      if (!frame.code.async() && frame.callee.get("prototype") instanceof Obj proto)
-        result.prototype = proto;
+      if (frame.callee.get("prototype") instanceof Obj proto) result.prototype = proto;
       return result;
     }
 
@@ -2402,6 +2409,18 @@ public final class Engine {
             return obj;
           });
       Builtin functionConstructor = dynamicConstructor(false);
+      Builtin reject =
+          new Builtin(
+              this,
+              "",
+              0,
+              (self, args) -> {
+                throw new Error("TypeError", "Restricted function property");
+              });
+      for (String key : List.of("arguments", "caller")) {
+        functionPrototype.properties.put(key, new Accessor(reject, reject));
+        functionPrototype.setAttributes(key, Attributes.INFO);
+      }
       method(
           functionPrototype,
           "toString",
@@ -3275,6 +3294,9 @@ public final class Engine {
       num.properties.put("MIN_VALUE", Double.MIN_VALUE);
       num.properties.put("MAX_SAFE_INTEGER", 9007199254740991d);
       num.properties.put("MIN_SAFE_INTEGER", -9007199254740991d);
+      for (var entry : num.properties.entrySet())
+        if (entry.getValue() instanceof Double && !entry.getKey().equals("length"))
+          num.setAttributes(entry.getKey(), Attributes.FIXED);
       method(num, "isNaN", 1, (s, a) -> arg(a, 0) instanceof Double x && x.isNaN());
       method(num, "isFinite", 1, (s, a) -> arg(a, 0) instanceof Double x && Double.isFinite(x));
       method(
@@ -3305,6 +3327,8 @@ public final class Engine {
       math.properties.put("LOG10E", Math.log10(Math.E));
       math.properties.put("SQRT1_2", Math.sqrt(.5));
       math.properties.put("SQRT2", Math.sqrt(2));
+      for (Object key : math.properties.keySet()) math.setAttributes(key, Attributes.FIXED);
+      method(math, "random", 0, (self, args) -> Math.random());
       for (String name :
           List.of(
               "abs",
@@ -3742,6 +3766,7 @@ public final class Engine {
       Realm target = fn.owner;
       if (target.family != family) throw new Error("TypeError", "Unrelated realm");
       target.check();
+      if (construct && !target.constructor(fn)) throw new Error("TypeError", "Not a constructor");
       // Nested realm calls share the caller's remaining steps and nesting limit,
       // including callbacks that re-enter a suspended realm.
       int suspended = target.nesting;
@@ -5155,7 +5180,7 @@ public final class Engine {
         if (f.callee.implicit) superCall(f, args);
       } else {
         Object proto = read(target, "prototype");
-        f.receiver = new Obj(this, proto instanceof Obj o ? o : objectPrototype);
+        f.receiver = new Obj(this, proto instanceof Obj o ? o : target.owner.objectPrototype);
         initialize((Obj) f.receiver, f.callee.initializers);
       }
     }
@@ -5257,7 +5282,14 @@ public final class Engine {
         if (!(r[a] instanceof Obj receiver) || !receiver.properties.containsKey(key))
           throw new Error("TypeError", "Invalid private receiver");
       }
-      if (!(r[a] instanceof Obj o)) throw new Error("TypeError", "Expected object");
+      if (i.dest() > 0 || !(r[a] instanceof Obj)) {
+        Object receiver = i.dest() > 0 ? r[i.dest() - 1] : r[a];
+        Obj base = i.dest() > 0 ? requireObject(r[a]) : box(r[a]).prototype;
+        if (!Reflection.put(this, base, key, r[b], receiver))
+          throw new Error("TypeError", "Property assignment rejected");
+        return;
+      }
+      Obj o = (Obj) r[a];
       if (!(key instanceof Brand) && o instanceof Reflection proxy) {
         if (!proxy.store(key, r[b])) throw new Error("TypeError", "Proxy rejected assignment");
         return;
@@ -5315,6 +5347,12 @@ public final class Engine {
       f.regs[i.dest()] = propertyKey(f.regs[i.left()]);
     }
 
+    private Object primitiveRead(Object property, Object receiver) {
+      if (property instanceof Accessor ac)
+        return ac.read() == null ? UNDEFINED : invokeCallback(ac.read(), receiver);
+      return property;
+    }
+
     void opPROPERTY(Frame f) {
       var i = next(f);
       var a = i.left();
@@ -5342,15 +5380,17 @@ public final class Engine {
         if (r[a] instanceof Symbol) symbols();
         else numbers();
         r[d] =
-            (r[a] instanceof Double
-                    ? numberPrototype
-                    : r[a] instanceof Boolean ? booleanPrototype : symbolPrototype)
-                .get(key);
+            primitiveRead(
+                (r[a] instanceof Double
+                        ? numberPrototype
+                        : r[a] instanceof Boolean ? booleanPrototype : symbolPrototype)
+                    .get(key),
+                r[a]);
         return;
       }
       if (r[a] instanceof BigInteger) {
         numbers();
-        r[d] = bigIntPrototype.get(key);
+        r[d] = primitiveRead(bigIntPrototype.get(key), r[a]);
         return;
       }
       if (r[a] instanceof String text) {
@@ -5360,7 +5400,7 @@ public final class Engine {
           r[d] =
               index >= 0 && index < text.length()
                   ? String.valueOf(text.charAt((int) index))
-                  : stringMethod(key);
+                  : primitiveRead(stringMethod(key), r[a]);
         return;
       }
       if (r[a] instanceof Obj o) {
@@ -5983,8 +6023,7 @@ public final class Engine {
         }
         return x instanceof Error e && (ctor.kind.equals("Error") || ctor.kind.equals(e.kind));
       }
-      if (!(y instanceof Obj fn)
-          || !(fn instanceof Closure || fn instanceof Builtin || fn == fn.owner.functionPrototype))
+      if (!(y instanceof Obj fn) || !(fn instanceof Closure || fn instanceof Builtin))
         throw new Error("TypeError", "Expected constructor");
       if (!(x instanceof Obj o)) return false;
       if (!(fn.owner.read(fn, "prototype") instanceof Obj proto))

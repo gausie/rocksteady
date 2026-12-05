@@ -1582,7 +1582,7 @@ final class Compiler {
       builder.instructions.removeLast();
       if (fetch != null) builder.instructions.add(fetch);
       int value = defaults ? fallback(input, null) : input;
-      emit(Op.PUT, 0, ref.right > 0 ? ref.right - 1 : ref.left, value, ref.data);
+      emit(Op.PUT, ref.right, ref.left, value, ref.data);
     } else if (!pattern()) {
       String id = name();
       if (mode.equals("param")) parameterType();
@@ -1660,6 +1660,7 @@ final class Compiler {
       } else key = key();
       if (token.equals("(") || (("get".equals(key) || "set".equals(key)) && identifier(token)))
         throw early("Method in object binding pattern");
+      if (key instanceof Integer k) key = emit(Op.PROPERTY_KEY, builder.alloc(), k, source, null);
       excluded.add(key);
       int item = emit(Op.PROPERTY, builder.alloc(), source, 0, key);
       if (take(":")) binding(item, mode, true);
@@ -2506,7 +2507,7 @@ final class Compiler {
         builder.instructions.removeLast();
         r = expression(1);
         if (receiver < 0) emit(Op.SET, 0, r, 0, ref.data);
-        else emit(Op.PUT, 0, receiver, r, ref.data);
+        else emit(Op.PUT, ref.right, ref.left, r, ref.data);
       } else r = compound(r, receiver, ref.data, false);
     }
     depth--;
@@ -2602,7 +2603,7 @@ final class Compiler {
     int old = builder.alloc(), next = builder.alloc();
     emit(Op.UPDATE, next, value, old, op);
     if (ref.op == Op.GET) emit(Op.SET, 0, next, 0, ref.data);
-    else emit(Op.PUT, 0, ref.right > 0 ? ref.right - 1 : ref.left, next, ref.data);
+    else emit(Op.PUT, ref.right, ref.left, next, ref.data);
     return prefix ? next : old;
   }
 
@@ -2746,6 +2747,7 @@ final class Compiler {
             || token.equals("null"))
         && !source.startsWith(token, pos)) throw early("Escaped keyword");
     boolean construct = take("new");
+    int receiver = -1;
     boolean parent = false;
     if (construct
         && token.equals("import")
@@ -2812,6 +2814,9 @@ final class Compiler {
       }
       if (token.equals(";")) throw early("Statement in parentheses");
       need(")");
+      var ref = builder.instructions.getLast();
+      if (ref.op == Op.PROPERTY && ref.dest == r)
+        receiver = ref.right > 0 ? ref.right - 1 : ref.left;
     } else if (take("this")) r = emit(Op.THIS, builder.alloc(), 0, 0, null);
     else if (take("[")) {
       int start = mark();
@@ -2869,6 +2874,7 @@ final class Compiler {
           } else key = key();
           if (!token.equals("(")) throw syntax("Expected accessor parameters");
         }
+        if (key instanceof Integer k) key = emit(Op.PROPERTY_KEY, builder.alloc(), k, r, null);
         boolean colon = take(":");
         int v;
         if (colon) v = key.equals("__proto__") ? expression(1) : named(key);
@@ -2985,7 +2991,6 @@ final class Compiler {
       r = emit(Op.GET, builder.alloc(), 0, 0, id);
       if (!construct && min == 1 && COMPOUND.contains(token)) return compound(r, -1, id, true);
     }
-    int receiver = -1;
     List<Integer> guards = null;
     while (true) {
       if (token.equals("`")) {
@@ -3029,8 +3034,9 @@ final class Compiler {
         if (guards != null && (token.equals("=") || COMPOUND.contains(token)))
           throw early("Invalid optional assignment");
         if (!construct && min == 1 && take("=")) {
+          int receiverSlot = parent ? emit(Op.THIS, builder.alloc(), 0, 0, null) + 1 : 0;
           int v = expression(1);
-          emit(Op.PUT, 0, r, v, key);
+          emit(Op.PUT, receiverSlot, r, v, key);
           return v;
         }
         receiver = parent ? emit(Op.THIS, builder.alloc(), 0, 0, null) : r;

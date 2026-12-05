@@ -556,6 +556,10 @@ public class Checks {
     eq(true, eval("function F(){this.t=eval('new.target')} new F().t===F;"));
     fails("SyntaxError", () -> eval("for(let x=1 in {};false;){}"));
     eq(1d, eval("for(let x=(1 in {});x;){} 1;"));
+    eq(3d, eval("let x={a:3,b(){return this.a}};(x?.b)?.();"));
+    eq(4d, eval("let x={set a(v){this.b=v}}, y={__proto__:x,f(){super.a=4}};y.f();y.b;"));
+    eq(2d, eval("Object.defineProperty(Number.prototype,'n',{get(){return this}}); (2).n;"));
+    fails("TypeError", () -> eval("Math.PI=0;"));
     fileChecks();
     typedCalls();
     // Exercise a jump spanning several generated methods in both directions.
