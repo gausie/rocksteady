@@ -47,7 +47,7 @@ final class RegexSyntax {
     throw new Engine.Error("SyntaxError", message, Engine.Error.Origin.EARLY);
   }
 
-  private static void property(String value, boolean sets, boolean negated) {
+  static void property(String value, boolean sets, boolean negated) {
     int eq = value.indexOf('=');
     if (eq < 0) {
       if (STRINGS.contains(value)) {
@@ -314,6 +314,10 @@ final class RegexSyntax {
           property(source.substring(i + 2, end), sets, c == 'P' || cls && negative);
           i = end;
         }
+        continue;
+      }
+      if (sets && ch == '[') {
+        i = new UnicodeSets(source, i, false).validateClass();
         continue;
       }
       if (ch == '[' && !cls) {

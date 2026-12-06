@@ -711,6 +711,11 @@ public class Checks {
         7d,
         eval(
             "RegExp.prototype[Symbol.search].call({lastIndex:0,exec(){return {index:7}}},'abc');"));
+    eq(true, eval("/^[[a-z]--[aeiou]]+$/v.test('bcdf');"));
+    eq(false, eval("/^[^s]$/iv.test('ſ');"));
+    eq("abc", eval("/[\\q{a|abc}]/v.exec('abc')[0];"));
+    eq(true, eval("/^\\p{RGI_Emoji}$/v.test('👩‍🚀');"));
+    fails("SyntaxError", () -> eval("/[a&&b--c]/v;"));
     fileChecks();
     typedCalls();
     // Exercise a jump spanning several generated methods in both directions.

@@ -64,6 +64,10 @@ final class Regex extends Obj {
     boolean cls = false;
     for (int i = 0; i < source.length(); i++) {
       char c = source.charAt(i);
+      if (c == '[' && flag('v')) {
+        i = new UnicodeSets(source, i, ignoreCase).appendClass(out);
+        continue;
+      }
       if (c == 92 && i + 1 < source.length()) {
         char next = source.charAt(++i);
         if (next == '0'
@@ -111,8 +115,12 @@ final class Regex extends Obj {
           if (next == 'u') out.append((char) 92).append("x{").append(value).append('}');
           else {
             UnicodeProperties prop = UnicodeProperties.lookup(value);
-            if (prop == null) throw syntax();
-            prop.appendTo(out, next == 'P');
+            if (flag('v') && (prop == null || ignoreCase))
+              UnicodeSets.property(value, next == 'P', ignoreCase).appendTo(out);
+            else {
+              if (prop == null) throw syntax();
+              prop.appendTo(out, next == 'P');
+            }
           }
           i = end;
           continue;
@@ -291,7 +299,7 @@ final class Regex extends Obj {
         && (flag('u') || flag('v'))
         && literal.source.startsWith("^")) {
       var check = MEMBERSHIP.matcher(literal.source);
-      if (check.matches()) {
+      if (check.matches() && UnicodeProperties.lookup(check.group(2)) != null) {
         BitSet set = UnicodeProperties.lookup(check.group(2)).characters();
         boolean negative = check.group(1).equals("P");
         for (int i = 0; i < text.length(); ) {

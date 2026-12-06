@@ -76,3 +76,8 @@ for prop, short, name, *others in aliases:
         register(['scx='+n for n in names], (base-overrides)|extensions[short])
 
 Path('src/main/resources/scriptajav/unicode17.tsv').write_text('\n'.join(sorted(lines))+'\n')
+
+# Unicode simple case folding for v-mode character set operations.
+folds = [f'{cp}\t{mapping}' for cp, status, mapping, *_ in rows('CaseFolding')
+         if status in ('C', 'S')]
+Path('src/main/resources/scriptajav/casefold17.tsv').write_text('\n'.join(folds)+'\n')
