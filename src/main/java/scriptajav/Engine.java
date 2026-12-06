@@ -1415,6 +1415,8 @@ public final class Engine {
         o.prototype = newTarget.owner.finalizers().prototype;
       } else if (fn != newTarget && value instanceof WeakTarget target) {
         target.prototype = newTarget.owner.weakRefs();
+      } else if (fn != newTarget && value instanceof Intl.Value formatted) {
+        formatted.prototype = newTarget.owner.international().prototypes.get(formatted.kind);
       } else if (fn != newTarget && value instanceof Shadow shadow) {
         shadow.prototype = newTarget.owner.shadowRealms();
       }

@@ -265,6 +265,25 @@ public class Checks {
     eq(
         "1,234.50",
         eval("new Intl.NumberFormat('en-US',{minimumFractionDigits:2}).format(1234.5);"));
+    eq(
+        "-1.2",
+        eval(
+            "new Intl.NumberFormat('en',{roundingMode:'halfEven',maximumFractionDigits:1}).format(-1.25);"));
+    eq(
+        "12.34E-6",
+        eval("new Intl.NumberFormat('en',{notation:'engineering'}).format(0.00001234);"));
+    eq("0", eval("new Intl.NumberFormat('en',{signDisplay:'negative'}).format(-0.0001);"));
+    eq("9.9K", eval("new Intl.NumberFormat('en-US',{notation:'compact'}).format(9876);"));
+    eq("1,23,45,678", eval("new Intl.NumberFormat('en-IN').format(12345678);"));
+    eq(
+        "9,007,199,254,740,992–9,007,199,254,740,993",
+        eval("new Intl.NumberFormat('en').formatRange('9007199254740992','9007199254740993');"));
+    eq("一二三", eval("new Intl.NumberFormat('en-u-nu-hanidec').format(123);"));
+    eq(
+        true,
+        eval(
+            "let obj=Object.create(Intl.NumberFormat.prototype);Intl.NumberFormat.call(obj,'en')===obj"
+                + " && obj.format(1)==='1';"));
     eq("group", eval("new Intl.NumberFormat('en-US').formatToParts(1234.5)[1].type;"));
     fails("RangeError", () -> eval("new Intl.NumberFormat('en',{maximumFractionDigits:-1});"));
     eq(

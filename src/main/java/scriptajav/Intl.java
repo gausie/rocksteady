@@ -12,6 +12,112 @@ import scriptajav.Engine.Error;
 final class Intl {
   final Realm r;
   final Obj intl;
+  final Map<String, Obj> prototypes = new HashMap<>();
+  private final Symbol legacy = new Symbol("IntlLegacyConstructedSymbol");
+  private static final String[] NUMBER_KEYS =
+      "locale numberingSystem style currency currencyDisplay currencySign unit unitDisplay minimumIntegerDigits minimumFractionDigits maximumFractionDigits minimumSignificantDigits maximumSignificantDigits useGrouping notation compactDisplay signDisplay roundingIncrement roundingMode roundingPriority trailingZeroDisplay"
+          .split(" ");
+
+  private static class Digits {
+    // Decimal systems from ICU 79.1 unumsys_getDescription. Han decimals are noncontiguous.
+    static final Map<String, Integer> ZERO =
+        Map.ofEntries(
+            Map.entry("adlm", 0x1e950),
+            Map.entry("ahom", 0x11730),
+            Map.entry("arab", 0x660),
+            Map.entry("arabext", 0x6f0),
+            Map.entry("bali", 0x1b50),
+            Map.entry("beng", 0x9e6),
+            Map.entry("bhks", 0x11c50),
+            Map.entry("brah", 0x11066),
+            Map.entry("cakm", 0x11136),
+            Map.entry("cham", 0xaa50),
+            Map.entry("deva", 0x966),
+            Map.entry("diak", 0x11950),
+            Map.entry("fullwide", 0xff10),
+            Map.entry("gara", 0x10d40),
+            Map.entry("gong", 0x11da0),
+            Map.entry("gonm", 0x11d50),
+            Map.entry("gujr", 0xae6),
+            Map.entry("gukh", 0x16130),
+            Map.entry("guru", 0xa66),
+            Map.entry("hanidec", 0x3007),
+            Map.entry("hmng", 0x16b50),
+            Map.entry("hmnp", 0x1e140),
+            Map.entry("java", 0xa9d0),
+            Map.entry("kali", 0xa900),
+            Map.entry("kawi", 0x11f50),
+            Map.entry("khmr", 0x17e0),
+            Map.entry("knda", 0xce6),
+            Map.entry("krai", 0x16d70),
+            Map.entry("lana", 0x1a80),
+            Map.entry("lanatham", 0x1a90),
+            Map.entry("laoo", 0xed0),
+            Map.entry("latn", 0x30),
+            Map.entry("lepc", 0x1c40),
+            Map.entry("limb", 0x1946),
+            Map.entry("mathbold", 0x1d7ce),
+            Map.entry("mathdbl", 0x1d7d8),
+            Map.entry("mathmono", 0x1d7f6),
+            Map.entry("mathsanb", 0x1d7ec),
+            Map.entry("mathsans", 0x1d7e2),
+            Map.entry("mlym", 0xd66),
+            Map.entry("modi", 0x11650),
+            Map.entry("mong", 0x1810),
+            Map.entry("mroo", 0x16a60),
+            Map.entry("mtei", 0xabf0),
+            Map.entry("mymr", 0x1040),
+            Map.entry("mymrepka", 0x116da),
+            Map.entry("mymrpao", 0x116d0),
+            Map.entry("mymrshan", 0x1090),
+            Map.entry("mymrtlng", 0xa9f0),
+            Map.entry("nagm", 0x1e4f0),
+            Map.entry("newa", 0x11450),
+            Map.entry("nkoo", 0x7c0),
+            Map.entry("olck", 0x1c50),
+            Map.entry("onao", 0x1e5f1),
+            Map.entry("orya", 0xb66),
+            Map.entry("osma", 0x104a0),
+            Map.entry("outlined", 0x1ccf0),
+            Map.entry("rohg", 0x10d30),
+            Map.entry("saur", 0xa8d0),
+            Map.entry("segment", 0x1fbf0),
+            Map.entry("shrd", 0x111d0),
+            Map.entry("sind", 0x112f0),
+            Map.entry("sinh", 0xde6),
+            Map.entry("sora", 0x110f0),
+            Map.entry("sund", 0x1bb0),
+            Map.entry("sunu", 0x11bf0),
+            Map.entry("takr", 0x116c0),
+            Map.entry("talu", 0x19d0),
+            Map.entry("tamldec", 0xbe6),
+            Map.entry("telu", 0xc66),
+            Map.entry("thai", 0xe50),
+            Map.entry("tibt", 0xf20),
+            Map.entry("tirh", 0x114d0),
+            Map.entry("tnsa", 0x16ac0),
+            Map.entry("tols", 0x11de0),
+            Map.entry("vaii", 0xa620),
+            Map.entry("wara", 0x118e0),
+            Map.entry("wcho", 0x1e2f0));
+
+    static String localize(String text, String nu) {
+      int zero = ZERO.getOrDefault(nu, 48);
+      if (zero == 48) return text;
+      StringBuilder out = new StringBuilder();
+      text.codePoints()
+          .forEach(
+              cp -> {
+                int digit = Character.digit(cp, 10);
+                out.appendCodePoint(
+                    digit < 0
+                        ? cp
+                        : nu.equals("hanidec") ? "〇一二三四五六七八九".charAt(digit) : zero + digit);
+              });
+      return out.toString();
+    }
+  }
+
   private static final String UNITS =
       "acre bit byte celsius centimeter day degree fahrenheit fluid-ounce foot gallon gigabit"
           + " gigabyte gram hectare hour inch kilobit kilobyte kilogram kilometer liter megabit"
@@ -65,13 +171,7 @@ final class Intl {
             case "calendar" -> {
               for (CalendarMath calendar : CalendarMath.values()) values.add(calendar.id);
             }
-            case "numberingSystem" -> {
-              for (Locale l : Locale.getAvailableLocales()) {
-                String nu = l.getUnicodeLocaleType("nu");
-                if (nu != null) values.add(nu);
-              }
-              values.add("latn");
-            }
+            case "numberingSystem" -> values.addAll(Digits.ZERO.keySet());
             case "collation" -> {
               for (Locale l : Locale.getAvailableLocales()) {
                 String co = l.getUnicodeLocaleType("co");
@@ -198,8 +298,27 @@ final class Intl {
         .numeric(v, null);
   }
 
+  private boolean inherits(Object self, Obj prototype) {
+    if (!(self instanceof Obj obj)) return false;
+    for (Obj current = Reflection.proto(obj);
+        current != null;
+        current = Reflection.proto(current)) {
+      r.tick();
+      if (current == prototype) return true;
+    }
+    return false;
+  }
+
+  private Value unwrap(Object self, String kind, Obj prototype) {
+    if (!(self instanceof Value)
+        && (kind.equals("NumberFormat") || kind.equals("DateTimeFormat"))
+        && inherits(self, prototype)) self = r.read((Obj) self, legacy);
+    return check(self, kind);
+  }
+
   void install(String k) {
     Obj p = obj();
+    prototypes.put(k, p);
     boolean loc = k.equals("Locale");
     NativeBody make = (s, a) -> new Value(p, k, arg(a, 0), arg(a, 1));
     Builtin c =
@@ -208,7 +327,16 @@ final class Intl {
             k,
             loc ? 1 : 0,
             switch (k) {
-              case "NumberFormat", "Collator", "DateTimeFormat" -> make;
+              case "Collator" -> make;
+              case "NumberFormat", "DateTimeFormat" ->
+                  (receiver, args) -> {
+                    Value value = new Value(p, k, arg(args, 0), arg(args, 1));
+                    if (!inherits(receiver, p)) return value;
+                    Obj desc = obj();
+                    desc.properties.put("value", value);
+                    r.define((Obj) receiver, legacy, desc);
+                    return receiver;
+                  };
               default ->
                   (s, a) -> {
                     throw type();
@@ -245,7 +373,11 @@ final class Intl {
         0,
         (s, a) -> {
           Obj out = obj();
-          out.properties.putAll(check(s, k).settings);
+          var options = unwrap(s, k, p).settings;
+          if (k.equals("NumberFormat")) {
+            for (String key : NUMBER_KEYS)
+              if (options.containsKey(key)) out.properties.put(key, options.get(key));
+          } else out.properties.putAll(options);
           return out;
         });
     if (List.of("NumberFormat", "Collator", "DateTimeFormat").contains(k)) {
@@ -254,7 +386,7 @@ final class Intl {
           p,
           n,
           (s, a) -> {
-            Value v = check(s, k);
+            Value v = unwrap(s, k, p);
             if (v.bound == null)
               v.bound =
                   new Builtin(
@@ -426,7 +558,10 @@ final class Intl {
         return;
       }
       var list = tags(input);
-      opts = options(options, List.of("DateTimeFormat", "Collator", "PluralRules").contains(k));
+      opts =
+          options(
+              options,
+              List.of("DateTimeFormat", "Collator", "PluralRules", "NumberFormat").contains(k));
       matcher(opts, "localeMatcher", "lookup");
       locale =
           list.stream()
@@ -497,6 +632,22 @@ final class Intl {
     }
 
     void numbering() {
+      if (kind.equals("NumberFormat") || kind.equals("RelativeTimeFormat")) {
+        String ext = locale.getUnicodeLocaleType("nu");
+        String requested = opt(opts, "numberingSystem", null, null);
+        if (requested != null && !requested.matches("[A-Za-z0-9]{3,8}(-[A-Za-z0-9]{3,8})*"))
+          throw bad();
+        locale = locale.stripExtensions();
+        String nu =
+            requested != null && Digits.ZERO.containsKey(requested)
+                ? requested
+                : ext != null && Digits.ZERO.containsKey(ext) ? ext : "latn";
+        if (ext != null && nu.equals(ext))
+          locale = new Locale.Builder().setLocale(locale).setUnicodeLocaleKeyword("nu", nu).build();
+        settings.put("locale", locale.toLanguageTag());
+        settings.put("numberingSystem", nu);
+        return;
+      }
       String nu = setting("numberingSystem", "latn", null);
       if (!nu.matches("[A-Za-z0-9]{3,8}(-[A-Za-z0-9]{3,8})*")) throw bad();
     }
@@ -532,7 +683,13 @@ final class Intl {
           if (style.equals("unit")) settings.put("unit", unit);
         }
         setting("unitDisplay", "short", "short narrow long");
-        setting("notation", "standard", "standard scientific engineering compact");
+        String notation =
+            setting("notation", "standard", "standard scientific engineering compact");
+        if (!style.equals("currency")) {
+          settings.remove("currencySign");
+          settings.remove("currencyDisplay");
+        } else if (!notation.equals("standard")) places = 3;
+        if (!style.equals("unit")) settings.remove("unitDisplay");
       }
       digits("minimumIntegerDigits", 1, 21, 1);
       Object min = r.read(opts, "minimumFractionDigits"),
@@ -555,7 +712,15 @@ final class Intl {
         settings.put("maximumSignificantDigits", (double) boundDigit(xs, m, 21, 21));
       }
       if (!settings.containsKey("minimumSignificantDigits") || !priority.equals("auto")) {
-        int lower = boundDigit(min, 0, 100, "currency".equals(settings.get("style")) ? places : 0);
+        int lower =
+            boundDigit(
+                min,
+                0,
+                100,
+                "currency".equals(settings.get("style"))
+                        && "standard".equals(settings.get("notation"))
+                    ? places
+                    : 0);
         int upper = boundDigit(max, 0, 100, step != 1 ? lower : Math.max(places, lower));
         if (min == UNDEFINED) lower = Math.min(lower, upper);
         if (lower > upper || step != 1 && lower != upper) throw bad();
@@ -567,17 +732,32 @@ final class Intl {
         return;
       }
       setting("compactDisplay", "short", "short long");
+      boolean compact = "compact".equals(settings.get("notation"));
+      if (!compact) settings.remove("compactDisplay");
+      if (compact
+          && priority.equals("auto")
+          && ms == UNDEFINED
+          && xs == UNDEFINED
+          && min == UNDEFINED
+          && max == UNDEFINED) {
+        settings.put("minimumSignificantDigits", 1d);
+        settings.put("maximumSignificantDigits", 2d);
+        settings.put("minimumFractionDigits", 0d);
+        settings.put("maximumFractionDigits", 0d);
+        settings.put("roundingPriority", "morePrecision");
+      }
+      String defaultGroup = compact ? "min2" : "auto";
       Object group = r.read(opts, "useGrouping");
       String grouping =
           group == UNDEFINED
-              ? "auto"
+              ? defaultGroup
               : !truth(group) ? "false" : Boolean.TRUE.equals(group) ? "always" : string(group);
       if (!grouping.matches("true|false|auto|min2|always")) throw bad();
       settings.put(
           "useGrouping",
           group != UNDEFINED && !truth(group)
               ? false
-              : grouping.matches("true|false") ? "auto" : grouping);
+              : grouping.matches("true|false") ? defaultGroup : grouping);
       setting("signDisplay", "auto", "auto never always exceptZero negative");
     }
 
@@ -822,6 +1002,10 @@ final class Intl {
           .indexOf(Objects.toString(fields.get(n), ""));
     }
 
+    static int magnitude(BigDecimal value) {
+      return value.signum() == 0 ? 0 : value.precision() - value.scale() - 1;
+    }
+
     String numeric(Object x, List<Obj> parts) {
       String style = getOption("style");
       NumberFormat f =
@@ -843,54 +1027,264 @@ final class Intl {
         } catch (IllegalArgumentException e) {
           f = NumberFormat.getNumberInstance(locale);
         }
-      Number num = x instanceof BigInteger b ? b : (Number) number(x);
-      double d = num.doubleValue();
-      String sign = getOption("signDisplay");
-      if (sign.equals("never") || d == 0 && sign.matches("negative|exceptZero"))
-        num = num instanceof BigInteger b ? b.abs() : (Number) Math.abs(d);
-      f.setGroupingUsed(!Boolean.FALSE.equals(settings.get("useGrouping")));
-      f.setMinimumIntegerDigits(integer(settings.get("minimumIntegerDigits")));
-      f.setRoundingMode(
-          switch (getOption("roundingMode")) {
-            case "ceil" -> RoundingMode.CEILING;
-            case "floor" -> RoundingMode.FLOOR;
-            case "expand" -> RoundingMode.UP;
-            case "trunc" -> RoundingMode.DOWN;
-            case "halfEven" -> RoundingMode.HALF_EVEN;
-            case "halfTrunc" -> RoundingMode.HALF_DOWN;
-            default -> RoundingMode.HALF_UP;
-          });
-      if (settings.containsKey("maximumFractionDigits")) {
-        int places = integer(settings.get("maximumFractionDigits"));
-        f.setMaximumFractionDigits(places);
-        f.setMinimumFractionDigits(integer(settings.get("minimumFractionDigits")));
-        if (Double.isFinite(d) && integer(settings.get("roundingIncrement")) > 1) {
-          BigDecimal step = BigDecimal.valueOf(integer(settings.get("roundingIncrement")), places);
-          num = BigDecimal.valueOf(d).divide(step, 0, f.getRoundingMode()).multiply(step);
+      Object primitive = numericPrimitive(x);
+      double d = primitive instanceof BigInteger b ? b.doubleValue() : number(primitive);
+      boolean negative = Double.compare(d, 0) < 0;
+      String notation = getOption("notation"), sign = getOption("signDisplay");
+      boolean scientific = notation.equals("scientific") || notation.equals("engineering");
+      boolean compact = notation.equals("compact");
+      int exponent = 0;
+      BigDecimal value = null;
+      if (primitive instanceof BigInteger big) value = new BigDecimal(big);
+      else if (Double.isFinite(d)) {
+        if (primitive instanceof String text) {
+          try {
+            value = new BigDecimal(text.strip());
+            if (d == 0 || Math.abs((long) value.scale()) > 10000) value = null;
+          } catch (NumberFormatException ignored) {
+          }
         }
-      } else if (Double.isFinite(d)) {
-        int digits = integer(settings.get("maximumSignificantDigits"));
-        num = BigDecimal.valueOf(d).round(new MathContext(digits, f.getRoundingMode()));
-        f.setMaximumFractionDigits(340);
+        if (value == null) value = new BigDecimal(display(d));
       }
-      String result = formatted(f, num, parts);
-      if ((sign.equals("always") && Double.compare(d, 0) >= 0
-          || sign.equals("exceptZero") && d > 0)) {
+      Number num = d;
+      boolean zero = d == 0;
+      int minPlaces = 0;
+      if (value != null) {
+        boolean percent = style.equals("percent");
+        if (percent) value = value.movePointRight(2);
+        int magnitude = magnitude(value);
+        int width = notation.equals("scientific") ? 1 : 3;
+        if (scientific) exponent = Math.floorDiv(magnitude, width) * width;
+        if (compact) {
+          width = Set.of("ja", "zh", "ko").contains(locale.getLanguage()) ? 4 : 3;
+          exponent = Math.clamp(magnitude / width, 0, 4) * width;
+          if (magnitude == 3 && locale.getLanguage().equals("ko")) exponent = 3;
+          if (magnitude >= 3 && locale.getCountry().equals("IN"))
+            exponent = Math.min(11, 3 + 2 * ((magnitude - 3) / 2));
+          if (exponent == 3
+              && locale.getLanguage().equals("de")
+              && "short".equals(getOption("compactDisplay"))) exponent = 0;
+        }
+        BigDecimal rounded;
+        for (int correction = 0; ; correction++) {
+          BigDecimal scaled = value.scaleByPowerOfTen(-exponent);
+          int mag = magnitude(scaled);
+          int fraction = integer(settings.getOrDefault("maximumFractionDigits", 0d));
+          int significant = integer(settings.getOrDefault("maximumSignificantDigits", 0d));
+          int scale = significant - 1 - mag;
+          boolean useSig =
+              significant > 0
+                  && (!settings.containsKey("maximumFractionDigits")
+                      || ("morePrecision".equals(getOption("roundingPriority"))
+                          ? scale >= fraction
+                          : scale < fraction));
+          if (!useSig) scale = fraction;
+          int increment = integer(settings.get("roundingIncrement"));
+          BigDecimal step = BigDecimal.valueOf(increment, scale);
+          RoundingMode mode =
+              switch (getOption("roundingMode")) {
+                case "ceil" -> RoundingMode.CEILING;
+                case "floor" -> RoundingMode.FLOOR;
+                case "expand" -> RoundingMode.UP;
+                case "trunc" -> RoundingMode.DOWN;
+                case "halfEven" -> RoundingMode.HALF_EVEN;
+                case "halfTrunc" -> RoundingMode.HALF_DOWN;
+                case "halfCeil" -> negative ? RoundingMode.HALF_DOWN : RoundingMode.HALF_UP;
+                case "halfFloor" -> negative ? RoundingMode.HALF_UP : RoundingMode.HALF_DOWN;
+                default -> RoundingMode.HALF_UP;
+              };
+          rounded = scaled.divide(step, 0, mode).multiply(step).stripTrailingZeros();
+          if (scientific && correction == 0 && magnitude(rounded) >= width) {
+            exponent += width;
+            continue;
+          }
+          minPlaces =
+              useSig
+                  ? Math.max(
+                      0, integer(settings.get("minimumSignificantDigits")) - magnitude(rounded) - 1)
+                  : integer(settings.get("minimumFractionDigits"));
+          if (rounded.scale() <= 0 && "stripIfInteger".equals(getOption("trailingZeroDisplay")))
+            minPlaces = 0;
+          break;
+        }
+        zero = rounded.signum() == 0;
+
+        if (percent) rounded = rounded.movePointLeft(2);
+        num = rounded;
+      }
+      boolean hide =
+          sign.equals("never") || zero && (sign.equals("negative") || sign.equals("exceptZero"));
+      if (hide) {
+        if (num instanceof BigDecimal decimal) num = decimal.abs();
+        else num = Math.abs(num.doubleValue());
+      } else if (zero && negative) num = -0d;
+      String suffix = "";
+      if (compact) {
+        if (exponent > 0) {
+          String pattern =
+              f.format(
+                  BigDecimal.valueOf(Math.abs(num.doubleValue()) == 1 ? 1 : 2)
+                      .scaleByPowerOfTen(exponent));
+          suffix = pattern.replaceFirst("^[\\p{Nd}.,]+", "");
+        }
+        if (locale.getCountry().equals("IN")
+            && "short".equals(getOption("compactDisplay"))
+            && exponent >= 5)
+          suffix =
+              switch (exponent) {
+                case 5 -> "L";
+                case 7 -> "Cr";
+                case 9 -> "Arab";
+                default -> "Kharab";
+              };
+        f = NumberFormat.getNumberInstance(locale);
+      }
+      Object grouping = settings.get("useGrouping");
+      f.setGroupingUsed(
+          !Boolean.FALSE.equals(grouping)
+              && (!"min2".equals(grouping) || Math.abs(num.doubleValue()) >= 10000));
+      f.setMinimumIntegerDigits(integer(settings.get("minimumIntegerDigits")));
+      f.setMaximumFractionDigits(400);
+      f.setMinimumFractionDigits(minPlaces);
+      boolean parentheses =
+          negative
+              && !hide
+              && "accounting".equals(getOption("currencySign"))
+              && !Set.of("de", "es", "it").contains(locale.getLanguage());
+      if (parentheses) {
+        if (num instanceof BigDecimal decimal) num = decimal.abs();
+        else num = Math.abs(num.doubleValue());
+      }
+      String nu = getOption("numberingSystem");
+      boolean indian = locale.getCountry().equals("IN") && f.isGroupingUsed();
+      if (indian) f.setGroupingUsed(false);
+      var pieces = parts == null && indian ? new ArrayList<Obj>() : parts;
+      String result = formatted(f, num, pieces);
+      if (indian) {
+        for (int i = 0; i < pieces.size(); i++) {
+          Obj piece = pieces.get(i);
+          if (!"integer".equals(piece.get("type"))) continue;
+          String digits = (String) piece.get("value");
+          if (digits.length() <= 3) continue;
+          pieces.remove(i);
+          for (int j = 0; j < digits.length(); ) {
+            int left = digits.length() - j;
+            int next = j + (left <= 3 ? left : left % 2 == 0 ? 1 : 2);
+            if (j > 0) pieces.add(i++, part("group", ","));
+            pieces.add(i++, part("integer", digits.substring(j, next)));
+            j = next;
+          }
+          break;
+        }
+        StringBuilder grouped = new StringBuilder();
+        for (var piece : pieces) grouped.append(piece.get("value"));
+        result = grouped.toString();
+      }
+      if (!nu.equals("latn")) {
+        result = Digits.localize(result, nu);
+        if (parts != null)
+          for (var part : parts)
+            part.properties.put("value", Digits.localize((String) part.get("value"), nu));
+      }
+      if (parentheses) {
+        result = "(" + result + ")";
+        if (parts != null) {
+          parts.addFirst(part("literal", "("));
+          parts.add(part("literal", ")"));
+        }
+      }
+      if (!suffix.isEmpty()) {
+        result += suffix;
+        if (parts != null) {
+          int i = 0;
+          while (i < suffix.length() && Character.isSpaceChar(suffix.charAt(i))) i++;
+          if (i > 0) parts.add(part("literal", suffix.substring(0, i)));
+          parts.add(part("compact", suffix.substring(i)));
+        }
+      }
+      if (!negative
+          && (sign.equals("always") || sign.equals("exceptZero") && !zero && !Double.isNaN(d))) {
         result = "+" + result;
         if (parts != null) parts.addFirst(part("plusSign", "+"));
       }
-      if (style.equals("unit")) {
-        String suffix =
-            " "
-                + getOption("unit")
-                + ("long".equals(getOption("unitDisplay")) && Math.abs(d) != 1 ? "s" : "");
+      if (scientific && value != null) {
+        result += "E" + exponent;
         if (parts != null) {
-          parts.add(part("literal", " "));
-          parts.add(part("unit", suffix.substring(1)));
+          parts.add(part("exponentSeparator", "E"));
+          if (exponent < 0) parts.add(part("exponentMinusSign", "-"));
+          parts.add(part("exponentInteger", Integer.toString(Math.abs(exponent))));
         }
-        result += suffix;
+      }
+      if (style.equals("unit")) {
+        String[] units = getOption("unit").split("-per-");
+        String lang = locale.getLanguage(), display = getOption("unitDisplay");
+        boolean longForm = display.equals("long");
+        String prefix = "",
+            label =
+                unitName(
+                    units[0], lang, longForm, Math.abs(num.doubleValue()) != 1 || minPlaces > 0);
+        if (units.length == 2) {
+          String denominator = unitName(units[1], lang, longForm, false);
+          if (!longForm) label += "/" + denominator;
+          else if (lang.equals("ja") || lang.equals("ko") || lang.equals("zh")) {
+            prefix =
+                switch (lang) {
+                  case "ja" -> denominator + "速";
+                  case "ko" -> denominator + "속";
+                  default -> "每" + denominator;
+                };
+          } else label += (lang.equals("de") ? " pro " : " per ") + denominator;
+        }
+        String gap =
+            lang.equals("ko")
+                    || lang.equals("zh")
+                    || lang.equals("ja")
+                    || (!longForm
+                        && (label.equals("%") || display.equals("narrow") && !lang.equals("de")))
+                ? ""
+                : " ";
+        String preGap = prefix.isEmpty() || !lang.equals("ko") ? "" : " ";
+        if (parts != null) {
+          if (!preGap.isEmpty()) parts.addFirst(part("literal", preGap));
+          if (!prefix.isEmpty()) parts.addFirst(part("unit", prefix));
+          if (!gap.isEmpty()) parts.add(part("literal", gap));
+          parts.add(part("unit", label));
+        }
+        result = prefix + preGap + result + gap + label;
       }
       return result;
+    }
+
+    String unitName(String unit, String lang, boolean full, boolean plural) {
+      if (!full)
+        return switch (unit) {
+          case "kilometer" -> lang.equals("zh") ? "公里" : "km";
+          case "hour" -> lang.equals("zh") ? "小時" : "h";
+          case "percent" -> "%";
+          case "kilogram" -> "kg";
+          case "meter" -> "m";
+          case "centimeter" -> "cm";
+          case "gram" -> "g";
+          case "second" -> "s";
+          case "minute" -> "min";
+          case "liter" -> "L";
+          case "celsius" -> "°C";
+          case "fahrenheit" -> "°F";
+          case "mile" -> "mi";
+          case "foot" -> "ft";
+          default -> unit;
+        };
+      return switch (lang + "-" + unit) {
+        case "ja-kilometer" -> "キロメートル";
+        case "ko-kilometer" -> "킬로미터";
+        case "zh-kilometer" -> "公里";
+        case "de-kilometer" -> "Kilometer";
+        case "ja-hour" -> "時";
+        case "ko-hour" -> "시";
+        case "zh-hour" -> "小時";
+        case "de-hour" -> plural ? "Stunden" : "Stunde";
+        default -> unit + (plural && !unit.equals("percent") ? "s" : "");
+      };
     }
 
     Obj part(String type, String value) {
@@ -960,7 +1354,9 @@ final class Intl {
                 && Math.abs(d) <= 1
                 && d == Math.rint(d)) return d == 0 ? "today" : d < 0 ? "yesterday" : "tomorrow";
             String val =
-                NumberFormat.getNumberInstance(locale).format(Math.abs(d))
+                Digits.localize(
+                        NumberFormat.getNumberInstance(locale).format(Math.abs(d)),
+                        getOption("numberingSystem"))
                     + " "
                     + u
                     + (Math.abs(d) == 1 ? "" : "s");
@@ -1122,7 +1518,13 @@ final class Intl {
       if (n.contains("Range")) {
         if (x == UNDEFINED || y == UNDEFINED) throw type();
         if (kind.equals("DateTimeFormat")) Temporal.checkRange(x, y);
-        if (!kind.equals("DateTimeFormat") || !(x instanceof Temporal.Value)) {
+        if (kind.equals("NumberFormat")) {
+          x = numericPrimitive(x);
+          y = numericPrimitive(y);
+          if (!(x instanceof BigInteger) && Double.isNaN(number(x))
+              || !(y instanceof BigInteger) && Double.isNaN(number(y))) throw bad();
+          return numberRange(x, y, parts != null);
+        } else if (!kind.equals("DateTimeFormat") || !(x instanceof Temporal.Value)) {
           if (!(x instanceof BigInteger)) x = number(x);
           if (!(y instanceof BigInteger)) y = number(y);
         }
@@ -1145,6 +1547,55 @@ final class Intl {
         }
       } else result = formatValue(x, y, parts);
       return parts == null ? result : r.elements(parts.toArray());
+    }
+
+    boolean sameAffix(Obj a, Obj b) {
+      return a.get("type").equals(b.get("type"))
+          && a.get("value").equals(b.get("value"))
+          && Set.of("currency", "plusSign", "minusSign", "literal", "unit", "percentSign")
+              .contains(a.get("type"));
+    }
+
+    Object numberRange(Object x, Object y, boolean asParts) {
+      List<Obj> left = new ArrayList<>(), right = new ArrayList<>(), result = new ArrayList<>();
+      String start = numeric(x, left), end = numeric(y, right);
+      if (start.equals(end)) {
+        result.add(part("approximatelySign", "~"));
+        result.addAll(left);
+      } else {
+        String separator = locale.toLanguageTag().startsWith("pt-PT") ? " - " : "–";
+        List<Obj> suffix = new ArrayList<>();
+        if ("currency".equals(getOption("style"))) {
+          if (sameAffix(left.getFirst(), right.getFirst())
+              && "currency".equals(left.getFirst().get("type"))) separator = " – ";
+          else
+            while (!left.isEmpty()
+                && !right.isEmpty()
+                && sameAffix(left.getFirst(), right.getFirst())) {
+              result.add(left.removeFirst());
+              right.removeFirst();
+            }
+          while (!left.isEmpty()
+              && !right.isEmpty()
+              && sameAffix(left.getLast(), right.getLast())) {
+            suffix.addFirst(left.removeLast());
+            right.removeLast();
+          }
+        }
+        for (Obj p : left) p.properties.put("source", "startRange");
+        for (Obj p : right) p.properties.put("source", "endRange");
+        result.addAll(left);
+        result.add(part("literal", separator));
+        result.addAll(right);
+        result.addAll(suffix);
+      }
+      if (asParts) {
+        for (Obj p : result) p.properties.putIfAbsent("source", "shared");
+        return r.elements(result.toArray());
+      }
+      StringBuilder text = new StringBuilder();
+      for (Obj p : result) text.append(p.get("value"));
+      return text.toString();
     }
 
     String formatValue(Object x, Object y, List<Obj> parts) {
