@@ -34,6 +34,8 @@ enum CalendarMath {
   final String id = name().toLowerCase(Locale.ROOT).replace('_', '-');
 
   static CalendarMath parse(String id) {
+    for (int i = 0; i < id.length(); i++) if (id.charAt(i) > 127) throw invalid();
+    if (id.equalsIgnoreCase("ethiopic-amete-alem")) return ETHIOAA;
     if (id.equalsIgnoreCase("islamicc")) return ISLAMIC_CIVIL;
     for (var cal : values()) if (cal.id.equalsIgnoreCase(id)) return cal;
     throw invalid();

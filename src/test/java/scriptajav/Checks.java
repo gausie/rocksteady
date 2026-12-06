@@ -716,6 +716,29 @@ public class Checks {
     eq("abc", eval("/[\\q{a|abc}]/v.exec('abc')[0];"));
     eq(true, eval("/^\\p{RGI_Emoji}$/v.test('👩‍🚀');"));
     fails("SyntaxError", () -> eval("/[a&&b--c]/v;"));
+    eq(
+        "PT2H0S",
+        eval(
+            "Temporal.Duration.from('PT1H59M59.9S').toString({fractionalSecondDigits:0,roundingMode:'ceil'});"));
+    eq(
+        -3600000d,
+        eval(
+            "new Temporal.Instant(-1n).round({smallestUnit:'hour',roundingMode:'trunc'}).epochMilliseconds;"));
+    eq(
+        0d,
+        eval(
+            "Temporal.Instant.from('1970-01-01T23:59:59.999999999+23:59:59.999999999').epochMilliseconds;"));
+    eq(
+        "-07:00",
+        eval(
+            "Temporal.PlainDateTime.from('2021-01-01').toZonedDateTime('2021-08-19T17:30-07:00').timeZoneId;"));
+    fails("RangeError", () -> eval("Temporal.PlainTime.from('0229');"));
+    fails("RangeError", () -> eval("new Temporal.PlainDate(2024,3,1,'İSO8601');"));
+    fails("TypeError", () -> eval("Temporal.PlainDate.from({month:1,monthCode:'M02',day:1});"));
+    eq(
+        "P12M29D",
+        eval(
+            "Temporal.PlainDate.from({year:5784,monthCode:'M05L',day:30,calendar:'hebrew'}).until({year:5785,monthCode:'M06',day:29,calendar:'hebrew'},{largestUnit:'year'}).toString();"));
     fileChecks();
     typedCalls();
     // Exercise a jump spanning several generated methods in both directions.
