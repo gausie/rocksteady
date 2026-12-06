@@ -679,6 +679,16 @@ public class Checks {
                 + " r.evaluate('globalThis.x=42');r.evaluate('f=>f(x)')(n=>n+1);"));
     fails("TypeError", () -> eval("new ShadowRealm().evaluate('()=>({})')();"));
     fails("TypeError", () -> eval("new ShadowRealm().evaluate('o=>1')({});"));
+    if (!"undefined"
+        .equals(
+            eval("const r=new ShadowRealm();r.evaluate('function f(){}');r.evaluate('typeof f');")))
+      throw new AssertionError("Strict ShadowRealm declaration escaped");
+    if (!Suite.globalFunctionScript("function f(){}", new Compiler("function f(){}").compile()))
+      throw new AssertionError("Missing diagnostic function scope");
+    for (String source :
+        List.of("'use strict';function f(){}", "function f(){} let x;", "function f(){} var y;"))
+      if (Suite.globalFunctionScript(source, new Compiler(source).compile()))
+        throw new AssertionError("Unsafe diagnostic scope: " + source);
     fails("SyntaxError", () -> eval("new ShadowRealm().evaluate('with({}){}');"));
     fails(
         "Cancelled",
@@ -1371,6 +1381,21 @@ public class Checks {
         Map.of("negative", Map.of("phase", "runtime", "type", "Test262Error"));
     eq("harness-pass", Suite.run("throw new Test262Error();", harnessNegative, List.of()));
     eq("fail", Suite.run("throw {name:'Test262Error'};", harnessNegative, List.of()));
+    var diagnostic = new Engine.Realm();
+    Object restore = StrictProfile.install(diagnostic);
+    eq(
+        true,
+        diagnostic.run(
+            Engine.compile(
+                """
+                Function("return this")() === globalThis &&
+                new Function("return this")() === globalThis &&
+                Function("return this").call(null) === globalThis &&
+                Function("return this").call(2).valueOf() === 2 &&
+                Function("'use strict';return this")() === undefined;
+                """)));
+    diagnostic.call(restore);
+    eq(true, diagnostic.run(Engine.compile("Function('return this')() === undefined;")));
     var profile = new StrictProfile();
     var includes = Map.<String, Object>of("includes", List.of("fnGlobalObject.js"));
     String check =

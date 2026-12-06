@@ -94,3 +94,9 @@ tasks.register('compatibility', JavaExec) {
     mainClass = 'scriptajav.Compatibility'
 }
 check.dependsOn compatibility
+
+tasks.register('shadowDiagnostic', JavaExec) {
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'scriptajav.Suite'
+    args '--shadow-diagnostic'
+}

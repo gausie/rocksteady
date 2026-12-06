@@ -128,6 +128,7 @@ public class Suite {
             Boolean.getBoolean("scriptajav.eager")
                 ? Engine.Execution.EAGER
                 : Engine.Execution.TIERED);
+    if (shadowDiagnostic) realm.globalShadowScriptForTests = Suite::globalFunctionScript;
     realm.namespaceWithSourceConstructor(
         "$262",
         Map.of(
@@ -155,8 +156,16 @@ public class Suite {
       if (async) realm.run(include("doneprintHandle.js"));
       try {
         for (Object name : (List<?>) meta.getOrDefault("includes", List.of())) {
-          String replacement = profile == null ? null : profile.lookup("harness/" + name);
-          realm.run(replacement == null ? include(name.toString()) : Engine.compile(replacement));
+          String path = "harness/" + name;
+          if (profile != null) profile.observe(path);
+          if (profile != null && profile.adapted && path.equals(StrictProfile.HELPER)) {
+            Object restore = StrictProfile.install(realm);
+            try {
+              realm.run(include(name.toString()));
+            } finally {
+              realm.call(restore);
+            }
+          } else realm.run(include(name.toString()));
         }
       } catch (Engine.Error e) {
         return "unsupported-harness";
@@ -197,13 +206,11 @@ public class Suite {
               if (id.equals(file.toString())) return source;
               try {
                 if (profile != null) {
-                  String replacement =
-                      profile.lookup(
-                          "test/"
-                              + root.relativize(Path.of(id))
-                                  .toString()
-                                  .replace(java.io.File.separatorChar, '/'));
-                  if (replacement != null) return replacement;
+                  profile.observe(
+                      "test/"
+                          + root.relativize(Path.of(id))
+                              .toString()
+                              .replace(java.io.File.separatorChar, '/'));
                 }
                 var path = Path.of(id).toRealPath();
                 return path.startsWith(root.toRealPath()) ? Files.readString(path) : null;
@@ -212,6 +219,7 @@ public class Suite {
               }
             }
           };
+      if (profile != null && profile.fixtureReceiver) StrictProfile.install(realm);
       if (module) realm.runModule(file.toString(), resolver);
       else realm.run(script, file.toString(), resolver);
 
@@ -307,14 +315,30 @@ public class Suite {
         differences.append(prefix + "excluded\t" + profile.exclusions.get(variant) + "\n");
       } else if (!original.used.isEmpty()) {
         var shadow = profile.new Run(true);
+        shadow.fixtureReceiver = original.used.stream().anyMatch(path -> path.startsWith("test/"));
         String actual = run(input, meta, flags, file, null, shadow);
         differences.append(prefix + actual + "\t" + String.join(",", shadow.used) + "\n");
       }
     }
   }
 
+  private static boolean shadowDiagnostic;
+
+  // A leading function declaration precludes a directive prologue. Never persist lexicals.
+  static boolean globalFunctionScript(String text, Compiler.Code code) {
+    if (!text.stripLeading().startsWith("function ") || !code.vars().isEmpty()) return false;
+    var declarations = (Map<?, ?>) code.instructions().getFirst().data();
+    return !declarations.isEmpty()
+        && declarations.values().stream()
+            .allMatch(binding -> ((Compiler.Binding) binding).function() != null);
+  }
+
   public static void main(String[] args) throws Exception {
-    var output = Path.of("build", args.length == 0 ? "suite.tsv" : args[0]);
+    shadowDiagnostic = Arrays.equals(args, new String[] {"--shadow-diagnostic"});
+    var output =
+        Path.of(
+            "build",
+            shadowDiagnostic ? "shadow-diagnostic.tsv" : args.length == 0 ? "suite.tsv" : args[0]);
     var profile = new StrictProfile();
     var pending = new ArrayDeque<FutureTask<Rows>>();
     try (var workers =
@@ -324,7 +348,7 @@ public class Suite {
             Files.newBufferedWriter(output.resolveSibling(output.getFileName() + ".profile.tsv"));
         var verified =
             Files.newBufferedWriter(output.resolveSibling(output.getFileName() + ".negative.tsv"));
-        var files = Files.walk(root)) {
+        var files = Files.walk(shadowDiagnostic ? root.resolve("built-ins/ShadowRealm") : root)) {
       for (var file :
           files
               .filter(f -> f.toString().endsWith(".js") && !f.toString().endsWith("_FIXTURE.js"))
@@ -364,7 +388,7 @@ public class Suite {
       }
       while (!pending.isEmpty()) pending.removeFirst().get().write(out, verified, differences);
     }
-    if (!profile.seen.equals(profile.exclusions.keySet()))
+    if (!shadowDiagnostic && !profile.seen.equals(profile.exclusions.keySet()))
       throw new IllegalStateException("Review missing excluded variants");
   }
 }

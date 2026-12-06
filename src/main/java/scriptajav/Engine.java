@@ -4049,8 +4049,11 @@ public final class Engine {
       }
     }
 
-    private Object shadowEval(Code code) {
-      Frame frame = new Frame(code, new Env(globals), Frame.SCRIPT);
+    // Package-private hook for isolated Test262 diagnostics. No public configuration.
+    java.util.function.BiPredicate<String, Code> globalShadowScriptForTests;
+
+    private Object shadowEval(Code code, boolean global) {
+      Frame frame = new Frame(code, global ? globals : new Env(globals), Frame.SCRIPT);
       frame.receiver = globalObject;
       frame.pc = 1;
       enter(frame, code.instructions().getFirst());
@@ -4083,7 +4086,9 @@ public final class Engine {
             if (!(s instanceof Shadow shadow) || !(arg(a, 0) instanceof String text))
               throw shadowType();
             Code code = new Compiler(text).compile();
-            return shadowCall(shadow.child, () -> shadow.child.shadowEval(code));
+            boolean global =
+                globalShadowScriptForTests != null && globalShadowScriptForTests.test(text, code);
+            return shadowCall(shadow.child, () -> shadow.child.shadowEval(code, global));
           });
       method(
           proto,

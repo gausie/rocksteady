@@ -168,13 +168,13 @@ The Test262 runner allows 20 million steps per language evaluation to cover deep
 
 ## Live local dashboard
 
-The primary target is 100% **strict compatibility** for Test262 language scripts in strict mode and modules. The dashboard compares this with **upstream strict** for both Language and Overall. Overall includes staging and Intl. The graph selector switches between the two series. Earlier commits retain their measured results, with the change marked on the graph.
+The primary target is 100% **strict compatibility** for Test262 language scripts in strict mode and modules. The dashboard shows strict compatibility for Language and Overall. Overall includes staging and Intl. The raw upstream scores remain in the archived metrics. Earlier commits retain their measured results, with the change marked on the graph.
 
 - The upstream run uses untouched tests, fixtures and harness files. Its complete inventory in `build/suite.tsv` drives the release gate, including default and raw modes. Git metrics retain `strict_language` and `strict_overall` for the upstream subsets.
-- The compatibility run reuses unaffected results. It reruns affected strict scripts and modules in fresh realms using the [reviewed replacements](strict-profile/fixtures.tsv). The engine and test assertions are identical. Only successful reruns that failed upstream count as **additional passes**.
+- The compatibility run reuses unaffected results. It reruns affected strict scripts and modules in fresh realms with a test-only Function receiver adapter for [reviewed dependencies](strict-profile/fixtures.tsv). Both runs read the original upstream files. Only successful reruns that failed upstream count as **additional passes**.
 - [Explicit exclusions](strict-profile/exclusions.tsv) remove individual variants from the compatibility denominator regardless of their outcome. Limits, unsupported features and unverified negatives remain unresolved. Metrics record these scores under `compatibility.language` and `compatibility.overall`.
 
-Run `./gradlew suite` to generate both reports. Each row in `build/suite.tsv.profile.tsv` gives the path, mode, original status, rerun status or exclusion, and replacement paths or reason. The commit archive and preview include this evidence in `strict-profile.tsv.gz`. See [strict-only compatibility](COVERAGE.md#strict-only-compatibility) for review instructions.
+Run `./gradlew suite` to generate both reports. Each row in `build/suite.tsv.profile.tsv` gives the path, mode, original status, rerun status or exclusion, and dependency paths or reason. The commit archive and preview include this evidence in `strict-profile.tsv.gz`. See [strict-only compatibility](COVERAGE.md#strict-only-compatibility) for review instructions.
 
 Open [dashboard/index.html](dashboard/index.html) directly in a browser. With the hook enabled it polls the local feed every three seconds. The charts default to Test262 and pricing. Choose loops or object access, switch between time and allocation, or hover to inspect a commit. Dashed lines separate harness or benchmark changes. Missing data is shown as a dash. Run `tools/dashboard` to regenerate the feed from local Git notes.
 

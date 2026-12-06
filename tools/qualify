@@ -66,7 +66,7 @@ if metric:=summary.get('strict_language'):
 if profile:=summary.get('compatibility'):
     lines.extend(['','Strict compatibility is reported separately from the upstream release gate.'])
     for name,metric in profile.items():
-        lines.append(f"- {name.title()} passed {metric['passes']:,} of {metric['variants']:,} ({metric['percent']:.2f}%), including {metric['adapted']} additional passes with reviewed replacements and {metric['excluded']} exclusions from the denominator.")
+        lines.append(f"- {name.title()} passed {metric['passes']:,} of {metric['variants']:,} ({metric['percent']:.2f}%), including {metric['adapted']} additional passes with the test-only receiver adapter and {metric['excluded']} exclusions from the denominator.")
 if summary.get('global_helper'):
     lines.extend(['','The runner uses globalThis in the Test262 fnGlobalObject helper. Guest sources remain strict.'])
 if negative_counts:
