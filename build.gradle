@@ -47,6 +47,24 @@ def previousFork = tasks.named('benchmark')
 tasks.named('benchmark') { maxHeapSize = '512m' }
 tasks.register('benchmarks') { dependsOn previousFork }
 
+tasks.register('jarSizes') {
+    dependsOn tasks.jar
+    def jarFile = tasks.jar.archiveFile
+    def artifacts = configurations.testRuntimeClasspath.incoming.artifacts.resolvedArtifacts
+    def report = layout.buildDirectory.file('jar-sizes.json')
+    doLast {
+        def rhino = artifacts.get().find {
+            def id = it.id.componentIdentifier
+            id instanceof ModuleComponentIdentifier && id.group == 'org.mozilla' && id.module == 'rhino'
+        }
+        if (!rhino) throw new GradleException('Missing Rhino benchmark JAR')
+        report.get().asFile.text = groovy.json.JsonOutput.toJson([
+            Scriptajav: jarFile.get().asFile.length(), Rhino: rhino.file.length(),
+            rhino_version: rhino.id.componentIdentifier.version
+        ])
+    }
+}
+
 version = '0.1.0-preview'
 distributions {
     main {

@@ -27,7 +27,8 @@ with tempfile.TemporaryDirectory() as tmp:
     subprocess.run(['tar','-xf','-','-C',tmp],input=archive,check=True)
     project = Path(tmp)
     (project/'test262').symlink_to(Path('test262').resolve())
-    log = subprocess.check_output(['./gradlew','-q','check','conformance','suite','benchmarks'],cwd=tmp,text=True,timeout=300)
+    log = subprocess.check_output(['./gradlew','-q','check','conformance','suite','benchmarks','jarSizes'],cwd=tmp,text=True,timeout=300)
+    jars=json.loads((project/'build/jar-sizes.json').read_text())
     startup=json.loads(subprocess.check_output(['tools/file-benchmarks','--aot'],cwd=tmp,text=True,timeout=120))
     rows = (project/'build/suite.tsv').read_text()
     differences = (project/'build/suite.tsv.profile.tsv').read_text()
@@ -61,7 +62,7 @@ for workload in ('order','loop','object'):
         if len(timings[name]) != 15 or len(allocations[name]) != 15:
             raise SystemExit('Incomplete benchmark ' + name)
 verified = collections.Counter(row.split('\t')[2] for row in negatives.splitlines())
-summary = dict(related_realms=True,language_budget=20000000,default_test_budget=1000000,zip_budget=20000000,regexp_budget=100000000,negative_schema=2,verified_negative=verified,file_startup=startup,harness="upstream",commit=sha,test262=pin,files=len(expected),variants=len(cases),
+summary = dict(related_realms=True,language_budget=20000000,default_test_budget=1000000,zip_budget=20000000,regexp_budget=100000000,negative_schema=2,verified_negative=verified,jar_bytes=jars,file_startup=startup,harness="upstream",commit=sha,test262=pin,files=len(expected),variants=len(cases),
     counts=collections.Counter(cases.values()),areas={},ns_per_invocation=timings,
     protocol="3x5-jvm",bind_ns=bindings,bytes_per_invocation=allocations,
     median_bytes={k:statistics.median(v) for k,v in allocations.items()},

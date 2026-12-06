@@ -116,6 +116,8 @@ public class Suite {
     if ("parse".equals(phase)) return "fail";
     boolean async = flags.contains("async");
     var signals = new ArrayList<String>();
+    var execution =
+        Boolean.getBoolean("scriptajav.eager") ? Engine.Execution.EAGER : Engine.Execution.TIERED;
     var realm =
         new Engine.Realm(
             largeUnicodeInput(meta)
@@ -125,136 +127,147 @@ public class Suite {
                             && includes.contains("iteratorZipUtils.js"))
                     ? 20_000_000
                     : 1_000_000,
-            Boolean.getBoolean("scriptajav.eager")
-                ? Engine.Execution.EAGER
-                : Engine.Execution.TIERED);
+            execution);
     if (shadowDiagnostic) realm.globalShadowScriptForTests = Suite::globalFunctionScript;
-    realm.namespaceWithSourceConstructor(
-        "$262",
-        Map.of(
-            "evalScript",
-            a -> realm.run(Engine.compile(Engine.string(a.length == 0 ? Engine.UNDEFINED : a[0]))),
-            "createRealm",
-            a -> realm.createRelatedRealm(),
-            "detachArrayBuffer",
-            a -> {
-              if (a.length == 0) throw new Engine.Error("TypeError", "Missing buffer");
-              return BinaryData.detach(a[0]);
-            }));
-    realm.export(
-        "print",
-        a -> {
-          if (a.length > 0 && a[0] instanceof String msg && msg.startsWith("Test262:AsyncTest"))
-            signals.add(msg);
-          return Engine.UNDEFINED;
-        });
-    Object harnessErrorPrototype = null;
-    if (!flags.contains("raw")) {
-      setup(realm);
-      if ("Test262Error".equals(negative.get("type")))
-        harnessErrorPrototype = realm.run(Engine.compile("Test262Error.prototype"));
-      if (async) realm.run(include("doneprintHandle.js"));
-      try {
-        for (Object name : (List<?>) meta.getOrDefault("includes", List.of())) {
-          String path = "harness/" + name;
-          if (profile != null) profile.observe(path);
-          if (profile != null && profile.adapted && path.equals(StrictProfile.HELPER)) {
-            Object restore = StrictProfile.install(realm);
-            try {
-              realm.run(include(name.toString()));
-            } finally {
-              realm.call(restore);
-            }
-          } else realm.run(include(name.toString()));
+    boolean agentTest =
+        meta.get("includes") instanceof List<?> deps && deps.contains("atomicsHelper.js")
+            || source.contains("$262.agent");
+    try (Agents agents = agentTest ? new Agents(execution) : null) {
+      realm.namespaceWithAgent(
+          "$262",
+          Map.of(
+              "evalScript",
+              a ->
+                  realm.run(Engine.compile(Engine.string(a.length == 0 ? Engine.UNDEFINED : a[0]))),
+              "createRealm",
+              a -> realm.createRelatedRealm(),
+              "detachArrayBuffer",
+              a -> {
+                if (a.length == 0) throw new Engine.Error("TypeError", "Missing buffer");
+                return BinaryData.detach(a[0]);
+              }),
+          agents == null ? null : agents.install(realm));
+      realm.export(
+          "print",
+          a -> {
+            if (a.length > 0 && a[0] instanceof String msg && msg.startsWith("Test262:AsyncTest"))
+              signals.add(msg);
+            return Engine.UNDEFINED;
+          });
+      if (flags.contains("CanBlockIsFalse")) realm.blockDeadline = 0;
+      else if (agents == null && flags.contains("CanBlockIsTrue"))
+        realm.blockDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
+      Object harnessErrorPrototype = null;
+      if (!flags.contains("raw")) {
+        setup(realm);
+        if ("Test262Error".equals(negative.get("type")))
+          harnessErrorPrototype = realm.run(Engine.compile("Test262Error.prototype"));
+        if (async) realm.run(include("doneprintHandle.js"));
+        try {
+          for (Object name : (List<?>) meta.getOrDefault("includes", List.of())) {
+            String path = "harness/" + name;
+            if (profile != null) profile.observe(path);
+            if (profile != null && profile.adapted && path.equals(StrictProfile.HELPER)) {
+              Object restore = StrictProfile.install(realm);
+              try {
+                realm.run(include(name.toString()));
+              } finally {
+                realm.call(restore);
+              }
+            } else realm.run(include(name.toString()));
+          }
+        } catch (Engine.Error e) {
+          return "unsupported-harness";
         }
-      } catch (Engine.Error e) {
-        return "unsupported-harness";
       }
-    }
-    try {
-      Engine.ModuleResolver resolver =
-          new Engine.ModuleResolver() {
-            public boolean hasSourceObject(String id) {
-              return id.equals("<module source>");
-            }
-
-            public String resolve(String from, String spec) {
-              if (hasSourceObject(spec)) return spec;
-              if (!(spec.startsWith("./") || spec.startsWith("../"))) return null;
-              Path target = Path.of(from).resolveSibling(spec).normalize();
-              return target.startsWith(root)
-                      && (target.toString().endsWith(".js")
-                          || target
-                              .getFileName()
-                              .toString()
-                              .matches(".*_FIXTURE[.](json|bin|txt|png)")
-                          || target.toString().endsWith("_FIXTURE"))
-                  ? target.toString()
-                  : null;
-            }
-
-            public byte[] bytes(String id) {
-              try {
-                var path = Path.of(id).toRealPath();
-                return path.startsWith(root.toRealPath()) ? Files.readAllBytes(path) : null;
-              } catch (java.io.IOException e) {
-                return null;
+      try {
+        Engine.ModuleResolver resolver =
+            new Engine.ModuleResolver() {
+              public boolean hasSourceObject(String id) {
+                return id.equals("<module source>");
               }
-            }
 
-            public String source(String id) {
-              if (id.equals(file.toString())) return source;
-              try {
-                if (profile != null) {
-                  profile.observe(
-                      "test/"
-                          + root.relativize(Path.of(id))
-                              .toString()
-                              .replace(java.io.File.separatorChar, '/'));
+              public String resolve(String from, String spec) {
+                if (hasSourceObject(spec)) return spec;
+                if (!(spec.startsWith("./") || spec.startsWith("../"))) return null;
+                Path target = Path.of(from).resolveSibling(spec).normalize();
+                return target.startsWith(root)
+                        && (target.toString().endsWith(".js")
+                            || target
+                                .getFileName()
+                                .toString()
+                                .matches(".*_FIXTURE[.](json|bin|txt|png)")
+                            || target.toString().endsWith("_FIXTURE"))
+                    ? target.toString()
+                    : null;
+              }
+
+              public byte[] bytes(String id) {
+                try {
+                  var path = Path.of(id).toRealPath();
+                  return path.startsWith(root.toRealPath()) ? Files.readAllBytes(path) : null;
+                } catch (java.io.IOException e) {
+                  return null;
                 }
-                var path = Path.of(id).toRealPath();
-                return path.startsWith(root.toRealPath()) ? Files.readString(path) : null;
-              } catch (java.io.IOException e) {
-                return null;
               }
-            }
-          };
-      if (profile != null && profile.fixtureReceiver) StrictProfile.install(realm);
-      if (module) realm.runModule(file.toString(), resolver);
-      else realm.run(script, file.toString(), resolver);
 
-      if (async) {
-        realm.drainJobs();
-        if (signals.isEmpty()) return "async-incomplete";
-        if (!signals.equals(List.of("Test262:AsyncTestComplete"))) return "fail";
+              public String source(String id) {
+                if (id.equals(file.toString())) return source;
+                try {
+                  if (profile != null) {
+                    profile.observe(
+                        "test/"
+                            + root.relativize(Path.of(id))
+                                .toString()
+                                .replace(java.io.File.separatorChar, '/'));
+                  }
+                  var path = Path.of(id).toRealPath();
+                  return path.startsWith(root.toRealPath()) ? Files.readString(path) : null;
+                } catch (java.io.IOException e) {
+                  return null;
+                }
+              }
+            };
+        if (profile != null && profile.fixtureReceiver) StrictProfile.install(realm);
+        if (module) realm.runModule(file.toString(), resolver);
+        else realm.run(script, file.toString(), resolver);
+
+        if (async) {
+          if (agents == null) realm.drainJobs();
+          else agents.drain(realm, signals);
+          if (signals.isEmpty()) return "async-incomplete";
+          if (!signals.equals(List.of("Test262:AsyncTestComplete"))) return "fail";
+        }
+        if (agents != null) agents.check();
+        return phase == null ? "harness-pass" : "fail";
+      } catch (Engine.Error e) {
+        if (e.origin == Engine.Error.Origin.LINKAGE
+            && "resolution".equals(phase)
+            && e.kind.equals(negative.get("type"))) return verified(e, evidence);
+        if (e.kind.equals("ResolutionError")) return "resolution-error";
+        if ("runtime".equals(phase)
+            && harnessErrorPrototype != null
+            && e.kind.equals("Throw")
+            && e.thrown instanceof Engine.Obj obj
+            && obj.prototype == harnessErrorPrototype)
+          return verified(
+              new Engine.Error(
+                  "Test262Error", "Harness error instance", Engine.Error.Origin.GUEST_ERROR),
+              evidence);
+        if (e.kind.equals("Throw")) return "fail";
+        if (e.kind.equals("Cancelled")) return "limit";
+        if (!"runtime".equals(phase) || !e.kind.equals(negative.get("type")))
+          return "runtime-error";
+        return switch (e.origin) {
+          case UNBOUND_READ ->
+              reviewedRead(source, e) ? verified(e, evidence) : "unverified-negative";
+          case EARLY, UNBOUND_WRITE, GLOBAL_DECLARATION, UNINITIALIZED, GUEST_ERROR ->
+              verified(e, evidence);
+          default -> "unverified-negative";
+        };
+      } catch (AssertionError e) {
+        return "fail";
       }
-      return phase == null ? "harness-pass" : "fail";
-    } catch (Engine.Error e) {
-      if (e.origin == Engine.Error.Origin.LINKAGE
-          && "resolution".equals(phase)
-          && e.kind.equals(negative.get("type"))) return verified(e, evidence);
-      if (e.kind.equals("ResolutionError")) return "resolution-error";
-      if ("runtime".equals(phase)
-          && harnessErrorPrototype != null
-          && e.kind.equals("Throw")
-          && e.thrown instanceof Engine.Obj obj
-          && obj.prototype == harnessErrorPrototype)
-        return verified(
-            new Engine.Error(
-                "Test262Error", "Harness error instance", Engine.Error.Origin.GUEST_ERROR),
-            evidence);
-      if (e.kind.equals("Throw")) return "fail";
-      if (e.kind.equals("Cancelled")) return "limit";
-      if (!"runtime".equals(phase) || !e.kind.equals(negative.get("type"))) return "runtime-error";
-      return switch (e.origin) {
-        case UNBOUND_READ ->
-            reviewedRead(source, e) ? verified(e, evidence) : "unverified-negative";
-        case EARLY, UNBOUND_WRITE, GLOBAL_DECLARATION, UNINITIALIZED, GUEST_ERROR ->
-            verified(e, evidence);
-        default -> "unverified-negative";
-      };
-    } catch (AssertionError e) {
-      return "fail";
     }
   }
 
@@ -262,7 +275,7 @@ public class Suite {
     return meta.get("includes") instanceof List<?> includes && includes.contains("regExpUtils.js");
   }
 
-  // Only independent large input tests run concurrently. Emit the three logs in
+  // Independent Unicode scans and Atomics tests run concurrently. Emit the three logs in
   // original traversal order, with bounded lookahead even for very long cases.
   private static final class Rows {
     StringBuilder out = new StringBuilder(),
@@ -380,7 +393,8 @@ public class Suite {
                     rows.evaluate(profile, variant, file, mode, source, meta, flags);
                     return rows;
                   });
-          if (largeUnicodeInput(meta)) workers.execute(task);
+          if (largeUnicodeInput(meta) || file.startsWith(root.resolve("built-ins/Atomics")))
+            workers.execute(task);
           else task.run();
           pending.addLast(task);
           if (pending.size() >= 24) pending.removeFirst().get().write(out, verified, differences);

@@ -211,6 +211,23 @@ public class Checks {
     fails("TypeError", () -> eval("let v=Proxy.revocable({},{});v.revoke();v.proxy.x;"));
     eq(0d, eval("let t=new Uint8Array([255]);Atomics.add(t,0,1);Atomics.load(t,0);"));
     eq(2d, eval("let t=new Int32Array([2]);Atomics.compareExchange(t,0,2,7);"));
+    fails("TypeError", () -> eval("Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0);"));
+    var waits = new Engine.Realm();
+    eq(
+        1d,
+        waits.run(
+            Engine.compile(
+                """
+                let a=new Int32Array(new SharedArrayBuffer(8)), log='';
+                Atomics.waitAsync(a,1,0).value.then(v=>{log+='a'+v});
+                Atomics.waitAsync(a,1,0).value.then(v=>{log+='b'+v});
+                Atomics.notify(new Int32Array(a.buffer,4),0,1);
+                """)));
+    waits.drainJobs();
+    eq("aok", waits.run(Engine.compile("log;")));
+    eq(1d, waits.run(Engine.compile("Atomics.notify(a,1);")));
+    waits.drainJobs();
+    eq("aokbok", waits.run(Engine.compile("log;")));
     eq("aaff", eval("Uint8Array.fromBase64(Uint8Array.fromHex('aAfF').toBase64()).toHex();"));
     fails("SyntaxError", () -> eval("Uint8Array.fromHex('f');"));
     eq("12345678901234567890", eval("JSON.parse('12345678901234567890',(k,v,c)=>c.source);"));
@@ -1396,6 +1413,28 @@ public class Checks {
                 """)));
     diagnostic.call(restore);
     eq(true, diagnostic.run(Engine.compile("Function('return this')() === undefined;")));
+    eq(
+        "harness-pass",
+        Suite.run(
+            """
+            $262.agent.start(`
+               $262.agent.receiveBroadcast((buf,id)=>{
+                 buf.grow(8);
+                 Atomics.add(new Int32Array(buf),0,1);
+                 $262.agent.report(id);
+                 $262.agent.leaving();
+               });
+            `);
+            let b=new SharedArrayBuffer(4,{maxByteLength:8});
+            $262.agent.broadcast(b,17);
+            let message;
+            while((message=$262.agent.getReport())===null)$262.agent.sleep(1);
+            assert.sameValue(message,'17');
+            assert.sameValue(b.byteLength,8);
+            assert.sameValue(Atomics.load(new Int32Array(b),0),1);
+            """,
+            Map.of(),
+            List.of()));
     var profile = new StrictProfile();
     var includes = Map.<String, Object>of("includes", List.of("fnGlobalObject.js"));
     String check =

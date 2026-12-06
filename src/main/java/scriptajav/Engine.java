@@ -892,10 +892,12 @@ public final class Engine {
       boundary(
           () -> {
             if (finalizers != null) finalizers.enqueue(this, jobs);
-            while (!jobs.isEmpty()) {
-              if (--remaining < 0 || Thread.currentThread().isInterrupted()) cancel();
-              jobs.removeFirst().run();
-            }
+            do {
+              while (!jobs.isEmpty()) {
+                if (--remaining < 0 || Thread.currentThread().isInterrupted()) cancel();
+                jobs.removeFirst().run();
+              }
+            } while (binary != null && binary.pollWaiters());
             if (keptTargets != null) keptTargets.clear();
             return UNDEFINED;
           });
@@ -3637,6 +3639,11 @@ public final class Engine {
     }
 
     private BinaryData binary;
+    long blockDeadline;
+
+    Obj sharedBuffer(BinaryData.Shared memory) {
+      return binaryData().wrap(memory);
+    }
 
     private BinaryData binaryData() {
       if (binary == null) binary = new BinaryData(this);
@@ -4195,8 +4202,9 @@ public final class Engine {
       return sourceConstructor;
     }
 
-    void namespaceWithSourceConstructor(String name, Map<String, Host> methods) {
+    void namespaceWithAgent(String name, Map<String, Host> methods, Obj agent) {
       Map<String, Object> entries = new HashMap<>(methods);
+      if (agent != null) entries.put("agent", agent);
       entries.put("AbstractModuleSource", sourceConstructor());
       bind(name, new Namespace(Map.copyOf(entries)));
     }

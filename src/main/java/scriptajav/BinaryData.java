@@ -96,7 +96,103 @@ final class BinaryData {
     }
   }
 
+  // A broadcast transfers only this storage. Each realm owns its own JS wrapper.
+  static final class Shared {
+    volatile byte[] bytes;
+    final int maximum;
+    final ArrayDeque<Waiter> queue = new ArrayDeque<>();
+
+    Shared(byte[] bytes, int maximum) {
+      this.bytes = bytes;
+      this.maximum = maximum;
+    }
+
+    synchronized int wake(int address, int count) {
+      int n = 0;
+      for (var it = queue.iterator(); it.hasNext() && n < count; ) {
+        Waiter w = it.next();
+        if (w.address != address) continue;
+        it.remove();
+        if (w.left() > 0) {
+          w.signalled = true;
+          n++;
+        }
+      }
+      if (n > 0) notifyAll();
+      return n;
+    }
+  }
+
+  private static final class Waiter {
+    final Shared memory;
+    final int address;
+    final long start = System.nanoTime(), duration;
+    boolean signalled;
+
+    Waiter(Shared memory, int address, double ms) {
+      this.memory = memory;
+      this.address = address;
+      duration = Double.isNaN(ms) ? Long.MAX_VALUE : (long) Math.ceil(ms * 1_000_000);
+      memory.queue.addLast(this);
+    }
+
+    long left() {
+      return duration - (System.nanoTime() - start);
+    }
+
+    String block(long deadline) {
+      try {
+        for (long ns; !signalled && (ns = left()) > 0; ) {
+          long remaining = deadline - System.nanoTime();
+          if (remaining <= 0) throw new Error("Cancelled", "Agent wait deadline");
+          java.util.concurrent.TimeUnit.NANOSECONDS.timedWait(memory, Math.min(ns, remaining));
+        }
+        return signalled ? "ok" : "timed-out";
+      } catch (InterruptedException interrupted) {
+        Thread.currentThread().interrupt();
+        throw new Error("Cancelled", "Agent interrupted");
+      } finally {
+        memory.queue.remove(this);
+      }
+    }
+  }
+
+  private Map<Waiter, Realm.Promise> pending;
+
+  boolean pollWaiters() {
+    if (pending == null || pending.isEmpty()) return false;
+    return pending
+        .entrySet()
+        .removeIf(
+            entry -> {
+              var w = entry.getKey();
+              synchronized (w.memory) {
+                if (!w.signalled && w.left() > 0) return false;
+                w.memory.queue.remove(w);
+              }
+              entry.getValue().settle(w.signalled ? "ok" : "timed-out", false);
+              return true;
+            });
+  }
+
+  Buffer wrap(Shared memory) {
+    return new Buffer(r, sharedProto, memory);
+  }
+
   static final class Buffer extends Obj {
+    final Shared memory;
+
+    private Buffer(Realm r, Obj proto, Shared storage) {
+      super(r, proto);
+      shared = true;
+      maximum = storage.maximum;
+      memory = storage;
+    }
+
+    byte[] data() {
+      return shared ? memory.bytes : bytes;
+    }
+
     byte[] bytes;
     boolean immutable;
     final boolean shared;
@@ -105,22 +201,24 @@ final class BinaryData {
     Buffer(Realm r, Obj proto, int length, int max, boolean shared) {
       super(r, proto);
       if (length < 0 || length > MAX || max >= 0 && length > max) throw range();
-      bytes = new byte[length];
+      bytes = shared ? null : new byte[length];
+      memory = shared ? new Shared(new byte[length], max) : null;
       maximum = max;
       this.shared = shared;
     }
 
     int size() {
-      return bytes == null ? 0 : bytes.length;
+      var data = data();
+      return data == null ? 0 : data.length;
     }
 
     void check() {
-      if (bytes == null) throw type();
+      if (data() == null) throw type();
     }
 
     ByteBuffer access(boolean little) {
       check();
-      return ByteBuffer.wrap(bytes).order(little ? ByteOrder.LITTLE_ENDIAN : ByteOrder.BIG_ENDIAN);
+      return ByteBuffer.wrap(data()).order(little ? ByteOrder.LITTLE_ENDIAN : ByteOrder.BIG_ENDIAN);
     }
   }
 
@@ -144,7 +242,7 @@ final class BinaryData {
     }
 
     boolean valid() {
-      return buffer.bytes != null && offset + Math.max(0, fixed) <= buffer.size();
+      return buffer.data() != null && offset + Math.max(0, fixed) <= buffer.size();
     }
 
     void check() {
@@ -318,7 +416,7 @@ final class BinaryData {
         "maxByteLength",
         (s, a) -> {
           Buffer b = checked(s, shared);
-          return (double) (b.maximum < 0 || b.bytes == null ? b.size() : b.maximum);
+          return (double) (b.maximum < 0 || b.data() == null ? b.size() : b.maximum);
         });
     getter(proto, shared ? "growable" : "resizable", (s, a) -> checked(s, shared).maximum >= 0);
     r.method(
@@ -331,7 +429,12 @@ final class BinaryData {
           int n = indexOf(arg(a, 0));
           b.check();
           if (n > b.maximum || shared && n < b.size()) throw range();
-          b.bytes = Arrays.copyOf(b.bytes, n);
+          if (shared) {
+            synchronized (b.memory) {
+              if (n < b.size()) throw range();
+              b.memory.bytes = Arrays.copyOf(b.data(), n);
+            }
+          } else b.bytes = Arrays.copyOf(b.bytes, n);
           return UNDEFINED;
         });
     r.method(
@@ -360,29 +463,30 @@ final class BinaryData {
                 checked(
                     r.constructReflect(selected, new Object[] {(double) count}, selected), shared);
             out.check();
-            if (out == b || out.size() < count) throw type();
+            if (out == b || out.immutable || out.size() < count) throw type();
           }
           b.check();
           if (b.size() > start)
-            System.arraycopy(b.bytes, start, out.bytes, 0, Math.min(b.size() - start, count));
+            System.arraycopy(b.data(), start, out.data(), 0, Math.min(b.size() - start, count));
           return out;
         });
     if (shared) return;
     getter(proto, "immutable", (s, a) -> checked(s, false).immutable);
     getter(proto, "detached", (s, a) -> checked(s, false).bytes == null);
     r.method(ctor, "isView", 1, (s, a) -> arg(a, 0) instanceof View);
-    for (String name : List.of("transfer", "transferToFixedLength"))
+    for (String name : List.of("transfer", "transferToFixedLength", "transferToImmutable"))
       r.method(
           proto,
           name,
           0,
           (s, a) -> {
             Buffer b = checked(s, false);
-            if (b.immutable) throw type();
             int n = arg(a, 0) == UNDEFINED ? b.size() : indexOf(a[0]);
             b.check();
+            if (b.immutable) throw type();
             Buffer out = new Buffer(r, proto, n, name.equals("transfer") ? b.maximum : -1, false);
             System.arraycopy(b.bytes, 0, out.bytes, 0, Math.min(b.size(), n));
+            out.immutable = name.equals("transferToImmutable");
             b.bytes = null;
             return out;
           });
@@ -440,13 +544,13 @@ final class BinaryData {
               write ? 2 : 1,
               (s, a) -> {
                 View v = view(s, false);
+                if (write && v.buffer.immutable) throw type();
                 int index = indexOf(arg(a, 0));
                 long bits = write ? kind.encode(arg(a, 1)) : 0;
                 v.check();
                 if (index + kind.bytes > v.size()) throw range();
                 ByteBuffer bytes = v.buffer.access(truth(arg(a, write ? 2 : 1)));
                 if (!write) return kind.load(bytes, index + v.offset);
-                if (v.buffer.immutable) throw type();
                 kind.store(bytes, index + v.offset, bits);
                 return UNDEFINED;
               });
@@ -455,7 +559,7 @@ final class BinaryData {
 
   Typed immutableBytes(byte[] data) {
     Typed result = allocate(Kind.Uint8, data.length);
-    System.arraycopy(data, 0, result.buffer.bytes, 0, data.length);
+    System.arraycopy(data, 0, result.buffer.data(), 0, data.length);
     result.buffer.immutable = true;
     return result;
   }
@@ -529,16 +633,19 @@ final class BinaryData {
           end = arg(args, 1) == UNDEFINED ? length : relative(args[1], length);
       int size = Math.max(0, end - start);
       Typed out = species(t, (double) size);
+      if (out.buffer.immutable) throw type();
       if (size == 0) return out;
       t.check();
       size = Math.min(size, t.count() - start);
       if (out.kind == t.kind && size > 0) {
         int base = t.offset + start * t.kind.bytes, bytes = size * t.kind.bytes;
-        if (t.buffer.bytes == out.buffer.bytes && out.offset > base && out.offset < base + bytes) {
+        if (t.buffer.data() == out.buffer.data()
+            && out.offset > base
+            && out.offset < base + bytes) {
           // TypedArray.slice reads each byte after earlier writes to a species-provided view.
           for (int i = 0; i < bytes; i++)
-            out.buffer.bytes[out.offset + i] = t.buffer.bytes[base + i];
-        } else System.arraycopy(t.buffer.bytes, base, out.buffer.bytes, out.offset, bytes);
+            out.buffer.data()[out.offset + i] = t.buffer.data()[base + i];
+        } else System.arraycopy(t.buffer.data(), base, out.buffer.data(), out.offset, bytes);
       } else
         for (int i = 0; i < size; i++) {
           r.tick();
@@ -703,8 +810,8 @@ final class BinaryData {
     typedProto.setAttributes("toString", Attributes.METHOD);
   }
 
-  // Realms are thread confined. Coercions may re-enter JS and resize a buffer,
-  // so complete them before the uninterrupted load/modify/store sequence.
+  // Finish guest coercions before locking. Every realm wrapper for a shared block
+  // uses the same monitor for atomic updates, waiter registration and growth.
   private void atomics() {
     Obj ns = proto();
     r.install("Atomics", ns);
@@ -746,7 +853,7 @@ final class BinaryData {
             "waitAsync")) {
       int arity =
           switch (op) {
-            case "load", "notify" -> 2;
+            case "load" -> 2;
             case "compareExchange", "wait", "waitAsync" -> 4;
             default -> 3;
           };
@@ -765,13 +872,16 @@ final class BinaryData {
                 || k == Kind.Float32
                 || k == Kind.Float64) throw type();
             t.check();
+            if (t.buffer.immutable && !notify && !op.equals("load")) throw type();
             int length = t.count();
             int i = indexOf(arg(a, 1));
             if (i >= length) throw range();
             Object raw = arg(a, 2);
             if (notify) {
-              if (raw != UNDEFINED) number(raw);
-              return 0d;
+              int count = raw == UNDEFINED ? Integer.MAX_VALUE : Math.max(0, (int) number(raw));
+              return t.buffer.shared
+                  ? (double) t.buffer.memory.wake(t.offset + k.bytes * i, count)
+                  : 0d;
             }
             Object converted = UNDEFINED;
             long value = 0, next = 0;
@@ -788,35 +898,44 @@ final class BinaryData {
             t.check();
             if (i >= t.count()) throw range();
             int location = t.offset + k.bytes * i;
-            ByteBuffer data = t.buffer.access(ByteOrder.nativeOrder() == ByteOrder.LITTLE_ENDIAN);
-            Object old = k.load(data, location);
-            long bits = k.encode(old);
-            if (op.equals("load")) return old;
-            if (wait) {
-              String state = bits != value ? "not-equal" : timeout <= 0 ? "timed-out" : null;
-              if (state == null) throw new Error("TypeError", "Agent waiting is unavailable");
-              if (!op.equals("waitAsync")) return state;
-              Obj result = proto();
-              result.write("async", false);
-              result.write("value", state);
-              return result;
+            synchronized (t.buffer.shared ? t.buffer.memory : t.buffer) {
+              ByteBuffer data = t.buffer.access(ByteOrder.nativeOrder() == ByteOrder.LITTLE_ENDIAN);
+              Object old = k.load(data, location);
+              long bits = k.encode(old);
+              if (op.equals("load")) return old;
+              if (wait) {
+                String state = bits != value ? "not-equal" : timeout <= 0 ? "timed-out" : null;
+                if (!op.equals("waitAsync")) {
+                  if (r.blockDeadline == 0) throw new Error("TypeError", "Blocking waits disabled");
+                  if (state != null) return state;
+                  return new Waiter(t.buffer.memory, location, timeout).block(r.blockDeadline);
+                }
+                Obj result = proto();
+                result.write("async", state == null);
+                if (state == null) {
+                  if (pending == null) pending = new LinkedHashMap<>();
+                  var promise = r.new Promise();
+                  pending.put(new Waiter(t.buffer.memory, location, timeout), promise);
+                  result.write("value", promise);
+                } else result.write("value", state);
+                return result;
+              }
+              long result =
+                  switch (op) {
+                    case "add" -> bits + value;
+                    case "sub" -> bits - value;
+                    case "and" -> bits & value;
+                    case "or" -> bits | value;
+                    case "xor" -> bits ^ value;
+                    case "compareExchange" -> {
+                      long mask = k.bytes == 8 ? -1L : (1L << k.bytes * 8) - 1;
+                      yield ((bits ^ value) & mask) == 0 ? next : bits;
+                    }
+                    default -> value;
+                  };
+              k.store(data, location, result);
+              return op.equals("store") ? converted : old;
             }
-            long result =
-                switch (op) {
-                  case "add" -> bits + value;
-                  case "sub" -> bits - value;
-                  case "and" -> bits & value;
-                  case "or" -> bits | value;
-                  case "xor" -> bits ^ value;
-                  case "compareExchange" -> {
-                    long mask = k.bytes == 8 ? -1L : (1L << k.bytes * 8) - 1;
-                    yield ((bits ^ value) & mask) == 0 ? next : bits;
-                  }
-                  default -> value;
-                };
-            if (t.buffer.immutable) throw type();
-            k.store(data, location, result);
-            return op.equals("store") ? converted : old;
           });
     }
   }
@@ -851,7 +970,7 @@ final class BinaryData {
               boolean omit = opts != UNDEFINED && truth(r.read((Obj) opts, "omitPadding"));
               t.check();
               if (t.count() > MAX / 2) throw range();
-              byte[] bytes = Arrays.copyOfRange(t.buffer.bytes, t.offset, t.offset + t.count());
+              byte[] bytes = Arrays.copyOfRange(t.buffer.data(), t.offset, t.offset + t.count());
               if (hex) return HexFormat.of().formatHex(bytes);
               var encoder = url ? Base64.getUrlEncoder() : Base64.getEncoder();
               return (omit ? encoder.withoutPadding() : encoder).encodeToString(bytes);
@@ -866,7 +985,7 @@ final class BinaryData {
             if (input.length() > MAX * 2) throw range();
             int capacity = create ? MAX : t.count(), read = 0, written = 0;
             if (!create && t.buffer.immutable) throw type();
-            byte[] bytes = create ? new byte[Math.min(input.length(), MAX)] : t.buffer.bytes;
+            byte[] bytes = create ? new byte[Math.min(input.length(), MAX)] : t.buffer.data();
             int start = create ? 0 : t.offset;
             if (hex) {
               if (input.length() % 2 != 0) throw malformed();
@@ -917,7 +1036,7 @@ final class BinaryData {
             }
             if (create) {
               Typed result = allocate(Kind.Uint8, written);
-              System.arraycopy(bytes, 0, result.buffer.bytes, 0, written);
+              System.arraycopy(bytes, 0, result.buffer.data(), 0, written);
               return result;
             }
             Obj result = proto();
