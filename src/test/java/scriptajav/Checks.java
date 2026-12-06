@@ -284,6 +284,12 @@ public class Checks {
         eval(
             "let obj=Object.create(Intl.NumberFormat.prototype);Intl.NumberFormat.call(obj,'en')===obj"
                 + " && obj.format(1)==='1';"));
+    eq("zh-Hant-TW-u-nu-latn", eval("new Intl.Locale('zh-TW-u-nu-latn').maximize().toString();"));
+    eq("en", eval("new Intl.Locale('en-Latn-US').minimize().toString();"));
+    eq(1d, eval("new Intl.Locale('en-US',{firstDayOfWeek:1}).getWeekInfo().firstDay;"));
+    eq("ltr", eval("new Intl.Locale('ar-Latn').getTextInfo().direction;"));
+    eq(true, eval("new Intl.Locale('en-US').getTimeZones().includes('America/New_York');"));
+    fails("RangeError", () -> eval("new Intl.Locale('en',{variants:'fonipa-FONIPA'});"));
     eq("group", eval("new Intl.NumberFormat('en-US').formatToParts(1234.5)[1].type;"));
     fails("RangeError", () -> eval("new Intl.NumberFormat('en',{maximumFractionDigits:-1});"));
     eq(

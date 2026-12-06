@@ -204,19 +204,86 @@ final class Intl {
           && (part.length() >= 5 || part.length() == 4 && Character.isDigit(part.charAt(0)))
           && !variants.add(part)) throw bad();
     }
+    if (tag.matches("(?i)en-gb-oed|sgn-(be-fr|be-nl|ch-de)")) throw bad();
+    tag =
+        switch (tag.toLowerCase(Locale.ROOT)) {
+          case "cel-gaulish" -> "xtg";
+          case "zh-guoyu" -> "zh";
+          case "zh-hakka" -> "hak";
+          case "zh-xiang" -> "hsn";
+          default -> tag;
+        };
     try {
       Locale l = new Locale.Builder().setLanguageTag(tag).build();
       if (tag.matches("(?i)[a-z]{2,3}-[a-z]{3}(-.*)?")) throw bad();
-      return l;
+      String transform = l.getExtension('t');
+      if (transform != null) {
+        Set<String> seen = new HashSet<>();
+        for (String sub : transform.split("-")) {
+          if (sub.matches("[a-z][0-9]")) break;
+          if (sub.matches("[a-z0-9]{5,8}|[0-9][a-z0-9]{3}") && !seen.add(sub)) throw bad();
+        }
+      }
+      return canonical(l);
     } catch (IllformedLocaleException e) {
       throw bad();
     }
   }
 
+  static Locale canonical(Locale locale) {
+    Locale.Builder b = new Locale.Builder().setLocale(locale);
+    String lang = locale.getLanguage();
+    if (lang.equals("mo")) b.setLanguage("ro");
+    else if (lang.length() == 3) {
+      for (String code : Locale.getISOLanguages())
+        if (Locale.of(code).getISO3Language().equals(lang)) {
+          b.setLanguage(code);
+          break;
+        }
+    }
+    String region = locale.getCountry();
+    if (region.equals("SU"))
+      b.setRegion(locale.getScript().equals("Armn") || lang.equals("hy") ? "AM" : "RU");
+    else if (region.equals("554")) b.setRegion("NZ");
+    if (!locale.getVariant().isEmpty()) {
+      var sorted = new TreeSet<>(List.of(locale.getVariant().toLowerCase(Locale.ROOT).split("_")));
+      if (lang.equals("cel") && sorted.remove("gaulish")) b.setLanguage("xtg");
+      if (lang.equals("art") && sorted.remove("lojban")) b.setLanguage("jbo");
+      if (lang.equals("zh")) {
+        sorted.remove("guoyu");
+        if (sorted.remove("hakka")) b.setLanguage("hak");
+        if (sorted.remove("xiang")) b.setLanguage("hsn");
+      }
+      if (lang.equals("hy")) {
+        sorted.remove("arevela");
+        if (sorted.remove("arevmda")) b.setLanguage("hyw");
+      }
+      b.setVariant(String.join("_", sorted));
+    }
+    for (String key : locale.getUnicodeLocaleKeys()) {
+      String x = locale.getUnicodeLocaleType(key).toLowerCase(Locale.ROOT);
+      if (x.equals("true") || x.equals("yes") && Set.of("kb", "kc", "kh", "kk", "kn").contains(key))
+        x = "";
+      if (key.equals("ca"))
+        x =
+            switch (x) {
+              case "islamicc" -> "islamic-civil";
+              case "ethiopic-amete-alem" -> "ethioaa";
+              default -> x;
+            };
+      b.setUnicodeLocaleKeyword(key, x);
+    }
+    return b.build();
+  }
+
+  Locale asLocale(Object v) {
+    return v instanceof Value t && t.kind.equals("Locale") ? t.locale : parse(string(v));
+  }
+
   List<String> tags(Object v) {
     if (v == UNDEFINED) return List.of();
     if (v instanceof String || v instanceof Value t && t.kind.equals("Locale"))
-      return List.of(parse(string(v)).toLanguageTag());
+      return List.of(asLocale(v).toLanguageTag());
     Obj list = r.box(v);
     Set<String> out = new LinkedHashSet<>();
     long length = r.lengthOf(list);
@@ -226,7 +293,7 @@ final class Intl {
       if (!list.has(key)) continue;
       Object tag = r.read(list, key);
       if (!(tag instanceof String || tag instanceof Obj)) throw type();
-      out.add(parse(string(tag)).toLanguageTag());
+      out.add(asLocale(tag).toLanguageTag());
     }
     return List.copyOf(out);
   }
@@ -349,11 +416,24 @@ final class Intl {
     prop(p, r.tagKey, "Intl." + k, Attributes.INFO);
     if (loc) {
       for (String name :
-          "getCalendars getCollations getHourCycles getNumberingSystems getTextInfo getWeekInfo"
+          "getCalendars getCollations getHourCycles getNumberingSystems getTextInfo getWeekInfo getTimeZones"
               .split(" ")) r.method(p, name, 0, (s, a) -> check(s, k).info(name));
+      for (String method : List.of("maximize", "minimize"))
+        r.method(
+            p,
+            method,
+            0,
+            (s, a) -> {
+              Locale source = check(s, k).locale;
+              Locale target =
+                  method.equals("maximize")
+                      ? LocaleData.maximize(source)
+                      : LocaleData.minimize(source);
+              return new Value(p, k, target.toLanguageTag(), UNDEFINED);
+            });
       r.method(p, "toString", 0, (s, a) -> check(s, k).locale.toLanguageTag());
       for (String n :
-          "language script region baseName calendar collation hourCycle caseFirst numeric numberingSystem"
+          "language script region variants baseName calendar collation firstDayOfWeek hourCycle caseFirst numeric numberingSystem"
               .split(" ")) getter(p, n, (s, a) -> check(s, k).field(n));
       return;
     }
@@ -443,6 +523,7 @@ final class Intl {
     String key(String n) {
       return switch (n) {
         case "calendar" -> "ca";
+        case "firstDayOfWeek" -> "fw";
         case "collation" -> "co";
         case "hourCycle" -> "hc";
         case "caseFirst" -> "kf";
@@ -453,51 +534,100 @@ final class Intl {
 
     Object info(String name) {
       Obj out = obj();
-      var week = java.time.temporal.WeekFields.of(locale);
+      String region = LocaleData.region(locale);
+      Locale regional =
+          LocaleData.replace(
+              locale.stripExtensions(), locale.getLanguage(), locale.getScript(), region);
       switch (name) {
+        case "getTimeZones" -> {
+          if (locale.getCountry().isEmpty()) return UNDEFINED;
+          return r.elements(LocaleData.zones(locale.getCountry()));
+        }
         case "getTextInfo" -> {
-          out.properties.put(
-              "direction", locale.getLanguage().matches("ar|he|fa|ur|ps|yi|sd|ug") ? "rtl" : "ltr");
+          String direction = LocaleData.direction(locale);
+          if (direction != null) out.properties.put("direction", direction);
           return out;
         }
         case "getWeekInfo" -> {
-          out.properties.put("firstDay", (double) week.getFirstDayOfWeek().getValue());
-          out.properties.put("minimalDays", (double) week.getMinimalDaysInFirstWeek());
+          int day = java.time.temporal.WeekFields.of(regional).getFirstDayOfWeek().getValue();
+          Object override = field("firstDayOfWeek");
+          int index = List.of("mon", "tue", "wed", "thu", "fri", "sat", "sun").indexOf(override);
+          out.properties.put("firstDay", (double) (index < 0 ? day : index + 1));
           out.properties.put(
               "weekend",
               r.elements(
-                  locale.getCountry().matches("IL|SA|EG|BH|QA|KW")
-                      ? new Object[] {5d, 6d}
-                      : new Object[] {6d, 7d}));
+                  switch (region) {
+                    case "IL",
+                        "SA",
+                        "EG",
+                        "BH",
+                        "QA",
+                        "KW",
+                        "DZ",
+                        "IQ",
+                        "JO",
+                        "LY",
+                        "OM",
+                        "SD",
+                        "SY",
+                        "YE" ->
+                        new Object[] {5d, 6d};
+                    case "AF" -> new Object[] {4d, 5d};
+                    case "IR" -> new Object[] {5d};
+                    case "IN" -> new Object[] {7d};
+                    default -> new Object[] {6d, 7d};
+                  }));
           return out;
         }
         case "getCalendars" -> {
-          String cal = Calendar.getInstance(locale).getCalendarType();
-          return r.elements(new Object[] {cal.equals("gregory") ? "gregory" : cal});
+          Object ca = field("calendar");
+          if (ca != UNDEFINED) return r.elements(new Object[] {ca});
+          return r.elements(
+              switch (region) {
+                case "TH" -> new Object[] {"buddhist", "gregory"};
+                case "IR", "AF" -> new Object[] {"persian", "gregory", "islamic"};
+                case "SA" -> new Object[] {"islamic-umalqura", "gregory", "islamic"};
+                case "JP" -> new Object[] {"gregory", "japanese"};
+                case "TW" -> new Object[] {"gregory", "roc", "chinese"};
+                case "CN" -> new Object[] {"gregory", "chinese"};
+                case "IL" -> new Object[] {"gregory", "hebrew", "islamic", "islamic-civil"};
+                default -> new Object[] {"gregory"};
+              });
         }
         case "getCollations" -> {
           Object co = field("collation");
-          return r.elements(co == UNDEFINED ? new Object[] {} : new Object[] {co});
+          return r.elements(co == UNDEFINED ? new Object[] {"emoji", "eor"} : new Object[] {co});
         }
         case "getNumberingSystems" -> {
           Object nu = field("numberingSystem");
+          if (nu == UNDEFINED && locale.getLanguage().equals("ar") && locale.getCountry().isEmpty())
+            return r.elements(new Object[] {"latn", "arab"});
+          if (nu == UNDEFINED && locale.getLanguage().equals("hi"))
+            return r.elements(new Object[] {"latn", "deva"});
           return r.elements(
               new Object[] {
                 nu != UNDEFINED
                     ? nu
-                    : switch (DecimalFormatSymbols.getInstance(locale).getZeroDigit()) {
-                      case '٠' -> "arab";
-                      case '۰' -> "arabext";
-                      case '০' -> "beng";
-                      default -> "latn";
-                    }
+                    : locale.getLanguage().equals("ar")
+                        ? "arab"
+                        : switch (DecimalFormatSymbols.getInstance(locale).getZeroDigit()) {
+                          case '٠' -> "arab";
+                          case '۰' -> "arabext";
+                          case '০' -> "beng";
+                          default -> "latn";
+                        }
               });
         }
         default -> {
           Object hc = field("hourCycle");
           boolean twelve =
-              DateFormat.getTimeInstance(DateFormat.SHORT, locale) instanceof SimpleDateFormat f
+              DateFormat.getTimeInstance(DateFormat.SHORT, regional) instanceof SimpleDateFormat f
                   && f.toPattern().contains("a");
+          if (region.equals("001")) twelve = locale.getLanguage().matches("en|ar");
+          if (region.equals("GB") || region.equals("FR") || region.equals("DE")) twelve = false;
+          if (region.equals("US")
+              || region.equals("AU")
+              || region.equals("CA") && !locale.getLanguage().equals("fr")) twelve = true;
           return r.elements(new Object[] {hc != UNDEFINED ? hc : twelve ? "h12" : "h23"});
         }
       }
@@ -509,11 +639,14 @@ final class Intl {
             case "baseName" -> locale.stripExtensions().toLanguageTag();
             case "language" -> locale.getLanguage().isEmpty() ? "und" : locale.getLanguage();
             case "region" -> locale.getCountry();
+            case "variants" -> locale.getVariant().replace('_', '-');
             case "script" -> locale.getScript();
             default -> locale.getUnicodeLocaleType(key(n));
           };
       if (n.equals("numeric")) return "".equals(v) || "true".equals(v);
-      return v == null || v.isEmpty() ? UNDEFINED : v;
+      return v == null || v.isEmpty() && Set.of("script", "region", "variants").contains(n)
+          ? UNDEFINED
+          : v;
     }
 
     Value(Obj p, String k, Object input, Object options) {
@@ -521,12 +654,12 @@ final class Intl {
       kind = k;
       if (k.equals("Locale")) {
         if (!(input instanceof String || input instanceof Obj)) throw type();
-        locale = parse(string(input));
+        locale = asLocale(input);
         Obj opts = options(options, true);
         try {
           Locale.Builder b = new Locale.Builder().setLocale(locale);
           for (String n :
-              "language script region calendar collation hourCycle caseFirst numeric numberingSystem"
+              "language script region variants calendar collation firstDayOfWeek hourCycle caseFirst numeric numberingSystem"
                   .split(" ")) {
             Object v = r.read(opts, n);
             if (v == UNDEFINED) continue;
@@ -535,6 +668,14 @@ final class Intl {
               case "language" -> {
                 if (!x.matches("[a-zA-Z]{2,3}|[a-zA-Z]{5,8}")) throw bad();
                 b.setLanguage(x);
+              }
+              case "variants" -> {
+                String[] items = x.toLowerCase(Locale.ROOT).split("-", -1);
+                Set<String> seen = new HashSet<>();
+                for (var part : items)
+                  if (!part.matches("[a-z0-9]{5,8}|[0-9][a-z0-9]{3}") || !seen.add(part))
+                    throw bad();
+                b.setVariant(String.join("_", items));
               }
               case "script" -> {
                 if (x.isEmpty()) throw bad();
@@ -547,11 +688,17 @@ final class Intl {
               default -> {
                 if (n.equals("hourCycle") && !x.matches("h11|h12|h23|h24")
                     || n.equals("caseFirst") && !x.matches("upper|lower|false")) throw bad();
-                b.setUnicodeLocaleKeyword(key(n), x);
+                if (n.equals("firstDayOfWeek") && x.matches("[0-7]"))
+                  x =
+                      List.of("sun", "mon", "tue", "wed", "thu", "fri", "sat", "sun")
+                          .get(Integer.parseInt(x));
+                if (!n.equals("numeric") && !x.matches("(?i)[a-z0-9]{3,8}(-[a-z0-9]{3,8})*"))
+                  throw bad();
+                b.setUnicodeLocaleKeyword(key(n), x.toLowerCase(Locale.ROOT));
               }
             }
           }
-          locale = b.build();
+          locale = canonical(b.build());
         } catch (IllformedLocaleException e) {
           throw bad();
         }
