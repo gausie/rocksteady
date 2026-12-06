@@ -691,6 +691,14 @@ public class Checks {
             "let result;Array.fromAsync([Promise.resolve(1),2],async(x,i)=>x+i).then(a=>result=a.join());"));
     asyncArray.drainJobs();
     eq("1,3", asyncArray.run(Engine.compile("result;")));
+    eq(
+        true,
+        eval(
+            "function capture(){return new Error('test');}capture().stack.includes('at"
+                + " capture');"));
+    eq("custom", eval("let e=new TypeError();e.stack='custom';e.stack;"));
+    fails("TypeError", () -> eval("new Error().stack=3;"));
+    eq(true, eval("let s=Symbol('a');Object(s)[Symbol.toPrimitive]()===s;"));
     fileChecks();
     typedCalls();
     // Exercise a jump spanning several generated methods in both directions.

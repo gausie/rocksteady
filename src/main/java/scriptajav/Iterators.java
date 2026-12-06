@@ -243,12 +243,7 @@ final class Iterators extends Obj {
             1,
             (s, a) -> {
               Obj target = r.requireObject(s);
-              if (target == p) throw invalid();
-              if (target.owns(key)) r.assign(target, key, arg(a, 0));
-              else {
-                if (!target.extensible) throw invalid();
-                target.write(key, arg(a, 0));
-              }
+              r.setIgnoringPrototype(p, target, key, arg(a, 0));
               return UNDEFINED;
             });
     p.properties.put(key, new Accessor(get, set));

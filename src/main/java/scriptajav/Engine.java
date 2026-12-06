@@ -126,8 +126,8 @@ public final class Engine {
       super(
           realm, realm.functionPrototype == null ? realm.objectPrototype : realm.functionPrototype);
       this.body = body;
-      properties.put("name", name);
       properties.put("length", (double) length);
+      properties.put("name", name);
     }
   }
 
@@ -161,9 +161,26 @@ public final class Engine {
   static final class ErrorValue extends Obj {
     final String kind;
 
+    String stack;
+
+    void capture(Frame frame) {
+      StringBuilder text = new StringBuilder(kind);
+      if (properties.get("message") instanceof String message && !message.isEmpty())
+        text.append(": ").append(message);
+      for (int depth = 0; frame != null && depth < 32; frame = frame.caller, depth++) {
+        Object name = frame.callee == null ? "<script>" : frame.callee.properties.get("name");
+        text.append("\n    at ")
+            .append(name instanceof String id && !id.isEmpty() ? id : "<anonymous>");
+        if (frame.code.span() != null)
+          text.append(" (offset ").append(frame.code.span().start()).append(')');
+      }
+      stack = text.toString();
+    }
+
     ErrorValue(Realm realm, Obj proto, String kind) {
       super(realm, proto);
       this.kind = kind;
+      stack = kind;
     }
 
     void detail(String name, Object value) {
@@ -179,8 +196,8 @@ public final class Engine {
     ErrorConstructor(Realm realm, String name, ErrorConstructor base) {
       super(realm, base == null ? realm.functionPrototype : base);
       kind = name;
-      properties.put("name", name);
       properties.put("length", name.equals("SuppressedError") ? 3d : 1d);
+      properties.put("name", name);
       proto = new Obj(realm, base == null ? realm.objectPrototype : base.proto);
       properties.put("prototype", proto);
       proto.properties.put("constructor", this);
@@ -841,11 +858,12 @@ public final class Engine {
       return iteratorPrototype;
     }
 
-    final Symbol disposeKey = new Symbol("Symbol.dispose"),
+    static final Symbol disposeKey = new Symbol("Symbol.dispose"),
         asyncDisposeKey = new Symbol("Symbol.asyncDispose");
-    final Symbol hasInstanceKey = new Symbol("Symbol.hasInstance");
-    final Symbol primitiveKey = new Symbol("Symbol.toPrimitive");
-    final Symbol matchKey = new Symbol("Symbol.match"),
+    static final Symbol hasInstanceKey = new Symbol("Symbol.hasInstance");
+    static final Symbol unscopablesKey = new Symbol("Symbol.unscopables");
+    static final Symbol primitiveKey = new Symbol("Symbol.toPrimitive");
+    static final Symbol matchKey = new Symbol("Symbol.match"),
         searchKey = new Symbol("Symbol.search"),
         matchAllKey = new Symbol("Symbol.matchAll");
     Obj regexPrototype;
@@ -858,8 +876,9 @@ public final class Engine {
       }
     }
 
-    final Symbol splitKey = new Symbol("Symbol.split"), replaceKey = new Symbol("Symbol.replace");
-    final Symbol tagKey = new Symbol("Symbol.toStringTag");
+    static final Symbol splitKey = new Symbol("Symbol.split"),
+        replaceKey = new Symbol("Symbol.replace");
+    static final Symbol tagKey = new Symbol("Symbol.toStringTag");
     final Obj functionPrototype = new Builtin(this, "", 0, (self, args) -> UNDEFINED);
     final Obj globalObject = new Obj(this, objectPrototype);
     private final ArrayDeque<Runnable> jobs = new ArrayDeque<>();
@@ -1361,9 +1380,9 @@ public final class Engine {
 
     Object constructReflect(Obj fn, Object[] args, Obj newTarget) {
       if (fn instanceof Reflection p) return boundary(() -> p.invoke(UNDEFINED, args, true));
-      if (fn instanceof ErrorConstructor error) return error.invoke(args);
       Object value;
-      if (fn instanceof Builtin b) {
+      if (fn instanceof ErrorConstructor error) value = error.invoke(args);
+      else if (fn instanceof Builtin b) {
         if (b.construct != null) value = b.construct.apply(UNDEFINED, args);
         else if (b == arrayConstructor || b == objectConstructor)
           value = b.body.apply(UNDEFINED, args);
@@ -1380,6 +1399,15 @@ public final class Engine {
         for (Obj a = proto; a != null; a = a.prototype)
           if (a == o) throw new Error("TypeError", "Prototype cycle");
         o.prototype = proto;
+      } else if (fn != newTarget && value instanceof ErrorValue error) {
+        Realm realm = newTarget.owner;
+        if (error.kind.equals("AggregateError")) {
+          realm.promises();
+          error.prototype = realm.aggregatePrototype;
+        } else {
+          realm.errors();
+          error.prototype = realm.errorPrototypes.get(error.kind);
+        }
       } else if (fn != newTarget && value instanceof Obj o && Finalizers.isRegistry(o)) {
         o.prototype = newTarget.owner.finalizers().prototype;
       } else if (fn != newTarget && value instanceof WeakTarget target) {
@@ -1589,8 +1617,10 @@ public final class Engine {
               "AggregateError",
               2,
               (s, a) -> {
-                Obj error = new ErrorValue(this, aggregatePrototype, "AggregateError");
-                if (arg(a, 1) != UNDEFINED) error.write("message", string(a[1]));
+                ErrorValue error = new ErrorValue(this, aggregatePrototype, "AggregateError");
+                if (arg(a, 1) != UNDEFINED) error.detail("message", string(a[1]));
+                if (arg(a, 2) instanceof Obj opts && opts.has("cause"))
+                  error.detail("cause", read(opts, "cause"));
                 error.write("errors", arrayFrom(UNDEFINED, new Object[] {arg(a, 0)}));
                 error.setAttributes("errors", Attributes.METHOD);
                 return error;
@@ -1599,6 +1629,9 @@ public final class Engine {
       aggregate.construct = aggregate.body;
       aggregate.properties.put("prototype", aggregatePrototype);
       aggregatePrototype.write("constructor", aggregate);
+      aggregatePrototype.write("message", "");
+      for (String key : List.of("message", "name", "constructor"))
+        aggregatePrototype.setAttributes(key, Attributes.METHOD);
       install("AggregateError", aggregate);
       promisePrototype.properties.put(tagKey, "Promise");
       promisePrototype.setAttributes(tagKey, Attributes.INFO);
@@ -2404,36 +2437,25 @@ public final class Engine {
           "toString",
           0,
           (self, args) -> {
-            Object tag = self instanceof Obj o ? read(o, tagKey) : UNDEFINED;
+            if (self == null) return "[object Null]";
+            if (self == UNDEFINED) return "[object Undefined]";
+            Obj target = box(self);
             Object v = self instanceof Box b ? b.value : self;
             String name =
-                tag instanceof String text
-                    ? text
-                    : v instanceof Arguments
-                        ? "Arguments"
-                        : v instanceof Regex
-                            ? "RegExp"
-                            : v instanceof DateValue
-                                ? "Date"
-                                : v == null
-                                    ? "Null"
-                                    : v == UNDEFINED
-                                        ? "Undefined"
-                                        : v instanceof Obj o && o.array
-                                            ? "Array"
-                                            : v instanceof String
-                                                ? "String"
-                                                : v instanceof Double
-                                                    ? "Number"
-                                                    : v instanceof Boolean
-                                                        ? "Boolean"
-                                                        : v instanceof BigInteger
-                                                            ? "BigInt"
-                                                            : v instanceof Symbol
-                                                                ? "Symbol"
-                                                                : typeOf(v).equals("function")
-                                                                    ? "Function"
-                                                                    : "Object";
+                Reflection.isArray(target)
+                    ? "Array"
+                    : switch (v) {
+                      case Arguments a -> "Arguments";
+                      case ErrorValue e -> "Error";
+                      case Regex re -> "RegExp";
+                      case DateValue date -> "Date";
+                      case String text -> "String";
+                      case Double n -> "Number";
+                      case Boolean b -> "Boolean";
+                      default -> typeOf(v).equals("function") ? "Function" : "Object";
+                    };
+            Object tag = read(target, tagKey);
+            if (tag instanceof String text) name = text;
             return "[object " + name + "]";
           });
       method(objectConstructor, "hasOwn", 2, (s, a) -> box(arg(a, 0)).owns(propertyKey(arg(a, 1))));
@@ -2702,7 +2724,7 @@ public final class Engine {
       return result;
     }
 
-    final Symbol speciesKey = new Symbol("Symbol.species");
+    static final Symbol speciesKey = new Symbol("Symbol.species");
 
     private Obj speciesArray(Obj source, long length) {
       if (source.array) {
@@ -3073,12 +3095,18 @@ public final class Engine {
       };
     }
 
-    final Symbol spreadKey = new Symbol("Symbol.isConcatSpreadable");
+    static final Symbol spreadKey = new Symbol("Symbol.isConcatSpreadable");
 
     void arrays() {
       if (arrayConstructor != null) return;
       arrayPrototype.array = true;
       arrayPrototype.properties.put("length", 0d);
+      Obj unscopables = new Obj(this, null);
+      for (String key :
+          "at copyWithin entries fill find findIndex findLast findLastIndex flat flatMap includes keys toReversed toSorted toSpliced values"
+              .split(" ")) unscopables.write(key, true);
+      arrayPrototype.properties.put(unscopablesKey, unscopables);
+      arrayPrototype.setAttributes(unscopablesKey, Attributes.INFO);
       arrayConstructor =
           new Builtin(
               this,
@@ -3355,6 +3383,9 @@ public final class Engine {
       install("BigInt", big);
       big.properties.put("prototype", bigIntPrototype);
       bigIntPrototype.properties.put("constructor", big);
+      bigIntPrototype.setAttributes("constructor", Attributes.METHOD);
+      bigIntPrototype.properties.put(tagKey, "BigInt");
+      bigIntPrototype.setAttributes(tagKey, Attributes.INFO);
       method(
           bigIntPrototype,
           "valueOf",
@@ -3626,11 +3657,44 @@ public final class Engine {
     }
 
     private ErrorConstructor baseError, suppressedError, typeErrorConstructor;
+    private Map<String, Obj> errorPrototypes;
+
+    void setIgnoringPrototype(Obj proto, Obj target, Object key, Object value) {
+      if (proto == target) throw new Error("TypeError", "Cannot set prototype property");
+      if (target.owns(key)) assign(target, key, value);
+      else {
+        Obj descriptor = new Obj(this, null);
+        describeNumber(descriptor, value);
+        define(target, key, descriptor);
+      }
+    }
 
     void errors() {
       if (baseError != null) return;
       baseError = new ErrorConstructor(this, "Error", null);
       install("Error", baseError);
+      errorPrototypes = new HashMap<>();
+      errorPrototypes.put("Error", baseError.proto);
+      Builtin getStack =
+          new Builtin(
+              this,
+              "get stack",
+              0,
+              (s, a) -> requireObject(s) instanceof ErrorValue e ? e.stack : UNDEFINED);
+      Builtin setStack =
+          new Builtin(
+              this,
+              "set stack",
+              1,
+              (s, a) -> {
+                Obj target = requireObject(s);
+                if (!(arg(a, 0) instanceof String stack))
+                  throw new Error("TypeError", "Stack must be a string");
+                setIgnoringPrototype(baseError.proto, target, "stack", stack);
+                return UNDEFINED;
+              });
+      baseError.proto.properties.put("stack", new Accessor(getStack, setStack));
+      baseError.proto.setAttributes("stack", Attributes.INFO);
       method(
           baseError,
           "isError",
@@ -3659,6 +3723,7 @@ public final class Engine {
               "URIError",
               "SuppressedError")) {
         var ctor = new ErrorConstructor(this, name, baseError);
+        errorPrototypes.put(name, ctor.proto);
         install(name, ctor);
         if (name.equals("TypeError")) typeErrorConstructor = ctor;
         if (name.equals("SuppressedError")) suppressedError = ctor;
@@ -3809,6 +3874,18 @@ public final class Engine {
                   }),
               null));
       symbolPrototype.setAttributes("description", Attributes.INFO);
+      symbolPrototype.properties.put(
+          primitiveKey,
+          new Builtin(
+              this,
+              "[Symbol.toPrimitive]",
+              1,
+              (s, a) -> {
+                Object raw = s instanceof Box box ? box.value : s;
+                if (!(raw instanceof Symbol)) throw new Error("TypeError", "Expected symbol");
+                return raw;
+              }));
+      symbolPrototype.setAttributes(primitiveKey, Attributes.INFO);
       symbolPrototype.properties.put(tagKey, "Symbol");
       symbolPrototype.setAttributes(tagKey, Attributes.INFO);
       symbol.construct =
@@ -3836,52 +3913,27 @@ public final class Engine {
             if (!(arg(a, 0) instanceof Symbol key)) throw new Error("TypeError", "Expected symbol");
             return key.registered ? key.description : UNDEFINED;
           });
-      for (String key :
+      for (Symbol key :
           List.of(
-              "hasInstance",
-              "match",
-              "matchAll",
-              "replace",
-              "search",
-              "split",
-              "toPrimitive",
-              "unscopables",
-              "dispose",
-              "asyncDispose")) {
-        symbol.properties.put(
-            key,
-            key.equals("dispose")
-                ? disposeKey
-                : key.equals("asyncDispose")
-                    ? asyncDisposeKey
-                    : key.equals("match")
-                        ? matchKey
-                        : key.equals("search")
-                            ? searchKey
-                            : key.equals("matchAll")
-                                ? matchAllKey
-                                : key.equals("replace")
-                                    ? replaceKey
-                                    : key.equals("split")
-                                        ? splitKey
-                                        : key.equals("toPrimitive")
-                                            ? primitiveKey
-                                            : key.equals("hasInstance")
-                                                ? hasInstanceKey
-                                                : new Symbol("Symbol." + key));
-        symbol.setAttributes(key, Attributes.FIXED);
+              asyncDisposeKey,
+              asyncIteratorKey,
+              disposeKey,
+              hasInstanceKey,
+              spreadKey,
+              iteratorKey,
+              matchKey,
+              matchAllKey,
+              replaceKey,
+              searchKey,
+              speciesKey,
+              splitKey,
+              primitiveKey,
+              tagKey,
+              unscopablesKey)) {
+        String name = key.description.substring("Symbol.".length());
+        symbol.properties.put(name, key);
+        symbol.setAttributes(name, Attributes.FIXED);
       }
-
-      symbol.properties.put("species", speciesKey);
-      symbol.setAttributes("species", Attributes.FIXED);
-      symbol.properties.put("isConcatSpreadable", spreadKey);
-      symbol.setAttributes("isConcatSpreadable", Attributes.FIXED);
-      symbol.properties.put("iterator", iteratorKey);
-      symbol.setAttributes("iterator", Attributes.FIXED);
-      symbol.properties.put("asyncIterator", asyncIteratorKey);
-      symbol.setAttributes("asyncIterator", Attributes.FIXED);
-      symbol.properties.put("toStringTag", tagKey);
-      symbol.setAttributes("toStringTag", Attributes.FIXED);
     }
 
     private Intl international;
@@ -5227,7 +5279,7 @@ public final class Engine {
       if (i.right() == 0) f.result = UNDEFINED;
     }
 
-    final Symbol iteratorKey = new Symbol("Symbol.iterator"),
+    static final Symbol iteratorKey = new Symbol("Symbol.iterator"),
         asyncIteratorKey = new Symbol("Symbol.asyncIterator");
 
     Object read(Obj object, Object key) {
@@ -6058,8 +6110,11 @@ public final class Engine {
               || nativeFn == arrayConstructor
               || nativeFn == objectConstructor))
         r[d] = nativeFn.body.apply(b < 0 ? UNDEFINED : r[b], args);
-      else if (r[a] instanceof ErrorConstructor ctor) r[d] = ctor.invoke(args);
-      else if (i.op() == Op.CONSTRUCT) {
+      else if (r[a] instanceof ErrorConstructor ctor) {
+        ErrorValue error = (ErrorValue) ctor.invoke(args);
+        error.capture(f);
+        r[d] = error;
+      } else if (i.op() == Op.CONSTRUCT) {
         Frame called = frame(r[a], args, d);
         if (called.callee.method
             || called.code.arrow()
