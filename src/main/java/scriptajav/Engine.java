@@ -2688,6 +2688,7 @@ public final class Engine {
     private Builtin arrayConstructor;
 
     Obj array(long size) {
+      if (size < 0 || size > 4294967295L) throw new Error("RangeError", "Invalid array length");
       if (arrayConstructor == null) arrays();
       Obj result = new Obj(this, arrayPrototype);
       result.array = true;
@@ -2717,7 +2718,7 @@ public final class Engine {
       return array(length);
     }
 
-    private void createIndex(Obj out, long index, Object value) {
+    void createIndex(Obj out, long index, Object value) {
       String key = Long.toString(index);
       if (out.properties.containsKey(key) ? !out.attributes(key).configurable : !out.extensible)
         throw new Error("TypeError", "Cannot create array element");
@@ -3100,6 +3101,8 @@ public final class Engine {
       method(arrayConstructor, "isArray", 1, (self, args) -> Reflection.isArray(arg(args, 0)));
       method(arrayConstructor, "of", 0, this::arrayOf);
       method(arrayConstructor, "from", 1, this::arrayFrom);
+      method(
+          arrayConstructor, "fromAsync", 1, (s, a) -> new FromAsync(this, a).start(s, arg(a, 0)));
       for (String kind : List.of("keys", "values", "entries"))
         method(arrayPrototype, kind, 0, (self, args) -> arrayIterator(self, kind));
       arrayValues = (Builtin) arrayPrototype.get("values");

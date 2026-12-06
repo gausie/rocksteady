@@ -685,6 +685,12 @@ public class Checks {
         () ->
             new Engine.Realm(500)
                 .run(Engine.compile("new ShadowRealm().evaluate('while(true){}');")));
+    var asyncArray = new Engine.Realm();
+    asyncArray.run(
+        Engine.compile(
+            "let result;Array.fromAsync([Promise.resolve(1),2],async(x,i)=>x+i).then(a=>result=a.join());"));
+    asyncArray.drainJobs();
+    eq("1,3", asyncArray.run(Engine.compile("result;")));
     fileChecks();
     typedCalls();
     // Exercise a jump spanning several generated methods in both directions.
