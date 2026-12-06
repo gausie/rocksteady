@@ -55,8 +55,12 @@ final class Regex extends Obj {
     }
   }
 
-  private static String translate(String source, boolean unicode, boolean ignoreCase) {
+  // Java capture names have a smaller alphabet than ECMAScript identifiers.
+  private final Map<String, String> groupNames;
+
+  private String translate(String source, boolean unicode, boolean ignoreCase) {
     StringBuilder out = new StringBuilder();
+    Map<String, List<String>> aliases = !source.contains("(?<") ? Map.of() : new HashMap<>();
     boolean cls = false;
     for (int i = 0; i < source.length(); i++) {
       char c = source.charAt(i);
@@ -71,9 +75,18 @@ final class Regex extends Obj {
         }
         if (!cls && next == 'k' && source.startsWith("<", i + 1)) {
           int end = source.indexOf('>', i + 2);
-          if (end >= 0 && source.indexOf("(?" + source.substring(i + 1, end + 1)) > i) {
-            // A capture that has not participated yet matches the empty string.
-            out.append("(?:)");
+          if (end >= 0 && source.contains("(?<")) {
+            String name = RegexSyntax.groupName(source, i + 2, end);
+            List<String> choices = aliases.get(name);
+            if (choices == null) out.append("(?:)");
+            else {
+              if (choices.size() > 1) out.append("(?:");
+              for (int j = 0; j < choices.size(); j++) {
+                if (j != 0) out.append('|');
+                out.append((char) 92).append("k<").append(choices.get(j)).append('>');
+              }
+              if (choices.size() > 1) out.append(')');
+            }
             i = end;
             continue;
           }
@@ -105,6 +118,17 @@ final class Regex extends Obj {
           continue;
         }
         out.append(c).append(next);
+      } else if (!cls
+          && source.startsWith("(?<", i)
+          && !source.startsWith("(?<=", i)
+          && !source.startsWith("(?<!", i)) {
+        int end = source.indexOf('>', i + 3);
+        String name = RegexSyntax.groupName(source, i + 3, end);
+        String alias = "G" + groupNames.size();
+        aliases.computeIfAbsent(name, key -> new ArrayList<>()).add(alias);
+        groupNames.put(alias, name);
+        out.append("(?<").append(alias).append('>');
+        i = end;
       } else if (c == '[' && !cls && source.startsWith("[]", i)) {
         out.append("(?!)");
         i++;
@@ -132,6 +156,7 @@ final class Regex extends Obj {
   Regex(Realm r, Literal literal) {
     super(r, r.regexPrototype);
     this.literal = literal;
+    groupNames = literal.source.contains("(?<") ? new LinkedHashMap<>() : Map.of();
     int flags =
         (flag('i')
                 ? Pattern.CASE_INSENSITIVE | (flag('u') || flag('v') ? Pattern.UNICODE_CASE : 0)
@@ -239,7 +264,13 @@ final class Regex extends Obj {
     if (start > text.length()) return null;
     Matcher m = pattern.matcher(new Input(owner, text));
     try {
-      return m.find(start) && (!sticky || m.start() == start) ? m : null;
+      if (!sticky) return m.find(start) ? m : null;
+      return m.region(start, text.length())
+              .useTransparentBounds(true)
+              .useAnchoringBounds(false)
+              .lookingAt()
+          ? m
+          : null;
     } catch (IndexOutOfBoundsException | StackOverflowError e) {
       throw new Error("RangeError", "Regular expression matching limit");
     }
@@ -298,11 +329,11 @@ final class Regex extends Obj {
     if (!pattern.namedGroups().isEmpty()) {
       groups = new Obj(owner, null);
       spans = new Obj(owner, null);
-      for (var entry :
-          pattern.namedGroups().entrySet().stream().sorted(Map.Entry.comparingByValue()).toList()) {
-        String key = entry.getValue().toString();
-        groups.write(entry.getKey(), out.get(key));
-        if (indices != null) spans.write(entry.getKey(), indices.get(key));
+      for (var entry : groupNames.entrySet()) {
+        String index = pattern.namedGroups().get(entry.getKey()).toString();
+        if (groups.owns(entry.getValue()) && out.get(index) == UNDEFINED) continue;
+        groups.write(entry.getValue(), out.get(index));
+        if (indices != null) spans.write(entry.getValue(), indices.get(index));
       }
     }
     out.write("groups", groups == null ? UNDEFINED : groups);
@@ -313,104 +344,191 @@ final class Regex extends Obj {
     return out;
   }
 
-  private int next(String text, int pos) {
+  private static Obj execute(Realm r, Obj rx, String text) {
+    r.tick();
+    Object exec = r.read(rx, "exec");
+    Object item =
+        typeOf(exec).equals("function")
+            ? r.invokeCallback(exec, rx, text)
+            : require(rx).exec(text, false);
+    return item == null ? null : r.requireObject(item);
+  }
+
+  private static long advance(String text, long pos, boolean unicode) {
     return pos
-        + (pos < text.length() && (flag('u') || flag('v'))
-            ? Character.charCount(text.codePointAt(pos))
-            : 1);
+        + (unicode && pos < text.length() ? Character.charCount(text.codePointAt((int) pos)) : 1);
   }
 
-  private Object match(String text) {
-    if (!flag('g')) return exec(text, false);
-    index(0);
-    Obj out = owner.array(0);
+  private static Object match(Realm r, Obj rx, String text) {
+    String flags = string(r.read(rx, "flags"));
+    if (!flags.contains("g")) return execute(r, rx, text);
+    boolean unicode = flags.contains("u") || flags.contains("v");
+    r.assign(rx, "lastIndex", 0d);
+    Obj matches = r.array(0);
     int n = 0;
-    while (true) {
-      owner.tick();
-      Object item = exec(text, false);
-      if (item == null) return n == 0 ? null : out;
-      String value = (String) ((Obj) item).get("0");
-      out.write(Integer.toString(n++), value);
-      if (value.isEmpty()) index(next(text, integer(get("lastIndex"))));
+    for (Obj item; (item = execute(r, rx, text)) != null; ) {
+      String value = string(r.read(item, "0"));
+      r.createIndex(matches, n++, value);
+      if (value.isEmpty())
+        r.assign(rx, "lastIndex", (double) advance(text, lastIndex(r, rx), unicode));
     }
+    return n == 0 ? null : matches;
   }
 
-  private Object split(String text, Object limit) {
+  private static Object search(Realm r, Obj rx, String text) {
+    Object previous = r.read(rx, "lastIndex");
+    if (!Double.valueOf(0).equals(previous)) r.assign(rx, "lastIndex", 0d);
+    Obj match = execute(r, rx, text);
+    if (!Objects.equals(previous, r.read(rx, "lastIndex"))) r.assign(rx, "lastIndex", previous);
+    return match == null ? -1d : r.read(match, "index");
+  }
+
+  private static Obj split(Realm r, Obj rx, String text, Object limit) {
+    Obj ctor = species(r, rx);
+    String flags = string(r.read(rx, "flags"));
+    boolean unicode = flags.contains("u") || flags.contains("v");
+    Obj matcher = cloneWithFlags(r, rx, ctor, flags.contains("y") ? flags : flags + "y");
     long max =
         limit == UNDEFINED ? 4294967295L : Integer.toUnsignedLong(Realm.int32(number(limit)));
-    Obj out = owner.array(0);
-    int n = 0, last = 0, pos = 0;
-    if (text.isEmpty() && find(text, 0, false) != null) return out;
-    while (n < max && pos < text.length()) {
-      owner.tick();
-      Matcher m = find(text, pos, false);
-      if (m == null || m.start() == text.length()) break;
-      if (m.end() == last) {
-        pos = next(text, pos);
+    Obj out = r.array(0);
+    if (max == 0) return out;
+    if (text.isEmpty()) {
+      if (execute(r, matcher, text) == null) r.createIndex(out, 0, text);
+      return out;
+    }
+    int pos = 0, last = 0;
+    long n = 0;
+    while (pos < text.length()) {
+      r.assign(matcher, "lastIndex", (double) pos);
+      Obj result = execute(r, matcher, text);
+      int end = result == null ? last : (int) Math.min(text.length(), lastIndex(r, matcher));
+      if (end == last) {
+        pos = (int) advance(text, pos, unicode);
         continue;
       }
-      out.write(Integer.toString(n++), text.substring(last, m.start()));
-      for (int k = 1; k <= m.groupCount() && n < max; k++)
-        out.write(Integer.toString(n++), m.start(k) < 0 ? UNDEFINED : m.group(k));
-      last = pos = m.end();
+      r.createIndex(out, n++, text.substring(last, pos));
+      if (n == max) return out;
+      last = end;
+      long count = r.lengthOf(result);
+      for (long i = 1; i < count; i++) {
+        r.tick();
+        r.createIndex(out, n++, r.read(result, Long.toString(i)));
+        if (n == max) return out;
+      }
+      pos = last;
     }
-    if (n < max) out.write(Integer.toString(n), text.substring(last));
+    r.createIndex(out, n, text.substring(last));
     return out;
   }
 
-  private String replace(String text, Object fn) {
+  private static String replace(Realm r, Obj rx, String text, Object fn) {
     String replacement = typeOf(fn).equals("function") ? null : string(fn);
-    boolean global = flag('g');
-    if (global) index(0);
-    StringBuilder out = new StringBuilder();
-    int last = 0, pos = flag('y') ? Math.max(0, integer(get("lastIndex"))) : 0;
-    while (true) {
-      owner.tick();
-      Matcher m = find(text, pos, flag('y'));
-      if (m == null) {
-        if (flag('y')) index(0);
-        break;
-      }
-      out.append(text, last, m.start());
-      last = m.end();
-      if (flag('y') && !global) index(last);
-      if (replacement == null) {
-        ArrayList<Object> args = new ArrayList<>();
-        for (int i = 0; i <= m.groupCount(); i++) args.add(m.start(i) < 0 ? UNDEFINED : m.group(i));
-        args.add((double) m.start());
-        args.add(text);
-        if (!pattern.namedGroups().isEmpty()) args.add(result(m, text).get("groups"));
-        out.append(string(owner.invokeCallback(fn, UNDEFINED, args.toArray())));
-      } else
-        for (int i = 0; i < replacement.length(); i++) {
-          if (out.length() > 16777216) throw new Error("RangeError", "Excessive output");
-          char c = replacement.charAt(i);
-          if (c != '$' || i + 1 == replacement.length()) {
-            out.append(c);
-            continue;
-          }
-          char k = replacement.charAt(++i);
-          switch (k) {
-            case '$' -> out.append('$');
-            case '&' -> out.append(m.group());
-            case 96 -> out.append(text, 0, m.start());
-            case 39 -> out.append(text, m.end(), text.length());
-            default -> {
-              int g = k - '0';
-              if (g >= 1 && g <= 9 && g <= m.groupCount()) {
-                if (m.start(g) >= 0) out.append(m.group(g));
-              } else {
-                out.append('$');
-                i--;
-              }
-            }
-          }
-        }
-      if (out.length() > 16777216) throw new Error("RangeError", "Excessive output");
+    String flags = string(r.read(rx, "flags"));
+    boolean global = flags.contains("g"), unicode = flags.contains("u") || flags.contains("v");
+    if (global) r.assign(rx, "lastIndex", 0d);
+    List<Obj> results = new ArrayList<>();
+    // Collect before invoking replacers: a replacer may mutate or re-enter the regexp.
+    for (Obj hit; (hit = execute(r, rx, text)) != null; ) {
+      results.add(hit);
       if (!global) break;
-      pos = m.start() == last ? next(text, last) : last;
+      if (string(r.read(hit, "0")).isEmpty())
+        r.assign(rx, "lastIndex", (double) advance(text, lastIndex(r, rx), unicode));
+    }
+    StringBuilder out = new StringBuilder();
+    int last = 0;
+    for (Obj hit : results) {
+      r.tick();
+      long length = r.lengthOf(hit);
+      String matched = string(r.read(hit, "0"));
+      int start = Math.clamp((long) number(r.read(hit, "index")), 0, text.length());
+      int end = (int) Math.min(text.length(), (long) start + matched.length());
+      List<Object> captures = new ArrayList<>();
+      captures.add(matched);
+      for (long i = 1; i < length; i++) {
+        r.tick();
+        Object capture = r.read(hit, Long.toString(i));
+        captures.add(capture == UNDEFINED ? capture : string(capture));
+      }
+      Object groups = r.read(hit, "groups");
+      String insert;
+      if (replacement == null) {
+        captures.add((double) start);
+        captures.add(text);
+        if (groups != UNDEFINED) captures.add(groups);
+        insert = string(r.invokeCallback(fn, UNDEFINED, captures.toArray()));
+      } else
+        insert =
+            substitute(
+                r,
+                replacement,
+                text,
+                start,
+                end,
+                captures,
+                groups == UNDEFINED ? null : r.box(groups));
+      if (start >= last) {
+        out.append(text, last, start).append(insert);
+        last = end;
+      }
+      if (out.length() > 16777216) throw new Error("RangeError", "Excessive output");
     }
     return out.append(text, last, text.length()).toString();
+  }
+
+  private static String substitute(
+      Realm r,
+      String replacement,
+      String text,
+      int start,
+      int end,
+      List<Object> captures,
+      Obj groups) {
+    if (replacement.indexOf('$') < 0) return replacement;
+    StringBuilder out = new StringBuilder();
+    for (int i = 0; i < replacement.length(); i++) {
+      if (out.length() > 16777216) throw new Error("RangeError", "Excessive output");
+      char c = replacement.charAt(i);
+      if (c != '$' || i + 1 == replacement.length()) {
+        out.append(c);
+        continue;
+      }
+      char code = replacement.charAt(++i);
+      switch (code) {
+        case '$' -> out.append('$');
+        case '&' -> out.append(captures.getFirst());
+        case '`' -> out.append(text, 0, start);
+        case '\'' -> out.append(text, end, text.length());
+        case '<' -> {
+          int close = replacement.indexOf('>', i + 1);
+          if (groups == null || close < 0) out.append("$<");
+          else {
+            Object value = r.read(groups, replacement.substring(i + 1, close));
+            if (value != UNDEFINED) out.append(string(value));
+            i = close;
+          }
+        }
+        default -> {
+          int n = code - '0';
+          if (n < 0 || n > 9) {
+            out.append('$').append(code);
+            continue;
+          }
+          if (i + 1 < replacement.length()) {
+            int digit = replacement.charAt(i + 1) - '0';
+            if (digit >= 0
+                && digit <= 9
+                && n * 10 + digit > 0
+                && n * 10 + digit < captures.size()) {
+              n = n * 10 + digit;
+              i++;
+            }
+          }
+          if (n == 0 || n >= captures.size()) out.append('$').append(code);
+          else if (captures.get(n) != UNDEFINED) out.append(captures.get(n));
+        }
+      }
+    }
+    return out.toString();
   }
 
   static void strings(Realm r, Obj p) {
@@ -436,29 +554,18 @@ final class Regex extends Obj {
             }
             String text = string(s);
             Regex re = create(r, v, all ? "g" : UNDEFINED);
-            if (all) return r.invokeCallback(r.read(re, r.matchAllKey), re, text);
-            return re.operation(name, text, UNDEFINED);
+            return r.invokeCallback(
+                r.read(re, all ? r.matchAllKey : name.equals("match") ? r.matchKey : r.searchKey),
+                re,
+                text);
           });
-  }
-
-  private Object operation(String name, String text, Object second) {
-    return switch (name) {
-      case "match" -> match(text);
-      case "search" -> {
-        Matcher m = find(text, 0, flag('y'));
-        yield m == null ? -1d : (double) m.start();
-      }
-      case "split" -> split(text, second);
-      case "replace" -> replace(text, second);
-      default -> throw invalid();
-    };
   }
 
   private static long lastIndex(Realm r, Obj source) {
     return Math.min(9007199254740991L, Math.max(0L, (long) number(r.read(source, "lastIndex"))));
   }
 
-  private static Obj matchAll(Realm r, Obj source, String text) {
+  private static Obj species(Realm r, Obj source) {
     Object ctor = r.read(source, "constructor");
     Obj species = null;
     if (ctor != UNDEFINED) {
@@ -468,11 +575,19 @@ final class Regex extends Obj {
         if (!r.constructor(species)) throw invalid();
       }
     }
+    return species;
+  }
+
+  private static Obj cloneWithFlags(Realm r, Obj source, Obj species, String flags) {
+    return species == null
+        ? (Obj) construct(r, source, flags, false)
+        : r.requireObject(r.constructReflect(species, new Object[] {source, flags}, species));
+  }
+
+  private static Obj matchAll(Realm r, Obj source, String text) {
+    Obj ctor = species(r, source);
     String flags = string(r.read(source, "flags"));
-    Obj matcher =
-        species == null
-            ? (Obj) construct(r, source, flags, false)
-            : r.requireObject(r.constructReflect(species, new Object[] {source, flags}, species));
+    Obj matcher = cloneWithFlags(r, source, ctor, flags);
     r.assign(matcher, "lastIndex", (double) lastIndex(r, source));
     boolean global = flags.contains("g"), unicode = flags.contains("u") || flags.contains("v");
     boolean[] done = {false};
@@ -480,24 +595,15 @@ final class Regex extends Obj {
         true,
         () -> {
           if (done[0]) return r.iteration(UNDEFINED, true);
-          Object fn = r.read(matcher, "exec");
-          Object result =
-              typeOf(fn).equals("function")
-                  ? r.invokeCallback(fn, matcher, text)
-                  : require(matcher).exec(text, false);
+          Obj result = execute(r, matcher, text);
           if (result == null) {
             done[0] = true;
             return r.iteration(UNDEFINED, true);
           }
-          Obj match = r.requireObject(result);
+          Obj match = result;
           if (!global) done[0] = true;
           else if (string(r.read(match, "0")).isEmpty()) {
-            long pos = lastIndex(r, matcher);
-            int advance =
-                unicode && pos < text.length()
-                    ? Character.charCount(text.codePointAt((int) pos))
-                    : 1;
-            r.assign(matcher, "lastIndex", (double) (pos + advance));
+            r.assign(matcher, "lastIndex", (double) advance(text, lastIndex(r, matcher), unicode));
           }
           return r.iteration(match, false);
         });
@@ -582,10 +688,18 @@ final class Regex extends Obj {
               r,
               "[Symbol." + name + "]",
               name.equals("replace") || name.equals("split") ? 2 : 1,
-              (s, a) ->
-                  name.equals("matchAll")
-                      ? matchAll(r, r.requireObject(s), string(arg(a, 0)))
-                      : require(s).operation(name, string(arg(a, 0)), arg(a, 1))));
+              (s, a) -> {
+                Obj receiver = r.requireObject(s);
+                String text = string(arg(a, 0));
+                return switch (name) {
+                  case "matchAll" -> matchAll(r, receiver, text);
+                  case "match" -> match(r, receiver, text);
+                  case "search" -> search(r, receiver, text);
+                  case "split" -> split(r, receiver, text, arg(a, 1));
+                  case "replace" -> replace(r, receiver, text, arg(a, 1));
+                  default -> throw invalid();
+                };
+              }));
       p.setAttributes(sym, Attributes.METHOD);
     }
   }

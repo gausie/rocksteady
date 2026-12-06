@@ -90,7 +90,7 @@ final class RegexSyntax {
     return end;
   }
 
-  private static String groupName(String s, int from, int end) {
+  static String groupName(String s, int from, int end) {
     if (end <= from) reject("Incomplete capture name");
     StringBuilder decoded = new StringBuilder();
     for (int i = from; i < end; i++) {
@@ -122,6 +122,26 @@ final class RegexSyntax {
     return c >= '0' && c <= '9';
   }
 
+  // A name can be reused on mutually exclusive paths, never twice on a single path.
+  private static final class Branch {
+    final Set<String> current = new HashSet<>();
+    final Set<String> previous = new HashSet<>();
+
+    void add(String name) {
+      if (!current.add(name)) reject("Duplicate group name");
+    }
+
+    void alternate() {
+      previous.addAll(current);
+      current.clear();
+    }
+
+    void merge(Branch child) {
+      child.alternate();
+      for (String name : child.previous) add(name);
+    }
+  }
+
   // Check the grammar before lowering. A Java Pattern failure by itself is
   // insufficient evidence of a JavaScript early error.
   private static void structure(String s, boolean unicode, boolean sets) {
@@ -130,7 +150,9 @@ final class RegexSyntax {
     List<Integer> references = new ArrayList<>();
     boolean atom = false;
     int captures = 0, maxReference = 0, cls = 0;
-    boolean hasAlternation = s.indexOf('|') >= 0;
+    boolean named = s.contains("(?<");
+    ArrayDeque<Branch> branches = named ? new ArrayDeque<>() : null;
+    if (named) branches.push(new Branch());
     for (int i = 0; i < s.length(); i++) {
       char c = s.charAt(i);
       if (c == 92) {
@@ -217,7 +239,8 @@ final class RegexSyntax {
         } else if (s.startsWith("(?<", i)) {
           int end = s.indexOf('>', i + 3);
           String name = groupName(s, i + 3, end);
-          if (!names.add(name) && !hasAlternation) reject("Duplicate group name");
+          names.add(name);
+          branches.peek().add(name);
           captures++;
           i = end;
         } else {
@@ -225,12 +248,17 @@ final class RegexSyntax {
           if (colon < 0) reject("Invalid group prefix");
           i = colon;
         }
+        if (named) branches.push(new Branch());
         assertions.push(assertion);
         atom = false;
         continue;
       }
       if (c == ')') {
         if (assertions.isEmpty()) reject("Unmatched closing parenthesis");
+        if (named) {
+          Branch child = branches.pop();
+          branches.peek().merge(child);
+        }
         atom = !assertions.pop();
         continue;
       }
@@ -257,6 +285,7 @@ final class RegexSyntax {
         continue;
       }
       if (unicode && (c == '}' || c == ']')) reject("Unexpected pattern delimiter");
+      if (named && c == '|') branches.peek().alternate();
       atom = c != '|' && c != '$' && c != '^';
     }
     if (!assertions.isEmpty() || cls > 0) reject("Unclosed regular expression group or class");

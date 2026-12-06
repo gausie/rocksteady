@@ -1379,6 +1379,7 @@ public final class Engine {
     }
 
     Object constructReflect(Obj fn, Object[] args, Obj newTarget) {
+      if (fn == newTarget && fn.owner != this) return callRelated(fn, UNDEFINED, args, true);
       if (fn instanceof Reflection p) return boundary(() -> p.invoke(UNDEFINED, args, true));
       Object value;
       if (fn instanceof ErrorConstructor error) value = error.invoke(args);

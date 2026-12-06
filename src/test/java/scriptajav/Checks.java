@@ -699,6 +699,18 @@ public class Checks {
     eq("custom", eval("let e=new TypeError();e.stack='custom';e.stack;"));
     fails("TypeError", () -> eval("new Error().stack=3;"));
     eq(true, eval("let s=Symbol('a');Object(s)[Symbol.toPrimitive]()===s;"));
+    eq("ba", eval("'ab'.replace(/(?<α>a)(?<β>b)/u,'$<β>$<α>');"));
+    eq("b", eval("/(?<x>a)|(?<x>b)/.exec('b').groups.x;"));
+    fails("SyntaxError", () -> eval("new RegExp('(?<x>a)(?:(?<x>b)|c)');"));
+    eq(
+        "1,2,1,2,1,2",
+        eval(
+            "let a=new Uint8Array([1,2,3,4,5,6]);a.constructor={[Symbol.species]:function(n){return"
+                + " new Uint8Array(a.buffer,2,n);}};a.slice(0,4);a.join();"));
+    eq(
+        7d,
+        eval(
+            "RegExp.prototype[Symbol.search].call({lastIndex:0,exec(){return {index:7}}},'abc');"));
     fileChecks();
     typedCalls();
     // Exercise a jump spanning several generated methods in both directions.

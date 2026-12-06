@@ -533,12 +533,12 @@ final class BinaryData {
       t.check();
       size = Math.min(size, t.count() - start);
       if (out.kind == t.kind && size > 0) {
-        System.arraycopy(
-            t.buffer.bytes,
-            t.offset + start * t.kind.bytes,
-            out.buffer.bytes,
-            out.offset,
-            size * t.kind.bytes);
+        int base = t.offset + start * t.kind.bytes, bytes = size * t.kind.bytes;
+        if (t.buffer.bytes == out.buffer.bytes && out.offset > base && out.offset < base + bytes) {
+          // TypedArray.slice reads each byte after earlier writes to a species-provided view.
+          for (int i = 0; i < bytes; i++)
+            out.buffer.bytes[out.offset + i] = t.buffer.bytes[base + i];
+        } else System.arraycopy(t.buffer.bytes, base, out.buffer.bytes, out.offset, bytes);
       } else
         for (int i = 0; i < size; i++) {
           r.tick();
