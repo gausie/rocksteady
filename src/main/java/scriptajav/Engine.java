@@ -1384,6 +1384,8 @@ public final class Engine {
         o.prototype = newTarget.owner.finalizers().prototype;
       } else if (fn != newTarget && value instanceof WeakTarget target) {
         target.prototype = newTarget.owner.weakRefs();
+      } else if (fn != newTarget && value instanceof Shadow shadow) {
+        shadow.prototype = newTarget.owner.shadowRealms();
       }
       return value;
     }
@@ -3620,7 +3622,7 @@ public final class Engine {
       this(budget, Execution.TIERED);
     }
 
-    private ErrorConstructor baseError, suppressedError;
+    private ErrorConstructor baseError, suppressedError, typeErrorConstructor;
 
     void errors() {
       if (baseError != null) return;
@@ -3655,6 +3657,7 @@ public final class Engine {
               "SuppressedError")) {
         var ctor = new ErrorConstructor(this, name, baseError);
         install(name, ctor);
+        if (name.equals("TypeError")) typeErrorConstructor = ctor;
         if (name.equals("SuppressedError")) suppressedError = ctor;
       }
     }
@@ -3744,7 +3747,7 @@ public final class Engine {
       defer("Promise AggregateError", this::promises);
       evalFunction = new Builtin(this, "eval", 1, (self, args) -> evaluate(arg(args, 0), null));
       Cell evalCell = new Cell(false, evalFunction);
-      evalCell.variable = true;
+      evalCell.intrinsic = evalCell.variable = true;
       globals.cells.put("eval", evalCell);
       globalObject.properties.put("eval", evalCell);
       globalObject.setAttributes("eval", Attributes.METHOD);
@@ -3755,6 +3758,7 @@ public final class Engine {
       defer("Iterator", this::iterators);
       for (String name : List.of("Map", "WeakMap", "Set", "WeakSet"))
         defer(name, () -> Keyed.install(this, name));
+      defer("ShadowRealm", this::shadowRealms);
       defer("WeakRef", this::weakRefs);
       defer("FinalizationRegistry", this::finalizers);
       defer("Proxy Reflect", () -> Reflection.install(this));
@@ -3808,7 +3812,7 @@ public final class Engine {
           (self, args) -> {
             throw new Error("TypeError", "Symbol is not a constructor");
           };
-      Map<String, Symbol> registry = new HashMap<>();
+      Map<String, Symbol> registry = symbolRegistry();
       method(
           symbol,
           "for",
@@ -3907,6 +3911,162 @@ public final class Engine {
       bind(name, new NumericHost(callback));
     }
 
+    private Map<String, Symbol> symbolRegistry;
+
+    private Map<String, Symbol> symbolRegistry() {
+      if (symbolRegistry == null) symbolRegistry = new HashMap<>();
+      return symbolRegistry;
+    }
+
+    private String scriptId;
+    private ModuleResolver scriptResolver;
+    private Obj shadowPrototype;
+
+    private static final class Shadow extends Obj {
+      final Realm child;
+      final Graph graph;
+
+      Shadow(Realm parent, Obj proto) {
+        super(parent, proto);
+        child = new Realm(parent.budget, parent.execution);
+        child.symbolRegistry = parent.symbolRegistry();
+        child.scriptResolver = parent.scriptResolver;
+        child.scriptId = parent.scriptId;
+        graph = child.scriptResolver == null ? null : child.new Graph(child.scriptResolver);
+      }
+    }
+
+    private static Error shadowType() {
+      return new Error("TypeError", "Invalid ShadowRealm operation");
+    }
+
+    // Only primitives and newly wrapped callables may cross the boundary.
+    private Object wrapShadow(Realm source, Object value) {
+      try {
+        return wrapShadowValue(source, value);
+      } catch (Error e) {
+        if (e.kind.equals("Cancelled")) throw e;
+        throw shadowType();
+      }
+    }
+
+    private Object wrapShadowValue(Realm source, Object value) {
+      if (value == null
+          || value == UNDEFINED
+          || value instanceof Double
+          || value instanceof Boolean
+          || value instanceof String
+          || value instanceof BigInteger
+          || value instanceof Symbol) return value;
+      if (!(value instanceof Obj obj) || !typeOf(value).equals("function")) throw shadowType();
+      Object size = obj.owns("length") ? source.read(obj, "length") : UNDEFINED;
+      double length = size instanceof Double d && d > 0 ? Math.floor(d) : 0;
+      Object name = source.read(obj, "name");
+      Builtin wrapper =
+          new Builtin(
+              this,
+              name instanceof String s ? s : "",
+              0,
+              (receiver, args) -> {
+                Object self = source.wrapShadow(this, receiver);
+                Object[] wrapped = new Object[args.length];
+                for (int i = 0; i < args.length; i++) wrapped[i] = source.wrapShadow(this, args[i]);
+                return shadowCall(source, () -> source.invokeCallback(obj, self, wrapped));
+              });
+      wrapper.properties.put("length", length);
+      return wrapper;
+    }
+
+    private Object shadowCall(Realm other, Supplier<Object> action) {
+      int suspended = other.nesting;
+      other.nesting = nesting;
+      other.remaining = remaining;
+      try {
+        return other.boundary(() -> wrapShadow(other, action.get()));
+      } catch (Error e) {
+        if (e.kind.equals("Cancelled")) cancel();
+
+        throw shadowType();
+      } finally {
+        remaining = other.remaining;
+        other.nesting = suspended;
+      }
+    }
+
+    private Object shadowEval(Code code) {
+      Frame frame = new Frame(code, new Env(globals), Frame.SCRIPT);
+      frame.receiver = globalObject;
+      frame.pc = 1;
+      enter(frame, code.instructions().getFirst());
+      return execute(frame);
+    }
+
+    private Obj shadowRealms() {
+      if (shadowPrototype != null) return shadowPrototype;
+      Obj proto = shadowPrototype = new Obj(this, objectPrototype);
+      Builtin ctor =
+          new Builtin(
+              this,
+              "ShadowRealm",
+              0,
+              (s, a) -> {
+                throw shadowType();
+              });
+      ctor.construct = (s, a) -> new Shadow(this, proto);
+      ctor.properties.put("prototype", proto);
+      ctor.setAttributes("prototype", Attributes.FIXED);
+      proto.properties.put("constructor", ctor);
+      proto.setAttributes("constructor", Attributes.METHOD);
+      proto.properties.put(tagKey, "ShadowRealm");
+      proto.setAttributes(tagKey, Attributes.INFO);
+      method(
+          proto,
+          "evaluate",
+          1,
+          (s, a) -> {
+            if (!(s instanceof Shadow shadow) || !(arg(a, 0) instanceof String text))
+              throw shadowType();
+            Code code = new Compiler(text).compile();
+            return shadowCall(shadow.child, () -> shadow.child.shadowEval(code));
+          });
+      method(
+          proto,
+          "importValue",
+          2,
+          (s, a) -> {
+            if (!(s instanceof Shadow shadow)) throw shadowType();
+            String spec = string(arg(a, 0));
+            if (!(arg(a, 1) instanceof String name)) throw shadowType();
+            promises();
+            Promise result = new Promise();
+            jobs.addLast(
+                () -> {
+                  try {
+                    Object value =
+                        shadowCall(
+                            shadow.child,
+                            () -> {
+                              if (shadow.graph == null) throw shadowType();
+                              String id =
+                                  shadow.graph.resolver.resolve(shadow.child.scriptId, spec);
+                              ModuleInstance module = shadow.graph.load(id);
+                              Cell binding = module.exports.get(name);
+                              if (binding == null) throw shadowType();
+                              return binding.get();
+                            });
+                    result.resolve(value, false);
+                  } catch (Error e) {
+                    if (e.kind.equals("Cancelled")) throw e;
+                    errors();
+                    result.resolve(typeErrorConstructor.invoke("ShadowRealm import failed"), true);
+                  }
+                });
+            return result;
+          });
+      install("ShadowRealm", ctor);
+      return proto;
+    }
+
     // Only the embedding harness can link realms. Independent Java hosts keep
     // the existing ownership checks for imports, exports and calls.
     private Realm family = this;
@@ -3915,6 +4075,7 @@ public final class Engine {
       check();
       Realm child = new Realm(budget, execution);
       child.family = family;
+      child.symbolRegistry = symbolRegistry();
       Obj record = new Obj(this, objectPrototype);
       record.write("global", child.globalObject);
       child.method(
@@ -3982,7 +4143,8 @@ public final class Engine {
     private void bind(String name, Object value) {
       check();
       boolean intrinsic =
-          value instanceof Deferred
+          name.equals("globalThis")
+              || value instanceof Deferred
               || value instanceof Builtin
               || value instanceof ErrorConstructor;
       Cell cell = new Cell(!intrinsic, value);
@@ -4375,7 +4537,17 @@ public final class Engine {
 
     /** Link a graph supplied by the host. No file or network access is implicit. */
     public Map<String, Object> runModule(String entry, ModuleResolver resolver) {
-      return runGraph(entry, resolver);
+      check();
+      String previous = scriptId;
+      ModuleResolver saved = scriptResolver;
+      try {
+        scriptId = entry;
+        scriptResolver = resolver;
+        return runGraph(entry, resolver);
+      } finally {
+        scriptId = previous;
+        scriptResolver = saved;
+      }
     }
 
     private record DataModule(String id, String type) {}
@@ -4734,18 +4906,28 @@ public final class Engine {
     }
 
     public Object run(Script script, String id, ModuleResolver resolver) {
-      if (!script.dynamicImport) return run(script);
-      return boundary(
-          () -> {
-            // Each script captures its own resolver, while global declarations
-            // remain visible to other scripts and indirect eval in this realm.
-            Env origin = new Env(null);
-            origin.cells.put("@origin", new Cell(true, new Origin(new Graph(resolver), id)));
-            Env env = new Env(origin, globals.cells);
-            Frame f = new Frame(script.code, env, Frame.SCRIPT);
-            f.receiver = globalObject;
-            return execute(f);
-          });
+      check();
+      String previous = scriptId;
+      ModuleResolver saved = scriptResolver;
+      try {
+        scriptId = id;
+        scriptResolver = resolver;
+        if (!script.dynamicImport) return run(script);
+        return boundary(
+            () -> {
+              // Each script captures its own resolver, while global declarations
+              // remain visible to other scripts and indirect eval in this realm.
+              Env origin = new Env(null);
+              origin.cells.put("@origin", new Cell(true, new Origin(new Graph(resolver), id)));
+              Env env = new Env(origin, globals.cells);
+              Frame f = new Frame(script.code, env, Frame.SCRIPT);
+              f.receiver = globalObject;
+              return execute(f);
+            });
+      } finally {
+        scriptId = previous;
+        scriptResolver = saved;
+      }
     }
 
     public Object run(Script script) {

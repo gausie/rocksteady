@@ -672,6 +672,19 @@ public class Checks {
         true,
         eval(
             "Object.getPrototypeOf(Object.getPrototypeOf(''[Symbol.iterator]()))===Iterator.prototype;"));
+    eq(
+        43d,
+        eval(
+            "const r=new ShadowRealm();"
+                + " r.evaluate('globalThis.x=42');r.evaluate('f=>f(x)')(n=>n+1);"));
+    fails("TypeError", () -> eval("new ShadowRealm().evaluate('()=>({})')();"));
+    fails("TypeError", () -> eval("new ShadowRealm().evaluate('o=>1')({});"));
+    fails("SyntaxError", () -> eval("new ShadowRealm().evaluate('with({}){}');"));
+    fails(
+        "Cancelled",
+        () ->
+            new Engine.Realm(500)
+                .run(Engine.compile("new ShadowRealm().evaluate('while(true){}');")));
     fileChecks();
     typedCalls();
     // Exercise a jump spanning several generated methods in both directions.
