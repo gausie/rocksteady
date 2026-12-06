@@ -107,6 +107,33 @@ final class Keyed extends Obj {
     throw invalid();
   }
 
+  static Obj group(Realm r, Obj mapPrototype, Object[] args) {
+    Object items = arg(args, 0), fn = arg(args, 1);
+    if (items == UNDEFINED || items == null || !typeOf(fn).equals("function")) throw invalid();
+    var groups = new LinkedHashMap<Object, List<Object>>();
+    var it = r.new Cursor(items, false);
+    try {
+      for (long i = 0; ; i++) {
+        Object value = it.step(false);
+        if (it.done) break;
+        Object key = r.invokeCallback(fn, UNDEFINED, value, (double) i);
+        key = mapPrototype == null ? propertyKey(key) : normalize(key);
+        groups.computeIfAbsent(key, k -> new ArrayList<>()).add(value);
+      }
+    } catch (Error e) {
+      it.closeAbrupt(e);
+      throw e;
+    }
+    Obj out = mapPrototype == null ? new Obj(r, null) : new Keyed(r, mapPrototype, true, false);
+    groups.forEach(
+        (key, values) -> {
+          Obj array = r.elements(values.toArray());
+          if (out instanceof Keyed map) map.put(key, array);
+          else out.properties.put(key, array);
+        });
+    return out;
+  }
+
   static void install(Realm r, String name) {
     boolean map = name.endsWith("Map"), weak = name.startsWith("Weak");
     Obj p = new Obj(r, r.objectPrototype);
@@ -119,6 +146,7 @@ final class Keyed extends Obj {
               throw invalid();
             });
     r.install(name, c);
+    if (map && !weak) r.method(c, "groupBy", 2, (s, args) -> group(r, p, args));
     c.properties.put("prototype", p);
     p.properties.put("constructor", c);
     p.setAttributes("constructor", Attributes.METHOD);

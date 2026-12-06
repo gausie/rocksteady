@@ -13,6 +13,18 @@ final class Globals {
       Pattern.compile(
           "[+-]?(?:Infinity|(?:[0-9]++(?:[.][0-9]*+)?|[.][0-9]++)(?:[Ee][+-]?[0-9]++)?)");
 
+  static String precision(double n, Object precision) {
+    if (precision == UNDEFINED) return display(n);
+    int p = integer(precision);
+    if (!Double.isFinite(n)) return display(n);
+    if (p < 1 || p > 100) throw new Error("RangeError", "Invalid precision");
+    BigDecimal rounded =
+        new BigDecimal(Math.abs(n)).round(new MathContext(p, RoundingMode.HALF_UP));
+    int exponent = rounded.signum() == 0 ? 0 : rounded.precision() - rounded.scale() - 1;
+    if (exponent < -6 || exponent >= p) return formatDecimal(n, (double) (p - 1), true);
+    return (n < 0 ? "-" : "") + rounded.setScale(p - 1 - exponent).toPlainString();
+  }
+
   static String formatDecimal(double n, Object fraction, boolean exponential) {
     int digits = fraction == UNDEFINED ? 0 : integer(fraction);
     if (exponential && !Double.isFinite(n)) return display(n);

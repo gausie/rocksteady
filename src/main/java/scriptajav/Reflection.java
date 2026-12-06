@@ -22,7 +22,8 @@ final class Reflection extends Obj {
     super(r, null);
     target = r.requireObject(arg(a, 0));
     handler = r.requireObject(arg(a, 1));
-    prototype = target.prototype;
+    // A proxy has no ordinary prototype slot. Following a cached target prototype
+    // here can form cycles even when the ordinary portion of the chain is acyclic.
     callable = typeOf(target).equals("function");
   }
 
@@ -71,7 +72,7 @@ final class Reflection extends Obj {
     return r.read(o, key);
   }
 
-  private Object fetch(Object key, Object receiver) {
+  Object fetch(Object key, Object receiver) {
     Object fn = trap("get");
     if (fn == null) return read(owner, target, key, receiver);
     Object value = owner.invokeCallback(fn, handler, target, key, receiver);

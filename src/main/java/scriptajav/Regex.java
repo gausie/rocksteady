@@ -214,7 +214,7 @@ final class Regex extends Obj {
     throw invalid();
   }
 
-  private static boolean isRegExp(Realm r, Object source) {
+  static boolean isRegExp(Realm r, Object source) {
     if (!(source instanceof Obj obj)) return false;
     Object match = r.read(obj, r.matchKey);
     return match == UNDEFINED ? obj instanceof Regex : truth(match);

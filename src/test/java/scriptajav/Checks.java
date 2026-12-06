@@ -301,6 +301,21 @@ public class Checks {
     eq("now", eval("new Intl.RelativeTimeFormat('en',{numeric:'auto'}).format(0,'seconds');"));
     eq("za 2 dni", eval("new Intl.RelativeTimeFormat('pl').format(2,'day');"));
     eq("a, b, & c", eval("new Intl.ListFormat('en',{style:'short'}).format(['a','b','c']);"));
+    eq(
+        true,
+        eval(
+            "let g=Object.groupBy([1,2,3],n=>n===2?'__proto__':'x');Object.getPrototypeOf(g)===null&&g.x.length===2&&g.__proto__[0]===2;"));
+    eq(2d, eval("let k={};Map.groupBy([1,2],()=>k).get(k).length;"));
+    eq("1.00e+3", eval("(999.75).toPrecision(3);"));
+    eq("<a href=\"a&quot;b\">x</a>", eval("'x'.link('a\"b');"));
+    eq(
+        true,
+        eval(
+            "let o={};o.__defineGetter__('answer',()=>42);o.answer===42&&Object.getPrototypeOf(o)===o.__proto__;"));
+    eq(0d, eval("'ä'.localeCompare('a\\u0308');"));
+    fails("TypeError", () -> eval("'test'.includes(/t/);"));
+    fails("TypeError", () -> eval("Object.setPrototypeOf(Object.prototype,{});"));
+    fails("TypeError", () -> eval("Object.freeze(new Int32Array(2));"));
     eq("group", eval("new Intl.NumberFormat('en-US').formatToParts(1234.5)[1].type;"));
     fails("RangeError", () -> eval("new Intl.NumberFormat('en',{maximumFractionDigits:-1});"));
     eq(

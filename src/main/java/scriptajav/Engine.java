@@ -584,31 +584,36 @@ public final class Engine {
         setAttributes(key, Attributes.DEFAULT);
       if (array) {
         if (key.equals("length")) {
-          double size = number(value);
-          if (!(size >= 0 && size <= 4294967295L && size == Math.floor(size)))
-            throw new Error("RangeError", "Invalid array length");
-          if (size < (double) properties.get("length")) {
-            long barrier = -1;
-            if (flags != null)
-              for (var attr : flags.entrySet())
-                if (!attr.getValue().configurable)
-                  barrier = Math.max(barrier, index(attr.getKey()));
-            double limit = Math.max(size, barrier + 1);
-            properties.keySet().removeIf(k -> index(k) >= limit);
-            if (flags != null) flags.keySet().removeIf(k -> index(k) >= limit);
-            if (limit > size) {
-              properties.put("length", limit);
-              if (strict) throw new Error("TypeError", "Cannot delete array element");
-              return;
-            }
-          }
-          value = size + 0d;
+          setLength(value, strict, false);
+          return;
         } else {
           long i = index(key);
           if (i >= (double) properties.get("length")) properties.put("length", i + 1d);
         }
       }
       properties.put(key, value);
+    }
+
+    private void setLength(Object value, boolean strict, boolean lock) {
+      double size = number(value);
+      if (!(size >= 0 && size <= 4294967295L && size == Math.floor(size)))
+        throw new Error("RangeError", "Invalid array length");
+      if (size < (double) properties.get("length")) {
+        long barrier = -1;
+        if (flags != null)
+          for (var attr : flags.entrySet())
+            if (!attr.getValue().configurable) barrier = Math.max(barrier, index(attr.getKey()));
+        double limit = Math.max(size, barrier + 1);
+        properties.keySet().removeIf(k -> index(k) >= limit);
+        if (flags != null) flags.keySet().removeIf(k -> index(k) >= limit);
+        if (limit > size) {
+          properties.put("length", limit);
+          if (lock) setAttributes("length", Attributes.FIXED);
+          if (strict) throw new Error("TypeError", "Cannot delete array element");
+          return;
+        }
+      }
+      properties.put("length", size + 0d);
     }
 
     final Map<Object, Object> properties = new LinkedHashMap<>();
@@ -640,6 +645,7 @@ public final class Engine {
     boolean has(Object key) {
       for (Obj current = this; current != null; current = current.prototype) {
         if (current instanceof Realm.ModuleNamespace ns) ns.observe(key);
+        if (current instanceof Reflection proxy) return proxy.has(key);
         if (current.properties.containsKey(key)) return true;
       }
       return false;
@@ -648,6 +654,7 @@ public final class Engine {
     Object get(Object key) {
       for (Obj current = this; current != null; current = current.prototype) {
         if (current instanceof Realm.ModuleNamespace ns) ns.observe(key);
+        if (current instanceof Reflection proxy) return proxy.fetch(key, this);
         if (current.properties.containsKey(key)) return current.properties.get(key);
       }
       return UNDEFINED;
@@ -1386,7 +1393,9 @@ public final class Engine {
       Object value;
       if (fn instanceof ErrorConstructor error) value = error.invoke(args);
       else if (fn instanceof Builtin b) {
-        if (b.construct != null) value = b.construct.apply(UNDEFINED, args);
+        if (b == objectConstructor && fn != newTarget)
+          value = new Obj(this, newTarget.owner.objectPrototype);
+        else if (b.construct != null) value = b.construct.apply(UNDEFINED, args);
         else if (b == arrayConstructor || b == objectConstructor)
           value = b.body.apply(UNDEFINED, args);
         else if (b == promiseConstructor) value = constructPromise(arg(args, 0));
@@ -1415,6 +1424,13 @@ public final class Engine {
         o.prototype = newTarget.owner.finalizers().prototype;
       } else if (fn != newTarget && value instanceof WeakTarget target) {
         target.prototype = newTarget.owner.weakRefs();
+      } else if (fn != newTarget && value instanceof Box wrapper) {
+        wrapper.prototype =
+            wrapper.value instanceof String
+                ? newTarget.owner.stringPrototype
+                : wrapper.value instanceof Boolean
+                    ? newTarget.owner.booleanPrototype
+                    : newTarget.owner.numberPrototype;
       } else if (fn != newTarget && value instanceof Intl.Value formatted) {
         formatted.prototype = newTarget.owner.international().prototypes.get(formatted.kind);
       } else if (fn != newTarget && value instanceof Shadow shadow) {
@@ -2109,14 +2125,13 @@ public final class Engine {
           && Obj.index(key) >= (double) target.properties.get("length")
           && !target.attributes("length").writable)
         throw new Error("TypeError", "Read-only array length");
-      target.write(key, value);
+      if (target.array && key.equals("length")) target.setLength(value, true, !writable);
+      else target.write(key, value);
       target.setAttributes(key, new Attributes(writable, enumerable, configurable));
     }
 
     private List<Object> keys(Obj o) {
-      List<Object> result = new ArrayList<>(o.ownNames());
-      for (Object key : o.properties.keySet()) if (key instanceof Symbol) result.add(key);
-      return result;
+      return Reflection.keys(o);
     }
 
     private Obj defineMany(Obj target, Object descriptors) {
@@ -2130,6 +2145,32 @@ public final class Engine {
 
     private Object integrity(Object value, boolean freeze, boolean test) {
       if (!(value instanceof Obj o)) return test ? true : value;
+      if (o instanceof Reflection || o instanceof BinaryData.Typed) {
+        boolean result = Reflection.extensions(o, !test);
+        if (test && result) return false;
+        if (!test && !result) throw new Error("TypeError", "Cannot prevent extensions");
+        if (!test && o instanceof BinaryData.Typed t && t.buffer.maximum >= 0 && !t.buffer.shared)
+          throw new Error("TypeError", "Resizable typed array");
+        for (Object key : keys(o)) {
+          Object current = test || freeze ? Reflection.desc(o, key) : UNDEFINED;
+          if ((test || freeze) && current == UNDEFINED) continue;
+          if (test) {
+            Obj desc = (Obj) current;
+            if (truth(desc.get("configurable")) || freeze && truth(desc.get("writable")))
+              return false;
+          } else {
+            if (o instanceof BinaryData.Typed t && t.indexed(key)) {
+              if (freeze) throw new Error("TypeError", "Cannot freeze typed array elements");
+              continue;
+            }
+            Obj desc = new Obj(this, null);
+            desc.properties.put("configurable", false);
+            if (freeze && ((Obj) current).owns("value")) desc.properties.put("writable", false);
+            define(o, key, desc);
+          }
+        }
+        return test ? true : o;
+      }
       if (test && o.extensible) return false;
       o.extensible = false;
       for (Object key : keys(o)) {
@@ -2185,22 +2226,20 @@ public final class Engine {
             Object v = arg(a, 0), proto = arg(a, 1);
             if (v == null || v == UNDEFINED || proto != null && !(proto instanceof Obj))
               throw new Error("TypeError", "Invalid prototype");
-            if (v instanceof Reflection proxy) {
-              if (!Reflection.setProto(proxy, proto))
-                throw new Error("TypeError", "Invalid prototype");
-            } else if (v instanceof Obj o && o.prototype != proto) {
-              if (!o.extensible) throw new Error("TypeError", "Non-extensible");
-              for (Obj p = (Obj) proto; p != null; p = p.prototype)
-                if (p == o) throw new Error("TypeError", "Prototype cycle");
-              o.prototype = (Obj) proto;
-            }
+            if (v instanceof Obj object && !Reflection.setProto(object, proto))
+              throw new Error("TypeError", "Invalid prototype");
             return v;
           });
       method(
           objectPrototype,
           "toLocaleString",
           0,
-          (s, a) -> invokeCallback(read(box(s), "toString"), s));
+          (s, a) -> {
+            Object value = box(s).get("toString");
+            if (value instanceof Accessor acc)
+              value = acc.read() == null ? UNDEFINED : invokeCallback(acc.read(), s);
+            return invokeCallback(value, s);
+          });
       method(
           objectPrototype,
           "isPrototypeOf",
@@ -2208,7 +2247,10 @@ public final class Engine {
           (self, a) -> {
             if (!(arg(a, 0) instanceof Obj obj)) return false;
             Obj proto = box(self);
-            for (Obj p = obj.prototype; p != null; p = p.prototype) if (p == proto) return true;
+            for (Obj p = Reflection.proto(obj); p != null; p = Reflection.proto(p)) {
+              tick();
+              if (p == proto) return true;
+            }
             return false;
           });
       method(
@@ -2237,7 +2279,10 @@ public final class Engine {
           1,
           (self, a) -> {
             Obj src = box(arg(a, 0)), out = new Obj(this, objectPrototype);
-            for (Object key : keys(src)) out.write(key, descriptor(src, key));
+            for (Object key : keys(src)) {
+              Object desc = Reflection.desc(src, key);
+              if (desc != UNDEFINED) out.properties.put(key, desc);
+            }
             return out;
           });
       for (String name : List.of("entries", "values"))
@@ -2255,6 +2300,7 @@ public final class Engine {
                 }
               return elements(values.toArray());
             });
+      method(objectConstructor, "groupBy", 2, (s, args) -> Keyed.group(this, null, args));
       method(
           objectConstructor,
           "fromEntries",
@@ -2268,11 +2314,11 @@ public final class Engine {
                 if (!iter.done) {
                   Obj pair = requireObject(item);
                   Object key = read(pair, "0"), value = read(pair, "1");
-                  target.write(propertyKey(key), value);
+                  target.properties.put(propertyKey(key), value);
                 }
               }
             } catch (Error e) {
-              if (!e.kind.equals("Cancelled")) iter.close();
+              iter.closeAbrupt(e);
               throw e;
             }
             return target;
@@ -2415,13 +2461,51 @@ public final class Engine {
           objectPrototype,
           "hasOwnProperty",
           1,
-          (self, args) -> box(self).owns(propertyKey(arg(args, 0))));
+          (self, args) -> {
+            Object key = propertyKey(arg(args, 0));
+            return box(self).owns(key);
+          });
       method(
           objectPrototype,
           "propertyIsEnumerable",
           1,
           (self, args) -> box(self).enumerable(propertyKey(arg(args, 0))));
+      objectPrototype.properties.put(
+          "__proto__",
+          new Accessor(
+              new Builtin(this, "get __proto__", 0, (s, a) -> Reflection.proto(box(s))),
+              new Builtin(
+                  this,
+                  "set __proto__",
+                  1,
+                  (s, a) -> {
+                    if (s == null || s == UNDEFINED)
+                      throw new Error("TypeError", "Missing receiver");
+                    Object proto = arg(a, 0);
+                    if (s instanceof Obj object
+                        && (proto == null || proto instanceof Obj)
+                        && !Reflection.setProto(object, proto))
+                      throw new Error("TypeError", "Invalid prototype");
+                    return UNDEFINED;
+                  })));
+      objectPrototype.setAttributes("__proto__", Attributes.INFO);
       for (boolean getter : List.of(true, false)) {
+        method(
+            objectPrototype,
+            getter ? "__defineGetter__" : "__defineSetter__",
+            2,
+            (s, args) -> {
+              Obj object = box(s);
+              Object fn = arg(args, 1);
+              if (!typeOf(fn).equals("function")) throw new Error("TypeError", "Invalid accessor");
+              Object key = propertyKey(arg(args, 0));
+              Obj desc = new Obj(this, null);
+              desc.properties.put(getter ? "get" : "set", fn);
+              desc.properties.put("enumerable", true);
+              desc.properties.put("configurable", true);
+              define(object, key, desc);
+              return UNDEFINED;
+            });
         method(
             objectPrototype,
             getter ? "__lookupGetter__" : "__lookupSetter__",
@@ -2445,7 +2529,12 @@ public final class Engine {
             if (self == null) return "[object Null]";
             if (self == UNDEFINED) return "[object Undefined]";
             Obj target = box(self);
-            Object v = self instanceof Box b ? b.value : self;
+            Object v =
+                self == stringPrototype
+                    ? ""
+                    : self == numberPrototype
+                        ? 0d
+                        : self == booleanPrototype ? false : self instanceof Box b ? b.value : self;
             String name =
                 Reflection.isArray(target)
                     ? "Array"
@@ -2615,6 +2704,7 @@ public final class Engine {
       ctor.construct = (self, a) -> box(a.length == 0 ? "" : string(a[0]));
       ctor.properties.put("prototype", stringPrototype);
       stringPrototype.properties.put("constructor", ctor);
+      stringPrototype.setAttributes("constructor", Attributes.METHOD);
       stringPrototype.properties.put("length", 0d);
       method(ctor, "fromCharCode", 1, (self, args) -> characters(args, false));
       method(ctor, "fromCodePoint", 1, (self, args) -> characters(args, true));
@@ -2662,6 +2752,9 @@ public final class Engine {
                           : string(self);
               int size = s.length();
               Object first = arg(args, 0), second = arg(args, 1);
+              if ((name.equals("startsWith") || name.equals("endsWith") || name.equals("includes"))
+                  && Regex.isRegExp(this, first))
+                throw new Error("TypeError", "Invalid search string");
               return switch (name) {
                 case "charAt", "charCodeAt", "codePointAt", "at" -> {
                   int i = integer(first);
@@ -3431,7 +3524,7 @@ public final class Engine {
       install("Number", num);
       wrapper(num, numberPrototype, 0d);
       Globals.numbers(this, num);
-      for (String format : List.of("toFixed", "toExponential"))
+      for (String format : List.of("toFixed", "toExponential", "toPrecision"))
         method(
             numberPrototype,
             format,
@@ -3440,6 +3533,7 @@ public final class Engine {
               Object value = self == numberPrototype ? 0d : self instanceof Box b ? b.value : self;
               if (!(value instanceof Double n))
                 throw new Error("TypeError", "Invalid number receiver");
+              if (format.equals("toPrecision")) return Globals.precision(n, arg(args, 0));
               return Globals.formatDecimal(n, arg(args, 0), format.equals("toExponential"));
             });
       for (Obj proto : List.of(numberPrototype, bigIntPrototype))
@@ -3495,6 +3589,8 @@ public final class Engine {
       math.properties.put("SQRT1_2", Math.sqrt(.5));
       math.properties.put("SQRT2", Math.sqrt(2));
       for (Object key : math.properties.keySet()) math.setAttributes(key, Attributes.FIXED);
+      math.properties.put(tagKey, "Math");
+      math.setAttributes(tagKey, Attributes.INFO);
       method(math, "random", 0, (self, args) -> Math.random());
       for (String name :
           List.of(
@@ -5366,6 +5462,15 @@ public final class Engine {
         }
         done = true;
         return UNDEFINED;
+      }
+
+      void closeAbrupt(Error cause) {
+        if (stepping || cause.kind.equals("Cancelled")) return;
+        try {
+          close();
+        } catch (Error e) {
+          if (e.kind.equals("Cancelled")) throw e;
+        }
       }
 
       void close() {

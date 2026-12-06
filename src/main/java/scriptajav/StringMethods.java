@@ -32,6 +32,55 @@ final class StringMethods {
     Obj p = r.stringPrototype;
     for (String name :
         List.of(
+            "anchor",
+            "big",
+            "blink",
+            "bold",
+            "fixed",
+            "fontcolor",
+            "fontsize",
+            "italics",
+            "link",
+            "small",
+            "strike",
+            "sub",
+            "sup")) {
+      String tag =
+          switch (name) {
+            case "anchor", "link" -> "a";
+            case "bold" -> "b";
+            case "italics" -> "i";
+            case "fixed" -> "tt";
+            case "fontcolor", "fontsize" -> "font";
+            default -> name;
+          };
+      String attribute =
+          switch (name) {
+            case "anchor" -> "name";
+            case "link" -> "href";
+            case "fontcolor" -> "color";
+            case "fontsize" -> "size";
+            default -> null;
+          };
+      r.method(
+          p,
+          name,
+          attribute == null ? 0 : 1,
+          (self, args) -> {
+            if (self == null || self == UNDEFINED)
+              throw new Error("TypeError", "Missing string receiver");
+            String text = string(self);
+            String attr =
+                attribute == null
+                    ? ""
+                    : " " + attribute + "=\"" + string(arg(args, 0)).replace("\"", "&quot;") + "\"";
+            if ((long) text.length() + attr.length() + 2 * tag.length() + 5 > LIMIT) throw range();
+            return "<" + tag + attr + ">" + text + "</" + tag + ">";
+          });
+    }
+    for (String name :
+        List.of(
+            "localeCompare",
             "trim",
             "trimStart",
             "trimEnd",
@@ -50,7 +99,7 @@ final class StringMethods {
       int length =
           switch (name) {
             case "split", "replace", "replaceAll", "substr" -> 2;
-            case "concat", "lastIndexOf", "repeat" -> 1;
+            case "localeCompare", "concat", "lastIndexOf", "repeat" -> 1;
             default -> 0;
           };
       r.method(
@@ -61,6 +110,11 @@ final class StringMethods {
             if (self == null || self == UNDEFINED)
               throw new Error("TypeError", "Missing string receiver");
             Object first = arg(args, 0), second = arg(args, 1);
+            if (name.equals("replaceAll") && Regex.isRegExp(r, first)) {
+              Object flags = r.read((Obj) first, "flags");
+              if (flags == UNDEFINED || flags == null || !string(flags).contains("g"))
+                throw new Error("TypeError", "Expected global RegExp");
+            }
             if (first instanceof Obj obj && (name.equals("split") || name.startsWith("replace"))) {
               Object fn = r.read(obj, name.equals("split") ? r.splitKey : r.replaceKey);
               if (fn != null && fn != UNDEFINED) return r.invokeCallback(fn, first, self, second);
@@ -68,6 +122,7 @@ final class StringMethods {
             String s = self == p ? "" : string(self);
             int n = s.length();
             return switch (name) {
+              case "localeCompare" -> r.international().compare(s, string(first), args);
               case "trim", "trimStart", "trimEnd" ->
                   trim(s, !name.equals("trimEnd"), !name.equals("trimStart"));
               case "concat" -> {

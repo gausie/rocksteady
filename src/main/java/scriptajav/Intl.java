@@ -365,6 +365,11 @@ final class Intl {
     return new Value(r.objectPrototype, "DateTimeFormat", arg(args, 0), defaults).date(t, null);
   }
 
+  Object compare(String left, String right, Object[] args) {
+    return new Value(r.objectPrototype, "Collator", arg(args, 1), arg(args, 2))
+        .run("compare", new Object[] {left, right});
+  }
+
   Object format(Object v, Object[] args) {
     return new Value(r.objectPrototype, "NumberFormat", arg(args, 0), arg(args, 1))
         .numeric(v, null);
@@ -1545,6 +1550,7 @@ final class Intl {
       if (n.equals("compare")) {
         String a = string(x), b = string(y);
         Collator c = Collator.getInstance(locale);
+        c.setDecomposition(Collator.CANONICAL_DECOMPOSITION);
         c.setStrength(
             switch (getOption("sensitivity")) {
               case "base" -> 0;
