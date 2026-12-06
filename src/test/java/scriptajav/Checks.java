@@ -290,6 +290,17 @@ public class Checks {
     eq("ltr", eval("new Intl.Locale('ar-Latn').getTextInfo().direction;"));
     eq(true, eval("new Intl.Locale('en-US').getTimeZones().includes('America/New_York');"));
     fails("RangeError", () -> eval("new Intl.Locale('en',{variants:'fonipa-FONIPA'});"));
+    eq(
+        "-0:03:04.12",
+        eval(
+            "new Intl.DurationFormat('en',{style:'digital',fractionalDigits:2}).format('-PT3M4.129S');"));
+    eq(
+        "0:00:01.000000001",
+        eval("Temporal.Duration.from('PT1.000000001S').toLocaleString('en',{style:'digital'});"));
+    eq("second", eval("new Intl.DurationFormat('en').formatToParts({seconds:2})[0].unit;"));
+    eq("now", eval("new Intl.RelativeTimeFormat('en',{numeric:'auto'}).format(0,'seconds');"));
+    eq("za 2 dni", eval("new Intl.RelativeTimeFormat('pl').format(2,'day');"));
+    eq("a, b, & c", eval("new Intl.ListFormat('en',{style:'short'}).format(['a','b','c']);"));
     eq("group", eval("new Intl.NumberFormat('en-US').formatToParts(1234.5)[1].type;"));
     fails("RangeError", () -> eval("new Intl.NumberFormat('en',{maximumFractionDigits:-1});"));
     eq(

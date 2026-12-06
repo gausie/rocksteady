@@ -776,12 +776,10 @@ final class Temporal {
           "([+-]?)P(?:([0-9]+)Y)?(?:([0-9]+)M)?(?:([0-9]+)W)?(?:([0-9]+)D)?(?:T(?:([0-9]+(?:[.,][0-9]{1,9})?)H)?(?:([0-9]+(?:[.,][0-9]{1,9})?)M)?(?:([0-9]+(?:[.,][0-9]{1,9})?)S)?)?",
           Pattern.CASE_INSENSITIVE);
 
-  private Value durationFrom(Object source, Value prior) {
-    long[] v = prior == null ? new long[10] : prior.duration.clone();
-    if (prior == null && source instanceof Value t && t.duration != null)
-      return duration(t.duration.clone());
+  static long[] parseDuration(String text) {
+    long[] v = new long[10];
     boolean any = false;
-    if (source instanceof String text && prior == null) {
+    try {
       Matcher m = DURATION.matcher(text);
       if (text.length() > 256 || !m.matches() || text.endsWith("T") || text.endsWith("t"))
         throw range();
@@ -805,6 +803,19 @@ final class Temporal {
         }
       }
       if (!any) throw range();
+    } catch (ArithmeticException e) {
+      throw range();
+    }
+    return v;
+  }
+
+  private Value durationFrom(Object source, Value prior) {
+    long[] v = prior == null ? new long[10] : prior.duration.clone();
+    if (prior == null && source instanceof Value t && t.duration != null)
+      return duration(t.duration.clone());
+    boolean any = false;
+    if (source instanceof String text && prior == null) {
+      return duration(parseDuration(text));
     } else {
       Obj obj = r.requireObject(source);
       for (int i : new int[] {3, 4, 8, 7, 5, 1, 9, 6, 2, 0}) {
@@ -1347,7 +1358,6 @@ final class Temporal {
       case "toJSON":
         return format(t, name.equals("toString") ? x : UNDEFINED);
       case "toLocaleString":
-        if (k.equals(DUR)) return format(t, UNDEFINED);
         return r.international().localTemporal(t, a);
       case "equals":
         {

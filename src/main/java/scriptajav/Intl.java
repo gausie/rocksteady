@@ -127,6 +127,8 @@ final class Intl {
   private static final String FIELDS =
       "years months weeks days hours minutes seconds milliseconds microseconds nanoseconds";
 
+  private static final String[] DURATION_UNITS = FIELDS.split(" ");
+
   private static Error bad() {
     return new Error("RangeError", "Invalid internationalization option");
   }
@@ -330,6 +332,9 @@ final class Intl {
   }
 
   Object localTemporal(Temporal.Value t, Object[] args) {
+    if (t.duration != null)
+      return new Value(r.objectPrototype, "DurationFormat", arg(args, 0), arg(args, 1))
+          .duration(t, null);
     Value formatter = new Value(r.objectPrototype, "DateTimeFormat", arg(args, 0), arg(args, 1));
     if (t.kind.equals("ZonedDateTime")) {
       if (formatter.explicitZone) throw type();
@@ -489,9 +494,7 @@ final class Intl {
         r.method(
             p,
             n,
-            n.contains("Range") || k.equals("RelativeTimeFormat")
-                ? 2
-                : n.equals("format") && k.equals("ListFormat") ? 0 : 1,
+            n.contains("Range") || k.equals("RelativeTimeFormat") ? 2 : 1,
             (s, a) -> check(s, k).run(n, a));
   }
 
@@ -500,7 +503,7 @@ final class Intl {
     Locale locale;
     Obj opts;
     Builtin bound;
-    Map<String, Object> settings = new LinkedHashMap<>();
+    LinkedHashMap<String, Object> settings = new LinkedHashMap<>();
 
     String setting(String n, String def, String choices) {
       String s = opt(opts, n, def, choices);
@@ -708,7 +711,13 @@ final class Intl {
       opts =
           options(
               options,
-              List.of("DateTimeFormat", "Collator", "PluralRules", "NumberFormat").contains(k));
+              List.of(
+                      "DateTimeFormat",
+                      "Collator",
+                      "PluralRules",
+                      "NumberFormat",
+                      "RelativeTimeFormat")
+                  .contains(k));
       matcher(opts, "localeMatcher", "lookup");
       locale =
           list.stream()
@@ -734,6 +743,7 @@ final class Intl {
           numbering();
           style("long");
           setting("numeric", "always", "always auto");
+          settings.putLast("numberingSystem", getOption("numberingSystem"));
         }
         case "Segmenter" -> setting("granularity", "grapheme", "grapheme word sentence");
         case "DisplayNames" -> {
@@ -746,21 +756,32 @@ final class Intl {
         case "DurationFormat" -> {
           numbering();
           String st = setting("style", "short", "long short narrow digital");
-          for (String f : FIELDS.split(" ")) {
-            boolean time = f.matches("hours|minutes|seconds");
-            String mode =
-                setting(
-                    f,
-                    st.equals("digital") ? (time ? "2-digit" : "short") : st,
-                    "long short narrow"
-                        + (time
-                            ? " numeric 2-digit"
-                            : f.matches("milliseconds|microseconds|nanoseconds")
-                                ? " numeric"
-                                : ""));
-            setting(f + "Display", mode.equals("2-digit") ? "always" : "auto", "always auto");
+          boolean chain = false;
+          for (int i = 0; i < DURATION_UNITS.length; i++) {
+            String field = DURATION_UNITS[i];
+            boolean clock = i >= 4 && i <= 6, sub = i >= 7;
+            String allowed =
+                "long short narrow" + (clock ? " numeric 2-digit" : sub ? " numeric" : "");
+            String mode = opt(opts, field, null, allowed);
+            String display = mode == null ? "auto" : "always";
+            if (mode == null) {
+              if (st.equals("digital")) {
+                mode = i < 4 ? "short" : "numeric";
+                if (clock) display = "always";
+              } else mode = chain ? "numeric" : st;
+            }
+            boolean numeric = mode.equals("numeric") || mode.equals("2-digit");
+            if (chain && !numeric) throw bad();
+            if (chain && clock) mode = "2-digit";
+            if (sub && numeric) display = "auto";
+            settings.put(field, mode);
+            String show = setting(field + "Display", display, "always auto");
+            if (sub && numeric && show.equals("always")) throw bad();
+            chain = numeric;
           }
-          digits("fractionalDigits", 0, 9, 0);
+          Object precision = r.read(opts, "fractionalDigits");
+          if (precision != UNDEFINED)
+            settings.put("fractionalDigits", (double) boundDigit(precision, 0, 9, 0));
         }
         case "DateTimeFormat" -> dateOptions();
         default -> numericOptions();
@@ -779,7 +800,9 @@ final class Intl {
     }
 
     void numbering() {
-      if (kind.equals("NumberFormat") || kind.equals("RelativeTimeFormat")) {
+      if (kind.equals("NumberFormat")
+          || kind.equals("RelativeTimeFormat")
+          || kind.equals("DurationFormat")) {
         String ext = locale.getUnicodeLocaleType("nu");
         String requested = opt(opts, "numberingSystem", null, null);
         if (requested != null && !requested.matches("[A-Za-z0-9]{3,8}(-[A-Za-z0-9]{3,8})*"))
@@ -1406,6 +1429,13 @@ final class Intl {
       if (!full)
         return switch (unit) {
           case "kilometer" -> lang.equals("zh") ? "公里" : "km";
+          case "day" -> lang.equals("en") && plural ? "days" : "day";
+          case "year" -> "yr";
+          case "month" -> "mo";
+          case "week" -> "wk";
+          case "millisecond" -> "ms";
+          case "microsecond" -> "μs";
+          case "nanosecond" -> "ns";
           case "hour" -> lang.equals("zh") ? "小時" : "h";
           case "percent" -> "%";
           case "kilogram" -> "kg";
@@ -1490,25 +1520,6 @@ final class Intl {
 
     String single(Object x, Object unit) {
       switch (kind) {
-        case "RelativeTimeFormat":
-          {
-            double d = number(x);
-            String u = string(unit).replaceFirst("s$", "");
-            if (!Double.isFinite(d) || !u.matches("second|minute|hour|day|week|month|quarter|year"))
-              throw bad();
-            if (getOption("numeric").equals("auto")
-                && u.equals("day")
-                && Math.abs(d) <= 1
-                && d == Math.rint(d)) return d == 0 ? "today" : d < 0 ? "yesterday" : "tomorrow";
-            String val =
-                Digits.localize(
-                        NumberFormat.getNumberInstance(locale).format(Math.abs(d)),
-                        getOption("numberingSystem"))
-                    + " "
-                    + u
-                    + (Math.abs(d) == 1 ? "" : "s");
-            return Double.compare(d, 0) < 0 ? val + " ago" : "in " + val;
-          }
         case "PluralRules":
           {
             double d = Math.abs(number(x));
@@ -1523,47 +1534,6 @@ final class Intl {
                 default -> "other";
               };
             return d == 1 ? "one" : "other";
-          }
-        case "ListFormat":
-          {
-            List<String> items = new ArrayList<>();
-            if (x != UNDEFINED) {
-              var it = r.new Cursor(x, false);
-              while (true) {
-                r.tick();
-                Object v = it.step(false);
-                if (it.done) break;
-                if (!(v instanceof String)) throw type();
-                items.add((String) v);
-              }
-            }
-            if (items.size() < 2 || getOption("type").equals("unit"))
-              return String.join(", ", items);
-            String last = items.removeLast();
-            return String.join(", ", items)
-                + (items.size() > 1 ? "," : "")
-                + (getOption("type").equals("disjunction") ? " or " : " and ")
-                + last;
-          }
-        case "DurationFormat":
-          {
-            Obj o = r.requireObject(x);
-            boolean any = false;
-            List<String> parts = new ArrayList<>();
-            int sign = 0;
-            for (String n : FIELDS.split(" ")) {
-              Object v = r.read(o, n);
-              if (v == UNDEFINED) continue;
-              any = true;
-              double d = number(v);
-              if (!Double.isFinite(d) || d != Math.rint(d) || d * sign < 0) throw bad();
-              if (d != 0) sign = (int) Math.signum(d);
-              if (d != 0 || "always".equals(getOption(n + "Display")))
-                parts.add(
-                    display(d) + " " + (Math.abs(d) == 1 ? n.substring(0, n.length() - 1) : n));
-            }
-            if (!any) throw type();
-            return String.join(", ", parts);
           }
         default:
           throw type();
@@ -1745,7 +1715,252 @@ final class Intl {
       return text.toString();
     }
 
+    String separator(int index, int size, String type, String style) {
+      boolean spanish = locale.getLanguage().equals("es");
+      if (type.equals("unit")) {
+        if (style.equals("narrow")) return " ";
+        if (!spanish || style.equals("short") && size > 2) return ", ";
+      }
+      if (index < size - 1) return ", ";
+      if (spanish) return type.equals("disjunction") ? " o " : " y ";
+      return (size > 2 ? "," : "")
+          + (type.equals("disjunction") ? " or " : style.equals("short") ? " & " : " and ");
+    }
+
+    String list(Object input, List<Obj> parts) {
+      if (input == UNDEFINED) return "";
+      var it = r.new Cursor(input, false);
+      List<String> values = new ArrayList<>();
+      for (; ; ) {
+        r.tick();
+        Object value = it.step(false);
+        if (it.done) break;
+        if (!(value instanceof String text)) {
+          try {
+            it.close();
+          } catch (Error e) {
+            if (e.kind.equals("Cancelled")) throw e;
+          }
+          throw type();
+        }
+        values.add(text);
+      }
+      var out = new StringBuilder();
+      for (int i = 0; i < values.size(); i++) {
+        if (i > 0) {
+          String sep = separator(i, values.size(), getOption("type"), getOption("style"));
+          if (parts != null) parts.add(part("literal", sep));
+          out.append(sep);
+        }
+        String value = values.get(i);
+        if (parts != null) parts.add(part("element", value));
+        out.append(value);
+      }
+      return out.toString();
+    }
+
+    BigInteger[] durationFields(Object input) {
+      BigInteger[] fields = new BigInteger[10];
+      long[] raw =
+          input instanceof Temporal.Value t
+              ? t.duration
+              : input instanceof String text ? Temporal.parseDuration(text) : null;
+      if (raw != null) {
+        for (int i = 0; i < 10; i++) fields[i] = BigInteger.valueOf(raw[i]);
+      } else {
+        Obj record = r.requireObject(input);
+        boolean any = false;
+        for (int i : new int[] {3, 4, 8, 7, 5, 1, 9, 6, 2, 0}) {
+          Object v = r.read(record, DURATION_UNITS[i]);
+          if (v == UNDEFINED) {
+            fields[i] = BigInteger.ZERO;
+            continue;
+          }
+          any = true;
+          double number = number(v);
+          if (!Double.isFinite(number) || Math.rint(number) != number) throw bad();
+          fields[i] = new BigDecimal(number).toBigIntegerExact();
+        }
+        if (!any) throw type();
+      }
+      int sign = 0;
+      BigInteger total = BigInteger.ZERO;
+      for (int i = 0; i < 10; i++) {
+        BigInteger n = fields[i];
+        if (n.signum() != 0) {
+          if (sign != 0 && sign != n.signum() || i < 3 && n.abs().bitLength() > 32) throw bad();
+          sign = n.signum();
+        }
+        if (i >= 3)
+          total = total.multiply(BigInteger.valueOf(i == 4 ? 24 : i < 7 ? 60 : 1000)).add(n);
+      }
+      if (total.abs().compareTo(BigInteger.valueOf(1_000_000_000).shiftLeft(53)) >= 0) throw bad();
+      return fields;
+    }
+
+    String duration(Object input, List<Obj> parts) {
+      BigInteger[] fields = durationFields(input);
+      boolean negative = Arrays.stream(fields).anyMatch(v -> v.signum() < 0);
+      List<List<Obj>> groups = new ArrayList<>();
+      boolean clock = false;
+      for (int i = 0; i < 10; i++) {
+        String field = DURATION_UNITS[i],
+            unit = field.substring(0, field.length() - 1),
+            style = getOption(field);
+        boolean numeric = style.equals("numeric") || style.equals("2-digit");
+        BigDecimal amount = new BigDecimal(fields[i]);
+        boolean fraction = i >= 6 && i < 9 && "numeric".equals(getOption(DURATION_UNITS[i + 1]));
+        if (fraction)
+          for (int j = i + 1; j < 10; j++)
+            amount = amount.add(new BigDecimal(fields[j], 3 * (j - i)));
+        boolean bridge =
+            clock
+                && i == 5
+                && ("always".equals(getOption("secondsDisplay"))
+                    || Arrays.stream(fields, 6, 10).anyMatch(v -> v.signum() != 0));
+        if (amount.signum() != 0 || bridge || getOption(field + "Display").equals("always")) {
+          Obj options = new Obj(r, null);
+          options.properties.put("numberingSystem", getOption("numberingSystem"));
+          if (numeric) {
+            options.properties.put("useGrouping", false);
+            if (style.equals("2-digit")) options.properties.put("minimumIntegerDigits", 2d);
+          } else {
+            options.properties.put("style", "unit");
+            options.properties.put("unit", unit);
+            options.properties.put("unitDisplay", style);
+          }
+          if (fraction) {
+            options.properties.put(
+                "maximumFractionDigits", settings.getOrDefault("fractionalDigits", 9d));
+            options.properties.put(
+                "minimumFractionDigits", settings.getOrDefault("fractionalDigits", 0d));
+            options.properties.put("roundingMode", "trunc");
+          }
+          String text = (negative && groups.isEmpty() ? "-" : "") + amount.abs().toPlainString();
+          Value nf = new Value(r.objectPrototype, "NumberFormat", locale.toLanguageTag(), options);
+          if (!clock) groups.add(new ArrayList<>());
+          List<Obj> group = groups.getLast();
+          if (clock) group.add(part("literal", ":"));
+          var digits = new ArrayList<Obj>();
+          nf.numeric(text, digits);
+          for (Obj digit : digits) digit.properties.put("unit", unit);
+          group.addAll(digits);
+          clock = numeric;
+        }
+        if (fraction) break;
+      }
+      StringBuilder out = new StringBuilder();
+      for (int i = 0; i < groups.size(); i++) {
+        if (i > 0) {
+          String sep =
+              separator(
+                  i,
+                  groups.size(),
+                  "unit",
+                  getOption("style").equals("digital") ? "short" : getOption("style"));
+          out.append(sep);
+          if (parts != null) parts.add(part("literal", sep));
+        }
+        for (Obj piece : groups.get(i)) out.append(piece.get("value"));
+        if (parts != null) parts.addAll(groups.get(i));
+      }
+      return out.toString();
+    }
+
+    String relativeLabel(String unit, double value, boolean polish) {
+      boolean one = value == 1;
+      String style = getOption("style");
+      if (!polish) {
+        if (style.equals("short"))
+          return switch (unit) {
+            case "second" -> "sec.";
+            case "minute" -> "min.";
+            case "hour" -> "hr.";
+            case "week" -> "wk.";
+            case "month" -> "mo.";
+            case "quarter" -> one ? "qtr." : "qtrs.";
+            case "year" -> "yr.";
+            default -> one ? "day" : "days";
+          };
+        return unit + (one ? "" : "s");
+      }
+      boolean few =
+          value == Math.rint(value)
+              && value % 10 >= 2
+              && value % 10 <= 4
+              && (value % 100 < 12 || value % 100 > 14);
+      boolean narrow = style.equals("narrow");
+      if (!style.equals("long") && !unit.equals("day") && !unit.equals("year"))
+        return switch (unit) {
+          case "second" -> narrow ? "s" : "sek.";
+          case "minute" -> "min";
+          case "hour" -> narrow ? "g." : "godz.";
+          case "week" -> one ? "tydz." : "tyg.";
+          case "month" -> "mies.";
+          default -> "kw.";
+        };
+      if (value != Math.rint(value))
+        return switch (unit) {
+          case "second" -> "sekundy";
+          case "minute" -> "minuty";
+          case "hour" -> "godziny";
+          case "day" -> "dnia";
+          case "week" -> "tygodnia";
+          case "month" -> "miesiąca";
+          case "quarter" -> "kwartału";
+          default -> "roku";
+        };
+      return switch (unit) {
+        case "second", "minute", "hour" ->
+            (unit.equals("second") ? "sekund" : unit.equals("minute") ? "minut" : "godzin")
+                + (one ? "ę" : few ? "y" : "");
+        case "day" -> one ? "dzień" : "dni";
+        case "week" -> one ? "tydzień" : few ? "tygodnie" : "tygodni";
+        case "month" -> one ? "miesiąc" : few ? "miesiące" : "miesięcy";
+        case "quarter" -> one ? "kwartał" : few ? "kwartały" : "kwartałów";
+        default -> one ? "rok" : few ? "lata" : "lat";
+      };
+    }
+
+    String relative(Object x, Object unit, List<Obj> parts) {
+      double value = number(x), amount = Math.abs(value);
+      String name = string(unit).replaceFirst("s$", "");
+      if (!Double.isFinite(value)
+          || !name.matches("second|minute|hour|day|week|month|quarter|year")) throw bad();
+      boolean polish = locale.getLanguage().equals("pl");
+      if (!polish
+          && getOption("numeric").equals("auto")
+          && (value == 0 || amount == 1 && !name.matches("hour|minute|second"))) {
+        String text =
+            switch (name) {
+              case "second" -> "now";
+              case "day" -> value == 0 ? "today" : value < 0 ? "yesterday" : "tomorrow";
+              default -> (value == 0 ? "this " : value < 0 ? "last " : "next ") + name;
+            };
+        if (parts != null) parts.add(part("literal", text));
+        return text;
+      }
+      boolean past = Double.compare(value, 0) < 0;
+      String prefix = past ? "" : polish ? "za " : "in ";
+      String suffix =
+          " " + relativeLabel(name, amount, polish) + (past ? (polish ? " temu" : " ago") : "");
+      Obj options = new Obj(r, null);
+      options.properties.put("numberingSystem", getOption("numberingSystem"));
+      if (polish) options.properties.put("useGrouping", "min2");
+      Value nf = new Value(r.objectPrototype, "NumberFormat", locale.toLanguageTag(), options);
+      String digits = nf.numeric(amount, parts);
+      if (parts != null) {
+        for (Obj p : parts) p.properties.put("unit", name);
+        if (!prefix.isEmpty()) parts.addFirst(part("literal", prefix));
+        parts.add(part("literal", suffix));
+      }
+      return prefix + digits + suffix;
+    }
+
     String formatValue(Object x, Object y, List<Obj> parts) {
+      if (kind.equals("RelativeTimeFormat")) return relative(x, y, parts);
+      if (kind.equals("ListFormat")) return list(x, parts);
+      if (kind.equals("DurationFormat")) return duration(x, parts);
       if (kind.equals("NumberFormat")) return numeric(x, parts);
       if (kind.equals("DateTimeFormat")) return date(x, parts);
       String result = single(x, y);
