@@ -164,10 +164,7 @@ final class StringMethods {
               if (s == null || s == UNDEFINED)
                 throw new Error("TypeError", "Missing string receiver");
               var cursor = r.new Cursor(string(s), false);
-              Obj it = new Obj(r, r.iterators());
-              r.method(
-                  it, "next", 0, (receiver, args) -> r.iteration(cursor.step(false), cursor.done));
-              return it;
+              return r.textIterator(false, () -> r.iteration(cursor.step(false), cursor.done));
             }));
     p.setAttributes(r.iteratorKey, Attributes.METHOD);
   }

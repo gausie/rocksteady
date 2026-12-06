@@ -659,6 +659,19 @@ public class Checks {
     eq("a2", eval("Iterator.zipKeyed({x:['a'],y:[2]}).map(v=>v.x+v.y).join();"));
     fails("TypeError", () -> eval("Iterator.zip([[1],[]],{mode:'strict'}).next();"));
     eq(true, eval("Iterator.from([1,2,3]).includes(3,2);"));
+    eq(
+        "true,false",
+        eval(
+            "let f=new FinalizationRegistry(()=>{}),"
+                + " token={};f.register({},null,token);f.register(Symbol(),1,token);[f.unregister(token),f.unregister(token)].join();"));
+    fails("TypeError", () -> eval("let o={};new FinalizationRegistry(()=>{}).register(o,o);"));
+    eq(
+        "ok",
+        eval("let m='abc'.matchAll(/./g);RegExp.prototype.exec=()=>['ok'];m.next().value[0];"));
+    eq(
+        true,
+        eval(
+            "Object.getPrototypeOf(Object.getPrototypeOf(''[Symbol.iterator]()))===Iterator.prototype;"));
     fileChecks();
     typedCalls();
     // Exercise a jump spanning several generated methods in both directions.

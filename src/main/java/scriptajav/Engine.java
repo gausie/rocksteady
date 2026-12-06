@@ -849,6 +849,7 @@ public final class Engine {
         searchKey = new Symbol("Symbol.search"),
         matchAllKey = new Symbol("Symbol.matchAll");
     Obj regexPrototype;
+    Builtin regexpConstructor;
 
     void regexes() {
       if (regexPrototype == null) {
@@ -871,6 +872,7 @@ public final class Engine {
       if (nesting != 0) throw new IllegalStateException("Checkpoint during evaluation");
       boundary(
           () -> {
+            if (finalizers != null) finalizers.enqueue(this, jobs);
             while (!jobs.isEmpty()) {
               if (--remaining < 0 || Thread.currentThread().isInterrupted()) cancel();
               jobs.removeFirst().run();
@@ -1378,6 +1380,10 @@ public final class Engine {
         for (Obj a = proto; a != null; a = a.prototype)
           if (a == o) throw new Error("TypeError", "Prototype cycle");
         o.prototype = proto;
+      } else if (fn != newTarget && value instanceof Obj o && Finalizers.isRegistry(o)) {
+        o.prototype = newTarget.owner.finalizers().prototype;
+      } else if (fn != newTarget && value instanceof WeakTarget target) {
+        target.prototype = newTarget.owner.weakRefs();
       }
       return value;
     }
@@ -2736,6 +2742,40 @@ public final class Engine {
       else assign(target, Long.toString(to), read(source, key));
     }
 
+    private Obj stringIteratorPrototype, regexpIteratorPrototype;
+
+    private static final class TextIterator extends Obj {
+      final boolean matches;
+      final java.util.function.Supplier<Obj> advance;
+
+      TextIterator(Realm r, Obj proto, boolean matches, java.util.function.Supplier<Obj> advance) {
+        super(r, proto);
+        this.matches = matches;
+        this.advance = advance;
+      }
+    }
+
+    Obj textIterator(boolean matches, java.util.function.Supplier<Obj> advance) {
+      Obj proto = matches ? regexpIteratorPrototype : stringIteratorPrototype;
+      if (proto == null) {
+        proto = new Obj(this, iterators());
+        proto.properties.put(tagKey, matches ? "RegExp String Iterator" : "String Iterator");
+        proto.setAttributes(tagKey, Attributes.INFO);
+        method(
+            proto,
+            "next",
+            0,
+            (self, a) -> {
+              if (!(self instanceof TextIterator it) || it.matches != matches)
+                throw new Error("TypeError", "Invalid iterator receiver");
+              return it.advance.get();
+            });
+        if (matches) regexpIteratorPrototype = proto;
+        else stringIteratorPrototype = proto;
+      }
+      return new TextIterator(this, proto, matches, advance);
+    }
+
     private Obj arrayIteratorPrototype;
 
     private final class ArrayIterator extends Obj {
@@ -3625,6 +3665,13 @@ public final class Engine {
     }
 
     // WeakRef targets are kept alive through the current job checkpoint.
+    private Finalizers finalizers;
+
+    private Finalizers finalizers() {
+      if (finalizers == null) finalizers = new Finalizers(this);
+      return finalizers;
+    }
+
     private Set<Object> keptTargets;
 
     private static final class WeakTarget extends Obj {
@@ -3636,8 +3683,11 @@ public final class Engine {
       }
     }
 
-    private void weakRefs() {
-      Obj proto = new Obj(this, objectPrototype);
+    private Obj weakRefPrototype;
+
+    private Obj weakRefs() {
+      if (weakRefPrototype != null) return weakRefPrototype;
+      Obj proto = weakRefPrototype = new Obj(this, objectPrototype);
       Builtin ctor =
           new Builtin(
               this,
@@ -3650,10 +3700,7 @@ public final class Engine {
       ctor.construct =
           (s, args) -> {
             Object value = arg(args, 0);
-            if (!(value instanceof Obj
-                || value instanceof Host
-                || value instanceof Symbol sym && !sym.registered))
-              throw new Error("TypeError", "Invalid WeakRef target");
+            if (!Finalizers.weakable(value)) throw new Error("TypeError", "Invalid WeakRef target");
             keptTargets.add(value);
             return new WeakTarget(this, proto, value);
           };
@@ -3675,6 +3722,7 @@ public final class Engine {
             return value;
           });
       install("WeakRef", ctor);
+      return proto;
     }
 
     public Realm(long budget, Execution execution) {
@@ -3708,6 +3756,7 @@ public final class Engine {
       for (String name : List.of("Map", "WeakMap", "Set", "WeakSet"))
         defer(name, () -> Keyed.install(this, name));
       defer("WeakRef", this::weakRefs);
+      defer("FinalizationRegistry", this::finalizers);
       defer("Proxy Reflect", () -> Reflection.install(this));
       defer("JSON", () -> Json.install(this));
       defer("Intl", this::international);

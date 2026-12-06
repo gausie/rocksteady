@@ -181,6 +181,26 @@ final class Regex extends Obj {
     throw invalid();
   }
 
+  private static boolean isRegExp(Realm r, Object source) {
+    if (!(source instanceof Obj obj)) return false;
+    Object match = r.read(obj, r.matchKey);
+    return match == UNDEFINED ? obj instanceof Regex : truth(match);
+  }
+
+  private static Object construct(Realm r, Object source, Object flags, boolean asFunction) {
+    boolean regex = isRegExp(r, source);
+    if (regex) {
+      Obj obj = (Obj) source;
+      if (asFunction && flags == UNDEFINED && r.read(obj, "constructor") == r.regexpConstructor)
+        return obj;
+      if (!(source instanceof Regex)) {
+        source = r.read(obj, "source");
+        if (flags == UNDEFINED) flags = r.read(obj, "flags");
+      }
+    }
+    return create(r, source, flags);
+  }
+
   private static Regex create(Realm r, Object source, Object flags) {
     r.regexes();
     String text =
@@ -404,14 +424,20 @@ final class Regex extends Obj {
             Object v = arg(a, 0);
             boolean all = name.equals("matchAll");
             if (v instanceof Obj obj) {
-              if (all && obj instanceof Regex re && !re.flag('g')) throw invalid();
+              if (all && isRegExp(r, obj)) {
+                Object flags = r.read(obj, "flags");
+                if (flags == null || flags == UNDEFINED || !string(flags).contains("g"))
+                  throw invalid();
+              }
               Object method =
                   r.read(
                       obj, all ? r.matchAllKey : name.equals("match") ? r.matchKey : r.searchKey);
               if (method != null && method != UNDEFINED) return r.invokeCallback(method, v, s);
             }
+            String text = string(s);
             Regex re = create(r, v, all ? "g" : UNDEFINED);
-            return re.operation(name, string(s), UNDEFINED);
+            if (all) return r.invokeCallback(r.read(re, r.matchAllKey), re, text);
+            return re.operation(name, text, UNDEFINED);
           });
   }
 
@@ -424,38 +450,63 @@ final class Regex extends Obj {
       }
       case "split" -> split(text, second);
       case "replace" -> replace(text, second);
-      default -> {
-        Regex copy = new Regex(owner, literal);
-        copy.index(Math.max(0, integer(get("lastIndex"))));
-        Obj it = new Obj(owner, owner.iterators());
-        boolean[] done = {false};
-        owner.method(
-            it,
-            "next",
-            0,
-            (s, a) -> {
-              Object item = done[0] ? null : copy.exec(text, false);
-              done[0] = item == null || !flag('g');
-              if (item instanceof Obj o && "".equals(o.get("0")))
-                copy.index(next(text, integer(copy.get("lastIndex"))));
-              return owner.iteration(item == null ? UNDEFINED : item, item == null);
-            });
-        yield it;
-      }
+      default -> throw invalid();
     };
   }
 
+  private static long lastIndex(Realm r, Obj source) {
+    return Math.min(9007199254740991L, Math.max(0L, (long) number(r.read(source, "lastIndex"))));
+  }
+
+  private static Obj matchAll(Realm r, Obj source, String text) {
+    Object ctor = r.read(source, "constructor");
+    Obj species = null;
+    if (ctor != UNDEFINED) {
+      Object selected = r.read(r.requireObject(ctor), r.speciesKey);
+      if (selected != null && selected != UNDEFINED) {
+        species = r.requireObject(selected);
+        if (!r.constructor(species)) throw invalid();
+      }
+    }
+    String flags = string(r.read(source, "flags"));
+    Obj matcher =
+        species == null
+            ? (Obj) construct(r, source, flags, false)
+            : r.requireObject(r.constructReflect(species, new Object[] {source, flags}, species));
+    r.assign(matcher, "lastIndex", (double) lastIndex(r, source));
+    boolean global = flags.contains("g"), unicode = flags.contains("u") || flags.contains("v");
+    boolean[] done = {false};
+    return r.textIterator(
+        true,
+        () -> {
+          if (done[0]) return r.iteration(UNDEFINED, true);
+          Object fn = r.read(matcher, "exec");
+          Object result =
+              typeOf(fn).equals("function")
+                  ? r.invokeCallback(fn, matcher, text)
+                  : require(matcher).exec(text, false);
+          if (result == null) {
+            done[0] = true;
+            return r.iteration(UNDEFINED, true);
+          }
+          Obj match = r.requireObject(result);
+          if (!global) done[0] = true;
+          else if (string(r.read(match, "0")).isEmpty()) {
+            long pos = lastIndex(r, matcher);
+            int advance =
+                unicode && pos < text.length()
+                    ? Character.charCount(text.codePointAt((int) pos))
+                    : 1;
+            r.assign(matcher, "lastIndex", (double) (pos + advance));
+          }
+          return r.iteration(match, false);
+        });
+  }
+
   static void install(Realm r, Obj p) {
-    Builtin c =
-        new Builtin(
-            r,
-            "RegExp",
-            2,
-            (s, a) ->
-                arg(a, 0) instanceof Regex re && arg(a, 1) == UNDEFINED
-                    ? re
-                    : create(r, arg(a, 0), arg(a, 1)));
-    c.construct = (s, a) -> create(r, arg(a, 0), arg(a, 1));
+    Builtin c = new Builtin(r, "RegExp", 2, (s, a) -> construct(r, arg(a, 0), arg(a, 1), true));
+    c.construct = (s, a) -> construct(r, arg(a, 0), arg(a, 1), false);
+    r.regexpConstructor = c;
     r.install("RegExp", c);
     c.properties.put("prototype", p);
     p.properties.put("constructor", c);
@@ -508,6 +559,7 @@ final class Regex extends Obj {
           return "/" + string(r.read(obj, "source")) + "/" + string(r.read(obj, "flags"));
         });
     r.method(p, "exec", 1, (s, a) -> require(s).exec(string(arg(a, 0)), false));
+    Object intrinsicExec = p.get("exec");
     r.method(
         p,
         "test",
@@ -516,7 +568,8 @@ final class Regex extends Obj {
           Obj obj = r.requireObject(s);
           String text = string(arg(a, 0));
           Object fn = r.read(obj, "exec");
-          if (fn == p.get("exec") && s instanceof Regex re) return re.exec(text, true);
+          if ((fn == intrinsicExec || !typeOf(fn).equals("function")) && s instanceof Regex re)
+            return re.exec(text, true);
           Object item = r.invokeCallback(fn, obj, text);
           if (item != null && !(item instanceof Obj)) throw invalid();
           return item != null;
@@ -529,7 +582,10 @@ final class Regex extends Obj {
               r,
               "[Symbol." + name + "]",
               name.equals("replace") || name.equals("split") ? 2 : 1,
-              (s, a) -> require(s).operation(name, string(arg(a, 0)), arg(a, 1))));
+              (s, a) ->
+                  name.equals("matchAll")
+                      ? matchAll(r, r.requireObject(s), string(arg(a, 0)))
+                      : require(s).operation(name, string(arg(a, 0)), arg(a, 1))));
       p.setAttributes(sym, Attributes.METHOD);
     }
   }

@@ -75,6 +75,8 @@ Object result = realm.call(next); // Double 43.0
 
 Reuse compiled scripts across realms. A realm retains global bindings between runs and belongs to its creating thread. Invoke returned JS functions in the originating realm. Java callbacks receive boxed values. Numeric inputs become doubles. Java null and Engine.UNDEFINED are distinct. Engine.Error exposes the error kind.
 
+`FinalizationRegistry` uses JVM weak references. At the start of `drainJobs()`, the realm queues cleanup callbacks for collected targets. They run on the owning thread after pending jobs. Collection and callback timing are nondeterministic.
+
 Each outer run or call defaults to one million instruction steps. Pass a positive limit to the Realm constructor to change it. Nested callbacks share the remaining budget. Exhaustion, excessive call depth or thread interruption retires the realm. Use a fresh realm after cancellation. Only run trusted scripts. These limits do not bound memory, compilation or blocking Java code.
 
 ### Numeric Java bindings
