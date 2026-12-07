@@ -18,6 +18,30 @@ final class Intl {
       "locale numberingSystem style currency currencyDisplay currencySign unit unitDisplay minimumIntegerDigits minimumFractionDigits maximumFractionDigits minimumSignificantDigits maximumSignificantDigits useGrouping notation compactDisplay signDisplay roundingIncrement roundingMode roundingPriority trailingZeroDisplay"
           .split(" ");
 
+  private static final class EuropeanOrder {
+    static final RuleBasedCollator PROTOTYPE = tailored("eor.txt");
+  }
+
+  private static final class EmojiOrder {
+    static final RuleBasedCollator PROTOTYPE = tailored("emoji-order.txt");
+  }
+
+  private static RuleBasedCollator tailored(String resource) {
+    // Apply the Latin tailoring to the JDK root order. ICU secondary and
+    // tertiary relations use different separators in java.text.
+    try (var input = Intl.class.getResourceAsStream(resource)) {
+      String tailoring =
+          new String(input.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8)
+              .strip()
+              .replace("<<<", ",")
+              .replace("<<", ";");
+      RuleBasedCollator base = (RuleBasedCollator) Collator.getInstance(Locale.ROOT);
+      return new RuleBasedCollator(base.getRules() + tailoring);
+    } catch (java.io.IOException | ParseException e) {
+      throw new ExceptionInInitializerError(e);
+    }
+  }
+
   private static class Digits {
     // Decimal systems from ICU 79.1 unumsys_getDescription. Han decimals are noncontiguous.
     static final Map<String, Integer> ZERO =
@@ -137,6 +161,88 @@ final class Intl {
     return new Error("TypeError", "Invalid internationalization argument");
   }
 
+  private Obj segmentsPrototype;
+
+  private Obj segmentsPrototype() {
+    if (segmentsPrototype == null) {
+      segmentsPrototype = obj();
+      r.method(
+          segmentsPrototype,
+          "containing",
+          1,
+          (self, args) -> {
+            if (!(self instanceof Segments segments)) throw type();
+            int index = integer(arg(args, 0));
+            if (index < 0 || index >= segments.input.length()) return UNDEFINED;
+            int slot = Collections.binarySearch(segments.offsets, index);
+            return segments.piece(slot >= 0 ? slot : -slot - 2);
+          });
+      prop(
+          segmentsPrototype,
+          r.iteratorKey,
+          new Builtin(
+              r,
+              "[Symbol.iterator]",
+              0,
+              (self, args) -> {
+                if (!(self instanceof Segments segments)) throw type();
+                Obj it = new Obj(r, r.iterators());
+                int[] index = {0};
+                r.method(
+                    it,
+                    "next",
+                    0,
+                    (receiver, a) -> {
+                      if (receiver != it) throw type();
+                      return index[0] + 1 >= segments.offsets.size()
+                          ? r.iteration(UNDEFINED, true)
+                          : r.iteration(segments.piece(index[0]++), false);
+                    });
+                return it;
+              }),
+          Attributes.METHOD);
+    }
+    return segmentsPrototype;
+  }
+
+  private final class Segments extends Obj {
+    final String input;
+    final boolean word;
+    final List<Integer> offsets = new ArrayList<>();
+
+    Segments(String input, String granularity, Locale locale) {
+      super(r, segmentsPrototype());
+      this.input = input;
+      word = granularity.equals("word");
+      BreakIterator graphemes = BreakIterator.getCharacterInstance(locale);
+      graphemes.setText(input);
+      BreakIterator boundaries =
+          switch (granularity) {
+            case "word" -> BreakIterator.getWordInstance(locale);
+            case "sentence" -> BreakIterator.getSentenceInstance(locale);
+            default -> graphemes;
+          };
+      if (boundaries != graphemes) boundaries.setText(input);
+      offsets.add(0);
+      for (int end = boundaries.next(); end != BreakIterator.DONE; end = boundaries.next()) {
+        r.tick();
+        if (boundaries == graphemes || graphemes.isBoundary(end)) offsets.add(end);
+      }
+    }
+
+    Obj piece(int slot) {
+      int start = offsets.get(slot);
+      String text = input.substring(start, offsets.get(slot + 1));
+      Obj result = obj();
+      result.properties.put("segment", text);
+      result.properties.put("index", (double) start);
+      result.properties.put("input", input);
+      if (word)
+        result.properties.put("isWordLike", text.codePoints().anyMatch(Character::isLetterOrDigit));
+      return result;
+    }
+  }
+
   Obj obj() {
     return new Obj(r, r.objectPrototype);
   }
@@ -171,12 +277,7 @@ final class Intl {
               for (CalendarMath calendar : CalendarMath.values()) values.add(calendar.id);
             }
             case "numberingSystem" -> values.addAll(Digits.ZERO.keySet());
-            case "collation" -> {
-              for (Locale l : Locale.getAvailableLocales()) {
-                String co = l.getUnicodeLocaleType("co");
-                if (co != null) values.add(co);
-              }
-            }
+            case "collation" -> values.addAll(List.of("emoji", "eor", "phonebk"));
             default -> throw bad();
           }
           return r.elements(values.toArray());
@@ -464,10 +565,19 @@ final class Intl {
         0,
         (s, a) -> {
           Obj out = obj();
-          var options = unwrap(s, k, p).settings;
+          Value receiver = unwrap(s, k, p);
+          var options = receiver.settings;
           if (k.equals("NumberFormat")) {
             for (String key : NUMBER_KEYS)
               if (options.containsKey(key)) out.properties.put(key, options.get(key));
+          } else if (k.equals("PluralRules")) {
+            for (String key :
+                "locale type notation compactDisplay minimumIntegerDigits minimumFractionDigits maximumFractionDigits minimumSignificantDigits maximumSignificantDigits pluralCategories roundingIncrement roundingMode roundingPriority trailingZeroDisplay"
+                    .split(" ")) {
+              if (key.equals("pluralCategories"))
+                out.properties.put(key, r.elements(receiver.pluralRules.categories()));
+              else if (options.containsKey(key)) out.properties.put(key, options.get(key));
+            }
           } else if (k.equals("DateTimeFormat")) {
             for (String key :
                 "locale calendar numberingSystem timeZone hourCycle hour12 weekday era year month day dayPeriod hour minute second fractionalSecondDigits timeZoneName dateStyle timeStyle"
@@ -610,7 +720,12 @@ final class Intl {
         }
         case "getCollations" -> {
           Object co = field("collation");
-          return r.elements(co == UNDEFINED ? new Object[] {"emoji", "eor"} : new Object[] {co});
+          return r.elements(
+              co == UNDEFINED
+                  ? locale.getLanguage().equals("de")
+                      ? new Object[] {"emoji", "eor", "phonebk"}
+                      : new Object[] {"emoji", "eor"}
+                  : new Object[] {co});
         }
         case "getNumberingSystems" -> {
           Object nu = field("numberingSystem");
@@ -738,14 +853,7 @@ final class Intl {
               .orElse(Locale.getDefault(Locale.Category.FORMAT));
       settings.put("locale", locale.toLanguageTag());
       switch (k) {
-        case "Collator" -> {
-          setting("usage", "sort", "sort search");
-          setting("collation", "default", null);
-          flag("numeric", false);
-          setting("caseFirst", "false", "upper lower false");
-          setting("sensitivity", "variant", "base accent case variant");
-          flag("ignorePunctuation", false);
-        }
+        case "Collator" -> collationOptions();
         case "ListFormat" -> {
           setting("type", "conjunction", "conjunction disjunction unit");
           style("long");
@@ -833,11 +941,99 @@ final class Intl {
       if (!nu.matches("[A-Za-z0-9]{3,8}(-[A-Za-z0-9]{3,8})*")) throw bad();
     }
 
+    boolean supportedCollation(String co) {
+      return "emoji".equals(co)
+          || "eor".equals(co)
+          || "phonebk".equals(co) && locale.getLanguage().equals("de");
+    }
+
+    void collationOptions() {
+      String usage = setting("usage", "sort", "sort search");
+      String co = opt(opts, "collation", null, null);
+      if (co != null && !co.matches("[a-zA-Z0-9]{3,8}(-[a-zA-Z0-9]{3,8})*")) throw bad();
+      String ext = locale.getUnicodeLocaleType("co"),
+          kn = locale.getUnicodeLocaleType("kn"),
+          kf = locale.getUnicodeLocaleType("kf");
+      if (!supportedCollation(co)) co = supportedCollation(ext) ? ext : "default";
+      if (usage.equals("search")) co = "default";
+      boolean numeric = "".equals(kn) || "true".equals(kn);
+      Object v = r.read(opts, "numeric");
+      if (v != UNDEFINED) numeric = truth(v);
+      String first = opt(opts, "caseFirst", null, "upper lower false");
+      if (first == null) first = kf != null && kf.matches("upper|lower|false") ? kf : "false";
+      var builder = new Locale.Builder().setLocale(locale.stripExtensions());
+      if (co.equals(ext) && !co.equals("default")) builder.setUnicodeLocaleKeyword("co", co);
+      if (kn != null
+          && (numeric && (kn.isEmpty() || kn.equals("true")) || !numeric && kn.equals("false")))
+        builder.setUnicodeLocaleKeyword("kn", numeric ? "" : "false");
+      if (first.equals(kf)) builder.setUnicodeLocaleKeyword("kf", first);
+      locale = builder.build();
+      settings.put("locale", locale.toLanguageTag());
+      setting("sensitivity", "variant", "base accent case variant");
+      flag("ignorePunctuation", locale.getLanguage().equals("th"));
+      settings.put("collation", co);
+      settings.put("numeric", numeric);
+      settings.put("caseFirst", first);
+    }
+
+    String collationText(String value) {
+      if (Boolean.TRUE.equals(settings.get("ignorePunctuation")))
+        value = value.replaceAll("[\\p{P}\\p{Z}]", "");
+      if (locale.getLanguage().equals("de")
+          && (getOption("usage").equals("search") || getOption("collation").equals("phonebk"))) {
+        value =
+            Normalizer.normalize(value, Normalizer.Form.NFC)
+                .replace("ä", "ae")
+                .replace("ö", "oe")
+                .replace("ü", "ue")
+                .replace("Ä", "AE")
+                .replace("Ö", "OE")
+                .replace("Ü", "UE");
+      }
+      if (getOption("sensitivity").equals("case"))
+        value = Normalizer.normalize(value, Normalizer.Form.NFD).replaceAll("\\p{M}", "");
+      return value;
+    }
+
+    private static final java.util.regex.Pattern RUNS =
+        java.util.regex.Pattern.compile("[0-9]+|[^0-9]+");
+
+    private int collate(Collator c, String a, String b) {
+      if (Boolean.TRUE.equals(settings.get("numeric"))) {
+        var x = RUNS.matcher(a);
+        var y = RUNS.matcher(b);
+        while (x.find()) {
+          if (!y.find()) return 1;
+          String u = x.group(), v = y.group();
+          int order;
+          if (u.charAt(0) >= '0'
+              && u.charAt(0) <= '9'
+              && v.charAt(0) >= '0'
+              && v.charAt(0) <= '9') {
+            int i = 0, j = 0;
+            while (i < u.length() && u.charAt(i) == '0') i++;
+            while (j < v.length() && v.charAt(j) == '0') j++;
+            order = Integer.compare(u.length() - i, v.length() - j);
+            if (order == 0) order = u.substring(i).compareTo(v.substring(j));
+          } else order = c.compare(u, v);
+          if (order != 0) return order;
+        }
+        return y.find() ? -1 : 0;
+      }
+      return c.compare(a, b);
+    }
+
+    Plural pluralRules;
+
     void numericOptions() {
       boolean plural = kind.equals("PluralRules");
       int places = 3;
-      if (plural) setting("type", "cardinal", "cardinal ordinal");
-      else {
+      if (plural) {
+        String type = setting("type", "cardinal", "cardinal ordinal");
+        setting("notation", "standard", "standard scientific engineering compact");
+        setting("compactDisplay", "short", "short long");
+        pluralRules = Plural.forLocale(locale, type);
+      } else {
         numbering();
         String style = setting("style", "decimal", "decimal percent currency unit");
         String currency = opt(opts, "currency", null, null);
@@ -908,11 +1104,7 @@ final class Intl {
         settings.put("minimumFractionDigits", (double) lower);
         settings.put("maximumFractionDigits", (double) upper);
       }
-      if (plural) {
-        settings.put("pluralCategories", r.elements(new Object[] {"one", "other"}));
-        return;
-      }
-      setting("compactDisplay", "short", "short long");
+      if (!plural) setting("compactDisplay", "short", "short long");
       boolean compact = "compact".equals(settings.get("notation"));
       if (!compact) settings.remove("compactDisplay");
       if (compact
@@ -927,6 +1119,7 @@ final class Intl {
         settings.put("maximumFractionDigits", 0d);
         settings.put("roundingPriority", "morePrecision");
       }
+      if (plural) return;
       String defaultGroup = compact ? "min2" : "auto";
       Object group = r.read(opts, "useGrouping");
       String grouping =
@@ -1407,31 +1600,14 @@ final class Intl {
       return value.signum() == 0 ? 0 : value.precision() - value.scale() - 1;
     }
 
-    String numeric(Object x, List<Obj> parts) {
-      String style = getOption("style");
-      NumberFormat f =
-          switch (style) {
-            case "currency" -> NumberFormat.getCurrencyInstance(locale);
-            case "percent" -> NumberFormat.getPercentInstance(locale);
-            default ->
-                "compact".equals(getOption("notation"))
-                    ? NumberFormat.getCompactNumberInstance(
-                        locale,
-                        "long".equals(getOption("compactDisplay"))
-                            ? NumberFormat.Style.LONG
-                            : NumberFormat.Style.SHORT)
-                    : NumberFormat.getNumberInstance(locale);
-          };
-      if (style.equals("currency"))
-        try {
-          f.setCurrency(Currency.getInstance(getOption("currency")));
-        } catch (IllegalArgumentException e) {
-          f = NumberFormat.getNumberInstance(locale);
-        }
-      Object primitive = numericPrimitive(x);
+    private record Rounded(
+        Number number, boolean negative, boolean zero, int exponent, int minPlaces) {}
+
+    private Rounded rounded(Object primitive) {
+
       double d = primitive instanceof BigInteger b ? b.doubleValue() : number(primitive);
       boolean negative = Double.compare(d, 0) < 0;
-      String notation = getOption("notation"), sign = getOption("signDisplay");
+      String notation = getOption("notation"), style = getOption("style");
       boolean scientific = notation.equals("scientific") || notation.equals("engineering");
       boolean compact = notation.equals("compact");
       int exponent = 0;
@@ -1451,7 +1627,7 @@ final class Intl {
       boolean zero = d == 0;
       int minPlaces = 0;
       if (value != null) {
-        boolean percent = style.equals("percent");
+        boolean percent = "percent".equals(style);
         if (percent) value = value.movePointRight(2);
         int magnitude = magnitude(value);
         int width = notation.equals("scientific") ? 1 : 3;
@@ -1513,6 +1689,37 @@ final class Intl {
         if (percent) rounded = rounded.movePointLeft(2);
         num = rounded;
       }
+      return new Rounded(num, negative, zero, exponent, minPlaces);
+    }
+
+    String numeric(Object x, List<Obj> parts) {
+      String style = getOption("style");
+      NumberFormat f =
+          switch (style) {
+            case "currency" -> NumberFormat.getCurrencyInstance(locale);
+            case "percent" -> NumberFormat.getPercentInstance(locale);
+            default ->
+                "compact".equals(getOption("notation"))
+                    ? NumberFormat.getCompactNumberInstance(
+                        locale,
+                        "long".equals(getOption("compactDisplay"))
+                            ? NumberFormat.Style.LONG
+                            : NumberFormat.Style.SHORT)
+                    : NumberFormat.getNumberInstance(locale);
+          };
+      if (style.equals("currency"))
+        try {
+          f.setCurrency(Currency.getInstance(getOption("currency")));
+        } catch (IllegalArgumentException e) {
+          f = NumberFormat.getNumberInstance(locale);
+        }
+      var resultNumber = rounded(numericPrimitive(x));
+      Number num = resultNumber.number;
+      boolean negative = resultNumber.negative, zero = resultNumber.zero;
+      int exponent = resultNumber.exponent, minPlaces = resultNumber.minPlaces;
+      String notation = getOption("notation"), sign = getOption("signDisplay");
+      boolean compact = notation.equals("compact");
+      boolean scientific = notation.equals("scientific") || notation.equals("engineering");
       boolean hide =
           sign.equals("never") || zero && (sign.equals("negative") || sign.equals("exceptZero"));
       if (hide) {
@@ -1604,11 +1811,12 @@ final class Intl {
         }
       }
       if (!negative
-          && (sign.equals("always") || sign.equals("exceptZero") && !zero && !Double.isNaN(d))) {
+          && (sign.equals("always")
+              || sign.equals("exceptZero") && !zero && !Double.isNaN(num.doubleValue()))) {
         result = "+" + result;
         if (parts != null) parts.addFirst(part("plusSign", "+"));
       }
-      if (scientific && value != null) {
+      if (scientific && resultNumber.number instanceof BigDecimal) {
         result += "E" + exponent;
         if (parts != null) {
           parts.add(part("exponentSeparator", "E"));
@@ -1750,33 +1958,27 @@ final class Intl {
       return all.toString();
     }
 
-    String single(Object x, Object unit) {
-      switch (kind) {
-        case "PluralRules":
-          {
-            double d = Math.abs(number(x));
-            if (getOption("type").equals("ordinal")
-                && locale.getLanguage().equals("en")
-                && d == Math.floor(d)
-                && !(d % 100 >= 11 && d % 100 <= 13))
-              return switch ((int) (d % 10)) {
-                case 1 -> "one";
-                case 2 -> "two";
-                case 3 -> "few";
-                default -> "other";
-              };
-            return d == 1 ? "one" : "other";
-          }
-        default:
-          throw type();
+    String plural(Object primitive, boolean range) {
+      Rounded result = rounded(primitive);
+      if (!(result.number instanceof BigDecimal decimal)) {
+        if (range && Double.isNaN(result.number.doubleValue())) throw bad();
+        return "other";
       }
+      BigDecimal expanded = decimal.scaleByPowerOfTen(result.exponent);
+      return pluralRules.select(
+          expanded.setScale(Math.max(expanded.scale(), result.minPlaces)), result.exponent);
     }
 
     Object run(String n, Object[] args) {
       Object x = arg(args, 0), y = arg(args, 1);
       if (n.equals("compare")) {
-        String a = string(x), b = string(y);
-        Collator c = Collator.getInstance(locale);
+        String a = collationText(string(x)), b = collationText(string(y));
+        Collator c =
+            getOption("collation").equals("eor")
+                ? (Collator) EuropeanOrder.PROTOTYPE.clone()
+                : getOption("collation").equals("emoji")
+                    ? (Collator) EmojiOrder.PROTOTYPE.clone()
+                    : Collator.getInstance(locale);
         c.setDecomposition(Collator.CANONICAL_DECOMPOSITION);
         c.setStrength(
             switch (getOption("sensitivity")) {
@@ -1784,7 +1986,16 @@ final class Intl {
               case "accent" -> 1;
               default -> 2;
             });
-        return (double) c.compare(a, b);
+        if (c.getStrength() == Collator.TERTIARY
+            && !getOption("caseFirst").equals("false")
+            && a.equalsIgnoreCase(b)) {
+          for (int i = 0; i < Math.min(a.length(), b.length()); i++)
+            if (a.charAt(i) != b.charAt(i))
+              return Character.isUpperCase(a.charAt(i)) == getOption("caseFirst").equals("upper")
+                  ? -1d
+                  : 1d;
+        }
+        return (double) Integer.signum(collate(c, a, b));
       }
       if (n.equals("of")) {
         String code = string(x);
@@ -1823,46 +2034,7 @@ final class Intl {
         }
         return name.equals(code) && getOption("fallback").equals("none") ? UNDEFINED : name;
       }
-      if (n.equals("segment")) {
-        String input = string(x);
-        BreakIterator it =
-            switch (getOption("granularity")) {
-              case "word" -> BreakIterator.getWordInstance(locale);
-              case "sentence" -> BreakIterator.getSentenceInstance(locale);
-              default -> BreakIterator.getCharacterInstance(locale);
-            };
-        it.setText(input);
-        List<Object> parts = new ArrayList<>();
-        int start = 0;
-        for (int end = it.next(); end != BreakIterator.DONE; end = it.next()) {
-          r.tick();
-          Obj part = obj();
-          String piece = input.substring(start, end);
-          part.properties.put("input", input);
-          part.properties.put("segment", piece);
-          part.properties.put("index", (double) start);
-          if (getOption("granularity").equals("word"))
-            part.properties.put(
-                "isWordLike", piece.codePoints().anyMatch(Character::isLetterOrDigit));
-          parts.add(part);
-          start = end;
-        }
-        Obj out = r.elements(parts.toArray());
-        r.method(
-            out,
-            "containing",
-            1,
-            (s, a) -> {
-              int pos = integer(arg(a, 0));
-              if (pos < 0 || pos >= input.length()) return UNDEFINED;
-              for (Object part : parts.reversed()) {
-                r.tick();
-                if (integer(((Obj) part).properties.get("index")) <= pos) return part;
-              }
-              return UNDEFINED;
-            });
-        return out;
-      }
+      if (n.equals("segment")) return new Segments(string(x), getOption("granularity"), locale);
       List<Obj> parts = n.endsWith("Parts") ? new ArrayList<>() : null;
       String result;
       if (n.contains("Range")) {
@@ -1880,9 +2052,8 @@ final class Intl {
           return numberRange(x, y, parts != null);
         }
         if (kind.equals("DateTimeFormat")) return dateRange(x, y, parts != null);
-        double from = number(x), to = number(y);
-        if (Double.isNaN(from) || Double.isNaN(to)) throw bad();
-        return single(to, UNDEFINED);
+        Object from = numericPrimitive(x), to = numericPrimitive(y);
+        return Plural.range(locale, plural(from, true), plural(to, true));
       } else result = formatValue(x, y, parts);
       return parts == null ? result : r.elements(parts.toArray());
     }
@@ -2237,7 +2408,7 @@ final class Intl {
       if (kind.equals("DurationFormat")) return duration(x, parts);
       if (kind.equals("NumberFormat")) return numeric(x, parts);
       if (kind.equals("DateTimeFormat")) return date(x, parts);
-      String result = single(x, y);
+      String result = plural(numericPrimitive(x), false);
       if (parts != null && !result.isEmpty()) parts.add(part("literal", result));
       return result;
     }

@@ -363,6 +363,10 @@ public class Checks {
             "let a=new"
                 + " Uint8Array([4]);a.constructor={[Symbol.species]:Uint16Array};a.map(x=>x+256)[0];"));
     eq("1,2", eval("new Uint8Array([1,2]).toLocaleString('en-US');"));
+    eq("few", eval("new Intl.PluralRules('ar').select(3);"));
+    eq(true, eval("new Intl.Collator('en',{numeric:true}).compare('9','10')<0;"));
+    eq(true, eval("new Intl.Collator('en',{collation:'emoji'}).compare('😀','😃')<0;"));
+    eq(true, eval("let s=new Intl.Segmenter().segment('ab');s.containing(0)!==s.containing(0);"));
     eq("2.1.1970", eval("Intl.DateTimeFormat('de',{timeZone:'UTC'}).format(86400000);"));
     eq(1d, eval("let n=0,o={x:4},key={toString(){n++;return 'x'}};o[key]++;n;"));
     eq(

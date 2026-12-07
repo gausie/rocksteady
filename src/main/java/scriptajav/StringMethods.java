@@ -9,6 +9,28 @@ import scriptajav.Engine.Error;
 final class StringMethods {
   private static final int LIMIT = 16_777_216;
 
+  // Lithuanian uppercasing removes dot above after a soft-dotted starter.
+  private static String withoutLithuanianDots(String s) {
+    BitSet soft = UnicodeProperties.lookup("Soft_Dotted").characters();
+    StringBuilder out = new StringBuilder();
+    boolean afterSoft = false;
+    for (int i = 0; i < s.length(); ) {
+      int cp = s.codePointAt(i);
+      i += Character.charCount(cp);
+      if (cp != 0x307 || !afterSoft) out.appendCodePoint(cp);
+      if (soft.get(cp)) afterSoft = true;
+      else if (afterSoft) {
+        String mark = Character.toString(cp);
+        // Canonical ordering distinguishes intervening marks with class
+        // other than 0 or 230 from starters and other above accents.
+        afterSoft =
+            !Normalizer.isNormalized("\u0307" + mark, Normalizer.Form.NFD)
+                || !Normalizer.isNormalized(mark + "\u0307", Normalizer.Form.NFD);
+      }
+    }
+    return out.toString();
+  }
+
   private static Error range() {
     return new Error("RangeError", "Invalid string length");
   }
@@ -165,8 +187,13 @@ final class StringMethods {
                 }
               }
               case "toLocaleLowerCase", "toLocaleUpperCase" -> {
+                List<String> tags = r.international().tags(first);
                 Locale locale =
-                    first instanceof String tag ? Locale.forLanguageTag(tag) : Locale.ROOT;
+                    tags.isEmpty() ? Locale.getDefault() : Locale.forLanguageTag(tags.getFirst());
+                if (locale.getLanguage().equals("lt")
+                    && name.equals("toLocaleUpperCase")
+                    && s.indexOf(0x307) >= 0)
+                  yield withoutLithuanianDots(s).toUpperCase(Locale.ROOT);
                 yield name.equals("toLocaleLowerCase")
                     ? s.toLowerCase(locale)
                     : s.toUpperCase(locale);
