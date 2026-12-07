@@ -13,6 +13,7 @@ final class BinaryData {
   private static final int MAX = 16 * 1024 * 1024;
   private final Realm r;
   private final Obj bufferProto, sharedProto, viewProto, typedProto;
+  private final Map<Kind, Obj> intrinsicConstructors = new EnumMap<>(Kind.class);
   private final Map<Obj, Kind> constructors = new IdentityHashMap<>();
   private final Map<Kind, Obj> prototypes = new EnumMap<>(Kind.class);
 
@@ -245,6 +246,11 @@ final class BinaryData {
       return buffer.data() != null && offset + Math.max(0, fixed) <= buffer.size();
     }
 
+    void revalidateConstruction() {
+      buffer.check();
+      if (!valid()) throw range();
+    }
+
     void check() {
       if (!valid()) throw type();
     }
@@ -286,6 +292,10 @@ final class BinaryData {
     Obj describe(Object key) {
       Obj desc = new Obj(owner, owner.objectPrototype);
       owner.describeNumber(desc, get(key));
+      if (buffer.immutable) {
+        desc.write("configurable", false);
+        desc.write("writable", false);
+      }
       return desc;
     }
 
@@ -397,6 +407,17 @@ final class BinaryData {
     return b;
   }
 
+  boolean isBufferConstructor(Builtin b) {
+    Object p = b.properties.get("prototype");
+    return p == bufferProto || p == sharedProto;
+  }
+
+  private static long bufferIndex(Object input) {
+    double n = number(input);
+    if (n <= -1 || n > 9007199254740991d) throw range();
+    return (long) n;
+  }
+
   private void buffers(boolean shared) {
     Obj proto = shared ? sharedProto : bufferProto;
     Builtin ctor =
@@ -405,9 +426,21 @@ final class BinaryData {
             1,
             proto,
             (self, args) -> {
-              int size = indexOf(arg(args, 0));
+              long size = bufferIndex(arg(args, 0));
               Object max = arg(args, 1) instanceof Obj o ? r.read(o, "maxByteLength") : UNDEFINED;
-              return new Buffer(r, proto, size, max == UNDEFINED ? -1 : indexOf(max), shared);
+              long maximum = max == UNDEFINED ? -1 : bufferIndex(max);
+              if (maximum >= 0 && size > maximum) throw range();
+              Obj prototype = proto;
+              if (self instanceof Obj target) {
+                Object p = r.read(target, "prototype");
+                if (p instanceof Obj obj) prototype = obj;
+                else {
+                  BinaryData data = target.owner.binaryData();
+                  prototype = shared ? data.sharedProto : data.bufferProto;
+                }
+              }
+              if (size > MAX || maximum > MAX) throw range();
+              return new Buffer(r, prototype, (int) size, (int) maximum, shared);
             });
     getter(ctor, r.speciesKey, (s, a) -> s);
     getter(proto, "byteLength", (s, a) -> (double) checked(s, shared).size());
@@ -471,6 +504,24 @@ final class BinaryData {
           return out;
         });
     if (shared) return;
+    r.method(
+        proto,
+        "sliceToImmutable",
+        2,
+        (s, a) -> {
+          Buffer b = checked(s, false);
+          b.check();
+          int length = b.size();
+          int start = relative(arg(a, 0), length),
+              end = arg(a, 1) == UNDEFINED ? length : relative(a[1], length);
+          b.check();
+          if (end > b.size()) throw range();
+          int count = Math.max(0, end - start);
+          Buffer out = new Buffer(r, proto, count, -1, false);
+          if (count > 0) System.arraycopy(b.data(), start, out.data(), 0, count);
+          out.immutable = true;
+          return out;
+        });
     getter(proto, "immutable", (s, a) -> checked(s, false).immutable);
     getter(proto, "detached", (s, a) -> checked(s, false).bytes == null);
     r.method(ctor, "isView", 1, (s, a) -> arg(a, 0) instanceof View);
@@ -504,7 +555,6 @@ final class BinaryData {
         "byteOffset",
         (s, a) -> {
           var v = view(s, typed);
-          if (!typed) v.check();
           return v.valid() ? (double) v.offset : 0d;
         });
     getter(
@@ -512,8 +562,9 @@ final class BinaryData {
         "byteLength",
         (s, a) -> {
           var v = view(s, typed);
-          if (!typed) v.check();
-          return v instanceof Typed t ? (double) t.count() * t.kind.bytes : (double) v.size();
+          return v instanceof Typed t
+              ? (double) t.count() * t.kind.bytes
+              : v.valid() ? (double) v.size() : 0d;
         });
   }
 
@@ -564,6 +615,12 @@ final class BinaryData {
     return result;
   }
 
+  Obj prototypeFor(Obj o) {
+    if (o instanceof Typed t) return prototypes.get(t.kind);
+
+    return viewProto;
+  }
+
   private Typed allocate(Kind kind, long length) {
     if (length < 0 || length > MAX / kind.bytes) throw range();
     int n = (int) length * kind.bytes;
@@ -600,15 +657,111 @@ final class BinaryData {
       return copy(kind, src);
     }
     if (first instanceof Obj obj)
-      return copy(
-          kind, obj.has(r.iteratorKey) ? (Obj) r.arrayFrom(UNDEFINED, new Object[] {obj}) : obj);
+      return from(intrinsicConstructors.get(kind), new Object[] {obj}, false);
     return allocate(kind, indexOf(first));
   }
 
-  private Kind ctorKind(Object self) {
-    Kind k = constructors.get(self);
-    if (k == null) throw type();
-    return k;
+  private Typed create(Obj c, long n) {
+    Kind k = constructors.get(c);
+    if (k != null) return allocate(k, n);
+    if (!(r.constructReflect(c, new Object[] {(double) n}, c) instanceof Typed t)) throw type();
+    t.check();
+    if (t.count() < n || t.buffer.immutable) throw type();
+    return t;
+  }
+
+  private Typed from(Object self, Object[] args, boolean of) {
+    Obj c = r.requireObject(self);
+    if (!r.constructor(c)) throw type();
+    Object mapper = of ? UNDEFINED : arg(args, 1);
+    if (mapper != UNDEFINED && !typeOf(mapper).equals("function")) throw type();
+    Obj source = null;
+    List<Object> values = null;
+    long n = args.length;
+    if (!of) {
+      Object input = arg(args, 0);
+      source = r.box(input);
+      Object method = r.read(source, r.iteratorKey);
+      if (method == null || method == UNDEFINED) n = r.lengthOf(source);
+      else {
+        values = new ArrayList<>();
+        if (r.intrinsicArrayIteration(source, method)) {
+          for (long i = 0; i < r.lengthOf(source); i++) {
+            r.tick();
+            values.add(r.read(source, Long.toString(i)));
+          }
+        } else {
+          Obj it = r.requireObject(r.invokeCallback(method, input));
+          Object next = r.read(it, "next");
+          while (true) {
+            r.tick();
+            Obj item = r.requireObject(r.invokeCallback(next, it));
+            if (truth(r.read(item, "done"))) break;
+            values.add(r.read(item, "value"));
+          }
+        }
+        n = values.size();
+      }
+    }
+    Typed out = create(c, n);
+    for (int i = 0; i < n; i++) {
+      r.tick();
+      String key = Integer.toString(i);
+      Object value = of ? args[i] : values == null ? r.read(source, key) : values.get(i);
+      if (mapper != UNDEFINED) value = r.invokeCallback(mapper, arg(args, 2), value, (double) i);
+      out.write(key, value);
+    }
+    return out;
+  }
+
+  private Typed fill(Typed t, Object[] args) {
+    int n = t.count();
+    long bits = t.kind.encode(arg(args, 0));
+    int start = relative(arg(args, 1), n),
+        end = arg(args, 2) == UNDEFINED ? n : relative(args[2], n);
+    t.check();
+    end = Math.min(end, t.count());
+    ByteBuffer data = t.buffer.access(ByteOrder.nativeOrder() == ByteOrder.LITTLE_ENDIAN);
+    for (int i = start; i < end; i++) {
+      r.tick();
+      t.kind.store(data, t.offset + i * t.kind.bytes, bits);
+    }
+    return t;
+  }
+
+  private Typed withValue(Typed t, Object[] args) {
+    int n = t.count(), index = integer(arg(args, 0));
+    if (index < 0) index += n;
+    long bits = t.kind.encode(arg(args, 1));
+    if (index < 0 || index >= t.count()) throw range();
+    Typed out = allocate(t.kind, n);
+    int count = Math.min(n, t.count());
+    System.arraycopy(t.buffer.data(), t.offset, out.buffer.data(), 0, count * t.kind.bytes);
+    if (index < n)
+      t.kind.store(
+          out.buffer.access(ByteOrder.nativeOrder() == ByteOrder.LITTLE_ENDIAN),
+          index * t.kind.bytes,
+          bits);
+    for (int i = count; i < n; i++) out.write(Integer.toString(i), UNDEFINED);
+    return out;
+  }
+
+  private Typed copyWithin(Typed t, Object[] args) {
+    int n = t.count(), to = relative(arg(args, 0), n), start = relative(arg(args, 1), n);
+    int end = arg(args, 2) == UNDEFINED ? n : relative(args[2], n);
+    if (Math.min(end - start, n - to) > 0) {
+      t.check();
+      n = Math.min(n, t.count());
+      int count = Math.min(Math.min(end, n) - start, n - to), width = t.kind.bytes;
+      if (count > 0)
+        System.arraycopy(
+            t.buffer.data(),
+            t.offset + start * width,
+            t.buffer.data(),
+            t.offset + to * width,
+            count * width);
+    }
+    return t;
   }
 
   private Typed species(Typed source, Object... args) {
@@ -622,7 +775,7 @@ final class BinaryData {
         || !(r.constructReflect(ctor, args, ctor) instanceof Typed out)
         || out.kind.big() != source.kind.big()) throw type();
     out.check();
-    if (args.length == 1 && out.count() < (double) args[0]) throw type();
+    if (args.length == 1 && (out.buffer.immutable || out.count() < (double) args[0])) throw type();
     return out;
   }
 
@@ -695,29 +848,32 @@ final class BinaryData {
       Builtin ctor = constructor(k + "Array", 3, proto, (s, a) -> make(k, a));
       ctor.prototype = base;
       constructors.put(ctor, k);
+      intrinsicConstructors.put(k, ctor);
       if (k == Kind.Uint8) codecs(ctor, proto);
       for (Obj obj : List.of(proto, ctor)) {
         obj.properties.put("BYTES_PER_ELEMENT", (double) k.bytes);
         obj.setAttributes("BYTES_PER_ELEMENT", Attributes.FIXED);
       }
     }
-    r.method(base, "of", 0, (s, a) -> copy(ctorKind(s), r.elements(a)));
-    r.method(base, "from", 1, (s, a) -> copy(ctorKind(s), (Obj) r.arrayFrom(UNDEFINED, a)));
+    r.method(base, "of", 0, (s, a) -> from(s, a, true));
+    r.method(base, "from", 1, (s, a) -> from(s, a, false));
     r.method(
         typedProto,
         "set",
         1,
         (s, a) -> {
           Typed t = (Typed) view(s, true);
+          if (t.buffer.immutable) throw type();
           int offset = indexOf(arg(a, 1));
           t.check();
+          int capacity = t.count();
           Obj src = r.box(arg(a, 0));
           if (src instanceof Typed other) {
             other.check();
             if (t.kind.big() != other.kind.big()) throw type();
           }
           long length = src instanceof Typed typed ? typed.count() : r.lengthOf(src);
-          if (offset + length > t.count()) throw range();
+          if (offset + length > capacity) throw range();
           if (src instanceof Typed other && t.buffer == other.buffer) src = copy(t.kind, other);
           for (int k = 0; k < length; k++) {
             r.tick();
@@ -776,6 +932,14 @@ final class BinaryData {
           (s, a) -> {
             Typed t = (Typed) view(s, true);
             t.check();
+            if (t.buffer.immutable
+                && switch (name) {
+                  case "reverse", "sort", "copyWithin", "fill" -> true;
+                  default -> false;
+                }) throw type();
+            if (name.equals("fill")) return fill(t, a);
+            if (name.equals("with")) return withValue(t, a);
+            if (name.equals("copyWithin")) return copyWithin(t, a);
             if (name.equals("slice") || name.equals("map") || name.equals("filter"))
               return transform(t, name, a);
             Object result =
@@ -787,8 +951,7 @@ final class BinaryData {
                           name,
                           arg(a, 0) == UNDEFINED ? new Object[] {NUMERIC_SORT} : a,
                           t.count());
-                  case "reverse", "fill", "copyWithin", "with", "toReversed" ->
-                      r.arrayExtra(t, name, a, t.count());
+                  case "reverse", "toReversed" -> r.arrayExtra(t, name, a, t.count());
                   default -> r.arrayMethod(t, name, a, t.count(), true);
                 };
             if (result instanceof Obj o && o.array) return copy(t.kind, o);

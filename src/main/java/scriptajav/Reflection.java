@@ -104,9 +104,14 @@ final class Reflection extends Obj {
       }
       return put(r, proxy.target, key, value, receiver);
     }
-    if (obj instanceof BinaryData.Typed t && t.indexed(key) && obj == receiver) {
-      t.write(key, value);
-      return true;
+    if (obj instanceof BinaryData.Typed t && t.indexed(key)) {
+      if (t.buffer.immutable) return false;
+      if (obj != receiver) {
+        if (!t.validIndex(key)) return true;
+      } else {
+        t.write(key, value);
+        return true;
+      }
     }
     if (obj instanceof Realm.ModuleNamespace) return false;
     if (!obj.owns(key) && obj.prototype != null) return put(r, obj.prototype, key, value, receiver);
@@ -127,6 +132,8 @@ final class Reflection extends Obj {
       if (!proxy.owns(key)) r.describeNumber(desc, value);
       return proxy.defineKey(key, desc);
     }
+    if (out instanceof BinaryData.Typed typed && typed.indexed(key) && !typed.validIndex(key))
+      return false;
     if (!out.writable(key)
         || !out.extensible && !out.owns(key)
         || out.properties.get(key) instanceof Accessor) return false;
@@ -212,7 +219,9 @@ final class Reflection extends Obj {
       r.define(o, key, d);
       return true;
     } catch (Error e) {
-      if (e.kind.equals("TypeError") && e.getMessage().contains("Cannot redefine")) return false;
+      if (e.kind.equals("TypeError")
+          && (e.getMessage().contains("Cannot redefine")
+              || e.getMessage().equals("TypeError: Invalid numeric property"))) return false;
       throw e;
     }
   }

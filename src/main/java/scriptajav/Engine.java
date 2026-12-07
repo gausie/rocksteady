@@ -548,7 +548,8 @@ public final class Engine {
 
     boolean writable(Object key) {
       for (Obj current = this; current != null; current = current.prototype)
-        if (current.properties.containsKey(key)) return current.attributes(key).writable;
+        if (current instanceof BinaryData.Typed t && t.indexed(key)) return !t.buffer.immutable;
+        else if (current.properties.containsKey(key)) return current.attributes(key).writable;
       return true;
     }
 
@@ -654,6 +655,7 @@ public final class Engine {
     Object get(Object key) {
       for (Obj current = this; current != null; current = current.prototype) {
         if (current instanceof Realm.ModuleNamespace ns) ns.observe(key);
+        if (current instanceof BinaryData.Typed t && t.indexed(key)) return t.get(key);
         if (current instanceof Reflection proxy) return proxy.fetch(key, this);
         if (current.properties.containsKey(key)) return current.properties.get(key);
       }
@@ -1421,6 +1423,8 @@ public final class Engine {
       else if (fn instanceof Builtin b) {
         if (b == objectConstructor && fn != newTarget)
           value = new Obj(this, newTarget.owner.objectPrototype);
+        else if (fn != newTarget && binary != null && binary.isBufferConstructor(b))
+          return b.construct.apply(newTarget, args);
         else if (b.construct != null) value = b.construct.apply(UNDEFINED, args);
         else if (b == arrayConstructor || b == objectConstructor)
           value = b.body.apply(UNDEFINED, args);
@@ -1437,6 +1441,8 @@ public final class Engine {
         for (Obj a = proto; a != null; a = a.prototype)
           if (a == o) throw new Error("TypeError", "Prototype cycle");
         o.prototype = proto;
+      } else if (fn != newTarget && value instanceof BinaryData.View view) {
+        view.prototype = newTarget.owner.binaryData().prototypeFor(view);
       } else if (fn != newTarget && value instanceof ErrorValue error) {
         Realm realm = newTarget.owner;
         if (error.kind.equals("AggregateError")) {
@@ -1465,6 +1471,8 @@ public final class Engine {
       } else if (fn != newTarget && value instanceof Shadow shadow) {
         shadow.prototype = newTarget.owner.shadowRealms();
       }
+      if (fn != newTarget && value instanceof BinaryData.View v && !(v instanceof BinaryData.Typed))
+        v.revalidateConstruction();
       return value;
     }
 
@@ -2102,6 +2110,17 @@ public final class Engine {
         return;
       }
       if (target instanceof BinaryData.Typed t && t.indexed(key)) {
+        if (t.buffer.immutable) {
+          if (!t.validIndex(key)
+              || desc.getter != EMPTY
+              || desc.setter != EMPTY
+              || Boolean.FALSE.equals(desc.enumerable)
+              || Boolean.TRUE.equals(desc.configurable)
+              || Boolean.TRUE.equals(desc.writable)
+              || desc.value != EMPTY && !java.util.Objects.equals(desc.value, t.get(key)))
+            throw new Error("TypeError", "Invalid numeric property");
+          return;
+        }
         if (!t.validIndex(key)
             || desc.getter != EMPTY
             || desc.setter != EMPTY
@@ -2920,6 +2939,14 @@ public final class Engine {
     }
 
     private Obj arrayIteratorPrototype;
+    private Object arrayIteratorNext;
+
+    boolean intrinsicArrayIteration(Obj source, Object method) {
+      return source.array
+          && method == arrayValues
+          && (arrayIteratorPrototype == null
+              || arrayIteratorPrototype.properties.get("next") == arrayIteratorNext);
+    }
 
     private final class ArrayIterator extends Obj {
       final Obj source;
@@ -2960,6 +2987,7 @@ public final class Engine {
                 throw new Error("TypeError", "Expected array iterator");
               return it.advance();
             });
+        arrayIteratorNext = arrayIteratorPrototype.properties.get("next");
       }
       return new ArrayIterator(box(self), kind);
     }
@@ -3763,7 +3791,7 @@ public final class Engine {
       return binaryData().wrap(memory);
     }
 
-    private BinaryData binaryData() {
+    BinaryData binaryData() {
       if (binary == null) binary = new BinaryData(this);
       return binary;
     }
@@ -4323,6 +4351,7 @@ public final class Engine {
     void namespaceWithAgent(String name, Map<String, Host> methods, Obj agent) {
       Map<String, Object> entries = new HashMap<>(methods);
       if (agent != null) entries.put("agent", agent);
+      entries.put("IsHTMLDDA", new Builtin(this, "", 0, HTML_DDA));
       entries.put("AbstractModuleSource", sourceConstructor());
       bind(name, new Namespace(Map.copyOf(entries)));
     }
@@ -5447,7 +5476,7 @@ public final class Engine {
         Object method = async ? read(obj, asyncIteratorKey) : UNDEFINED;
         if (method == UNDEFINED || method == null) method = read(obj, iteratorKey);
         else asyncFromSync = false;
-        if (method == arrayValues && obj.array) return;
+        if (intrinsicArrayIteration(obj, method)) return;
         if (method != UNDEFINED) iterator = requireObject(invokeCallback(method, source));
         else if (obj instanceof Generator g && (async || !g.async)) {
           iterator = obj;
@@ -6002,6 +6031,11 @@ public final class Engine {
         return;
       }
       if (o instanceof ModuleNamespace) throw new Error("TypeError", "Read-only namespace");
+      if (o.prototype instanceof BinaryData.Typed typed && typed.indexed(key) && !o.owns(key)) {
+        if (!Reflection.put(this, typed, key, r[b], o))
+          throw new Error("TypeError", "Property assignment rejected");
+        return;
+      }
       Object current = key instanceof Brand ? o.properties.get(key) : o.get(key);
       if (current instanceof Cell mapped) {
         if (mapped.constant) {
@@ -6557,7 +6591,16 @@ public final class Engine {
     }
   }
 
+  // The Test262 host alone exposes this legacy web exotic.
+  private static final NativeBody HTML_DDA =
+      (self, args) -> args.length == 0 || "".equals(args[0]) ? null : UNDEFINED;
+
+  private static boolean htmlDda(Object v) {
+    return v instanceof Builtin b && b.body == HTML_DDA;
+  }
+
   static String typeOf(Object value) {
+    if (htmlDda(value)) return "undefined";
     if (value == UNDEFINED) return "undefined";
     if (value instanceof Double) return "number";
     if (value instanceof BigInteger) return "bigint";
@@ -6583,6 +6626,7 @@ public final class Engine {
   static boolean truth(Object v) {
     return v != null
         && v != UNDEFINED
+        && !htmlDda(v)
         && (!(v instanceof BigInteger n) || n.signum() != 0)
         && !Boolean.FALSE.equals(v)
         && !"".equals(v)
@@ -6648,6 +6692,7 @@ public final class Engine {
   public static String display(Object v) {
     if (v instanceof Double n) {
       if (Math.abs(n) < 1e16 && n == n.longValue()) return Long.toString(n.longValue());
+      if (Math.abs(n) == Double.MIN_VALUE) return n < 0 ? "-5e-324" : "5e-324";
       String shortest = Double.toString(n);
       int e = shortest.indexOf('E');
       if (e < 0) return shortest;
@@ -6670,8 +6715,8 @@ public final class Engine {
   }
 
   private static boolean looseEqual(Object x, Object y) {
-    if (x == null || x == UNDEFINED) return y == null || y == UNDEFINED;
-    if (y == null || y == UNDEFINED) return false;
+    if (x == null || x == UNDEFINED) return y == null || y == UNDEFINED || htmlDda(y);
+    if (y == null || y == UNDEFINED) return htmlDda(x);
     if (x instanceof Obj a) {
       if (y instanceof Obj) return x == y;
       return looseEqual(primitive(a, "default"), y);

@@ -124,6 +124,16 @@ public class Checks {
         eval(
             "let b=new ArrayBuffer(4);let d=new"
                 + " DataView(b);d.setUint16(1,4660,true);d.getUint16(1,true);"));
+    eq(
+        "2,2,2:1",
+        eval("let n=0;let a=new Uint8Array(3);a.fill({valueOf(){n++;return 2}});a.join()+':'+n;"));
+    eq(
+        true,
+        eval(
+            "let a=new Uint8Array([1,2]);let b=new"
+                + " Uint8Array(a.buffer.sliceToImmutable(1));a[1]=3;b[0]===2&&!Reflect.set(b,'0',4)&&!Object.getOwnPropertyDescriptor(b,'0').writable;"));
+    eq(true, eval("class T extends Uint16Array{} T.from([2,3]) instanceof T;"));
+    eq("5e-324", eval("String(Number.MIN_VALUE);"));
     eq(255d, eval("new Uint8Array([257,-1])[1];"));
     eq("2,11,30", eval("new Int16Array([11,30,2]).sort().join(',');"));
     eq("1,1,2", eval("let t=new Uint8Array([1,2,3]);t.set(t.subarray(0,2),1);t.join(',');"));
