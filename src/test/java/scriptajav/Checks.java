@@ -1054,6 +1054,14 @@ public class Checks {
             note(2);
             """));
     eq(List.of(1d, 2d), events);
+    eq(true, eval("const p=Promise.resolve(4);Promise.try(()=>p)===p;"));
+    eq(true, eval("class P extends Promise {} P.resolve().then() instanceof P;"));
+    var reactions = new Engine.Realm();
+    reactions.run(
+        Engine.compile(
+            "let seen=false;Promise.allSettled(false).catch(e=>{seen=Object.getPrototypeOf(e)===TypeError.prototype});"));
+    reactions.drainJobs();
+    eq(true, reactions.run(Engine.compile("seen;")));
     jobs.drainJobs();
     eq(List.of(1d, 2d, 3d, 4d, 5d, 6d), events);
     eq(1d, eval("function f(a){arguments[0]=3;return a;}f(1);"));

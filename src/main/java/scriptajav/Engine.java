@@ -942,7 +942,7 @@ public final class Engine {
 
       void adopt(Object value, boolean failed) {
         if (!failed && value == this) {
-          settle(new Error("TypeError", "Promise cycle"), true);
+          settle(reason(new Error("TypeError", "Promise cycle")), true);
           return;
         }
         if (!failed && value instanceof Obj obj) {
@@ -951,7 +951,7 @@ public final class Engine {
             then = read(obj, "then");
           } catch (Error e) {
             if (e.kind.equals("Cancelled")) throw e;
-            settle(e.thrown, true);
+            settle(reason(e), true);
             return;
           }
           if (typeOf(then).equals("function")) {
@@ -986,7 +986,7 @@ public final class Engine {
                     invokeCallback(then, obj, yes, no);
                   } catch (Error e) {
                     if (e.kind.equals("Cancelled")) throw e;
-                    if (!used[0]) settle(e.thrown, true);
+                    if (!used[0]) settle(reason(e), true);
                   }
                 });
             return;
@@ -995,28 +995,54 @@ public final class Engine {
         settle(value, failed);
       }
 
-      Promise chain(Object yes, Object no) {
-        Promise next = new Promise();
+      Object chain(Object yes, Object no) {
+        Obj ctor = promiseSpecies(this);
+        Promise direct = ctor == promiseConstructor ? new Promise() : null;
+        Capability custom = direct == null ? capability(ctor) : null;
         observe(
             () -> {
-              Object fn = rejected ? no : yes;
-              if (!typeOf(fn).equals("function")) {
-                next.resolve(result, rejected);
-                return;
+              Object action = rejected ? no : yes;
+              Object value = result;
+              boolean failure = rejected;
+              if (typeOf(action).equals("function")) {
+                try {
+                  value = callback(action, result);
+                  failure = false;
+                } catch (Error e) {
+                  value = reason(e);
+                  failure = true;
+                }
               }
-              try {
-                next.resolve(callback(fn, result), false);
-              } catch (Error e) {
-                reject(next, e);
-              }
+              if (direct != null) direct.resolve(value, failure);
+              else callback(failure ? custom.reject : custom.resolve, value);
             });
-        return next;
+        return direct != null ? direct : custom.result;
       }
     }
 
+    private Obj promiseSpecies(Obj promise) {
+      Object c = read(promise, "constructor");
+      if (c == UNDEFINED) return promiseConstructor;
+      Object species = read(requireObject(c), speciesKey);
+      if (species == null || species == UNDEFINED) return promiseConstructor;
+      if (!(species instanceof Obj ctor) || !constructor(ctor))
+        throw new Error("TypeError", "Invalid Promise species");
+      return ctor;
+    }
+
+    private Object reason(Error error) {
+      if (error.kind.equals("Cancelled")) throw error;
+      if (error.thrown != error) return error.thrown;
+      errors();
+      Obj proto = errorPrototypes.get(error.kind);
+      if (proto == null) return error;
+      ErrorValue value = new ErrorValue(this, proto, error.kind);
+      value.detail("message", error.getMessage().substring(error.kind.length() + 2));
+      return value;
+    }
+
     private void reject(Promise pending, Error e) {
-      if (e.kind.equals("Cancelled")) throw e;
-      pending.resolve(e.thrown, true);
+      pending.resolve(reason(e), true);
     }
 
     private Object callback(Object fn, Object... args) {
@@ -1431,6 +1457,9 @@ public final class Engine {
                 : wrapper.value instanceof Boolean
                     ? newTarget.owner.booleanPrototype
                     : newTarget.owner.numberPrototype;
+      } else if (fn != newTarget && value instanceof Promise promise) {
+        newTarget.owner.promises();
+        promise.prototype = newTarget.owner.promisePrototype;
       } else if (fn != newTarget && value instanceof Intl.Value formatted) {
         formatted.prototype = newTarget.owner.international().prototypes.get(formatted.kind);
       } else if (fn != newTarget && value instanceof Shadow shadow) {
@@ -1466,25 +1495,9 @@ public final class Engine {
         result.resolve(value, failure);
         return result;
       }
-      Object[] callbacks = {UNDEFINED, UNDEFINED};
-      var executor =
-          new Builtin(
-              this,
-              "",
-              2,
-              (self, args) -> {
-                if (callbacks[0] != UNDEFINED || callbacks[1] != UNDEFINED)
-                  throw new Error("TypeError", "Already initialized");
-                callbacks[0] = arg(args, 0);
-                callbacks[1] = arg(args, 1);
-                return UNDEFINED;
-              });
-      Object result = constructUser(ctor, executor);
-      for (Object fn : callbacks)
-        if (!typeOf(fn).equals("function"))
-          throw new Error("TypeError", "Invalid promise callbacks");
-      callback(callbacks[failure ? 1 : 0], value);
-      return result;
+      Capability cap = capability(ctor);
+      callback(failure ? cap.reject : cap.resolve, value);
+      return cap.result;
     }
 
     private Object arrayOf(Object ctor, Object[] args) {
@@ -1605,13 +1618,8 @@ public final class Engine {
         finish.run();
       } catch (Error e) {
         if (e.kind.equals("Cancelled")) throw e;
-        if (it != null)
-          try {
-            it.close();
-          } catch (Error close) {
-            if (close.kind.equals("Cancelled")) throw close;
-          }
-        callback(cap.reject, e.thrown);
+        if (it != null) it.closeAbrupt(e);
+        callback(cap.reject, reason(e));
       }
       return cap.result;
     }
@@ -1680,19 +1688,16 @@ public final class Engine {
           "try",
           1,
           (s, a) -> {
-            Capability c = capability(s);
+            requireObject(s);
             Object value;
             try {
               value =
                   callback(
                       arg(a, 0), a.length < 2 ? new Object[0] : Arrays.copyOfRange(a, 1, a.length));
             } catch (Error e) {
-              if (e.kind.equals("Cancelled")) throw e;
-              callback(c.reject, e.thrown);
-              return c.result;
+              return promiseCapability(s, reason(e), true);
             }
-            callback(c.resolve, value);
-            return c.result;
+            return promiseCapability(s, value, false);
           });
       method(
           promisePrototype,
@@ -1700,6 +1705,7 @@ public final class Engine {
           1,
           (s, a) -> {
             Obj self = requireObject(s);
+            Obj ctor = promiseSpecies(self);
             Object fn = arg(a, 0);
             Object[] pair = {fn, fn};
             if (typeOf(fn).equals("function"))
@@ -1712,8 +1718,10 @@ public final class Engine {
                         1,
                         (ignored, args) -> {
                           Object value = arg(args, 0);
-                          Promise result = resolved(callback(fn));
-                          return result.chain(
+                          Obj result = requireObject(promiseCapability(ctor, callback(fn), false));
+                          return invokeCallback(
+                              read(result, "then"),
+                              result,
                               new Builtin(
                                   this,
                                   "",
@@ -1721,8 +1729,7 @@ public final class Engine {
                                   (receiver, unused) -> {
                                     if (failure) throw Error.guest(value);
                                     return value;
-                                  }),
-                              UNDEFINED);
+                                  }));
                         });
               }
             return invokeCallback(read(self, "then"), self, pair);
@@ -1753,7 +1760,7 @@ public final class Engine {
           "catch",
           1,
           (self, args) -> {
-            return invokeCallback(read(requireObject(self), "then"), self, UNDEFINED, arg(args, 0));
+            return invokeCallback(read(box(self), "then"), self, UNDEFINED, arg(args, 0));
           });
     }
 
@@ -1835,6 +1842,10 @@ public final class Engine {
       if (generator) {
         generatorPrototypes(true);
         proto.properties.put("prototype", generatorPrototype);
+        generatorPrototype.properties.put("constructor", proto);
+        generatorPrototype.setAttributes("constructor", Attributes.INFO);
+        generatorPrototype.properties.put(tagKey, "AsyncGenerator");
+        generatorPrototype.setAttributes(tagKey, Attributes.INFO);
         proto.setAttributes("prototype", Attributes.INFO);
         asyncGeneratorFunctionPrototype = proto;
       } else asyncFunctionPrototype = proto;
@@ -1850,6 +1861,8 @@ public final class Engine {
         generatorFunctionPrototype.properties.put("constructor", ctor);
         generatorFunctionPrototype.setAttributes("constructor", Attributes.INFO);
         generatorFunctionPrototype.properties.put("prototype", syncGeneratorPrototype);
+        syncGeneratorPrototype.properties.put("constructor", generatorFunctionPrototype);
+        syncGeneratorPrototype.setAttributes("constructor", Attributes.INFO);
         generatorFunctionPrototype.setAttributes("prototype", Attributes.INFO);
         generatorFunctionPrototype.properties.put(tagKey, "GeneratorFunction");
         generatorFunctionPrototype.setAttributes(tagKey, Attributes.INFO);
@@ -1870,10 +1883,11 @@ public final class Engine {
               operation,
               1,
               (receiver, args) -> {
-                if (!(receiver instanceof Generator g) || g.owner != this || g.running)
-                  throw new Error("TypeError", "Invalid or executing generator");
-                if (!g.async) return boundary(() -> resume(g, operation, arg(args, 0)));
                 Promise response = new Promise();
+                if (!(receiver instanceof Generator g) || !g.async || g.owner != this) {
+                  reject(response, new Error("TypeError", "Invalid async generator"));
+                  return response;
+                }
                 if (g.requests == null) g.requests = new ArrayDeque<>();
                 g.requests.add(
                     () -> {
@@ -1889,8 +1903,7 @@ public final class Engine {
                                       awaited.result,
                                       response));
                         } catch (Error e) {
-                          reject(response, e);
-                          g.busy = false;
+                          resumeAsync(g, "throw", reason(e), response);
                         }
                       } else resumeAsync(g, operation, input, response);
                     });
@@ -1903,8 +1916,15 @@ public final class Engine {
         syncGeneratorPrototype.properties.put(tagKey, "Generator");
         syncGeneratorPrototype.setAttributes(tagKey, Attributes.INFO);
         for (String name : List.of("next", "return", "throw")) {
-          syncGeneratorPrototype.properties.put(name, generatorPrototype.get(name));
-          syncGeneratorPrototype.setAttributes(name, Attributes.METHOD);
+          method(
+              syncGeneratorPrototype,
+              name,
+              1,
+              (receiver, args) -> {
+                if (!(receiver instanceof Generator g) || g.async || g.owner != this || g.running)
+                  throw new Error("TypeError", "Invalid or executing generator");
+                return boundary(() -> resume(g, name, arg(args, 0)));
+              });
         }
       }
     }
