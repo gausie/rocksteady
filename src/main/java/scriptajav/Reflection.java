@@ -137,6 +137,7 @@ final class Reflection extends Obj {
     if (!out.writable(key)
         || !out.extensible && !out.owns(key)
         || out.properties.get(key) instanceof Accessor) return false;
+    if (out.array && key.equals("length")) return out.writeLength(value, false);
     out.write(key, value);
     return true;
   }

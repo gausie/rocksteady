@@ -134,6 +134,16 @@ public class Checks {
                 + " Uint8Array(a.buffer.sliceToImmutable(1));a[1]=3;b[0]===2&&!Reflect.set(b,'0',4)&&!Object.getOwnPropertyDescriptor(b,'0').writable;"));
     eq(true, eval("class T extends Uint16Array{} T.from([2,3]) instanceof T;"));
     eq("5e-324", eval("String(Number.MIN_VALUE);"));
+    eq(
+        false,
+        eval(
+            "let x=[1,2];Reflect.set(x,'length',{valueOf(){Object.defineProperty(x,'length',{writable:false});return"
+                + " 0}});"));
+    fails("RangeError", () -> eval("Array.prototype.slice.call({length:2**32},0,2**32);"));
+    eq(
+        "1,2",
+        eval("class A extends Array {} let a=A.from([1,2]);a instanceof A&&a.slice().join();"));
+    eq("[object Boolean]", eval("Array.prototype.toString.call(false);"));
     eq(255d, eval("new Uint8Array([257,-1])[1];"));
     eq("2,11,30", eval("new Int16Array([11,30,2]).sort().join(',');"));
     eq("1,1,2", eval("let t=new Uint8Array([1,2,3]);t.set(t.subarray(0,2),1);t.join(',');"));
