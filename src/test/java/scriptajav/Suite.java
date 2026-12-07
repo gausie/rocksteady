@@ -163,14 +163,10 @@ public class Suite {
           for (Object name : (List<?>) meta.getOrDefault("includes", List.of())) {
             String path = "harness/" + name;
             if (profile != null) profile.observe(path);
-            if (profile != null && profile.adapted && path.equals(StrictProfile.HELPER)) {
-              Object restore = StrictProfile.install(realm);
-              try {
-                realm.run(include(name.toString()));
-              } finally {
-                realm.call(restore);
-              }
-            } else realm.run(include(name.toString()));
+            if (profile != null && profile.adapted && path.equals(StrictProfile.HELPER))
+              realm.legacyDynamicForTests = () -> true;
+            realm.run(include(name.toString()));
+            realm.legacyDynamicForTests = null;
           }
         } catch (Engine.Error e) {
           return "unsupported-harness";
@@ -224,7 +220,7 @@ public class Suite {
                 }
               }
             };
-        if (profile != null && profile.fixtureReceiver) StrictProfile.install(realm);
+        if (profile != null) realm.legacyDynamicForTests = profile::dynamicFunction;
         if (module) realm.runModule(file.toString(), resolver);
         else realm.run(script, file.toString(), resolver);
 
@@ -335,9 +331,12 @@ public class Suite {
           profile.seen.add(variant);
         }
         differences.append(prefix + "excluded\t" + profile.exclusions.get(variant) + "\n");
-      } else if (!original.used.isEmpty()) {
+      } else if (!original.used.isEmpty()
+          || original.invokedFunction && !status.equals("harness-pass")) {
         var shadow = profile.new Run(true);
-        shadow.fixtureReceiver = original.used.stream().anyMatch(path -> path.startsWith("test/"));
+        shadow.dynamicBody =
+            original.invokedFunction && !status.equals("harness-pass")
+                || original.used.stream().anyMatch(path -> path.startsWith("test/"));
         String actual = run(input, meta, flags, file, null, shadow);
         differences.append(prefix + actual + "\t" + String.join(",", shadow.used) + "\n");
       }

@@ -161,6 +161,8 @@ final class Compiler {
   private String token;
   private final Builder scriptBuilder = new Builder();
   private Builder builder = scriptBuilder;
+  private boolean testDynamic;
+  private Builder legacyBody;
   boolean directFunctionEval, allowSuperCall, allowSuperProperty;
   private Map<String, Binding> scope;
 
@@ -586,10 +588,23 @@ final class Compiler {
   }
 
   private boolean typedArrow() {
-    if (!Set.of("(", "async").contains(token) && !(ts && token.equals("<"))) return false;
+    if (!Set.of("(", "async").contains(token) && !(ts && token.equals("<"))) {
+      if (!identifier(token)) return false;
+      int i = end;
+      while (i < source.length() && (source.charAt(i) == ' ' || source.charAt(i) == '\t')) i++;
+      if (!source.startsWith("/*", i)) return false;
+      return probe(
+          () -> {
+            advance();
+            return !lineBefore && token.equals("=>");
+          });
+    }
     return probe(
         () -> {
-          take("async");
+          if (take("async") && identifier(token)) {
+            advance();
+            return !lineBefore && token.equals("=>");
+          }
           if (token.equals("<")) group();
           if (!token.equals("(")) return false;
           bindingGroup();
@@ -1230,6 +1245,7 @@ final class Compiler {
               && (first.startsWith("'") || first.startsWith("\""))
               && mark() == before + (builder == scriptBuilder && dependencies == null ? 2 : 1);
       if (directives && (first.equals("'use strict'") || first.equals("\"use strict\""))) {
+        if (builder == legacyBody) legacyBody = null;
         if (builder.nonSimple) throw early("Strict directive with non-simple parameters");
       }
     }
@@ -1797,7 +1813,7 @@ final class Compiler {
         return params;
       }
       String id = name();
-      if (params.contains(id)) throw early("Duplicate parameter");
+      if (params.contains(id) && builder != legacyBody) throw early("Duplicate parameter");
       params.add(id);
       parameterType();
       if (token.equals("=")) continue;
@@ -1809,12 +1825,15 @@ final class Compiler {
     return params;
   }
 
-  static Code dynamicFunction(String parameters, String body, boolean generator, boolean async) {
+  static Code dynamicFunction(
+      String parameters, String body, boolean generator, boolean async, boolean legacy) {
     String prefix = "(" + parameters + "\n)";
     Compiler check = new Compiler(prefix);
+    if (legacy) check.legacyBody = check.builder;
     check.parameters();
     if (!check.token.isEmpty()) throw check.syntax("Invalid function parameters");
     Compiler parser = new Compiler(prefix + "{\n" + body + "\n}");
+    parser.testDynamic = legacy;
     Code code = parser.function(generator, async, 0);
     if (!parser.token.isEmpty()) throw parser.syntax("Invalid function body");
     String full =
@@ -1842,13 +1861,22 @@ final class Compiler {
     builder.derivedConstructor = derived;
     builder.formal = true;
     if (!token.equals("(")) throw early("Missing function parameter list");
+    if (testDynamic && parent == scriptBuilder) legacyBody = builder;
     var params = parameters();
     builder.formal = false;
     annotation();
     if (!take("{")) throw early("Missing function body");
     block(false);
-    for (String p : params)
-      if (p.equals("arguments") || p.equals("eval")) throw early("Restricted parameter");
+    if (builder != legacyBody) {
+      if (testDynamic && new HashSet<>(params).size() != params.size())
+        throw early("Duplicate parameter");
+      for (String p : params)
+        if (p.equals("arguments") || p.equals("eval")) throw early("Restricted parameter");
+    } else {
+      // Only the last simple binding for a repeated name is visible.
+      for (int i = 0; i < params.size(); i++)
+        if (params.lastIndexOf(params.get(i)) != i) params.set(i, "#duplicate" + i);
+    }
     var bindings = (Map<?, ?>) builder.instructions.getFirst().data;
     for (String param : params)
       if (bindings.containsKey(param)) throw early("Parameter redeclared");
@@ -2908,7 +2936,8 @@ final class Compiler {
       var ref = builder.instructions.getLast();
       if (ref.op == Op.PROPERTY && ref.dest == r)
         receiver = ref.right > 0 ? ref.right - 1 : ref.left;
-    } else if (take("this")) r = emit(Op.THIS, builder.alloc(), 0, 0, null);
+    } else if (take("this"))
+      r = emit(Op.THIS, builder.alloc(), 0, 0, builder == legacyBody ? Boolean.TRUE : null);
     else if (take("[")) {
       int start = mark();
       r = emit(Op.ARRAY, builder.alloc(), 0, 0, null);

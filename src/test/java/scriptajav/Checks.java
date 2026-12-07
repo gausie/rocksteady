@@ -1521,7 +1521,7 @@ public class Checks {
     eq("harness-pass", Suite.run("throw new Test262Error();", harnessNegative, List.of()));
     eq("fail", Suite.run("throw {name:'Test262Error'};", harnessNegative, List.of()));
     var diagnostic = new Engine.Realm();
-    Object restore = StrictProfile.install(diagnostic);
+    diagnostic.legacyDynamicForTests = () -> true;
     eq(
         true,
         diagnostic.run(
@@ -1533,7 +1533,13 @@ public class Checks {
                 Function("return this").call(2).valueOf() === 2 &&
                 Function("'use strict';return this")() === undefined;
                 """)));
-    diagnostic.call(restore);
+    eq(2d, diagnostic.run(Engine.compile("Function('a','a','return a')(1,2);")));
+    eq(true, diagnostic.run(Engine.compile("Function('return this===this').call(2);")));
+    fails(
+        "SyntaxError",
+        () -> diagnostic.run(Engine.compile("Function('a','a','\"use strict\";return a');")));
+    diagnostic.legacyDynamicForTests = null;
+    fails("SyntaxError", () -> diagnostic.run(Engine.compile("Function('a','a','return a');")));
     eq(true, diagnostic.run(Engine.compile("Function('return this')() === undefined;")));
     eq(
         "harness-pass",

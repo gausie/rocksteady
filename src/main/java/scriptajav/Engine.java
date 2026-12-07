@@ -2586,6 +2586,10 @@ public final class Engine {
       f.regs[i.dest()] = array;
     }
 
+    private Builtin intrinsicFunction, defaultHasInstance;
+    // Optional Test262 instrumentation. Absent in normal realms.
+    BooleanSupplier legacyDynamicForTests;
+
     private Builtin dynamicConstructor(boolean generator, boolean async) {
       Builtin functionConstructor =
           new Builtin(
@@ -2596,11 +2600,22 @@ public final class Engine {
                 StringJoiner params = new StringJoiner(",");
                 for (int i = 0; i < a.length - 1; i++) params.add(string(a[i]));
                 String body = a.length == 0 ? "" : string(a[a.length - 1]);
-                Code code = Compiler.dynamicFunction(params.toString(), body, generator, async);
+                Code code =
+                    Compiler.dynamicFunction(
+                        params.toString(),
+                        body,
+                        generator,
+                        async,
+                        !async
+                            && !generator
+                            && legacyDynamicForTests != null
+                            && legacyDynamicForTests.getAsBoolean());
                 Closure fn = new Closure(this, code, globals);
                 fn.properties.put("name", "anonymous");
+                if (!generator && !async) fn.get("prototype");
                 return fn;
               });
+      if (generator || async) functionConstructor.prototype = intrinsicFunction;
       functionConstructor.construct = functionConstructor.body;
       return functionConstructor;
     }
@@ -2781,7 +2796,7 @@ public final class Engine {
             if (arg(a, 1) != UNDEFINED) defineMany(obj, a[1]);
             return obj;
           });
-      Builtin functionConstructor = dynamicConstructor(false, false);
+      Builtin functionConstructor = intrinsicFunction = dynamicConstructor(false, false);
       Builtin reject =
           new Builtin(
               this,
@@ -2790,8 +2805,21 @@ public final class Engine {
               (self, args) -> {
                 throw new Error("TypeError", "Restricted function property");
               });
+      reject.extensible = false;
+      reject.setAttributes("name", Attributes.FIXED);
+      reject.setAttributes("length", Attributes.FIXED);
+      restrictedCallee = new Accessor(reject, reject);
+      defaultHasInstance =
+          new Builtin(
+              this,
+              "[Symbol.hasInstance]",
+              1,
+              (self, args) ->
+                  typeOf(self).equals("function") && ordinaryHasInstance(self, arg(args, 0)));
+      functionPrototype.properties.put(hasInstanceKey, defaultHasInstance);
+      functionPrototype.setAttributes(hasInstanceKey, Attributes.FIXED);
       for (String key : List.of("arguments", "caller")) {
-        functionPrototype.properties.put(key, new Accessor(reject, reject));
+        functionPrototype.properties.put(key, restrictedCallee);
         functionPrototype.setAttributes(key, Attributes.INFO);
       }
       method(
@@ -3807,8 +3835,12 @@ public final class Engine {
               arg(a, 0) instanceof Double x
                   && Math.abs(x) <= 9007199254740991d
                   && x == Math.floor(x));
-      install("isNaN", (Host) args -> Double.isNaN(number(arg(args, 0))));
-      install("isFinite", (Host) args -> Double.isFinite(number(arg(args, 0))));
+      install(
+          "isNaN",
+          new Builtin(this, "isNaN", 1, (self, args) -> Double.isNaN(number(arg(args, 0)))));
+      install(
+          "isFinite",
+          new Builtin(this, "isFinite", 1, (self, args) -> Double.isFinite(number(arg(args, 0)))));
       var bool = new Builtin(this, "Boolean", 1, (self, a) -> truth(arg(a, 0)));
       install("Boolean", bool);
       wrapper(bool, booleanPrototype, false);
@@ -4535,6 +4567,7 @@ public final class Engine {
     Obj createRelatedRealm() {
       check();
       Realm child = new Realm(budget, execution);
+      child.legacyDynamicForTests = legacyDynamicForTests;
       child.family = family;
       child.symbolRegistry = symbolRegistry();
       Obj record = new Obj(this, objectPrototype);
@@ -5564,21 +5597,7 @@ public final class Engine {
     private Accessor restrictedCallee;
 
     private Obj argumentsObject(Object[] args, int dest) {
-      if (restrictedCallee == null) {
-        arrays();
-        Builtin reject =
-            new Builtin(
-                this,
-                "",
-                0,
-                (self, values) -> {
-                  throw new Error("TypeError", "Restricted arguments.callee");
-                });
-        reject.extensible = false;
-        reject.setAttributes("name", Attributes.FIXED);
-        reject.setAttributes("length", Attributes.FIXED);
-        restrictedCallee = new Accessor(reject, reject);
-      }
+      arrays();
       Obj result = new Arguments(this);
       result.properties.put("callee", restrictedCallee);
       result.setAttributes("callee", Attributes.FIXED);
@@ -6239,6 +6258,9 @@ public final class Engine {
       var i = next(f);
       var d = i.dest();
       var r = f.regs;
+      if (i.data() == Boolean.TRUE && !(receiver instanceof Obj))
+        f.receiver =
+            receiver = receiver == null || receiver == UNDEFINED ? globalObject : box(receiver);
       r[d] = receiver;
     }
 
@@ -7026,6 +7048,40 @@ public final class Engine {
     };
   }
 
+  private static boolean ordinaryHasInstance(Object y, Object x) {
+    if (y instanceof Bound b) return truth(binary("instanceof", x, b.target));
+    if (y instanceof Builtin b && b == b.owner.objectConstructor) {
+      if (!(x instanceof Obj o)) return false;
+      for (Obj p = o.prototype; p != null; p = p.prototype)
+        if (p == b.owner.objectPrototype) return true;
+      return false;
+    }
+    if (y instanceof Builtin b && b == b.owner.arrayConstructor)
+      return x instanceof Obj o && o.array;
+    if (y instanceof Builtin b && b == b.owner.promiseConstructor)
+      return x instanceof Realm.Promise;
+    if (y instanceof ErrorConstructor ctor) {
+      if (x instanceof Obj obj) {
+        for (Obj p = obj.prototype; p != null; p = p.prototype) if (p == ctor.proto) return true;
+        return false;
+      }
+      return x instanceof Error e && (ctor.kind.equals("Error") || ctor.kind.equals(e.kind));
+    }
+    if (!(y instanceof Obj fn)
+        || !(fn instanceof Closure
+            || fn instanceof Builtin
+            || fn instanceof Reflection p && p.callable))
+      throw new Error("TypeError", "Expected constructor");
+    if (!(x instanceof Obj o)) return false;
+    if (!(fn.owner.read(fn, "prototype") instanceof Obj proto))
+      throw new Error("TypeError", "Invalid prototype");
+    for (Obj p = Reflection.proto(o); p != null; p = Reflection.proto(p)) {
+      fn.owner.tick();
+      if (p == proto) return true;
+    }
+    return false;
+  }
+
   private static Object binary(String op, Object x, Object y) {
     if (op.equals("in")) {
       Object key = propertyKey(x);
@@ -7037,40 +7093,10 @@ public final class Engine {
     if (op.equals("instanceof")) {
       if (y instanceof Obj rhs) {
         Object method = rhs.owner.read(rhs, rhs.owner.hasInstanceKey);
-        if (method != null && method != UNDEFINED)
+        if (method != null && method != UNDEFINED && method != rhs.owner.defaultHasInstance)
           return truth(rhs.owner.invokeCallback(method, rhs, x));
       }
-      if (y instanceof Bound b) return binary(op, x, b.target);
-      if (y instanceof Builtin b && b == b.owner.objectConstructor) {
-        if (!(x instanceof Obj o)) return false;
-        for (Obj p = o.prototype; p != null; p = p.prototype)
-          if (p == b.owner.objectPrototype) return true;
-        return false;
-      }
-      if (y instanceof Builtin b && b == b.owner.arrayConstructor)
-        return x instanceof Obj o && o.array;
-      if (y instanceof Builtin b && b == b.owner.promiseConstructor)
-        return x instanceof Realm.Promise;
-      if (y instanceof ErrorConstructor ctor) {
-        if (x instanceof Obj obj) {
-          for (Obj p = obj.prototype; p != null; p = p.prototype) if (p == ctor.proto) return true;
-          return false;
-        }
-        return x instanceof Error e && (ctor.kind.equals("Error") || ctor.kind.equals(e.kind));
-      }
-      if (!(y instanceof Obj fn)
-          || !(fn instanceof Closure
-              || fn instanceof Builtin
-              || fn instanceof Reflection p && p.callable))
-        throw new Error("TypeError", "Expected constructor");
-      if (!(x instanceof Obj o)) return false;
-      if (!(fn.owner.read(fn, "prototype") instanceof Obj proto))
-        throw new Error("TypeError", "Invalid prototype");
-      for (Obj p = Reflection.proto(o); p != null; p = Reflection.proto(p)) {
-        fn.owner.tick();
-        if (p == proto) return true;
-      }
-      return false;
+      return ordinaryHasInstance(y, x);
     }
     if (op.equals("==") || op.equals("!=")) return looseEqual(x, y) == op.equals("==");
     if (op.equals("===") || op.equals("!==")) return strictEqual(x, y) == op.equals("===");

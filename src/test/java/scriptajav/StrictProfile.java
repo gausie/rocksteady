@@ -50,7 +50,14 @@ final class StrictProfile {
 
   final class Run {
     final boolean adapted;
-    boolean fixtureReceiver;
+    boolean invokedFunction, dynamicBody;
+
+    boolean dynamicFunction() {
+      invokedFunction = true;
+      if (dynamicBody) used.add("Function constructor");
+      return dynamicBody;
+    }
+
     final Set<String> used = new TreeSet<>();
 
     Run(boolean adapted) {
@@ -60,35 +67,5 @@ final class StrictProfile {
     void observe(String path) {
       if (dependencies.contains(path)) used.add(path);
     }
-  }
-
-  // Only the compatibility rerun installs this adapter. Keep the original constructor
-  // and its parsing, and supply the missing receiver for directive-free return bodies.
-  private static final class Adapter {
-    static final Engine.Script install =
-        Engine.compile(
-            """
-            (() => {
-              const original = Function, global = globalThis, apply = Reflect.apply, box = Object;
-              function wrap(fn, args) {
-                const body = args[args.length - 1];
-                if (typeof body !== 'string' || !/^\\s*return\\b/.test(body)) return fn;
-                return new Proxy(fn, {
-                  apply(target, receiver, values) {
-                    return apply(target, receiver == null ? global : box(receiver), values);
-                  }
-                });
-              }
-              global.Function = new Proxy(original, {
-                apply(target, receiver, args) { return wrap(apply(target, receiver, args), args); },
-                construct(target, args, newTarget) { return wrap(Reflect.construct(target, args, newTarget), args); }
-              });
-              return () => { global.Function = original; };
-            })()
-            """);
-  }
-
-  static Object install(Engine.Realm realm) {
-    return realm.run(Adapter.install);
   }
 }
