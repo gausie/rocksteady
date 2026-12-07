@@ -220,6 +220,25 @@ public class Checks {
     eq("2024-02-29", eval("Temporal.PlainDate.from('2024-01-31').add({months:1}).toString();"));
     eq("1969-12-31T23:59:59.999999999Z", eval("new Temporal.Instant(-1n).toString();"));
     eq("PT1.25S", eval("Temporal.Duration.from({seconds:1,milliseconds:250}).toString();"));
+    eq(
+        true,
+        eval(
+            "let a=new"
+                + " Temporal.ZonedDateTime(0n,'asia/calcutta');a.timeZoneId==='Asia/Calcutta'&&a.equals(new"
+                + " Temporal.ZonedDateTime(0n,'Asia/Kolkata'));"));
+    eq("23:59:00", eval("new Temporal.ZonedDateTime(0n,'+23:59').toPlainTime().toString();"));
+    eq(
+        8d,
+        eval(
+            "Temporal.ZonedDateTime.from('2020-03-08T12:00[America/New_York]').round('day').day;"));
+    eq(
+        "02:03.23",
+        eval(
+            "new Intl.DateTimeFormat('en',{minute:'numeric',second:'numeric',fractionalSecondDigits:2,timeZone:'UTC'}).format(123234);"));
+    eq(
+        "relatedYear",
+        eval(
+            "new Intl.DateTimeFormat('en-u-ca-chinese',{year:'numeric',timeZone:'UTC'}).formatToParts(0)[0].type;"));
     eq(23d, eval("Temporal.ZonedDateTime.from('2020-03-08T00:00[America/New_York]').hoursInDay;"));
     fails(
         "RangeError",
