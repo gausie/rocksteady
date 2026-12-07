@@ -118,16 +118,7 @@ public class Suite {
     var signals = new ArrayList<String>();
     var execution =
         Boolean.getBoolean("scriptajav.eager") ? Engine.Execution.EAGER : Engine.Execution.TIERED;
-    var realm =
-        new Engine.Realm(
-            largeUnicodeInput(meta)
-                ? 100_000_000
-                : (file.startsWith(root.resolve("language"))
-                        || meta.get("includes") instanceof List<?> includes
-                            && includes.contains("iteratorZipUtils.js"))
-                    ? 20_000_000
-                    : 1_000_000,
-            execution);
+    var realm = new Engine.Realm(stepBudget(file, meta), execution);
     if (shadowDiagnostic) realm.globalShadowScriptForTests = Suite::globalFunctionScript;
     boolean agentTest =
         meta.get("includes") instanceof List<?> deps && deps.contains("atomicsHelper.js")
@@ -139,6 +130,11 @@ public class Suite {
               "evalScript",
               a ->
                   realm.run(Engine.compile(Engine.string(a.length == 0 ? Engine.UNDEFINED : a[0]))),
+              "gc",
+              a -> {
+                System.gc();
+                return Engine.UNDEFINED;
+              },
               "createRealm",
               a -> realm.createRelatedRealm(),
               "detachArrayBuffer",
@@ -271,6 +267,19 @@ public class Suite {
     }
   }
 
+  // Large numeric sweeps and combinatorial stress suites can exhaust a normal
+  // evaluation budget before their assertions run. Keep host defaults unchanged.
+  private static long stepBudget(Path file, Map<String, Object> meta) {
+    if (file.startsWith(root.resolve("staging/sm/TypedArray"))) return 250_000_000;
+    if (largeUnicodeInput(meta)
+        || file.startsWith(root.resolve("built-ins/TypedArray"))
+        || file.startsWith(root.resolve("built-ins/decodeURI"))
+        || file.startsWith(root.resolve("built-ins/decodeURIComponent"))
+        || file.startsWith(root.resolve("staging/sm/Date"))
+        || file.startsWith(root.resolve("staging/sm/Array"))) return 100_000_000;
+    return 20_000_000;
+  }
+
   private static boolean largeUnicodeInput(Map<String, Object> meta) {
     return meta.get("includes") instanceof List<?> includes && includes.contains("regExpUtils.js");
   }
@@ -393,7 +402,11 @@ public class Suite {
                     rows.evaluate(profile, variant, file, mode, source, meta, flags);
                     return rows;
                   });
-          if (largeUnicodeInput(meta) || file.startsWith(root.resolve("built-ins/Atomics")))
+          if (largeUnicodeInput(meta)
+              || file.startsWith(root.resolve("built-ins/Atomics"))
+              || file.startsWith(root.resolve("staging/sm/Date"))
+              || file.startsWith(root.resolve("built-ins/decodeURI"))
+              || file.startsWith(root.resolve("built-ins/decodeURIComponent")))
             workers.execute(task);
           else task.run();
           pending.addLast(task);
