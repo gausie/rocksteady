@@ -1165,6 +1165,11 @@ public class Checks {
     eq(-0d, eval("Math.min(0,-0);"));
     eq(-2d, eval("Math.imul(0xFFFFFFFF,2);"));
     eq(32d, eval("Math.clz32(4294967296);"));
+    eq(1d, eval("Math.sumPrecise([1e30,1,-1e30]);"));
+    eq(-0d, eval("Math.sumPrecise([-0]);"));
+    eq(0d, eval("Math.acosh(1);"));
+    eq(true, eval("new Map().keys().next===new Map().values().next;"));
+    eq(false, eval("class S extends Set {} new S().union(new Set()) instanceof S;"));
     eq(5d, eval("Math.hypot(3,4);"));
     eq(1d, eval("Math.f16round(1.00048828125);"));
     eq(false, eval("Number.isFinite('1');"));

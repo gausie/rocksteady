@@ -139,6 +139,9 @@ public final class Engine {
     }
   }
 
+  // These constructors need the derived prototype before they process arguments.
+  interface TargetConstructor extends NativeBody {}
+
   static sealed class Builtin extends Obj permits Bound {
     final NativeBody body;
     NativeBody construct;
@@ -1456,7 +1459,7 @@ public final class Engine {
       intrinsicPrototypes.put(name, prototype);
     }
 
-    private Obj intrinsicPrototype(String name) {
+    Obj intrinsicPrototype(String name) {
       if (intrinsicPrototypes == null || !intrinsicPrototypes.containsKey(name)) {
         switch (name) {
           case "Date" -> DateValue.install(this);
@@ -1502,6 +1505,8 @@ public final class Engine {
       else if (fn instanceof Builtin b) {
         if (b == objectConstructor && fn != newTarget) value = new Obj(this, objectPrototype);
         else if (fn != newTarget && binary != null && binary.isBufferConstructor(b))
+          return b.construct.apply(newTarget, args);
+        else if (b.construct instanceof TargetConstructor)
           return b.construct.apply(newTarget, args);
         else if (b.construct != null) value = b.construct.apply(UNDEFINED, args);
         else if (b == arrayConstructor || b == objectConstructor)
@@ -1972,6 +1977,30 @@ public final class Engine {
         asyncIteratorPrototype.properties.put(
             asyncIteratorKey, new Builtin(this, "[Symbol.asyncIterator]", 0, (self, args) -> self));
         asyncIteratorPrototype.setAttributes(asyncIteratorKey, Attributes.METHOD);
+        asyncIteratorPrototype.properties.put(
+            asyncDisposeKey,
+            new Builtin(
+                this,
+                "[Symbol.asyncDispose]",
+                0,
+                (self, args) -> {
+                  Promise response = new Promise();
+                  try {
+                    Object fn = read(box(self), "return");
+                    if (fn == null || fn == UNDEFINED) response.resolve(UNDEFINED, false);
+                    else {
+                      Promise result = resolved(invokeCallback(fn, self));
+                      result.observe(
+                          () ->
+                              response.resolve(
+                                  result.rejected ? result.result : UNDEFINED, result.rejected));
+                    }
+                  } catch (Error error) {
+                    reject(response, error);
+                  }
+                  return response;
+                }));
+        asyncIteratorPrototype.setAttributes(asyncDisposeKey, Attributes.METHOD);
         generatorPrototype = new Obj(this, asyncIteratorPrototype);
         for (String operation : List.of("next", "return", "throw"))
           method(
@@ -3820,6 +3849,9 @@ public final class Engine {
               "round",
               "sign",
               "sin",
+              "asinh",
+              "acosh",
+              "atanh",
               "sinh",
               "sqrt",
               "tan",
@@ -3841,7 +3873,7 @@ public final class Engine {
                 case "clz32" -> (double) Integer.numberOfLeadingZeros(int32(x));
                 case "cos" -> Math.cos(x);
                 case "cosh" -> Math.cosh(x);
-                case "exp" -> Math.exp(x);
+                case "exp" -> x == 1 ? Math.E : x == -1 ? 1 / Math.E : Math.exp(x);
                 case "expm1" -> Math.expm1(x);
                 case "floor" -> Math.floor(x);
                 case "fround" -> (double) (float) x;
@@ -3859,6 +3891,22 @@ public final class Engine {
                 case "sign" -> Math.signum(x);
                 case "sin" -> Math.sin(x);
                 case "sinh" -> Math.sinh(x);
+                case "acosh" ->
+                    x < 1
+                        ? Double.NaN
+                        : x > 1e150
+                            ? Math.log(x) + Math.log(2)
+                            : Math.log1p(x - 1 + Math.sqrt((x - 1) * (x + 1)));
+                case "asinh" -> {
+                  double t = Math.abs(x);
+                  yield Math.copySign(
+                      t > 1e150
+                          ? Math.log(t) + Math.log(2)
+                          : Math.log1p(t + t * t / (1 + Math.hypot(t, 1))),
+                      x);
+                }
+                case "atanh" ->
+                    Math.copySign(0.5 * Math.log1p(2 * Math.abs(x) / (1 - Math.abs(x))), x);
                 case "sqrt" -> Math.sqrt(x);
                 case "tan" -> Math.tan(x);
                 case "tanh" -> Math.tanh(x);
@@ -3874,6 +3922,44 @@ public final class Engine {
           "imul",
           2,
           (s, a) -> (double) (int32(number(arg(a, 0))) * int32(number(arg(a, 1)))));
+      method(
+          math,
+          "sumPrecise",
+          1,
+          (s, args) -> {
+            Cursor it = new Cursor(arg(args, 0), false);
+            // Exact binary64 values accumulated without intermediate rounding or overflow.
+            java.math.BigDecimal total = null;
+            double partial = 0;
+            double special = 0;
+            boolean negativeZero = true;
+            while (true) {
+              Object value = it.step(false);
+              if (it.done) break;
+              if (!(value instanceof Double d)) {
+                Error error = new Error("TypeError", "Expected a Number");
+                it.closeAbrupt(error);
+                throw error;
+              }
+              if (Double.doubleToLongBits(d) != Long.MIN_VALUE) negativeZero = false;
+              if (!Double.isFinite(d)) special += d;
+              else if (special == 0 && d != 0) {
+                if (total == null) {
+                  // TwoSum gives the roundoff left by a finite addition.
+                  double sum = partial + d, delta = sum - partial;
+                  if (Double.isFinite(sum) && (partial - (sum - delta)) + (d - delta) == 0) {
+                    partial = sum;
+                    continue;
+                  }
+                  total = new java.math.BigDecimal(partial);
+                }
+                total = total.add(new java.math.BigDecimal(d));
+              }
+            }
+            return special != 0
+                ? special
+                : negativeZero ? -0d : total == null ? partial : total.doubleValue();
+          });
       for (String name : List.of("max", "min", "hypot")) {
         method(
             math,
@@ -5681,6 +5767,10 @@ public final class Engine {
 
       void closeAbrupt(Error cause) {
         if (stepping || cause.kind.equals("Cancelled")) return;
+        closeAfterFailure();
+      }
+
+      void closeAfterFailure() {
         try {
           close();
         } catch (Error e) {
@@ -5750,17 +5840,21 @@ public final class Engine {
       if (it.asyncFromSync) {
         boolean done = truth(read(item, "done"));
         Promise value, wrapped = new Promise();
+        Object raw = read(item, "value");
         try {
-          value = resolved(read(item, "value"));
+          value = resolved(raw);
         } catch (Error error) {
+          if (!done && !returning && !error.kind.equals("Cancelled")) it.closeAfterFailure();
           reject(wrapped, error);
           f.regs[i.dest()] = wrapped;
           return;
         }
         value.observe(
-            () ->
-                wrapped.resolve(
-                    value.rejected ? value.result : iteration(value.result, done), value.rejected));
+            () -> {
+              if (value.rejected && !done && !returning) it.closeAfterFailure();
+              wrapped.resolve(
+                  value.rejected ? value.result : iteration(value.result, done), value.rejected);
+            });
         f.regs[i.dest()] = wrapped;
       } else f.regs[i.dest()] = item;
     }
@@ -6104,7 +6198,8 @@ public final class Engine {
         }
       } else {
         if (base instanceof Builtin b) {
-          if (b.construct != null) value = b.construct.apply(UNDEFINED, args);
+          if (b.construct instanceof TargetConstructor) value = b.construct.apply(target, args);
+          else if (b.construct != null) value = b.construct.apply(UNDEFINED, args);
           else if (b == arrayConstructor) value = b.body.apply(UNDEFINED, args);
           else if (b == promiseConstructor) value = constructPromise(arg(args, 0));
           else if (b == objectConstructor || b.get("prototype") == iteratorPrototype)
@@ -6113,8 +6208,9 @@ public final class Engine {
         } else if (base instanceof ErrorConstructor error) {
           value = error.invoke(args);
         } else throw new Error("TypeError", "Missing base constructor");
-        if (value instanceof Obj obj && target.get("prototype") instanceof Obj proto)
-          obj.prototype = proto;
+        if (!(base instanceof Builtin b && b.construct instanceof TargetConstructor)
+            && value instanceof Obj obj
+            && target.get("prototype") instanceof Obj proto) obj.prototype = proto;
       }
       if (binding.value != EMPTY) throw new Error("ReferenceError", "Duplicate super call");
       binding.value = requireObject(value);

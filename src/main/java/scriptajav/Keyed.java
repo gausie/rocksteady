@@ -79,27 +79,32 @@ final class Keyed extends Obj {
     return e.next;
   }
 
-  private Obj iterator(String mode, Obj prototype) {
-    Obj it = new Obj(owner, prototype);
-    Entry[] pos = {first};
-    owner.method(
-        it,
-        "next",
-        0,
-        (s, a) -> {
-          Entry e = pos[0];
-          if (e != null) e = pos[0] = after(e);
-          if (e == null) return owner.iteration(UNDEFINED, true);
-          Object value = map ? e.value : e.key;
-          return owner.iteration(
-              switch (mode) {
-                case "keys" -> e.key;
-                case "entries" -> owner.elements(new Object[] {e.key, value});
-                default -> value;
-              },
-              false);
-        });
-    return it;
+  private final class KeyIterator extends Obj {
+    private Entry position = first;
+    private final String mode;
+
+    KeyIterator(String mode, Obj prototype) {
+      super(Keyed.this.owner, prototype);
+      this.mode = mode;
+    }
+
+    boolean isMap() {
+      return map;
+    }
+
+    Obj nextItem() {
+      if (position != null) position = after(position);
+      Entry e = position;
+      if (e == null) return owner.iteration(UNDEFINED, true);
+      Object value = map ? e.value : e.key;
+      return owner.iteration(
+          switch (mode) {
+            case "keys" -> e.key;
+            case "entries" -> owner.elements(new Object[] {e.key, value});
+            default -> value;
+          },
+          false);
+    }
   }
 
   private static Keyed require(Object o, boolean map, boolean weak) {
@@ -159,31 +164,38 @@ final class Keyed extends Obj {
     p.setAttributes(r.tagKey, Attributes.INFO);
     String add = map ? "set" : "add";
     c.construct =
-        (s, a) -> {
-          Keyed out = new Keyed(r, p, map, weak);
-          Object source = arg(a, 0);
-          if (source == UNDEFINED || source == null) return out;
-          Object adder = r.read(out, add);
-          if (!typeOf(adder).equals("function")) throw invalid();
-          var cursor = r.new Cursor(source, false);
-          while (true) {
-            Object v = cursor.step(false);
-            if (cursor.done) return out;
-            try {
-              if (map) {
-                Obj pair = r.requireObject(v);
-                r.invokeCallback(adder, out, r.read(pair, "0"), r.read(pair, "1"));
-              } else r.invokeCallback(adder, out, v);
-            } catch (Error error) {
-              try {
-                cursor.close();
-              } catch (Error close) {
-                if (close.kind.equals("Cancelled")) throw close;
+        (TargetConstructor)
+            (s, a) -> {
+              Obj proto = p;
+              if (s instanceof Obj target && target != c)
+                proto =
+                    r.read(target, "prototype") instanceof Obj obj
+                        ? obj
+                        : Realm.functionRealm(target).intrinsicPrototype(name);
+              Keyed out = new Keyed(r, proto, map, weak);
+              Object source = arg(a, 0);
+              if (source == UNDEFINED || source == null) return out;
+              Object adder = r.read(out, add);
+              if (!typeOf(adder).equals("function")) throw invalid();
+              var cursor = r.new Cursor(source, false);
+              while (true) {
+                Object v = cursor.step(false);
+                if (cursor.done) return out;
+                try {
+                  if (map) {
+                    Obj pair = r.requireObject(v);
+                    r.invokeCallback(adder, out, r.read(pair, "0"), r.read(pair, "1"));
+                  } else r.invokeCallback(adder, out, v);
+                } catch (Error error) {
+                  try {
+                    cursor.close();
+                  } catch (Error close) {
+                    if (close.kind.equals("Cancelled")) throw close;
+                  }
+                  throw error;
+                }
               }
-              throw error;
-            }
-          }
-        };
+            };
     r.method(
         p,
         add,
@@ -260,10 +272,18 @@ final class Keyed extends Obj {
           return UNDEFINED;
         });
     Obj iteratorProto = new Obj(r, r.iterators());
+    r.method(
+        iteratorProto,
+        "next",
+        0,
+        (s, a) -> {
+          if (!(s instanceof KeyIterator it) || it.isMap() != map) throw invalid();
+          return it.nextItem();
+        });
     iteratorProto.properties.put(r.tagKey, name + " Iterator");
     iteratorProto.setAttributes(r.tagKey, Attributes.INFO);
     for (String m : List.of("entries", "values", "keys"))
-      r.method(p, m, 0, (s, a) -> require(s, map, false).iterator(m, iteratorProto));
+      r.method(p, m, 0, (s, a) -> require(s, map, false).new KeyIterator(m, iteratorProto));
     if (!map) p.properties.put("keys", p.get("values"));
     p.properties.put(r.iteratorKey, p.get(map ? "entries" : "values"));
     p.setAttributes(r.iteratorKey, Attributes.METHOD);
@@ -278,27 +298,32 @@ final class Keyed extends Obj {
               "isSupersetOf",
               "isDisjointFrom"))
         r.method(
-            p, m, 1, (s, a) -> require(s, false, false).combine(m, r.requireObject(arg(a, 0))));
+            p, m, 1, (s, a) -> require(s, false, false).combine(p, m, r.requireObject(arg(a, 0))));
   }
 
-  private Object combine(String op, Obj other) {
+  private void copyInto(Keyed out) {
+    for (Entry e = first.next; e != null; e = e.next) {
+      owner.tick();
+      out.put(e.key, UNDEFINED);
+    }
+  }
+
+  private Object combine(Obj intrinsic, String op, Obj other) {
     double size = number(owner.read(other, "size"));
     if (Double.isNaN(size)) throw invalid();
     if (size <= -1) throw new Error("RangeError", "Negative set size");
-    Object has = owner.read(other, "has"), keys = owner.read(other, "keys");
-    if (!typeOf(has).equals("function") || !typeOf(keys).equals("function")) throw invalid();
+    Object has = owner.read(other, "has");
+    if (!typeOf(has).equals("function")) throw invalid();
+    Object keys = owner.read(other, "keys");
+    if (!typeOf(keys).equals("function")) throw invalid();
     boolean subset = op.equals("isSubsetOf"),
         superset = op.equals("isSupersetOf"),
         disjoint = op.equals("isDisjointFrom"),
         intersection = op.equals("intersection"),
         difference = op.equals("difference");
     if (subset && lookup.size() > size || superset && lookup.size() < size) return false;
-    Keyed out = new Keyed(owner, prototype, false, false);
-    if (!op.startsWith("is") && !intersection)
-      for (Entry e = first.next; e != null; e = e.next) {
-        owner.tick();
-        out.put(e.key, UNDEFINED);
-      }
+    Keyed out = new Keyed(owner, intrinsic, false, false);
+    if (difference) copyInto(out);
     if (subset || ((disjoint || intersection || difference) && lookup.size() <= size)) {
       Keyed source = difference ? out : this;
       for (Entry e = source.first.next; e != null; e = source.after(e)) {
@@ -314,6 +339,7 @@ final class Keyed extends Obj {
     } else {
       Obj iter = owner.requireObject(owner.invokeCallback(keys, other));
       Object next = owner.read(iter, "next");
+      if (op.equals("union") || op.equals("symmetricDifference")) copyInto(out);
       while (true) {
         owner.tick();
         Obj item = owner.requireObject(owner.invokeCallback(next, iter));
