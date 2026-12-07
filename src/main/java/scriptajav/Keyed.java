@@ -134,9 +134,14 @@ final class Keyed extends Obj {
     return out;
   }
 
+  String intrinsicName() {
+    return (weak ? "Weak" : "") + (map ? "Map" : "Set");
+  }
+
   static void install(Realm r, String name) {
     boolean map = name.endsWith("Map"), weak = name.startsWith("Weak");
     Obj p = new Obj(r, r.objectPrototype);
+    r.recordPrototype(name, p);
     Builtin c =
         new Builtin(
             r,

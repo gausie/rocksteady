@@ -10,6 +10,11 @@ final class Reflection extends Obj {
   private Obj handler;
   final boolean callable;
 
+  Obj functionTarget() {
+    if (handler == null) throw invalid();
+    return target;
+  }
+
   boolean constructible() {
     return owner.constructor(target);
   }
@@ -28,24 +33,29 @@ final class Reflection extends Obj {
   }
 
   private Object trap(String name) {
-    owner.tick();
+    return trap(owner, name);
+  }
+
+  private Object trap(Realm realm, String name) {
+    realm.tick();
     if (handler == null) throw invalid();
-    Object fn = owner.read(handler, name);
+    Object fn = realm.read(handler, name);
     if (fn == null || fn == UNDEFINED) return null;
     if (!typeOf(fn).equals("function")) throw invalid();
     return fn;
   }
 
-  Object invoke(Object self, Object[] args, boolean construct) {
+  Object invoke(Realm caller, Object self, Object[] args, boolean construct, Obj newTarget) {
+    if (!caller.related(owner)) throw invalid();
     if (!callable || construct && !constructible()) throw invalid();
-    Object fn = trap(construct ? "construct" : "apply");
+    Object fn = trap(caller, construct ? "construct" : "apply");
     if (fn == null)
       return construct
-          ? owner.constructReflect(target, args, this)
-          : owner.invokeCallback(target, self, args);
-    if (!construct) return owner.invokeCallback(fn, handler, target, self, owner.elements(args));
-    return owner.requireObject(
-        owner.invokeCallback(fn, handler, target, owner.elements(args), this));
+          ? caller.constructReflect(target, args, newTarget)
+          : caller.invokeCallback(target, self, args);
+    if (!construct) return caller.invokeCallback(fn, handler, target, self, caller.elements(args));
+    return caller.requireObject(
+        caller.invokeCallback(fn, handler, target, caller.elements(args), newTarget));
   }
 
   private boolean fixed(Object key) {
@@ -96,7 +106,7 @@ final class Reflection extends Obj {
 
   static boolean put(Realm r, Obj obj, Object key, Object value, Object receiver) {
     if (obj instanceof Reflection proxy) {
-      Object fn = proxy.trap("set");
+      Object fn = proxy.trap(r, "set");
       if (fn != null) {
         boolean ok = truth(r.invokeCallback(fn, proxy.handler, proxy.target, key, value, receiver));
         if (ok) proxy.validate(key, value, true);
@@ -130,7 +140,7 @@ final class Reflection extends Obj {
       Obj desc = new Obj(r, r.objectPrototype);
       desc.write("value", value);
       if (!proxy.owns(key)) r.describeNumber(desc, value);
-      return proxy.defineKey(key, desc);
+      return proxy.defineKey(r, key, desc);
     }
     if (out instanceof BinaryData.Typed typed && typed.indexed(key) && !typed.validIndex(key))
       return false;
@@ -159,6 +169,7 @@ final class Reflection extends Obj {
       if (ok && p.protectedKey(key)) throw invalid();
       return ok;
     }
+    obj.materializePrototype(key);
     if (obj instanceof BinaryData.Typed t && t.validIndex(key)
         || !obj.attributes(key).configurable()) return false;
     obj.remove(key);
@@ -180,14 +191,17 @@ final class Reflection extends Obj {
         return UNDEFINED;
       }
       Obj d = p.owner.requireObject(result);
-      if (!p.target.owns(key) && !p.target.extensible) throw invalid();
-      if (!truth(p.owner.read(d, "configurable")) && !p.fixed(key)) throw invalid();
+      Object existing = desc(p.target, key);
+      boolean extensible = extensions(p.target, false);
       Obj temp = new Obj(p.owner, null);
       p.owner.define(temp, key, d);
-      return p.owner.descriptor(temp, key);
+      Obj complete = (Obj) p.owner.descriptor(temp, key);
+      validateDescriptor(p.owner, key, complete, existing, extensible);
+      return complete;
     }
     if (o instanceof BinaryData.Typed t && t.indexed(key))
       return t.validIndex(key) ? t.describe(key) : UNDEFINED;
+    o.materializePrototype(key);
     return o.owns(key) ? o.owner.descriptor(o, key) : UNDEFINED;
   }
 
@@ -202,19 +216,38 @@ final class Reflection extends Obj {
     return d instanceof Obj o && truth(o.get("enumerable"));
   }
 
-  boolean defineKey(Object key, Obj d) {
-    Object fn = trap("defineProperty");
-    if (fn == null) return define(owner, target, key, d);
-    boolean ok = truth(owner.invokeCallback(fn, handler, target, key, d));
-    if (ok
-        && (!target.owns(key) && !target.extensible
-            || d.has("configurable") && !truth(d.get("configurable")) && !fixed(key)))
-      throw invalid();
-    return ok;
+  private static void validateDescriptor(
+      Realm r, Object key, Obj proposed, Object existing, boolean extensible) {
+    boolean fixed = Boolean.FALSE.equals(proposed.properties.get("configurable"));
+    if (existing == UNDEFINED) {
+      if (fixed || !extensible) throw invalid();
+      return;
+    }
+    Obj current = (Obj) existing;
+    if (Boolean.TRUE.equals(current.get("configurable"))) {
+      if (fixed) throw invalid();
+      return;
+    }
+    if (Boolean.TRUE.equals(current.get("writable"))
+        && Boolean.FALSE.equals(proposed.properties.get("writable"))) throw invalid();
+    // Use the ordinary descriptor compatibility rules without mutating the target.
+    Obj probe = new Obj(r, null);
+    r.define(probe, key, current);
+    r.define(probe, key, proposed);
+  }
+
+  boolean defineKey(Realm r, Object key, Obj input) {
+    Obj d = r.copyDescriptor(input);
+    Object fn = trap(r, "defineProperty");
+    if (fn == null) return define(r, target, key, d);
+    if (!truth(r.invokeCallback(fn, handler, target, key, r.copyDescriptor(d)))) return false;
+    validateDescriptor(r, key, d, desc(target, key), extensions(target, false));
+    return true;
   }
 
   private static boolean define(Realm r, Obj o, Object key, Obj d) {
-    if (o instanceof Reflection p) return p.defineKey(key, d);
+    if (o instanceof Reflection p) return p.defineKey(r, key, d);
+    o.materializePrototype(key);
     if (!o.owns(key) && !o.extensible) return false;
     try {
       r.define(o, key, d);
@@ -256,7 +289,7 @@ final class Reflection extends Obj {
       if (fn == null) return proto(p.target);
       Object result = p.owner.invokeCallback(fn, p.handler, p.target);
       if (result != null && !(result instanceof Obj)
-          || !p.target.extensible && result != proto(p.target)) throw invalid();
+          || !extensions(p.target, false) && result != proto(p.target)) throw invalid();
       return (Obj) result;
     }
     return o.prototype;
@@ -268,7 +301,7 @@ final class Reflection extends Obj {
       Object fn = p.trap("setPrototypeOf");
       if (fn == null) return setProto(p.target, proto);
       boolean ok = truth(p.owner.invokeCallback(fn, p.handler, p.target, proto));
-      if (ok && !p.target.extensible && proto != proto(p.target)) throw invalid();
+      if (ok && !extensions(p.target, false) && proto != proto(p.target)) throw invalid();
       return ok;
     }
     if (o.prototype == proto) return true;
@@ -283,7 +316,8 @@ final class Reflection extends Obj {
       Object fn = p.trap(prevent ? "preventExtensions" : "isExtensible");
       if (fn == null) return extensions(p.target, prevent);
       boolean result = truth(p.owner.invokeCallback(fn, p.handler, p.target));
-      if (prevent ? result && p.target.extensible : result != p.target.extensible) throw invalid();
+      if (prevent ? result && extensions(p.target, false) : result != extensions(p.target, false))
+        throw invalid();
       return result;
     }
     if (prevent) o.extensible = false;

@@ -435,7 +435,7 @@ final class BinaryData {
                 Object p = r.read(target, "prototype");
                 if (p instanceof Obj obj) prototype = obj;
                 else {
-                  BinaryData data = target.owner.binaryData();
+                  BinaryData data = Realm.functionRealm(target).binaryData();
                   prototype = shared ? data.sharedProto : data.bufferProto;
                 }
               }

@@ -159,6 +159,7 @@ final class DateValue extends Obj {
 
   static void install(Realm r) {
     Obj proto = new Obj(r, r.objectPrototype);
+    r.recordPrototype("Date", proto);
     Builtin ctor =
         new Builtin(r, "Date", 7, (s, a) -> format(System.currentTimeMillis(), "toString"));
     ctor.construct = (s, a) -> new DateValue(r, proto, construct(a, false));

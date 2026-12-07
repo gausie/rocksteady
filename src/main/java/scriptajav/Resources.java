@@ -86,11 +86,16 @@ final class Resources extends Obj {
     return obj;
   }
 
+  String intrinsicName() {
+    return async ? "AsyncDisposableStack" : "DisposableStack";
+  }
+
   static void install(Realm r) {
     for (boolean async : List.of(false, true)) {
       String name = async ? "AsyncDisposableStack" : "DisposableStack",
           dispose = async ? "disposeAsync" : "dispose";
       Obj proto = new Obj(r, r.objectPrototype);
+      r.recordPrototype(name, proto);
       Builtin ctor =
           new Builtin(
               r,

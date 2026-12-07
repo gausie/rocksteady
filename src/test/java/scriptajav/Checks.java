@@ -1158,6 +1158,21 @@ public class Checks {
     eq("b", eval("const o={b:1};Object.defineProperty(o,'a',{value:3});Object.keys(o).join();"));
     fails("TypeError", () -> eval("const o={};Object.defineProperty(o,'x',{value:3});o.x=4;o.x;"));
     fails("TypeError", () -> eval("const o={};Object.defineProperty(o,'x',{value:3});delete o.x;"));
+    eq(
+        "bound f:1",
+        eval("function f(a,b){}const bound=f.bind(null,0);bound.name+':'+bound.length;"));
+    eq(true, eval("function C(){}const b=C.bind(null);new b instanceof b;"));
+    eq(
+        true,
+        eval(
+            "class Base{} let C=Base;for(let i=0;i<100;i++) C=class extends"
+                + " C{constructor(){super()}};new C instanceof Base;"));
+    fails(
+        "TypeError",
+        () ->
+            eval(
+                "let obj=Object.defineProperty({},'p',{value:1});Reflect.defineProperty(new"
+                    + " Proxy(obj,{defineProperty(){return true}}),'p',{value:2});"));
     eq(42d, eval("function f(a){return this.n+a;} f.bind({n:40})(2);"));
     eq(42d, eval("const o={valueOf(){return 41;}};o+1;"));
     eq("yes", eval("String({toString(){return 'yes';}});"));

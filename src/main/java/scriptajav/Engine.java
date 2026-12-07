@@ -40,6 +40,12 @@ public final class Engine {
 
     final Origin origin;
     Object thrown = this;
+    Obj failedConstructor;
+
+    Error completionOf(Obj constructor) {
+      failedConstructor = constructor;
+      return this;
+    }
 
     static Error guest(Object value) {
       if (value instanceof Error e) return e;
@@ -118,7 +124,22 @@ public final class Engine {
     Object apply(Object receiver, Object[] args);
   }
 
-  static final class Builtin extends Obj {
+  static final class Bound extends Builtin {
+    final Object target;
+    final java.util.function.Function<Object[], Object[]> combine;
+
+    Bound(
+        Realm r,
+        Object target,
+        java.util.function.Function<Object[], Object[]> combine,
+        NativeBody body) {
+      super(r, "bound", 0, body);
+      this.target = target;
+      this.combine = combine;
+    }
+  }
+
+  static sealed class Builtin extends Obj permits Bound {
     final NativeBody body;
     NativeBody construct;
 
@@ -289,7 +310,11 @@ public final class Engine {
       // PUT performs the same lookup before dispatching a setter.
       if ((key.equals("caller") || key.equals("arguments")) && !properties.containsKey(key))
         throw new Error("TypeError", "Restricted function property");
-      if (!method && !code.arrow() && key.equals("prototype") && !properties.containsKey(key)) {
+      if (!method
+          && !code.arrow()
+          && !code.async()
+          && key.equals("prototype")
+          && !properties.containsKey(key)) {
         boolean generator = code.generator() && !code.async();
         Obj proto =
             new Obj(owner, generator ? owner.syncGeneratorPrototype : owner.objectPrototype);
@@ -543,6 +568,10 @@ public final class Engine {
       }
       if (properties.get(key) instanceof Cell c && c.constant) return Attributes.FIXED;
       return Attributes.DEFAULT;
+    }
+
+    void materializePrototype(Object key) {
+      if (this instanceof Closure && key.equals("prototype")) get(key);
     }
 
     boolean owns(Object key) {
@@ -1071,10 +1100,10 @@ public final class Engine {
     }
 
     Object invokeCallback(Object fn, Object receiver, Object... args) {
-      if (fn instanceof Obj foreign && foreign.owner != this)
+      if (fn instanceof Obj foreign && foreign.owner != this && !(fn instanceof Reflection))
         return callRelated(foreign, receiver, args, false);
       if (fn instanceof Reflection proxy)
-        return boundary(() -> proxy.invoke(receiver, args, false));
+        return boundary(() -> proxy.invoke(this, receiver, args, false, proxy));
       if (fn instanceof Builtin nativeFn)
         return boundary(() -> nativeFn.body.apply(receiver, args));
       if (fn instanceof Host h) return importValue(h.invoke(args));
@@ -1420,7 +1449,34 @@ public final class Engine {
       return result;
     }
 
+    private Map<String, Obj> intrinsicPrototypes;
+
+    void recordPrototype(String name, Obj prototype) {
+      if (intrinsicPrototypes == null) intrinsicPrototypes = new HashMap<>();
+      intrinsicPrototypes.put(name, prototype);
+    }
+
+    private Obj intrinsicPrototype(String name) {
+      if (intrinsicPrototypes == null || !intrinsicPrototypes.containsKey(name)) {
+        switch (name) {
+          case "Date" -> DateValue.install(this);
+          case "DisposableStack", "AsyncDisposableStack" -> Resources.install(this);
+          default -> Keyed.install(this, name);
+        }
+      }
+      return intrinsicPrototypes.get(name);
+    }
+
+    static Realm functionRealm(Obj target) {
+      while (true) {
+        if (target instanceof Bound b && b.target instanceof Obj o) target = o;
+        else if (target instanceof Reflection p) target = p.functionTarget();
+        else return target.owner;
+      }
+    }
+
     boolean constructor(Obj o) {
+      if (o.owner != this) return o.owner.constructor(o);
       if (o instanceof Reflection proxy) return proxy.constructible();
       if (o instanceof Closure c)
         return !c.method && !c.code.arrow() && !c.code.async() && !c.code.generator();
@@ -1435,13 +1491,16 @@ public final class Engine {
     }
 
     Object constructReflect(Obj fn, Object[] args, Obj newTarget) {
-      if (fn == newTarget && fn.owner != this) return callRelated(fn, UNDEFINED, args, true);
-      if (fn instanceof Reflection p) return boundary(() -> p.invoke(UNDEFINED, args, true));
+      if (fn instanceof Reflection p)
+        return boundary(() -> p.invoke(this, UNDEFINED, args, true, newTarget));
+      if (fn.owner != this) return callRelated(fn, UNDEFINED, args, newTarget);
+      if (fn instanceof Bound bound && bound.target instanceof Obj target)
+        return constructReflect(
+            target, bound.combine.apply(args), newTarget == bound ? target : newTarget);
       Object value;
       if (fn instanceof ErrorConstructor error) value = error.invoke(args);
       else if (fn instanceof Builtin b) {
-        if (b == objectConstructor && fn != newTarget)
-          value = new Obj(this, newTarget.owner.objectPrototype);
+        if (b == objectConstructor && fn != newTarget) value = new Obj(this, objectPrototype);
         else if (fn != newTarget && binary != null && binary.isBufferConstructor(b))
           return b.construct.apply(newTarget, args);
         else if (b.construct != null) value = b.construct.apply(UNDEFINED, args);
@@ -1450,48 +1509,68 @@ public final class Engine {
         else if (b == promiseConstructor) value = constructPromise(arg(args, 0));
         else if (b.get("prototype") == iteratorPrototype
             && iteratorPrototype != null
-            && fn != newTarget) value = new Obj(this, newTarget.owner.iterators());
+            && fn != newTarget) value = new Obj(this, functionRealm(newTarget).iterators());
         else throw new Error("TypeError", "Invalid constructor");
       } else return constructWithTarget(fn, args, newTarget);
-      if (fn != newTarget
-          && value instanceof Obj o
-          && read(newTarget, "prototype") instanceof Obj proto
-          && o != proto) {
+      if (fn == newTarget || !(value instanceof Obj o)) return value;
+      if (read(newTarget, "prototype") instanceof Obj proto && o != proto) {
         for (Obj a = proto; a != null; a = a.prototype)
           if (a == o) throw new Error("TypeError", "Prototype cycle");
         o.prototype = proto;
-      } else if (fn != newTarget && fn == arrayConstructor && value instanceof Obj array) {
-        newTarget.owner.arrays();
-        array.prototype = newTarget.owner.arrayPrototype;
-      } else if (fn != newTarget && value instanceof BinaryData.View view) {
-        view.prototype = newTarget.owner.binaryData().prototypeFor(view);
-      } else if (fn != newTarget && value instanceof ErrorValue error) {
-        Realm realm = newTarget.owner;
-        if (error.kind.equals("AggregateError")) {
-          realm.promises();
-          error.prototype = realm.aggregatePrototype;
-        } else {
-          realm.errors();
-          error.prototype = realm.errorPrototypes.get(error.kind);
+      } else {
+        Realm fallback = functionRealm(newTarget);
+        if (fn == objectConstructor) o.prototype = fallback.objectPrototype;
+        else if (value instanceof DateValue d) {
+          d.prototype = fallback.intrinsicPrototype("Date");
+        } else if (value instanceof Keyed k) {
+          k.prototype = fallback.intrinsicPrototype(k.intrinsicName());
+        } else if (value instanceof Resources stack) {
+          stack.prototype = fallback.intrinsicPrototype(stack.intrinsicName());
+        } else if (value instanceof Regex regex) {
+          Realm realm = fallback;
+          realm.regexes();
+          regex.prototype = realm.regexPrototype;
+        } else if (value instanceof Closure closure) {
+          Realm realm = fallback;
+          closure.prototype =
+              closure.code.async()
+                  ? realm.asyncPrototype(closure.code.generator())
+                  : closure.code.generator()
+                      ? realm.generatorFunctionPrototype()
+                      : realm.functionPrototype;
+        } else if (fn == arrayConstructor && value instanceof Obj array) {
+          fallback.arrays();
+          array.prototype = fallback.arrayPrototype;
+        } else if (value instanceof BinaryData.View view) {
+          view.prototype = fallback.binaryData().prototypeFor(view);
+        } else if (value instanceof ErrorValue error) {
+          Realm realm = fallback;
+          if (error.kind.equals("AggregateError")) {
+            realm.promises();
+            error.prototype = realm.aggregatePrototype;
+          } else {
+            realm.errors();
+            error.prototype = realm.errorPrototypes.get(error.kind);
+          }
+        } else if (Finalizers.isRegistry(o)) {
+          o.prototype = fallback.finalizers().prototype;
+        } else if (value instanceof WeakTarget target) {
+          target.prototype = fallback.weakRefs();
+        } else if (value instanceof Box wrapper) {
+          wrapper.prototype =
+              wrapper.value instanceof String
+                  ? fallback.stringPrototype
+                  : wrapper.value instanceof Boolean
+                      ? fallback.booleanPrototype
+                      : fallback.numberPrototype;
+        } else if (value instanceof Promise promise) {
+          fallback.promises();
+          promise.prototype = fallback.promisePrototype;
+        } else if (value instanceof Intl.Value formatted) {
+          formatted.prototype = fallback.international().prototypes.get(formatted.kind);
+        } else if (value instanceof Shadow shadow) {
+          shadow.prototype = fallback.shadowRealms();
         }
-      } else if (fn != newTarget && value instanceof Obj o && Finalizers.isRegistry(o)) {
-        o.prototype = newTarget.owner.finalizers().prototype;
-      } else if (fn != newTarget && value instanceof WeakTarget target) {
-        target.prototype = newTarget.owner.weakRefs();
-      } else if (fn != newTarget && value instanceof Box wrapper) {
-        wrapper.prototype =
-            wrapper.value instanceof String
-                ? newTarget.owner.stringPrototype
-                : wrapper.value instanceof Boolean
-                    ? newTarget.owner.booleanPrototype
-                    : newTarget.owner.numberPrototype;
-      } else if (fn != newTarget && value instanceof Promise promise) {
-        newTarget.owner.promises();
-        promise.prototype = newTarget.owner.promisePrototype;
-      } else if (fn != newTarget && value instanceof Intl.Value formatted) {
-        formatted.prototype = newTarget.owner.international().prototypes.get(formatted.kind);
-      } else if (fn != newTarget && value instanceof Shadow shadow) {
-        shadow.prototype = newTarget.owner.shadowRealms();
       }
       if (fn != newTarget && value instanceof BinaryData.View v && !(v instanceof BinaryData.Typed))
         v.revalidateConstruction();
@@ -2079,6 +2158,18 @@ public final class Engine {
         Boolean enumerable,
         Boolean configurable) {}
 
+    Obj copyDescriptor(Obj input) {
+      Description d = description(input);
+      Obj copy = new Obj(this, objectPrototype);
+      if (d.value != EMPTY) copy.write("value", d.value);
+      if (d.writable != null) copy.write("writable", d.writable);
+      if (d.getter != EMPTY) copy.write("get", d.getter == null ? UNDEFINED : d.getter);
+      if (d.setter != EMPTY) copy.write("set", d.setter == null ? UNDEFINED : d.setter);
+      if (d.enumerable != null) copy.write("enumerable", d.enumerable);
+      if (d.configurable != null) copy.write("configurable", d.configurable);
+      return copy;
+    }
+
     private Description description(Obj obj) {
       Boolean enumerable = obj.has("enumerable") ? truth(read(obj, "enumerable")) : null;
       Boolean configurable = obj.has("configurable") ? truth(read(obj, "configurable")) : null;
@@ -2093,7 +2184,8 @@ public final class Engine {
 
     void define(Obj target, Object key, Obj desc) {
       if (target instanceof Reflection proxy) {
-        if (!proxy.defineKey(key, desc)) throw new Error("TypeError", "Proxy rejected definition");
+        if (!proxy.defineKey(this, key, desc))
+          throw new Error("TypeError", "Proxy rejected definition");
         return;
       }
       applyDescription(target, key, description(desc));
@@ -2729,12 +2821,23 @@ public final class Engine {
                   System.arraycopy(rest, 0, values, count, rest.length);
                   return values;
                 };
-            Builtin bound =
-                new Builtin(
+            Bound bound =
+                new Bound(
                     this,
-                    "bound",
-                    0,
+                    fn,
+                    combine,
                     (ignored, rest) -> invokeCallback(fn, receiver, combine.apply(rest)));
+
+            double length = 0;
+            String name = "";
+            if (fn instanceof Obj obj) {
+              bound.prototype = Reflection.proto(obj);
+              if (obj.owns("length") && read(obj, "length") instanceof Double n && !n.isNaN())
+                length = Math.max(0d, Math.floor(n) - count);
+              if (read(obj, "name") instanceof String text) name = text;
+            }
+            bound.properties.put("name", "bound " + name);
+            bound.properties.put("length", length);
             if (fn instanceof Obj target && constructor(target))
               bound.construct =
                   (ignored, rest) -> constructReflect(target, combine.apply(rest), target);
@@ -2909,7 +3012,7 @@ public final class Engine {
       if (out instanceof Reflection proxy) {
         Obj descriptor = new Obj(this, objectPrototype);
         describeNumber(descriptor, value);
-        if (!proxy.defineKey(key, descriptor))
+        if (!proxy.defineKey(this, key, descriptor))
           throw new Error("TypeError", "Cannot create array element");
         return;
       }
@@ -4339,6 +4442,10 @@ public final class Engine {
     // the existing ownership checks for imports, exports and calls.
     private Realm family = this;
 
+    boolean related(Realm realm) {
+      return family == realm.family;
+    }
+
     Obj createRelatedRealm() {
       check();
       Realm child = new Realm(budget, execution);
@@ -4352,6 +4459,11 @@ public final class Engine {
     }
 
     private Object callRelated(Obj fn, Object receiver, Object[] args, boolean construct) {
+      return callRelated(fn, receiver, args, construct ? fn : null);
+    }
+
+    private Object callRelated(Obj fn, Object receiver, Object[] args, Obj newTarget) {
+      boolean construct = newTarget != null;
       Realm target = fn.owner;
       if (target.family != family) throw new Error("TypeError", "Unrelated realm");
       target.check();
@@ -4362,11 +4474,11 @@ public final class Engine {
       target.nesting = nesting;
       target.remaining = remaining;
       try {
-        if (construct) return target.boundary(() -> target.constructReflect(fn, args, fn));
+        if (construct) return target.boundary(() -> target.constructReflect(fn, args, newTarget));
         return target.invokeCallback(fn, receiver, args);
       } catch (Error e) {
         if (e.kind.equals("Cancelled")) cancel();
-        if (e.thrown == e) {
+        if (e.thrown == e && !(construct && e.failedConstructor == fn)) {
           Cell cell = target.globals.cells.get(e.kind);
           if (cell != null && cell.get() instanceof ErrorConstructor ctor)
             e.thrown = ctor.invoke(e.getMessage());
@@ -5966,10 +6078,13 @@ public final class Engine {
         if (f.callee.implicit) superCall(f, args);
       } else {
         Object proto = read(target, "prototype");
-        f.receiver = new Obj(this, proto instanceof Obj o ? o : target.owner.objectPrototype);
+        f.receiver =
+            new Obj(this, proto instanceof Obj o ? o : functionRealm(target).objectPrototype);
         initialize((Obj) f.receiver, f.callee.initializers);
       }
     }
+
+    private int superDepth;
 
     private Object superCall(Frame f, Object[] args) {
       if (!(f.receiver instanceof DerivedThis binding))
@@ -5978,13 +6093,15 @@ public final class Engine {
       Obj base = binding.constructor.prototype;
       Object value;
       if (base instanceof Closure c) {
-        value =
-            boundary(
-                () -> {
-                  Frame call = frame(c, args, Frame.DISCARD);
-                  prepareConstruction(call, args, target);
-                  return execute(call);
-                });
+        if (superDepth >= 128) cancel();
+        superDepth++;
+        try {
+          Frame call = frame(c, args, Frame.DISCARD);
+          prepareConstruction(call, args, target);
+          value = execute(call);
+        } finally {
+          superDepth--;
+        }
       } else {
         if (base instanceof Builtin b) {
           if (b.construct != null) value = b.construct.apply(UNDEFINED, args);
@@ -6014,7 +6131,7 @@ public final class Engine {
       var i = next(f);
       if ((boolean) i.data()) {
         if (f.receiver instanceof DerivedThis binding && binding.value == EMPTY)
-          throw new Error("ReferenceError", "Missing super call");
+          throw new Error("ReferenceError", "Missing super call").completionOf(f.callee);
         if (f.home() == null) throw new Error("ReferenceError", "Missing home object");
         f.regs[i.dest()] = f.home().prototype;
       } else f.regs[i.dest()] = new Builtin(this, "super", 0, (s, a) -> superCall(f, a));
@@ -6077,7 +6194,8 @@ public final class Engine {
       }
       Obj o = (Obj) r[a];
       if (!(key instanceof Brand) && o instanceof Reflection proxy) {
-        if (!proxy.store(key, r[b])) throw new Error("TypeError", "Proxy rejected assignment");
+        if (!Reflection.put(this, proxy, key, r[b], proxy))
+          throw new Error("TypeError", "Proxy rejected assignment");
         return;
       }
       if (o instanceof BinaryData.Typed t && t.indexed(key)) {
@@ -6085,8 +6203,10 @@ public final class Engine {
         return;
       }
       if (o instanceof ModuleNamespace) throw new Error("TypeError", "Read-only namespace");
-      if (o.prototype instanceof BinaryData.Typed typed && typed.indexed(key) && !o.owns(key)) {
-        if (!Reflection.put(this, typed, key, r[b], o))
+      if ((o.prototype instanceof Reflection
+              || o.prototype instanceof BinaryData.Typed typed && typed.indexed(key))
+          && !o.owns(key)) {
+        if (!Reflection.put(this, o.prototype, key, r[b], o))
           throw new Error("TypeError", "Property assignment rejected");
         return;
       }
@@ -6319,7 +6439,9 @@ public final class Engine {
         }
         args = all.toArray();
       }
-      if (r[a] instanceof Obj foreign && foreign.owner != this) {
+      if (r[a] instanceof Obj foreign
+          && foreign.owner != this
+          && !(foreign instanceof Reflection)) {
         r[d] = callRelated(foreign, b < 0 ? UNDEFINED : r[b], args, i.op() == Op.CONSTRUCT);
         return;
       }
@@ -6328,7 +6450,10 @@ public final class Engine {
       if (r[a] instanceof Reflection proxy) {
         Object[] actual = args;
         r[d] =
-            boundary(() -> proxy.invoke(b < 0 ? UNDEFINED : r[b], actual, i.op() == Op.CONSTRUCT));
+            boundary(
+                () ->
+                    proxy.invoke(
+                        this, b < 0 ? UNDEFINED : r[b], actual, i.op() == Op.CONSTRUCT, proxy));
       } else if (i.op() == Op.EVAL && r[a] == evalFunction) r[d] = evaluate(arg(args, 0), f);
       else if (i.op() == Op.CONSTRUCT && promiseConstructor != null && r[a] == promiseConstructor)
         r[d] = constructPromise(arg(args, 0));
@@ -6605,9 +6730,11 @@ public final class Engine {
                     || f.result instanceof Host
                     || f.result instanceof Error)) {
               if (f.callee.derived && f.result != UNDEFINED)
-                throw new Error("TypeError", "Invalid derived constructor return");
+                throw new Error("TypeError", "Invalid derived constructor return")
+                    .completionOf(f.callee);
               f.result = f.receiver instanceof DerivedThis binding ? binding.value : f.receiver;
-              if (f.result == EMPTY) throw new Error("ReferenceError", "Missing super call");
+              if (f.result == EMPTY)
+                throw new Error("ReferenceError", "Missing super call").completionOf(f.callee);
             }
             if (top == null) return f.result;
             if (f.dest != Frame.DISCARD) top.regs[f.dest] = f.result;
@@ -6817,6 +6944,7 @@ public final class Engine {
         if (method != null && method != UNDEFINED)
           return truth(rhs.owner.invokeCallback(method, rhs, x));
       }
+      if (y instanceof Bound b) return binary(op, x, b.target);
       if (y instanceof Builtin b && b == b.owner.objectConstructor) {
         if (!(x instanceof Obj o)) return false;
         for (Obj p = o.prototype; p != null; p = p.prototype)
@@ -6834,12 +6962,18 @@ public final class Engine {
         }
         return x instanceof Error e && (ctor.kind.equals("Error") || ctor.kind.equals(e.kind));
       }
-      if (!(y instanceof Obj fn) || !(fn instanceof Closure || fn instanceof Builtin))
+      if (!(y instanceof Obj fn)
+          || !(fn instanceof Closure
+              || fn instanceof Builtin
+              || fn instanceof Reflection p && p.callable))
         throw new Error("TypeError", "Expected constructor");
       if (!(x instanceof Obj o)) return false;
       if (!(fn.owner.read(fn, "prototype") instanceof Obj proto))
         throw new Error("TypeError", "Invalid prototype");
-      for (Obj p = o.prototype; p != null; p = p.prototype) if (p == proto) return true;
+      for (Obj p = Reflection.proto(o); p != null; p = Reflection.proto(p)) {
+        fn.owner.tick();
+        if (p == proto) return true;
+      }
       return false;
     }
     if (op.equals("==") || op.equals("!=")) return looseEqual(x, y) == op.equals("==");
