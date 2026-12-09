@@ -602,6 +602,7 @@ final class Compiler {
     return probe(
         () -> {
           if (take("async") && identifier(token)) {
+            if (lineBefore) return false;
             advance();
             return !lineBefore && token.equals("=>");
           }
