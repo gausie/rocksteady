@@ -109,7 +109,7 @@ final class Temporal {
     final LocalDateTime dt;
     final TimeZoneId zone;
     final Instant epoch;
-    final long[] duration;
+    final double[] duration;
     CalendarMath cal = ISO8601;
     CalendarMath.Fields cachedFields;
 
@@ -125,7 +125,7 @@ final class Temporal {
         LocalDateTime dt,
         TimeZoneId zone,
         Instant epoch,
-        long[] duration) {
+        double[] duration) {
       super(r, proto);
       this.kind = k;
       this.dt = dt;
@@ -257,7 +257,7 @@ final class Temporal {
 
   private Value construct(String k, Object[] a) {
     if (k.equals(DUR)) {
-      long[] v = new long[10];
+      double[] v = new double[10];
       for (int i = 0; i < 10; i++) if (arg(a, i) != UNDEFINED) v[i] = durationPart(a[i]);
       return duration(v);
     }
@@ -265,6 +265,9 @@ final class Temporal {
     if (k.equals(INS) || k.equals(ZDT)) {
       BigInteger n = BigInts.from(numericPrimitive(arg(a, 0)), false);
       Instant instant = instant(n);
+      if (k.equals(ZDT)
+          && arg(a, 1) instanceof String id
+          && (id.contains("[") || ISO.matcher(id).matches())) throw range();
       TimeZoneId zone = k.equals(INS) ? UTC : zone(arg(a, 1));
       if (k.equals(ZDT)) cal = calendarId(arg(a, 2));
       return at(k, instant, zone).calendarIs(cal);
@@ -292,7 +295,8 @@ final class Temporal {
     if (t.duration != null) {
       if (name.equals("sign")) return (double) sign(t.duration);
       if (name.equals("blank")) return sign(t.duration) == 0;
-      for (int i = 0; i < 10; i++) if (name.equals(UNITS[i] + "s")) return (double) t.duration[i];
+      for (int i = 0; i < 10; i++)
+        if (name.equals(UNITS[i] + "s")) return t.duration[i] == 0 ? 0d : t.duration[i];
     }
     LocalDateTime d = t.dt;
     if (t.cal != ISO8601) {
@@ -500,10 +504,14 @@ final class Temporal {
       return at(k, dt.toInstant(ZoneOffset.UTC).minusNanos(off), UTC);
     }
     if (k.equals(ZDT)) {
-      if (zoneName == null || Math.abs(date.toEpochDay()) > 100000000L) throw range();
+      if (zoneName == null) throw range();
+      checkDate(date);
       TimeZoneId z = zone(zoneName);
       String disambiguation = disambiguation(opts);
       String offsetMode = choice(opts, "offset", "reject", "reject", "prefer", "use", "ignore");
+      if (date.toEpochDay() < -100000000L
+          && !offsetMode.equals("use")
+          && !offsetMode.equals("ignore")) throw range();
       Instant instant = clock == null ? z.start(date) : null;
       if (off != null && !offsetMode.equals("ignore")) {
         if (offsetMode.equals("use") || clock.endsWith("Z") || clock.endsWith("z"))
@@ -685,7 +693,13 @@ final class Temporal {
       Object value = r.read(obj, key);
       if (value == UNDEFINED) continue;
       any = true;
-      int x = field(value);
+      int x;
+      if (i == 0 && md && cal == ISO8601) {
+        // Only leap-year status matters when constraining an ISO month-day.
+        double n = number(value);
+        if (!Double.isFinite(n)) throw range();
+        x = 2000 + (int) (n % 400);
+      } else x = field(value);
       if ((i == 1 || i == 2) && x <= 0) throw range();
       fields[i] = x;
       if (i == 0) year = true;
@@ -742,7 +756,7 @@ final class Temporal {
     }
     LocalDateTime dt = parts(fields, constrain);
     if (relative) {
-      if (z == null) return plain(DT, dt.toLocalDate().atStartOfDay()).calendarIs(cal);
+      if (z == null) return plain(DATE, dt).calendarIs(cal);
       k = ZDT;
     }
     if (k.equals(ZDT)) {
@@ -759,28 +773,35 @@ final class Temporal {
     return plain(k, md && cal == ISO8601 ? dt.withYear(1972) : dt).calendarIs(cal);
   }
 
-  private static long durationPart(Object v) {
+  // Duration fields are integral JS Numbers. Microseconds and nanoseconds can exceed
+  // long even when the combined time is below 2^53 seconds.
+  private static double durationPart(Object v) {
     double n = number(v);
-    if (!Double.isFinite(n) || n != Math.rint(n) || Math.abs(n) >= Long.MAX_VALUE) throw range();
-    return (long) n;
+    if (!Double.isFinite(n) || n != Math.rint(n)) throw range();
+    return n == 0 ? 0 : n;
   }
 
-  private static int sign(long[] v) {
-    for (long x : v) if (x != 0) return Long.signum(x);
+  static BigInteger exactInteger(double n) {
+    if (n >= -0x1p63 && n < 0x1p63) return BigInteger.valueOf((long) n);
+    return new BigDecimal(n).toBigIntegerExact();
+  }
+
+  private static int sign(double[] v) {
+    for (double x : v) if (x != 0) return (int) Math.signum(x);
     return 0;
   }
 
-  private static BigInteger nanos(long[] v, int start) {
+  private static BigInteger nanos(double[] v, int start) {
     BigInteger sum = BigInteger.ZERO;
     for (int i = start; i < 10; i++)
-      sum = sum.add(BigInteger.valueOf(v[i]).multiply(BigInteger.valueOf(SCALE[i])));
+      sum = sum.add(exactInteger(v[i]).multiply(BigInteger.valueOf(SCALE[i])));
     return sum;
   }
 
-  private Value duration(long[] v) {
+  private Value duration(double[] v) {
     int sign = sign(v);
     for (int i = 0; i < 10; i++)
-      if (v[i] != 0 && (Long.signum(v[i]) != sign || i < 3 && Math.abs(v[i]) >= 4294967296L))
+      if (v[i] != 0 && (Math.signum(v[i]) != sign || i < 3 && Math.abs(v[i]) >= 4294967296L))
         throw range();
     if (nanos(v, 3).abs().compareTo(BILLION.shiftLeft(53)) >= 0) throw range();
     return new Value(r, prototypes.get(DUR), DUR, null, null, null, v);
@@ -791,8 +812,8 @@ final class Temporal {
           "([+-]?)P(?:([0-9]+)Y)?(?:([0-9]+)M)?(?:([0-9]+)W)?(?:([0-9]+)D)?(?:T(?:([0-9]+(?:[.,][0-9]{1,9})?)H)?(?:([0-9]+(?:[.,][0-9]{1,9})?)M)?(?:([0-9]+(?:[.,][0-9]{1,9})?)S)?)?",
           Pattern.CASE_INSENSITIVE);
 
-  static long[] parseDuration(String text) {
-    long[] v = new long[10];
+  static double[] parseDuration(String text) {
+    double[] v = new double[10];
     boolean any = false;
     try {
       Matcher m = DURATION.matcher(text);
@@ -825,7 +846,7 @@ final class Temporal {
   }
 
   private Value durationFrom(Object source, Value prior) {
-    long[] v = prior == null ? new long[10] : prior.duration.clone();
+    double[] v = prior == null ? new double[10] : prior.duration.clone();
     if (prior == null && source instanceof Value t && t.duration != null)
       return duration(t.duration.clone());
     boolean any = false;
@@ -854,13 +875,14 @@ final class Temporal {
     return precision == 0 ? "" : "." + digits.substring(0, precision);
   }
 
-  private static String durationString(long[] v, int precision) {
+  private static String durationString(double[] v, int precision) {
     StringBuilder b = new StringBuilder(sign(v) < 0 ? "-P" : "P");
-    for (int i = 0; i < 4; i++) if (v[i] != 0) b.append(Math.abs(v[i])).append("YMWD".charAt(i));
+    for (int i = 0; i < 4; i++)
+      if (v[i] != 0) b.append(Math.abs((long) v[i])).append("YMWD".charAt(i));
     if (nanos(v, 4).signum() != 0 || sign(v) == 0 || precision >= 0) {
       b.append('T');
-      if (v[4] != 0) b.append(Math.abs(v[4])).append('H');
-      if (v[5] != 0) b.append(Math.abs(v[5])).append('M');
+      if (v[4] != 0) b.append(Math.abs((long) v[4])).append('H');
+      if (v[5] != 0) b.append(Math.abs((long) v[5])).append('M');
       BigInteger[] sec = nanos(v, 6).abs().divideAndRemainder(BILLION);
       if (sec[0].signum() != 0 || sec[1].signum() != 0 || sign(v) == 0 || precision >= 0)
         b.append(sec[0]).append(fraction(sec[1].intValue(), precision)).append('S');
@@ -910,7 +932,7 @@ final class Temporal {
       if (minute) throw range();
       if (precision < 0 || precision == 9) return durationString(t.duration, precision);
       int start = Math.clamp(largest(t.duration), 3, 6);
-      long[] rounded =
+      double[] rounded =
           balance(round(nanos(t.duration, 3), (long) Math.pow(10, 9 - precision), mode), start);
       System.arraycopy(t.duration, 0, rounded, 0, 3);
       return durationString(duration(rounded).duration, precision);
@@ -1018,7 +1040,7 @@ final class Temporal {
     return unit(s);
   }
 
-  private static int largest(long[] v) {
+  private static int largest(double[] v) {
     int i = 0;
     while (i < 9 && v[i] == 0) i++;
     return i;
@@ -1039,17 +1061,17 @@ final class Temporal {
     }
   }
 
-  private static long[] balance(BigInteger n, int start) {
-    long[] v = new long[10];
+  private static double[] balance(BigInteger n, int start) {
+    double[] v = new double[10];
     for (int i = start; i < 10; i++) {
       BigInteger[] pair = n.divideAndRemainder(BigInteger.valueOf(SCALE[i]));
-      v[i] = (long) (double) pair[0].longValueExact();
+      v[i] = pair[0].doubleValue();
       n = pair[1];
     }
     return v;
   }
 
-  private Value shift(Value t, long[] v, int dir, Object opts) {
+  private Value shift(Value t, double[] v, int dir, Object opts) {
     String k = t.kind;
     if (k.equals(DUR)) {
       int start = Math.min(largest(t.duration), largest(v));
@@ -1079,15 +1101,14 @@ final class Temporal {
                 sign(v) * dir < 0 && (v[2] != 0 || v[3] != 0) ? cal.length(f.year(), f.month()) : 1,
                 false);
       }
-      date =
-          cal.shift(date, Math.multiplyExact(dir, v[0]), Math.multiplyExact(dir, v[1]), constrain);
-      d = date.plusWeeks(dir * v[2]).plusDays(dir * v[3]).atTime(d.toLocalTime());
+      date = cal.shift(date, dir * (long) v[0], dir * (long) v[1], constrain);
+      d = date.plusWeeks(dir * (long) v[2]).plusDays(dir * (long) v[3]).atTime(d.toLocalTime());
     } else if (!k.equals(TIME)) {
       if (k.equals(YM)) d = d.withDayOfMonth(1);
       int before = d.getDayOfMonth();
-      d = d.plusMonths(dir * (12 * v[0] + v[1]));
+      d = d.plusMonths(dir * (long) (12 * v[0] + v[1]));
       if (!constrain && d.getDayOfMonth() != before) throw range();
-      d = d.plusWeeks(dir * v[2]).plusDays(dir * v[3]);
+      d = d.plusWeeks(dir * (long) v[2]).plusDays(dir * (long) v[3]);
     }
     BigInteger count = nanos(v, 4).multiply(BigInteger.valueOf(dir));
     if (k.equals(ZDT)) {
@@ -1143,7 +1164,7 @@ final class Temporal {
     if (t.cal != other.cal) throw range();
     if (k.equals(YM)) {
       if (firstDay(t.cal, t.dt).equals(firstDay(other.cal, other.dt)))
-        return duration(new long[10]);
+        return duration(new double[10]);
       checkDate(firstDay(t.cal, t.dt).toLocalDate());
       checkDate(firstDay(other.cal, other.dt).toLocalDate());
     }
@@ -1208,7 +1229,7 @@ final class Temporal {
             near = round(numerator, width, mode).divide(width).longValueExact() * dir * inc;
           }
         }
-        long[] v = new long[10];
+        double[] v = new double[10];
         if (small == 0) v[0] = near * dir;
         else {
           if (large == 0 && t.cal == ISO8601) {
@@ -1230,7 +1251,7 @@ final class Temporal {
       return zonedBalance(t, other, anchor, dir, small, large, inc, mode, years, months);
     }
     int start = large <= 1 && small != 2 ? 3 : Math.max(2, large);
-    long[] v =
+    double[] v =
         balance(
             round(
                 delta.multiply(BigInteger.valueOf(dir)),
@@ -1244,15 +1265,16 @@ final class Temporal {
   }
 
   private static void carryRoundedMonth(
-      Value t, LocalDateTime anchor, int large, int dir, long[] fields) {
+      Value t, LocalDateTime anchor, int large, int dir, double[] fields) {
     if (fields[3] == 0 || t.cal != ISO8601) return;
-    int sign = Long.signum(fields[3]);
-    LocalDate next = t.dt.toLocalDate().plusMonths(dir * (12 * fields[0] + fields[1] + sign));
-    if (anchor.toLocalDate().plusDays(fields[3] * dir).equals(next)) {
+    int sign = (int) Math.signum(fields[3]);
+    LocalDate next =
+        t.dt.toLocalDate().plusMonths(dir * (long) (12 * fields[0] + fields[1] + sign));
+    if (anchor.toLocalDate().plusDays((long) fields[3] * dir).equals(next)) {
       fields[3] = 0;
       fields[1] += sign;
       if (large == 0) {
-        fields[0] += fields[1] / 12;
+        fields[0] += (long) fields[1] / 12;
         fields[1] %= 12;
       }
     }
@@ -1310,7 +1332,7 @@ final class Temporal {
         }
       }
     }
-    long[] fields = balance(rest, 4);
+    double[] fields = balance(rest, 4);
     fields[0] = years * dir;
     fields[1] = months * dir;
     if (large == 2 || small == 2) {
@@ -1328,7 +1350,7 @@ final class Temporal {
     if (x instanceof Value v) {
       if (v.kind.equals(ZDT)) return v;
       if (!v.kind.equals(DATE) && !v.kind.equals(DT)) throw type();
-      return plain(DT, v.dt.toLocalDate().atStartOfDay()).calendarIs(v.cal);
+      return plain(DATE, v.dt).calendarIs(v.cal);
     }
     if (x instanceof String text) {
       int i = text.indexOf('[');
@@ -1338,9 +1360,13 @@ final class Temporal {
                   .contains("=");
       Value result = parse(zoned ? ZDT : DATE, text, UNDEFINED);
       if (zoned) return result;
-      return plain(DT, result.dt.toLocalDate().atStartOfDay()).calendarIs(result.cal);
+      return result;
     }
     return bag("relative", r.requireObject(x), null, UNDEFINED);
+  }
+
+  private Value midnight(Value start) {
+    return start.kind.equals(DATE) ? plain(DT, start.dt).calendarIs(start.cal) : start;
   }
 
   private static double quotient(BigInteger n, BigInteger d) {
@@ -1348,7 +1374,7 @@ final class Temporal {
   }
 
   private BigInteger unitPoint(Value start, int unit, long count) {
-    long[] amounts = new long[10];
+    double[] amounts = new double[10];
     amounts[unit] = count;
     return stamp(shift(start, amounts, 1, UNDEFINED));
   }
@@ -1363,6 +1389,11 @@ final class Temporal {
       if (unit < 3 || largest(t.duration) < 3) throw range();
       return quotient(nanos(t.duration, 3), BigInteger.valueOf(SCALE[unit]));
     }
+    if (sign(t.duration) == 0) {
+      if (unit <= 3 && start.kind.equals(ZDT)) unitPoint(start, unit, 1);
+      return 0;
+    }
+    start = midnight(start);
     Value end = shift(start, t.duration, 1, UNDEFINED);
     BigInteger delta = stamp(end).subtract(stamp(start));
     if (unit >= 4) return quotient(delta, BigInteger.valueOf(SCALE[unit]));
@@ -1407,7 +1438,9 @@ final class Temporal {
     if (small < 0) small = 9;
     int large = requested.equals("auto") ? Math.min(small, largest(t.duration)) : unit(requested);
     if (large > small || inc > 1 && small <= 3 && large != small) throw range();
-    if (start != null && (large <= 3 || largest(t.duration) <= 3)) {
+    if (start != null) {
+      if (sign(t.duration) == 0 && start.kind.equals(DATE)) return duration(new double[10]);
+      start = midnight(start);
       Value end = shift(start, t.duration, 1, UNDEFINED);
       return difference(start, end, 1, small, large, inc, mode);
     }
@@ -1521,15 +1554,17 @@ final class Temporal {
           LocalDateTime d = t.dt;
           if (k.equals(MD) || k.equals(YM)) {
             Obj o = r.requireObject(x);
+            Object supplied = r.read(o, k.equals(MD) ? "year" : "day");
+            if (supplied == UNDEFINED) throw type();
             if (t.cal != ISO8601) {
               var f = t.cal.fields(d.toLocalDate());
-              int year = k.equals(MD) ? field(r.read(o, "year")) : f.year();
+              int year = k.equals(MD) ? field(supplied) : f.year();
               int month = t.cal.month(year, t.cal.code(f.year(), f.month()), true);
-              int day = k.equals(YM) ? field(r.read(o, "day")) : f.day();
+              int day = k.equals(YM) ? field(supplied) : f.day();
               d = t.cal.date(year, month, day, true).atStartOfDay();
-            } else if (k.equals(MD)) d = d.withYear(field(r.read(o, "year")));
+            } else if (k.equals(MD)) d = d.withYear(field(supplied));
             else {
-              int day = field(r.read(o, "day"));
+              int day = field(supplied);
               if (day <= 0) throw range();
               d = d.withDayOfMonth(Math.min(day, d.toLocalDate().lengthOfMonth()));
             }
@@ -1584,7 +1619,7 @@ final class Temporal {
       case "abs":
       case "negated":
         {
-          long[] v = t.duration.clone();
+          double[] v = t.duration.clone();
           for (int i = 0; i < 10; i++) v[i] = name.equals("abs") ? Math.abs(v[i]) : -v[i];
           return duration(v);
         }
@@ -1600,8 +1635,10 @@ final class Temporal {
     if (k.equals(DUR)) {
       Value start = relativeTo(arg(a, 2));
       if (Arrays.equals(one.duration, two.duration)) return 0d;
-      if (largest(one.duration) < 3 || largest(two.duration) < 3 || start != null) {
+      int largest = Math.min(largest(one.duration), largest(two.duration));
+      if (largest < 3 || largest == 3 && start != null && start.kind.equals(ZDT)) {
         if (start == null) throw range();
+        start = midnight(start);
         one = shift(start, one.duration, 1, UNDEFINED);
         two = shift(start, two.duration, 1, UNDEFINED);
       } else return (double) nanos(one.duration, 3).compareTo(nanos(two.duration, 3));
@@ -1671,7 +1708,7 @@ final class Temporal {
                     at(
                         INS,
                         instant(
-                            BigInteger.valueOf(durationPart(arg(a, 0)))
+                            exactInteger(durationPart(arg(a, 0)))
                                 .multiply(BigInteger.valueOf(1000000))),
                         UTC)));
         r.method(ctor, "fromEpochNanoseconds", 1, safe((s, a) -> construct(INS, a)));

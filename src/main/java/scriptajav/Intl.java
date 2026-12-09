@@ -2325,12 +2325,12 @@ final class Intl {
 
     BigInteger[] durationFields(Object input) {
       BigInteger[] fields = new BigInteger[10];
-      long[] raw =
+      double[] raw =
           input instanceof Temporal.Value t
               ? t.duration
               : input instanceof String text ? Temporal.parseDuration(text) : null;
       if (raw != null) {
-        for (int i = 0; i < 10; i++) fields[i] = BigInteger.valueOf(raw[i]);
+        for (int i = 0; i < 10; i++) fields[i] = Temporal.exactInteger(raw[i]);
       } else {
         Obj record = r.requireObject(input);
         boolean any = false;

@@ -371,6 +371,13 @@ public class Checks {
         eval(
             "let t=Temporal.ZonedDateTime.from('2024-03-10T00:00[America/New_York]');t.until(t.add({hours:23}),{largestUnit:'day'}).toString();"));
     eq("ce", eval("Temporal.PlainDate.from('1872-12-31[u-ca=japanese]').era;"));
+    eq(1e21, eval("Temporal.Duration.from({nanoseconds:1e21}).nanoseconds;"));
+    eq("PT1000000000000S", eval("Temporal.Duration.from({nanoseconds:1e21}).toString();"));
+    eq(
+        0d,
+        eval(
+            "Temporal.Duration.from({nanoseconds:1e21}).subtract({nanoseconds:1e21}).nanoseconds;"));
+    fails("RangeError", () -> eval("Temporal.Duration.from({nanoseconds:1e25});"));
     eq("sr-Latn", eval("Intl.getCanonicalLocales('sh')[0];"));
     eq("en-t-k0-qwertz-m0-din", eval("Intl.getCanonicalLocales('en-t-m0-din-k0-qwertz')[0];"));
     eq("Buddhist Calendar", eval("new Intl.DisplayNames('en',{type:'calendar'}).of('buddhist');"));
