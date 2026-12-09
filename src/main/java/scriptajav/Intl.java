@@ -316,35 +316,107 @@ final class Intl {
     try {
       Locale l = new Locale.Builder().setLanguageTag(tag).build();
       if (tag.matches("(?i)[a-z]{2,3}-[a-z]{3}(-.*)?")) throw bad();
-      String transform = l.getExtension('t');
-      if (transform != null) {
-        Set<String> seen = new HashSet<>();
-        for (String sub : transform.split("-")) {
-          if (sub.matches("[a-z][0-9]")) break;
-          if (sub.matches("[a-z0-9]{5,8}|[0-9][a-z0-9]{3}") && !seen.add(sub)) throw bad();
-        }
-      }
       return canonical(l);
     } catch (IllformedLocaleException e) {
       throw bad();
     }
   }
 
+  private static final class CalendarNames {
+    static final Map<String, String> entries = new HashMap<>();
+
+    static {
+      try (var in =
+          new java.io.BufferedReader(
+              new java.io.InputStreamReader(
+                  Intl.class.getResourceAsStream("calendar-names.txt"),
+                  java.nio.charset.StandardCharsets.UTF_8))) {
+        for (String line; (line = in.readLine()) != null; ) {
+          int sep = line.indexOf('\t');
+          entries.put(line.substring(0, sep), line.substring(sep + 1));
+        }
+      } catch (java.io.IOException e) {
+        throw new java.io.UncheckedIOException(e);
+      }
+    }
+  }
+
+  private static final class Aliases {
+    static final Map<String, String> entries = new HashMap<>();
+
+    static {
+      try (var in =
+          new java.io.BufferedReader(
+              new java.io.InputStreamReader(
+                  Intl.class.getResourceAsStream("locale-aliases.txt"),
+                  java.nio.charset.StandardCharsets.UTF_8))) {
+        for (String line; (line = in.readLine()) != null; ) {
+          String[] parts = line.split("\t");
+          entries.put(parts[0] + ":" + parts[1], parts[2]);
+        }
+      } catch (java.io.IOException e) {
+        throw new java.io.UncheckedIOException(e);
+      }
+    }
+
+    static String alias(String table, String key) {
+      return entries.getOrDefault(table + ":" + key, key);
+    }
+  }
+
+  private static String transformed(String extension) {
+    String[] parts = extension.split("-");
+    int i = 0;
+    while (i < parts.length && !parts[i].matches("[a-z][0-9]")) i++;
+    StringJoiner result = new StringJoiner("-");
+    if (i != 0) {
+      String tag = String.join("-", Arrays.copyOf(parts, i));
+      result.add(parse(tag).toLanguageTag().toLowerCase(Locale.ROOT));
+    }
+    ArrayList<String> fields = new ArrayList<>();
+    while (i < parts.length) {
+      String key = parts[i++];
+      if (!key.matches("[a-z][0-9]")) throw bad();
+      int start = i;
+      while (i < parts.length && parts[i].length() >= 3) i++;
+      if (start == i) throw bad();
+      String value = String.join("-", Arrays.copyOfRange(parts, start, i));
+      if (key.equals("m0") && value.equals("names")) value = "prprname";
+      fields.add(key + "-" + value);
+    }
+    fields.sort(Comparator.comparing(x -> x.substring(0, 2)));
+    fields.forEach(result::add);
+    return result.toString();
+  }
+
   static Locale canonical(Locale locale) {
     Locale.Builder b = new Locale.Builder().setLocale(locale);
-    String lang = locale.getLanguage();
-    if (lang.equals("mo")) b.setLanguage("ro");
-    else if (lang.length() == 3) {
-      for (String code : Locale.getISOLanguages())
-        if (Locale.of(code).getISO3Language().equals(lang)) {
-          b.setLanguage(code);
-          break;
-        }
+    String lang = locale.getLanguage(), region = locale.getCountry(), script = locale.getScript();
+    if (!script.isEmpty()) b.setScript(Aliases.alias("script", script));
+    String compound =
+        region.isEmpty() ? null : Aliases.entries.get("language:" + lang + "_" + region);
+    String replacement = compound == null ? Aliases.alias("language", lang) : compound;
+    if (compound != null) region = "";
+    if (!replacement.equals(lang)) {
+      var target = Locale.forLanguageTag(replacement.replace('_', '-'));
+      b.setLanguage(target.getLanguage());
+      if (script.isEmpty()) b.setScript(target.getScript());
+      if (region.isEmpty()) region = target.getCountry();
     }
-    String region = locale.getCountry();
-    if (region.equals("SU"))
-      b.setRegion(locale.getScript().equals("Armn") || lang.equals("hy") ? "AM" : "RU");
-    else if (region.equals("554")) b.setRegion("NZ");
+    if (!region.isEmpty()) {
+      String candidates = Aliases.alias("territory", region);
+      if (candidates.contains(" ")) {
+        String likely =
+            LocaleData.maximize(new Locale.Builder().setLocale(b.build()).setRegion("").build())
+                .getCountry();
+        var options = List.of(candidates.split(" "));
+        candidates = options.contains(likely) ? likely : options.getFirst();
+      }
+      region = candidates;
+    }
+    b.setRegion(region);
+    if (locale.getExtension('t') != null)
+      b.setExtension('t', transformed(locale.getExtension('t')));
     if (!locale.getVariant().isEmpty()) {
       var sorted = new TreeSet<>(List.of(locale.getVariant().toLowerCase(Locale.ROOT).split("_")));
       if (lang.equals("cel") && sorted.remove("gaulish")) b.setLanguage("xtg");
@@ -358,6 +430,11 @@ final class Intl {
         sorted.remove("arevela");
         if (sorted.remove("arevmda")) b.setLanguage("hyw");
       }
+      if (sorted.remove("heploc")) {
+        sorted.remove("hepburn");
+        sorted.add("alalc97");
+      }
+      if (sorted.remove("polytoni")) sorted.add("polyton");
       b.setVariant(String.join("_", sorted));
     }
     for (String key : locale.getUnicodeLocaleKeys()) {
@@ -371,6 +448,27 @@ final class Intl {
               case "ethiopic-amete-alem" -> "ethioaa";
               default -> x;
             };
+      if (Character.isDigit(key.charAt(1))) throw bad();
+      x =
+          switch (key) {
+            case "ms" -> x.equals("imperial") ? "uksystem" : x;
+            case "ks" ->
+                switch (x) {
+                  case "primary" -> "level1";
+                  case "tertiary" -> "level3";
+                  default -> x;
+                };
+            case "sd", "rg" -> Aliases.alias("subdivision", x).split(" ")[0];
+            case "tz" ->
+                switch (x) {
+                  case "eire" -> "iedub";
+                  case "est" -> "papty";
+                  case "gmt0" -> "gmt";
+                  case "uct", "zulu" -> "utc";
+                  default -> Aliases.alias("tz", x);
+                };
+            default -> x;
+          };
       b.setUnicodeLocaleKeyword(key, x);
     }
     return b.build();
@@ -504,7 +602,7 @@ final class Intl {
         new Builtin(
             r,
             k,
-            loc ? 1 : 0,
+            loc ? 1 : k.equals("DisplayNames") ? 2 : 0,
             switch (k) {
               case "Collator" -> make;
               case "NumberFormat", "DateTimeFormat" ->
@@ -521,7 +619,18 @@ final class Intl {
                     throw type();
                   };
             });
-    c.construct = make;
+    c.construct =
+        (TargetConstructor)
+            (target, args) -> {
+              Obj proto = p;
+              if (target instanceof Obj t && t != c) {
+                proto =
+                    r.read(t, "prototype") instanceof Obj o
+                        ? o
+                        : Realm.functionRealm(t).international().prototypes.get(k);
+              }
+              return new Value(proto, k, arg(args, 0), arg(args, 1));
+            };
     prop(intl, k, c, Attributes.METHOD);
     prop(c, "prototype", p, Attributes.FIXED);
     prop(p, "constructor", c, Attributes.METHOD);
@@ -2003,7 +2112,10 @@ final class Intl {
         try {
           name =
               switch (getOption("type")) {
-                case "language" -> parse(code).getDisplayName(locale);
+                case "language" -> {
+                  if (code.matches("(?i).*-[a-z0-9](-.*)?")) throw bad();
+                  yield parse(code).getDisplayName(locale);
+                }
                 case "region" -> {
                   if (code.isEmpty()) throw bad();
                   yield new Locale.Builder().setRegion(code).build().getDisplayCountry(locale);
@@ -2014,11 +2126,17 @@ final class Intl {
                 }
                 case "currency" -> {
                   if (!code.matches("[A-Za-z]{3}")) throw bad();
-                  yield Currency.getInstance(code.toUpperCase(Locale.ROOT)).getDisplayName(locale);
+                  Currency currency = Currency.getInstance(code.toUpperCase(Locale.ROOT));
+                  yield currency.getDisplayName(locale);
                 }
                 case "calendar" -> {
                   if (!code.matches("[a-zA-Z0-9]{3,8}(-[a-zA-Z0-9]{3,8})*")) throw bad();
-                  yield code;
+                  try {
+                    String id = CalendarMath.parse(code).id;
+                    yield CalendarNames.entries.getOrDefault(locale.getLanguage() + ":" + id, code);
+                  } catch (java.time.DateTimeException unknown) {
+                    yield code;
+                  }
                 }
                 default -> {
                   if (!code.matches(
@@ -2030,8 +2148,9 @@ final class Intl {
         } catch (IllformedLocaleException e) {
           throw bad();
         } catch (IllegalArgumentException e) {
-          name = code;
+          return getOption("fallback").equals("none") ? UNDEFINED : code;
         }
+        if (getOption("type").equals("currency")) return name;
         return name.equals(code) && getOption("fallback").equals("none") ? UNDEFINED : name;
       }
       if (n.equals("segment")) return new Segments(string(x), getOption("granularity"), locale);

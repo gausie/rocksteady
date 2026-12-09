@@ -1,0 +1,1989 @@
+af:iso8601	ISO-8601-kalender
+af:gregory	Gregoriaanse kalender
+af:japanese	Japannese kalender
+af:roc	Minguo-kalender
+af:buddhist	Boeddhistiese kalender
+af:ethiopic	Etiopiese kalender
+af:ethioaa	Etiopiese Amete Alem-kalender
+af:coptic	Koptiese kalender
+af:indian	Indiese nasionale kalender
+af:persian	Persiese kalender
+af:islamic-civil	Islamitiese siviele kalender
+af:islamic-umalqura	Islamitiese kalender (Umm al-Qura)
+af:chinese	Chinese kalender
+af:dangi	Dangi-kalender
+af:hebrew	Hebreeuse kalender
+ak:iso8601	ISO-8601 Kalɛnna
+ak:gregory	Gregorian Kalɛnna
+ak:japanese	Gyapanfoɔ Kalɛnna
+ak:roc	Minguo Kalɛnda
+ak:buddhist	Budafoɔ Kalɛnna
+ak:ethiopic	Yitiopia Kalɛnna
+ak:ethioaa	Yitiopia Amete Alɛm Kalɛnna
+ak:coptic	Kɔtesefoɔ Kalɛnna
+ak:persian	Pɛɛsiafoɔ Kalɛnda
+ak:islamic-civil	Higyiri Kalɛnda (tabula, sivil epokyi
+ak:islamic-umalqura	Higyiri Kalɛnda (Ummm al-Kura)
+ak:chinese	Kyaenafoɔ Kalɛnna
+ak:dangi	Dangi Kalɛnna
+ak:hebrew	Hibri Kalɛnda
+am:iso8601	ISO-8601 የቀን አቆጣጠር
+am:gregory	የግሪጎሪያን የቀን አቆጣጠር
+am:japanese	የጃፓን የቀን አቆጣጠር
+am:roc	የሚንጉ የቀን አቆጣጠር
+am:buddhist	የቡዲስት ቀን አቆጣጠር
+am:ethiopic	የኢትዮጵያ የቀን አቆጣጠር
+am:ethioaa	የኢትዮፒክ አመተ አለም የቀን አቆጣጠር
+am:coptic	የኮፕቲክ የቀን አቆጣጠር
+am:indian	የህንድ ብሔራዊ የቀን አቆጣጠር
+am:persian	የፐርሽያ የቀን አቆጣጠር
+am:islamic-civil	የሂጅራ የቀን አቆጣጠር (ታቡላር፣ ሲቪል አፖች)
+am:islamic-umalqura	የሂጅራ የቀን አቆጣጠር (ኡም አል-ቁራ)
+am:chinese	የቻይና የቀን አቆጣጠር
+am:dangi	የዳንጊ የቀን አቆጣጠር
+am:hebrew	የእብራዊያን የቀን አቆጣጠር
+ar:iso8601	تقويم ISO-8601
+ar:gregory	التقويم الميلادي
+ar:japanese	التقويم الياباني
+ar:roc	تقويم مينجو
+ar:buddhist	التقويم البوذي
+ar:ethiopic	التقويم الإثيوبي
+ar:ethioaa	تقويم أميتي أليم الإثيوبي
+ar:coptic	التقويم القبطي
+ar:indian	التقويم القومي الهندي
+ar:persian	التقويم الفارسي
+ar:islamic-civil	التقويم الهجري المدني
+ar:islamic-tbla	التقويم الهجري (الحسابات الفلكية)
+ar:islamic-umalqura	التقويم الهجري (أم القرى)
+ar:chinese	التقويم الصيني
+ar:dangi	تقويم دانجي
+ar:hebrew	التقويم العبري
+as:iso8601	আই. এছ. অ’.-৮৬০১ কেলেণ্ডাৰ
+as:gregory	গ্ৰেগোৰিয়ান কেলেণ্ডাৰ
+as:japanese	জাপানী কেলেণ্ডাৰ
+as:roc	চীনা প্ৰজাতন্ত্ৰৰ কেলেণ্ডাৰ
+as:buddhist	বৌদ্ধ কেলেণ্ডাৰ
+as:ethiopic	ইথিঅ’পিক কেলেণ্ডাৰ
+as:ethioaa	ইথিঅ’পিক এমিটি এলেম কেলেণ্ডাৰ
+as:coptic	ক’প্টিক কেলেণ্ডাৰ
+as:indian	ভাৰতীয় ৰাষ্ট্ৰীয় পঞ্জিকা
+as:persian	ফাৰ্চী কেলেণ্ডাৰ
+as:islamic-civil	হিজৰি কেলেণ্ডাৰ (টেবুলাৰ, নাগৰিক যুগ)
+as:islamic-umalqura	হিজৰি কেলেণ্ডাৰ (উম অল-কুৰা)
+as:chinese	চীনা কেলেণ্ডাৰ
+as:dangi	দাংগি কেলেণ্ডাৰ
+as:hebrew	হিব্ৰু কেলেণ্ডাৰ
+ast:iso8601	calendariu ISO-8601
+ast:gregory	calendariu gregorianu
+ast:japanese	calendariu xaponés
+ast:roc	calendariu de la República de China
+ast:buddhist	calendariu budista
+ast:ethiopic	calendariu etíope
+ast:ethioaa	calendariu etíope Amete Alem
+ast:coptic	calendariu coptu
+ast:indian	calendariu nacional indiu
+ast:persian	calendariu persa
+ast:chinese	calendariu chinu
+ast:dangi	calendariu dangi
+ast:hebrew	calendariu hebréu
+az:iso8601	ISO-8601 Təqvimi
+az:gregory	Qriqori təqvimi
+az:japanese	Yapon Təqvimi
+az:roc	Minquo Təqvimi
+az:buddhist	Buddist təqvimi
+az:ethiopic	Efiop təqvimi
+az:ethioaa	Efiop amet-alem təqvimi
+az:coptic	Kopt təqvimi
+az:indian	Hindi təqvimi
+az:persian	İran Təqvimi
+az:islamic-civil	Hicri təqvimi (tabulyar, vətəndaşlıq dövrü)
+az:islamic-tbla	Hicri təqvim (tabulyar, astromonik dövr)
+az:islamic-umalqura	Hicri təqvim (Umm əl-Qura)
+az:chinese	Çin təqvimi
+az:dangi	Dangi təqvimi
+az:hebrew	Yəhudi Təqvimi
+ba:iso8601	ISO-8601 календары
+ba:gregory	григориан календары
+ba:japanese	япон календары
+ba:roc	минго календары
+ba:buddhist	будда календары
+ba:ethiopic	эфиоп календары
+ba:ethioaa	эфиоп амете-алем календары
+ba:coptic	копт календары
+ba:indian	Һиндостан милли календары
+ba:persian	фарсы календары
+ba:islamic-civil	һижри календарь (таблицалы, граждандар эпохаһы)
+ba:islamic-tbla	һижри календарь (таблицалы, астрономик эпоха)
+ba:islamic-umalqura	һижри календарь (Үмм әл-Ҡура)
+ba:chinese	ҡытай календары
+ba:dangi	данги календары
+ba:hebrew	йәһүд календары
+be:iso8601	каляндар ISO-8601
+be:gregory	грыгарыянскі каляндар
+be:japanese	японскі каляндар
+be:roc	каляндар Міньго
+be:buddhist	будыйскі каляндар
+be:ethiopic	эфіопскі каляндар
+be:ethioaa	эфіопскі каляндар Аметэ Алем
+be:coptic	копцкі каляндар
+be:persian	персідскі каляндар
+be:islamic-civil	свецкі каляндар хіджры (таблічны)
+be:islamic-umalqura	каляндар хіджры (Ум аль-Кура)
+be:chinese	кітайскі каляндар
+be:dangi	каляндар дангі
+be:hebrew	яўрэйскі каляндар
+bg:iso8601	календар съгласно ISO 8601
+bg:gregory	григориански календар
+bg:japanese	японски календар
+bg:roc	календар на Република Китай
+bg:buddhist	будистки календар
+bg:ethiopic	етиопски календар
+bg:ethioaa	етиопски календар Амит Алем
+bg:coptic	коптски календар
+bg:indian	Индийски граждански календар
+bg:persian	персийски календар
+bg:islamic-civil	ислямски календар Хиджра
+bg:islamic-umalqura	ислямски календар Хиджра (Ум ал-Кура)
+bg:chinese	китайски календар
+bg:dangi	корейски календар
+bg:hebrew	еврейски календар
+blo:iso8601	Gregɔɔ ‘ɩshilé n’‘ɩŋɔrɔ ɩtʊrka (asǝba na gaja)
+blo:gregory	Gregɔɔ ‘ɩshilé n’‘ɩŋɔrɔ ɩtʊrka
+blo:japanese	Japaŋ kɩshilé na kɩŋɔrɔ ɩtʊrka
+blo:roc	miŋguwo kɩshilé na kɩŋɔrɔ ɩtʊrka
+blo:buddhist	Buɖa kǝbaja bɩshilé na bɩŋɔrɔ ɩtʊrka
+blo:ethiopic	Etiyopii kɩshilé na kɩŋɔrɔ ɩtʊrka
+blo:ethioaa	Etiyopii kɩshilé na kɩŋɔrɔ ɩtʊrka (Amete Alɛm)
+blo:coptic	Kɔpǝt kǝbaja bɩshilé na bɩŋɔrɔ ɩtʊrka
+blo:indian	Inɖiya kɩshilé na kɩŋɔrɔ ɩtʊrka
+blo:persian	Pɛrs kǝbaja bɩshilé na kɩŋɔrɔ ɩtʊrka
+blo:islamic-civil	gɩnǝma kɩshilé na kɩŋɔrɔ ɩtʊrka aɖʊ (gatǝna kʊsǝu katam)
+blo:islamic-tbla	gɩnǝma kɩshilé na kɩŋɔrɔ ɩtʊrka aɖʊ (ɩŋɔripi ɩceuka katam)
+blo:islamic-umalqura	gɩnǝma kɩshilé na kɩŋɔrɔ ɩtʊrka (Um al-Kra)
+blo:chinese	Caɩna kɩshilé na kɩŋɔrɔ ɩtʊrka
+blo:dangi	ɖaŋgi kɩshilé na kɩŋɔrɔ ɩtʊrka
+blo:hebrew	Yahuuɖi kǝbaja bɩshilé na bɩŋɔrɔ ɩtʊrka
+bn:iso8601	গ্রেগরীয় ক্যালেন্ডার ( আইএসও 8601 সপ্তাহ )
+bn:gregory	গ্রেগরীয় ক্যালেন্ডার
+bn:japanese	জাপানি ক্যালেন্ডার
+bn:roc	মিঙ্গুও ক্যালেন্ডার
+bn:buddhist	বৌদ্ধ ক্যালেন্ডার
+bn:ethiopic	ইথিওপিক ক্যালেন্ডার
+bn:ethioaa	ইথিওপিও আমেতে আলেম ক্যালেন্ডার
+bn:coptic	কপটিক ক্যালেন্ডার
+bn:indian	ভারতীয় জাতীয় বর্ষপঞ্জি
+bn:persian	ফারসি ক্যালেন্ডার
+bn:islamic-civil	হিজরি বর্ষপঞ্জি (ছকবদ্ধ, নাগরিক বর্ষপঞ্জি)
+bn:islamic-tbla	ইসলামিক বর্ষপঞ্জী (ছকবদ্ধ, জ্যোতির্বিদ্যীয় যুগ)
+bn:islamic-umalqura	হিজরি বর্ষপঞ্জি (উম্মা আল-কুরআ)
+bn:chinese	চীনা ক্যালেন্ডার
+bn:dangi	দাঙ্গি ক্যালেন্ডার
+bn:hebrew	হিব্রু ক্যালেন্ডার
+br:iso8601	deiziadur gregorian (ISO-8601)
+br:gregory	deiziadur gregorian
+br:japanese	deiziadur japanat
+br:roc	deiziadur Republik Sina
+br:buddhist	deiziadur boudaat
+br:ethiopic	deiziadur etiopiat
+br:ethioaa	deiziadur etiopiat Amete Alem
+br:coptic	deiziadur kopt
+br:indian	deiziadur indian
+br:persian	deiziadur persek
+br:chinese	deiziadur sinaat
+br:dangi	deiziadur dangi
+br:hebrew	deiziadur hebraek
+brx:iso8601	आइ.एस.अ-8601 फान्जामुथि
+brx:gregory	ग्रेग’रियान फान्जामुथि
+brx:japanese	जापानीज फान्जामुथि
+brx:roc	मिंगुव’ फान्जामुथि
+brx:buddhist	बौद्ध फान्जामुथि
+brx:ethiopic	इथिय’पियानि फान्जामुथि
+brx:ethioaa	इथिय’पिक आमेते आलेम फान्जामुथि
+brx:coptic	कप्तिक फान्जामुथि
+brx:indian	भारतनि हादोरनां फान्जामुथि
+brx:persian	पार्सियान फान्जामुथि
+brx:islamic-civil	इस्लामिक फान्जामुथि ( फारि, हादोरारि मुगा)
+brx:islamic-umalqura	इस्लामिक फान्जामुथि( ऊम आल-कूरा)
+brx:chinese	चाइनिज फान्जामुथि
+brx:dangi	दांगि फान्जामुथि
+brx:hebrew	हिब्रिउ फान्जामुथि
+bs:iso8601	kalendar ISO-8601
+bs:gregory	gregorijanski kalendar
+bs:japanese	japanski kalendar
+bs:roc	minguo kalendar
+bs:buddhist	budistički kalendar
+bs:ethiopic	etiopski kalendar
+bs:ethioaa	etiopski kalendar Amete Alem
+bs:coptic	koptski kalendar
+bs:indian	indijski nacionalni kalendar
+bs:persian	perzijski kalendar
+bs:islamic-civil	hidžretski kalendar (tabularni, građanska epoha)
+bs:islamic-tbla	islamski kalendar, tabelarni, astronomska epoha
+bs:islamic-umalqura	hidžretski kalendar (Umm al-Qura)
+bs:chinese	kineski kalendar
+bs:dangi	dangi kalendar
+bs:hebrew	hebrejski kalendar
+ca:iso8601	calendari gregorià (setmanes ISO 8601)
+ca:gregory	calendari gregorià
+ca:japanese	calendari japonès
+ca:roc	calendari de la República de Xina
+ca:buddhist	calendari budista
+ca:ethiopic	calendari etíop
+ca:ethioaa	calendari etíop amete-alem
+ca:coptic	calendari copte
+ca:indian	calendari hindú
+ca:persian	calendari persa
+ca:islamic-civil	calendari civil islàmic
+ca:islamic-umalqura	calendari islàmic (Umm al-Qura)
+ca:chinese	calendari xinès
+ca:dangi	calendari dangi
+ca:hebrew	calendari hebreu
+ccp:iso8601	ISO-861 𑄇𑄳𑄠𑄣𑄬𑄚𑄴𑄓𑄢𑄴
+ccp:gregory	𑄉𑄳𑄢𑄉𑄮𑄢𑄨𑄠𑄚𑄴 𑄇𑄳𑄠𑄣𑄬𑄚𑄴𑄓𑄢𑄴
+ccp:japanese	𑄎𑄛𑄚𑄨 𑄇𑄳𑄠𑄣𑄬𑄚𑄴𑄓𑄢𑄴
+ccp:roc	𑄟𑄨𑄁𑄉𑄪𑄃𑄮 𑄇𑄳𑄠𑄣𑄬𑄚𑄴𑄓𑄢𑄴
+ccp:buddhist	𑄝𑄪𑄖𑄴𑄙𑄮 𑄇𑄳𑄠𑄣𑄬𑄚𑄴𑄓𑄢𑄴
+ccp:ethiopic	𑄃𑄨𑄗𑄨𑄃𑄮𑄛𑄨𑄇𑄴 𑄇𑄳𑄠𑄣𑄬𑄚𑄴𑄓𑄢𑄴
+ccp:ethioaa	𑄃𑄨𑄗𑄨𑄃𑄮𑄛𑄨𑄃𑄮 𑄃𑄟𑄬𑄖𑄬 𑄃𑄣𑄬𑄟𑄴 𑄇𑄳𑄠𑄣𑄬𑄚𑄴𑄓𑄢𑄴
+ccp:coptic	𑄇𑄧𑄛𑄴𑄑𑄨𑄇𑄴 𑄇𑄳𑄠𑄣𑄬𑄚𑄴𑄓𑄢𑄴
+ccp:indian	𑄞𑄢𑄧𑄘𑄧𑄢𑄴 𑄎𑄖𑄩𑄠𑄧 𑄝𑄧𑄢𑄴𑄥𑄧𑄛𑄧𑄚𑄴𑄏𑄩
+ccp:persian	𑄜𑄢𑄴𑄥𑄨 𑄇𑄳𑄠𑄣𑄬𑄚𑄴𑄓𑄢𑄴
+ccp:chinese	𑄌𑄨𑄚 𑄇𑄳𑄠𑄣𑄬𑄚𑄴𑄓𑄢𑄴
+ccp:dangi	𑄓𑄋𑄴𑄉𑄨 𑄇𑄳𑄠𑄣𑄬𑄚𑄴𑄓𑄢𑄴
+ccp:hebrew	𑄦𑄨𑄝𑄳𑄢𑄪 𑄇𑄳𑄠𑄣𑄬𑄚𑄴𑄓𑄢𑄴
+ce:gregory	григорианан
+ce:japanese	японийн
+ce:persian	гӀажарийн
+ceb:iso8601	Gregorian nga Kalendaryo (pag-ihap sa mga semana sumala sa ISO 8601)
+ceb:gregory	Gregorian nga Kalendaryo
+chr:iso8601	ᎩᎴᎪᎵᎠᏂ ᏅᏙ ᏗᏎᏍᏗ (ISO 8601)
+chr:gregory	ᎩᎴᎪᎵᎠᏂ ᏅᏙ ᏗᏎᏍᏗ
+chr:japanese	ᏣᏆᏂᏏ ᏅᏙ ᏗᏎᏍᏗ
+chr:roc	ᏍᎦᏚᎩ ᎾᎿ ᏓᎶᏂᎨᏍᏛ ᏅᏙ ᏗᏎᏍᏗ
+chr:buddhist	ᏊᏗᏍᏘ ᏅᏙ ᏗᏎᏍᏗ
+chr:ethiopic	ᎢᏗᏯᏈᎩ ᏅᏙ ᏗᏎᏍᏗ
+chr:ethioaa	ᎡᏘᎣᏈᎠ ᎠᎺᏖ ᎠᎴᎻ ᏅᏙ ᏗᏎᏍᏗ
+chr:coptic	ᎧᏘ ᏅᏙ ᏗᏎᏍᏗ
+chr:persian	ᏇᏏᎠᏂ ᏅᏙ ᏗᏎᏍᏗ
+chr:islamic-civil	ᎢᏌᎳᎻᎩ ᏅᏙ ᏗᏎᏍᏗ (ᏴᏫ ᎡᏆᎩ)
+chr:islamic-umalqura	ᎢᏌᎳᎻᎩ ᏅᏙ ᏗᏎᏍᏗ (ᎥᎻ ᎠᎵ-ᏊᎳ)
+chr:chinese	ᏓᎶᏂᎨᏍᏛ ᏅᏙ ᏗᏎᏍᏗ
+chr:dangi	ᏓᏂᎩ ᏅᏙ ᏗᏎᏍᏗ
+chr:hebrew	ᎠᏂᏈᎷ ᏅᏙ ᏗᏎᏍᏗ
+cs:iso8601	Kalendář ISO-8601
+cs:gregory	Gregoriánský kalendář
+cs:japanese	Japonský kalendář
+cs:roc	Kalendář Čínské republiky
+cs:buddhist	Buddhistický kalendář
+cs:ethiopic	Etiopský kalendář
+cs:ethioaa	Etiopský kalendář (amete alem)
+cs:coptic	Koptský kalendář
+cs:indian	Indický národní kalendář
+cs:persian	Perský kalendář
+cs:islamic-civil	Kalendář podle hidžry (občanský)
+cs:islamic-umalqura	Kalendář podle hidžry (Umm al-Qura)
+cs:chinese	Čínský kalendář
+cs:dangi	Korejský kalendář Dangi
+cs:hebrew	Hebrejský kalendář
+cv:iso8601	ISO-8601 календарӗ
+cv:gregory	грегориан календарӗ
+cv:japanese	япон календарӗ
+cv:roc	Миньго календарӗ
+cv:buddhist	буддистсен календарӗ
+cv:ethiopic	эфиоп календарӗ
+cv:ethioaa	эфиоп амете-алем календарӗ
+cv:coptic	копт календарӗ
+cv:indian	Инди наци календарӗ
+cv:persian	перс календарӗ
+cv:islamic-civil	хиджра календарӗ (таблицӑллӑ, граждан)
+cv:islamic-tbla	хиджра календарӗ (таблицӑллӑ, астрономи тапхӑрӗ)
+cv:islamic-umalqura	хиджра календарӗ (Умм аль-Кура)
+cv:chinese	китай календарӗ
+cv:dangi	данги календарӗ
+cv:hebrew	еврей календарӗ
+cy:iso8601	Calendr ISO-8601
+cy:gregory	Calendr Gregori
+cy:japanese	Calendr Japan
+cy:roc	Calendr Gweriniaeth Tseina
+cy:buddhist	Calendr Bwdaidd
+cy:ethiopic	Calendr Ethiopia
+cy:ethioaa	Calendr Amete Alem Ethiopia
+cy:coptic	Calendr y Coptiaid
+cy:indian	Calendr Cenedlaethol India
+cy:persian	Calendr Persia
+cy:islamic-civil	Calendr Hijri (tabl, cyfnod sifil)
+cy:islamic-umalqura	Calendr Hijri (Umm al-Qura)
+cy:chinese	Calendr Tsieineaidd
+cy:dangi	Calendr Dangi
+cy:hebrew	Calendr Hebreaidd
+da:iso8601	ISO-8601-kalender
+da:gregory	gregoriansk kalender
+da:japanese	japansk kalender
+da:roc	kalender for Republikken Kina
+da:buddhist	buddhistisk kalender
+da:ethiopic	etiopisk kalender
+da:ethioaa	etiopisk amete-alem-kalender
+da:coptic	koptisk kalender
+da:indian	indisk nationalkalender
+da:persian	persisk kalender
+da:islamic-civil	verdslig hijri-kalender
+da:islamic-umalqura	hijri-kalender (Umm al-Qura)
+da:chinese	kinesisk kalender
+da:dangi	dangi-kalender
+da:hebrew	jødisk kalender
+de:iso8601	ISO-8601-Kalender
+de:gregory	Gregorianischer Kalender
+de:japanese	Japanischer Kalender
+de:roc	Minguo-Kalender
+de:buddhist	Buddhistischer Kalender
+de:ethiopic	Äthiopischer Kalender
+de:ethioaa	Äthiopischer Amätä-Aläm-Kalender
+de:coptic	Koptischer Kalender
+de:indian	Indischer Nationalkalender
+de:persian	Persischer Kalender
+de:islamic-civil	Hidschra-Kalender (tabellarisch, nicht-astronomisch)
+de:islamic-umalqura	Hidschra-Kalender (Umm al-Qura)
+de:chinese	Chinesischer Kalender
+de:dangi	Dangi-Kalender
+de:hebrew	Jüdischer Kalender
+doi:gregory	ग्रेगोरी कैलेन्डर
+dsb:iso8601	iso-8601-kalender
+dsb:gregory	gregoriański kalender
+dsb:japanese	japański kalender
+dsb:roc	kalender republiki China
+dsb:buddhist	buddhistiski kalender
+dsb:ethiopic	etiopiski kalender
+dsb:ethioaa	etiopiski amete-alem-kalendaŕ
+dsb:coptic	koptiski kalendaŕ
+dsb:persian	persiski kalender
+dsb:islamic-civil	islamski ciwilny kalendaŕ
+dsb:islamic-umalqura	islamski umalqui-kalendaŕ
+dsb:chinese	chinski kalender
+dsb:dangi	dangi kalender
+dsb:hebrew	žydojski kalender
+dz:gregory	གྲེག་གོ་རི་ཡཱན་ཟླ་ཐོ
+ee:gregory	Gregorian kalenda
+ee:japanese	japantɔwo ƒe kalenda
+ee:roc	china repɔbliktɔwo ƒe kalenda tso 1912
+ee:buddhist	buddha subɔlawo ƒe kalenda
+ee:ethiopic	ethiopiatɔwo ƒe kalenda
+ee:ethioaa	ethiopia amate alemtɔwo ƒe kalenda
+ee:coptic	coptia kalenda
+ee:indian	india dukɔ ƒe kalenda
+ee:persian	persiatɔwo ƒe kalenda
+ee:chinese	chinatɔwo ƒe kalenda
+ee:hebrew	hebritɔwo ƒe kalenda
+el:iso8601	Ημερολόγιο ISO-8601
+el:gregory	Γρηγοριανό ημερολόγιο
+el:japanese	Ιαπωνικό ημερολόγιο
+el:roc	Ημερολόγιο της Δημοκρατίας της Κίνας
+el:buddhist	Βουδιστικό ημερολόγιο
+el:ethiopic	Αιθιοπικό ημερολόγιο
+el:ethioaa	Αιθιοπικό ημερολόγιο Άμετ Άλεμ
+el:coptic	Κοπτικό ημερολόγιο
+el:indian	Ινδικό εθνικό ημερολόγιο
+el:persian	Περσικό ημερολόγιο
+el:islamic-civil	Ημερολόγιο Εγίρας (σε μορφή πίνακα, αστικό εποχής)
+el:islamic-umalqura	Ημερολόγιο Εγίρας (Umm al-Qura)
+el:chinese	Κινεζικό ημερολόγιο
+el:dangi	Κορεατικό ημερολόγιο ντάνγκι
+el:hebrew	Εβραϊκό ημερολόγιο
+en:iso8601	Gregorian Calendar (ISO 8601 Weeks)
+en:gregory	Gregorian Calendar
+en:japanese	Japanese Calendar
+en:roc	Minguo Calendar
+en:buddhist	Buddhist Calendar
+en:ethiopic	Ethiopic Calendar
+en:ethioaa	Ethiopic Amete Alem Calendar
+en:coptic	Coptic Calendar
+en:indian	Indian National Calendar
+en:persian	Persian Calendar
+en:islamic-civil	Hijri Calendar (tabular, civil epoch)
+en:islamic-tbla	Hijri Calendar (tabular, astronomical epoch)
+en:islamic-umalqura	Hijri Calendar (Umm al-Qura)
+en:chinese	Chinese Calendar
+en:dangi	Dangi Calendar
+en:hebrew	Hebrew Calendar
+eo:iso8601	gregoria kalendaro ISO 8601
+eo:gregory	gregoria kalendaro
+eo:japanese	japana kalendaro
+eo:roc	kalendaro de Respubliko Ĉinujo
+eo:buddhist	budaisma kalendaro
+eo:ethiopic	etiopa kalendaro
+eo:ethioaa	etiopa kalendaro (Amete Alem)
+eo:coptic	kopta kalendaro
+eo:persian	persa kalendaro
+eo:islamic-civil	islama kalendaro (tabela, civila epoko)
+eo:islamic-umalqura	islama kalendaro (Umm al-Qura)
+eo:chinese	ĉina kalendaro
+eo:dangi	korea kalendaro
+eo:hebrew	juda kalendaro
+es:iso8601	calendario gregoriano (ISO-8601)
+es:gregory	calendario gregoriano
+es:japanese	calendario japonés
+es:roc	calendario de la República de China
+es:buddhist	calendario budista
+es:ethiopic	calendario etíope
+es:ethioaa	calendario etíope Amete Alem
+es:coptic	calendario cóptico
+es:indian	calendario nacional hindú
+es:persian	calendario persa
+es:islamic-civil	calendario hijri (tabular, época civil)
+es:islamic-umalqura	calendario hijri (Umm al-Qura)
+es:chinese	calendario chino
+es:dangi	calendario dangi
+es:hebrew	calendario hebreo
+et:iso8601	Gregoriuse kalender (ISO-8601)
+et:gregory	Gregoriuse kalender
+et:japanese	Jaapani kalender
+et:roc	Hiina Vabariigi kalender
+et:buddhist	budistlik kalender
+et:ethiopic	Etioopia kalender
+et:ethioaa	Etioopia amete alemi kalender
+et:coptic	kopti kalender
+et:indian	India rahvuslik kalender
+et:persian	Pärsia kalender
+et:islamic-civil	hidžra kalender (tabelkalender, ilmalik)
+et:islamic-tbla	hidžra kalender (tabelkalender, astronoomiline ajastu)
+et:islamic-umalqura	hidžra kalender (Umm al-Qurá)
+et:chinese	Hiina kalender
+et:dangi	dangi kalender
+et:hebrew	juudi kalender
+eu:iso8601	ISO-8601 egutegia
+eu:gregory	Egutegi gregoriarra
+eu:japanese	Japoniar egutegia
+eu:roc	Minguo egutegia
+eu:buddhist	Egutegi budista
+eu:ethiopic	Egutegi etiopiarra
+eu:ethioaa	Amete Alem egutegi etiopiarra
+eu:coptic	Egutegi koptoa
+eu:indian	Indiar egutegia
+eu:persian	Egutegi persiarra
+eu:islamic-civil	Egutegi islamiarra (taula-formakoa, garai zibilekoa)
+eu:islamic-tbla	Islamiar egutegia (taula-formakoa, gai astronomikokoa)
+eu:islamic-umalqura	Egutegi islamiarra (Umm al-Qura)
+eu:chinese	Txinatar egutegia
+eu:dangi	Dangi egutegia
+eu:hebrew	Hebrear egutegia
+fa:iso8601	تقویم میلادی (ایزو ۸۶۰۱)
+fa:gregory	تقویم میلادی
+fa:japanese	تقویم ژاپنی
+fa:roc	تقویم مینگو
+fa:buddhist	تقویم بودایی
+fa:ethiopic	تقویم اتیوپیایی
+fa:ethioaa	تقویم اتیوپیایی عامت عالم
+fa:coptic	تقویم قبطی
+fa:indian	تقویم ملی هند
+fa:persian	تقویم هجری شمسی
+fa:islamic-civil	تقویم هجری (جدولی، مبدأ ثابت مدنی)
+fa:islamic-tbla	تقویم هجری (جدولی، مبدأ نجومی)
+fa:islamic-umalqura	تقویم هجری قمری ام‌القری
+fa:chinese	تقویم چینی
+fa:dangi	تقویم دانگی
+fa:hebrew	تقویم عبری
+fi:iso8601	ISO 8601 -kalenteri
+fi:gregory	gregoriaaninen kalenteri
+fi:japanese	japanilainen kalenteri
+fi:roc	Kiinan tasavallan kalenteri
+fi:buddhist	buddhalainen kalenteri
+fi:ethiopic	etiopialainen kalenteri
+fi:ethioaa	etiopialainen amete alem -kalenteri
+fi:coptic	koptilainen kalenteri
+fi:indian	intialainen kalenteri
+fi:persian	persialainen kalenteri
+fi:islamic-civil	hidžra-siviilikalenteri (tabulaarinen, perjantaiepookki)
+fi:islamic-tbla	hidžra-matemaattinen kalenteri (tabulaarinen, torstaiepookki)
+fi:islamic-umalqura	hidžra-kalenteri, Umm al-Qura
+fi:chinese	kiinalainen kalenteri
+fi:dangi	dangilainen kalenteri
+fi:hebrew	juutalainen kalenteri
+fil:iso8601	Gregorian Calendar (ISO 8601 Weeks)
+fil:gregory	Gregorian Calendar
+fil:japanese	Japanese Calendar
+fil:roc	Minguo Calendar
+fil:buddhist	Kalendaryo ng Buddhist
+fil:ethiopic	Kalendaryo ng Ethiopia
+fil:ethioaa	Ethiopic Amete Alem Calendar
+fil:coptic	Kalendaryong Coptic
+fil:indian	Pambansang Kalendaryong Indian
+fil:persian	Persian Calendar
+fil:islamic-civil	Hijri Calendar (tabular, civil epoch)
+fil:islamic-tbla	Kalendaryong Islamiko (tabular, astronomikal na epoch)
+fil:islamic-umalqura	Hijri Calendar (Umm al-Qura)
+fil:chinese	Kalendaryong Chinese
+fil:dangi	Dangi na Kalendaryo
+fil:hebrew	Hebrew Calendar
+fo:iso8601	gregorianskur kalendari (ISO 8601 vikur)
+fo:gregory	gregorianskur kalendari
+fo:japanese	japanskur kalendari
+fo:roc	minguo kalendari
+fo:buddhist	buddistiskur kalendari
+fo:ethiopic	etiopiskur kalendari
+fo:ethioaa	etiopiskur amete alem kalendari
+fo:coptic	koptiskur kalendari
+fo:persian	persiskur kalendari
+fo:islamic-civil	islamiskur kalendari (talvuskapaður, fólkaligt tíðarskeið)
+fo:islamic-umalqura	islamiskur kalendari (Umm al-Qura)
+fo:chinese	kinesiskur kalendari
+fo:dangi	dangi kalendari
+fo:hebrew	hebraiskur kalendari
+fr:iso8601	calendrier ISO 8601
+fr:gregory	calendrier grégorien
+fr:japanese	calendrier japonais
+fr:roc	calendrier républicain chinois
+fr:buddhist	calendrier bouddhiste
+fr:ethiopic	calendrier éthiopien
+fr:ethioaa	calendrier éthiopien Amete Alem
+fr:coptic	calendrier copte
+fr:indian	calendrier indien
+fr:persian	calendrier persan
+fr:islamic-civil	calendrier hégirien (tabulaire, époque civile)
+fr:islamic-tbla	calendrier hégirien (tabulaire, époque astronomique)
+fr:islamic-umalqura	calendrier hégirien (Umm al-Qura)
+fr:chinese	calendrier chinois
+fr:dangi	calendrier dangi
+fr:hebrew	calendrier hébraïque
+fur:gregory	calendari gregorian
+fur:japanese	calendari gjaponês
+fur:roc	calendari de Republiche di Cine
+fur:buddhist	calendari budist
+fur:indian	calendari nazionâl indian
+fur:chinese	calendari cinês
+fur:hebrew	calendari ebreu
+fy:gregory	Gregoriaanske kalinder
+fy:japanese	Japanske kalinder
+fy:roc	Kalinder fan de Sineeske Republyk
+fy:buddhist	Boeddhistyske kalinder
+fy:ethiopic	Ethiopyske kalinder
+fy:ethioaa	Ethiopyske Amete Alem-kalinder
+fy:coptic	Koptyske kalinder
+fy:indian	Indiase natjonale kalinder
+fy:persian	Perzyske kalinder
+fy:chinese	Sineeske kalinder
+fy:hebrew	Hebreeuwse kalinder
+ga:iso8601	Féilire Ghréagóra (an bhliain ag an tús)
+ga:gregory	Féilire Ghréagóra
+ga:japanese	Féilire Seapánach
+ga:roc	Féilire Téavánach
+ga:buddhist	Féilire Búdaíoch
+ga:ethiopic	Féilire Aetóipice
+ga:ethioaa	Féilire Aetóipice Amete Alem
+ga:coptic	Féilire Coptach
+ga:indian	Féilire Náisiúnta na hIndia
+ga:persian	Féilire Peirseach
+ga:islamic-civil	Féilire na Moslamach (táblach, seanré shibhialta)
+ga:islamic-umalqura	Féilire na Moslamach (Umm al-Qura)
+ga:chinese	Féilire Síneach
+ga:dangi	Féilire Dangi
+ga:hebrew	Féilire na nEabhrach
+gd:iso8601	Mìosachan ISO-8601
+gd:gregory	Am Mìosachan Griogarach
+gd:japanese	Am Mìosachan Seapanach
+gd:roc	Mìosachan Poblachd na Sìne
+gd:buddhist	Am Mìosachan Bùdach
+gd:ethiopic	Mìosachan na h-Itioipe
+gd:ethioaa	Mìosachan Itiopach Amete Alem
+gd:coptic	Am Mìosachan Coptach
+gd:indian	Mìosachan Nàiseanta nan Innseachan
+gd:persian	Am Mìosachan Pearsach
+gd:islamic-civil	Am Mìosachan Hijri (clàrach, linn sìobhalta)
+gd:islamic-tbla	Am Mìosachan Hijri (clàrach, linn reul-eòlach)
+gd:islamic-umalqura	Am Mìosachan Hijri (Umm al-Qura)
+gd:chinese	Am Mìosachan Sìneach
+gd:dangi	Mìosachan Dangi
+gd:hebrew	Am Mìosachan Eabhrach
+gl:iso8601	calendario ISO-8601
+gl:gregory	calendario gregoriano
+gl:japanese	calendario xaponés
+gl:roc	calendario Minguo
+gl:buddhist	calendario budista
+gl:ethiopic	calendario etíope
+gl:ethioaa	calendario etíope amete alem
+gl:coptic	calendario copto
+gl:indian	Calendario nacional indio
+gl:persian	calendario persa
+gl:islamic-civil	calendario da héxira (tabular, época civil)
+gl:islamic-umalqura	calendario da héxira (Umm al-Qura)
+gl:chinese	calendario chinés
+gl:dangi	calendario dangi
+gl:hebrew	calendario hebreo
+gsw:gregory	Gregoriaanisch Kaländer
+gsw:japanese	Japaanisch Kaländer
+gsw:roc	Kaländer vor Republik Chiina
+gsw:buddhist	Buddhischtisch Kaländer
+gsw:indian	Indisch Nationaalkaländer
+gsw:chinese	Chineesisch Kaländer
+gsw:hebrew	Hebrääisch Kaländer
+gu:iso8601	ISO-8601 કેલેન્ડર
+gu:gregory	ગ્રેગોરિઅન કેલેન્ડર
+gu:japanese	જાપાનીઝ કેલેન્ડર
+gu:roc	મિંગુઓ કેલેન્ડર
+gu:buddhist	બુદ્ધિસ્ટ કેલેન્ડર
+gu:ethiopic	ઇથિઓપિક કેલેન્ડર
+gu:ethioaa	ઇથિઓપિક એમેટ એલેમ કેલેન્ડર
+gu:coptic	કોપ્ટિક કેલેન્ડર
+gu:indian	ભારતીય રાષ્ટ્રીય કેલેન્ડર
+gu:persian	પર્શિયન કેલેન્ડર
+gu:islamic-civil	હિજરી-નાગરિક કેલેન્ડર
+gu:islamic-tbla	ઇસ્લામિક કેલેન્ડર (ટેબ્યુલર, ખગોળશાસ્ત્રીય યુગ)
+gu:islamic-umalqura	હિજરી કેલેન્ડર (ઉમ અલ-કુરા)
+gu:chinese	ચાઇનીઝ કેલેન્ડર
+gu:dangi	ડાંગી કેલેન્ડર
+gu:hebrew	હિબ્રુ કેલેન્ડર
+ha:iso8601	Kalandar ISO-8601
+ha:gregory	Kalandar Gregoria
+ha:japanese	Kalandar Jafan
+ha:roc	Kalandar kasar Sin
+ha:buddhist	Kalandar Buddist
+ha:ethiopic	Kalandar Etiofic
+ha:ethioaa	Kalandar Ethiopic Amete Alem
+ha:coptic	Kalandar Coptic
+ha:persian	Kalandar Farisa
+ha:islamic-civil	Kalandar Musulunci (tabular, civil epoch)
+ha:islamic-tbla	Kalandar Musulunci (tabular, astronomical epoch)
+ha:islamic-umalqura	Kalandar Musulunci (Umm al-Qura)
+ha:chinese	Kalandar Sin
+ha:dangi	Kalandar Dangi
+ha:hebrew	Kalandar Ibrananci
+he:iso8601	לוח שנה ISO-8601
+he:gregory	לוח השנה הגרגוריאני
+he:japanese	לוח השנה היפני
+he:roc	לוח השנה הטייוואני
+he:buddhist	לוח השנה הבודהיסטי
+he:ethiopic	לוח השנה האתיופי
+he:ethioaa	לוח השנה אמטה אלם האתיופי
+he:coptic	לוח השנה הקופטי
+he:indian	לוח השנה ההודי הלאומי
+he:persian	לוח השנה הפרסי
+he:islamic-civil	לוח השנה המוסלמי האזרחי
+he:islamic-tbla	לוח השנה המוסלמי האסטרונומי
+he:islamic-umalqura	לוח השנה המוסלמי אום אל-קורא
+he:chinese	לוח השנה הסיני
+he:dangi	לוח השנה הקוריאני
+he:hebrew	לוח השנה העברי
+hi:iso8601	आईएसओ-8601 कैलेंडर
+hi:gregory	ग्रेगोरियन कैलेंडर
+hi:japanese	जापानी पंचांग
+hi:roc	चीनी गणतंत्र पंचांग
+hi:buddhist	बौद्ध पंचांग
+hi:ethiopic	इथियोपिक कैलेंडर
+hi:ethioaa	इथियोपिक अमेते अलेम कैलेंडर
+hi:coptic	कॉप्टिक कैलेंडर
+hi:indian	भारतीय राष्ट्रीय कैलेंडर
+hi:persian	फ़ारसी कैलेंडर
+hi:islamic-civil	हिजरी नागरिक कैलेंडर
+hi:islamic-umalqura	हिजरी कैलेंडर (उम्म अल-क़ुरा)
+hi:chinese	चीनी पंचांग
+hi:dangi	दांगी कैलेंडर
+hi:hebrew	हिब्रू पंचांग
+hr:iso8601	ISO-8601 kalendar
+hr:gregory	gregorijanski kalendar
+hr:japanese	japanski kalendar
+hr:roc	kalendar Republike Kine
+hr:buddhist	budistički kalendar
+hr:ethiopic	etiopski kalendar
+hr:ethioaa	etiopski kalendar "Amete Alem"
+hr:coptic	koptski kalendar
+hr:indian	indijski nacionalni kalendar
+hr:persian	perzijski kalendar
+hr:islamic-civil	hidžretski kalendar (tabularni, civilna epoha)
+hr:islamic-umalqura	hidžretski kalendar (Umm al-Qura)
+hr:chinese	kineski kalendar
+hr:dangi	dangi kalendar
+hr:hebrew	hebrejski kalendar
+hsb:iso8601	protyka po iso-8601
+hsb:gregory	gregorianska protyka
+hsb:japanese	japanska protyka
+hsb:roc	protyka republiki China
+hsb:buddhist	buddhistiska protyka
+hsb:ethiopic	etiopiska protyka
+hsb:ethioaa	etiopiska amete-alem-protyka
+hsb:coptic	koptiska protyka
+hsb:persian	persiska protyka
+hsb:islamic-civil	islamska ciwilna protyka
+hsb:islamic-umalqura	islamska umalqura-protyka
+hsb:chinese	chinska protyka
+hsb:dangi	dangi-protyka
+hsb:hebrew	židowska protyka
+hu:iso8601	ISO-8601 naptár
+hu:gregory	Gergely-naptár
+hu:japanese	Japán naptár
+hu:roc	Kínai köztársasági naptár
+hu:buddhist	Buddhista naptár
+hu:ethiopic	Etióp naptár
+hu:ethioaa	Etióp amete alem naptár
+hu:coptic	Kopt naptár
+hu:indian	Indiai nemzeti naptár
+hu:persian	Perzsa naptár
+hu:islamic-civil	Hidzsra naptár (táblázatos, polgári)
+hu:islamic-umalqura	Hidzsra naptár (Umm al-Qura)
+hu:chinese	Kínai naptár
+hu:dangi	Dangi naptár
+hu:hebrew	Héber naptár
+hy:iso8601	ISO-8601 օրացույց
+hy:gregory	գրիգորյան օրացույց
+hy:japanese	ճապոնական օրացույց
+hy:roc	Մինգո օրացույց
+hy:buddhist	բուդդայական օրացույց
+hy:ethiopic	եթովպական օրացույց
+hy:ethioaa	եթովպական Ամետե Ալեմ օրացույց
+hy:coptic	ղպտական օրացույց
+hy:persian	պարսկական օրացույց
+hy:islamic-civil	հիջրայի քաղաքացիական օրացույց (աղյուսակային)
+hy:islamic-umalqura	հիջրայի օրացույց (Ում ալ Քուրա)
+hy:chinese	չինական օրացույց
+hy:dangi	դանգի օրացույց
+hy:hebrew	հրեական օրացույց
+ia:iso8601	calendario ISO-8601
+ia:gregory	calendario gregorian
+ia:japanese	calendario japonese
+ia:roc	calendario del Republica de China
+ia:buddhist	calendario buddhista
+ia:ethiopic	calendario ethiope
+ia:ethioaa	calendario ethiope Amete Alem
+ia:coptic	calendario copte
+ia:indian	calendario national indian
+ia:persian	calendario persa
+ia:islamic-civil	calendario hegiric (tabular, epocha civil)
+ia:islamic-tbla	calendario hegiric (tabular, epocha astronomic)
+ia:islamic-umalqura	calendario hegiric (Umm al-Qura)
+ia:chinese	calendario chinese
+ia:dangi	calendario dangi
+ia:hebrew	calendario hebraic
+id:iso8601	Kalender ISO-8601
+id:gregory	Kalender Gregorian
+id:japanese	Kalender Jepang
+id:roc	Kalender Min-guo
+id:buddhist	Kalender Buddha
+id:ethiopic	Kalender Etiopia
+id:ethioaa	Kalender Amete Alem Etiopia
+id:coptic	Kalender Koptik
+id:indian	Kalender Nasional India
+id:persian	Kalender Persia
+id:islamic-civil	Kalender Sipil Islam
+id:islamic-tbla	Kalender Astronomi Islam
+id:islamic-umalqura	Kalender Islam (Umm al-Qura)
+id:chinese	Kalender Tionghoa
+id:dangi	Kalender Dangi
+id:hebrew	Kalender Ibrani
+ie:iso8601	gregorian (li annu in avan)
+ie:gregory	gregorian calendare
+ie:buddhist	buddhist calendare
+ie:ethiopic	etiopic calendare
+ie:coptic	coptic calendare
+ie:chinese	chinesi calendare
+ie:hebrew	hebreic calendare
+ig:iso8601	Kalenda ISO-8601
+ig:gregory	Kalenda Gregory
+ig:japanese	Kalenda Japanese
+ig:roc	Kalenda Minguo
+ig:buddhist	Kalenda Bụddịst
+ig:ethiopic	Kalenda Etopịa
+ig:ethioaa	Etiopic Amete Alem Kalenda
+ig:coptic	Kalenda Koptic
+ig:indian	Kalenda India
+ig:persian	Kalenda Persian
+ig:islamic-civil	Kalenda Hijri
+ig:islamic-tbla	Kalenda Hijri (tabular, astronomical epoch)
+ig:islamic-umalqura	Kalenda Hijri (Umm al-Qura)
+ig:chinese	Kalenda Chinese
+ig:dangi	Kalenda Dang
+ig:hebrew	Kalenda Hebrew
+ii:gregory	ꄉꉻꃅꑍ
+is:iso8601	ISO-8601 tímatal
+is:gregory	Gregorískt tímatal
+is:japanese	Japanskt tímatal
+is:roc	Minguo-tímatal
+is:buddhist	Búddískt tímatal
+is:ethiopic	Eþíópískt tímatal
+is:ethioaa	Eþíópískt ‘amete alem’ tímatal
+is:coptic	Koptískt tímatal
+is:indian	indverskt dagatal
+is:persian	Persneskt tímatal
+is:islamic-civil	Íslamskt borgaradagatal
+is:islamic-umalqura	Íslamskt dagatal (Umm al-Qura)
+is:chinese	Kínverskt tímatal
+is:dangi	Dangi-tímatal
+is:hebrew	Hebreskt tímatal
+it:iso8601	Calendario ISO-8601
+it:gregory	Calendario gregoriano
+it:japanese	Calendario giapponese
+it:roc	Calendario minguo
+it:buddhist	Calendario buddista
+it:ethiopic	Calendario etiope
+it:ethioaa	Calendario etiope Amete Alem
+it:coptic	Calendario copto
+it:indian	calendario nazionale indiano
+it:persian	Calendario persiano
+it:islamic-civil	Calendario Hijri (tabulare, epoca civile)
+it:islamic-umalqura	Calendario Hijri (Umm al-Qura)
+it:chinese	Calendario cinese
+it:dangi	Calendario dangi
+it:hebrew	Calendario ebraico
+ja:iso8601	ISO-8601
+ja:gregory	西暦(グレゴリオ暦)
+ja:japanese	和暦
+ja:roc	中華民国暦
+ja:buddhist	仏暦
+ja:ethiopic	エチオピア暦
+ja:ethioaa	エチオピア創世紀元暦
+ja:coptic	コプト暦
+ja:indian	インド国定暦
+ja:persian	ペルシア暦
+ja:islamic-civil	イスラム暦(定周期、公民紀元)
+ja:islamic-umalqura	イスラム暦(ウンム・アルクラー)
+ja:chinese	中国暦
+ja:dangi	ダンギ暦
+ja:hebrew	ユダヤ暦
+jgo:gregory	mɛlɛ́ꞌ-mɛkát
+jv:iso8601	Tanggalan ISO-8601
+jv:gregory	Tanggalan Gregorian
+jv:japanese	Tanggalan Jepang
+jv:roc	Tanggalan Minguo
+jv:buddhist	Tanggalan Buddha
+jv:ethiopic	Tanggalan Etiopia
+jv:ethioaa	Tanggalan Etiopia Amete Alem
+jv:coptic	Tanggalan Koptik
+jv:persian	Tanggalan Persia
+jv:islamic-civil	Tanggalan Hijriah (tabel, jaman sipil)
+jv:islamic-tbla	Tanggalan Hijriah (tabel, jaman astronomis)
+jv:islamic-umalqura	Tanggalan Hijriah (Ummul Qura)
+jv:chinese	Tanggalan Cina
+jv:dangi	Tanggalan Dangi
+jv:hebrew	Tanggalan Ibrani
+ka:iso8601	ISO-8601 კალენდარი
+ka:gregory	გრიგორიანული კალენდარი
+ka:japanese	იაპონური კალენდარი
+ka:roc	ჩინეთის რესპუბლიკის კალენდარი
+ka:buddhist	ბუდისტური კალენდარი
+ka:ethiopic	ეთიოპიური კალენდარი
+ka:ethioaa	ეთიოპიური ამეთე ალემი კალენდარი
+ka:coptic	კოპტური კალენდარი
+ka:indian	ინდოეთის ეროვნული კალენდარი
+ka:persian	სპარსული კალენდარი
+ka:islamic-civil	ჰიჯრის სამოქალაქო კალენდარი (ტაბულარული)
+ka:islamic-umalqura	ჰიჯრის კალენდარი (უმ-ალ-ქურა)
+ka:chinese	ჩინური კალენდარი
+ka:dangi	კალენდარი დანგი
+ka:hebrew	ებრაული კალენდარი
+kea:iso8601	Kalendáriu ISO-8601
+kea:gregory	Kalendáriu Gregorianu
+kea:japanese	Kalendáriu japones
+kea:roc	Kalendáriu di Repúblika di Xina
+kea:buddhist	Kalendáriu budista
+kea:ethiopic	Kalendáriu etiópiku
+kea:ethioaa	Kalendáriu etíopi ameti alem
+kea:coptic	Kalendáriu kopta
+kea:indian	Kalendáriu nasional indianu
+kea:persian	Kalendáriu persa
+kea:islamic-civil	Kalendáriu islámiku (sivil)
+kea:islamic-tbla	Kalendáriu islámiku (astronómiku)
+kea:islamic-umalqura	Kalendáriu islámiku (Umm al-Qura)
+kea:chinese	Kalendáriu xines
+kea:dangi	Kalendáriu dangi
+kea:hebrew	Kalendáriu ebraiku
+kgp:iso8601	Prỹg-kurã-kar ISO-8601
+kgp:gregory	Papa Gregorju Prỹg-kurã-kar
+kgp:japanese	Japonẽj Prỹg-kurã-kar
+kgp:roc	Sĩnỹ Kar-mỹ Prỹg-kurã-kar
+kgp:buddhist	Munisita Prỹg-kurã-kar
+kgp:ethiopic	Etijópi Prỹg-kurã-kar
+kgp:ethioaa	Amete Alem Etijópi Prỹg-kurã-kar
+kgp:coptic	Komtike Prỹg-kurã-kar
+kgp:indian	Ĩnija Prỹg-kurã-kar pẽ
+kgp:persian	Pérsa Prỹg-kurã-kar
+kgp:chinese	Sĩnẽj Prỹg-kurã-kar
+kgp:dangi	Nági Prỹg-kurã-kar
+kgp:hebrew	Emrajko Prỹg-kurã-kar
+kk:iso8601	ISO-8601 күнтізбесі
+kk:gregory	Григориан күнтізбесі
+kk:japanese	Жапон күнтізбесі
+kk:roc	Мингуо күнтізбесі
+kk:buddhist	Будда күнтізбесі
+kk:ethiopic	Эфиопия күнтізбесі
+kk:ethioaa	Эфиопияның Амете-Алем күнтізбесі
+kk:coptic	Копт күнтізбесі
+kk:indian	Үндістанның ұлттық күнтізбесі
+kk:persian	Парсы күнтізбесі
+kk:islamic-civil	Ислам күнтізбесі (кестелік, азаматтық дәуір)
+kk:islamic-tbla	Ислам күнтізбесі (кестелік, астрономиялық дәуір)
+kk:islamic-umalqura	Ислам күнтізбесі (Умм аль-Кура)
+kk:chinese	Қытай күнтізбесі
+kk:dangi	Данги күнтізбесі
+kk:hebrew	Көне еврей күнтізбесі
+km:iso8601	ប្រតិទិនហ្គ្រីហ្គររៀន (ឆ្នាំនៅពីមុខ)
+km:gregory	ប្រតិទិនហ្គ្រីហ្គររៀន
+km:japanese	ប្រតិទិន​ជប៉ុន
+km:roc	ប្រតិទិនមីងគ័រ
+km:buddhist	ប្រតិទិនពុទ្ធសាសនា
+km:ethiopic	ប្រតិទិន​អេត្យូពី
+km:ethioaa	ប្រតិទិនអេត្យូពីអាម៉េតេ​អាលែម
+km:coptic	ប្រតិទិនកបទិច
+km:persian	ប្រតិទិនពែក្ស
+km:islamic-civil	ប្រតិទិនអ៊ិស្លាម (តារាង, សម័យស៊ីវិល)
+km:islamic-umalqura	ប្រតិទិនអ៊ិស្លាម (អ៊ុំអាល់គូរ៉ា)
+km:chinese	ប្រតិទិន​ចិន
+km:dangi	ប្រតិទិនថានហ្គី
+km:hebrew	ប្រតិទិនហេប្រឺ
+kn:iso8601	ISO-8601 ಕ್ಯಾಲೆಂಡರ್
+kn:gregory	ಗ್ರೆಗೋರಿಯನ್ ಕ್ಯಾಲೆಂಡರ್
+kn:japanese	ಜಪಾನೀಸ್ ಕ್ಯಾಲೆಂಡರ್
+kn:roc	ಮಿಂಗೋ ಕ್ಯಾಲೆಂಡರ್
+kn:buddhist	ಬೌದ್ಧರ ಕ್ಯಾಲೆಂಡರ್
+kn:ethiopic	ಇಥಿಯೋಪಿಕ್ ಕ್ಯಾಲೆಂಡರ್
+kn:ethioaa	ಇಥಿಯೋಪಿಕ್ ಅಮೆಟೆ ಅಲೆಮ್ ಕ್ಯಾಲೆಂಡರ್
+kn:coptic	ಕೋಪ್ಟಿಕ್ ಕ್ಯಾಲೆಂಡರ್
+kn:indian	ಭಾರತೀಯ ರಾಷ್ಟ್ರೀಯ ಕ್ಯಾಲೆಂಡರ್
+kn:persian	ಪರ್ಷಿಯನ್ ಕ್ಯಾಲೆಂಡರ್
+kn:islamic-civil	ಇಸ್ಲಾಮಿಕ್-ಸಿವಿಲ್ ಕ್ಯಾಲೆಂಡರ್
+kn:islamic-umalqura	ಇಸ್ಲಾಮಿಕ್ ಕ್ಯಾಲೆಂಡರ್ (ಉಮ್ ಅಲ್-ಖುರಾ)
+kn:chinese	ಚೈನೀಸ್ ಕ್ಯಾಲೆಂಡರ್
+kn:dangi	ಡಾಂಗಿ ಕ್ಯಾಲೆಂಡರ್
+kn:hebrew	ಹೀಬ್ರೂ ಕ್ಯಾಲೆಂಡರ್
+ko:iso8601	양력(ISO-8601)
+ko:gregory	양력
+ko:japanese	일본력
+ko:roc	대만력
+ko:buddhist	불교력
+ko:ethiopic	에티오피아력
+ko:ethioaa	에티오피아 아메테 알렘력
+ko:coptic	콥트력
+ko:indian	인도력
+ko:persian	페르시안력
+ko:islamic-civil	히즈라 상용력
+ko:islamic-umalqura	히즈라력(움 알 쿠라)
+ko:chinese	음력
+ko:dangi	단기력
+ko:hebrew	히브리력
+kok:iso8601	आयएसओ-8601 दिनदर्शिका
+kok:gregory	ग्रेगोरियन कॅलॅण्डर
+kok:japanese	जपानी दिनदर्शिका
+kok:roc	मिंगुआ दिनदर्शिका (अणकाराची कुरू: जाका चिनी दिनदर्शिकेचें प्रजासत्ताक", "रिपब्लिकन दिनदर्शिका")
+kok:buddhist	बौद्ध दिनदर्शिका
+kok:ethiopic	इथियोपिक दिनदर्शिका
+kok:ethioaa	इथियोपिक अमिटी आलेम दिनदर्शिका
+kok:coptic	कॉप्टिक दिनदर्शिका
+kok:indian	भारतीय राष्ट्रीय दिनदर्शिका
+kok:persian	पर्शियन दिनदर्शिका
+kok:islamic-civil	ईस्लामीक दिनदर्शिका (कोश्टक, नागरी शक)
+kok:islamic-umalqura	ईस्लामीक दिनदर्शिका (उम अल-कुरा)
+kok:chinese	चीनी दिनदर्शिका
+kok:dangi	डांगी दिनदर्शिका
+kok:hebrew	हिब्रू दिनदर्शिका
+ks:iso8601	ISO-8601 کیلنڈر
+ks:gregory	گرگوریَن کیلنڑَر
+ks:japanese	جاپٲنؠ کیلنڑَر
+ks:roc	جموٗریٲتی چیٖنی کیلَنڑَر
+ks:buddhist	بُدَن ہُند کیلنڑَر
+ks:indian	انڈین نیشنل کیلنڈر
+ks:chinese	چیٖنی کیلَنڑَر
+ks:hebrew	ہِبرِو کیلنڑَر
+ksh:gregory	jrejorejahnesche Kalännder
+ksh:japanese	japaanesche Kaländer
+ksh:roc	rotschineesesche Kaländer
+ksh:buddhist	buddistesche Kaländer
+ksh:ethiopic	ätejohpesche Kalännder
+ksh:ethioaa	ätejoopesche Amete Alem Kaländer
+ksh:coptic	kopttesche Kaländer
+ksh:indian	indesche Nazjonahl-Kaländer
+ksh:persian	pärsesche Kaländer
+ksh:chinese	schinehsesche Kalännder
+ksh:dangi	Dangikalännder
+ksh:hebrew	jühdesche Kalännder
+ku:iso8601	Teqwîma ISO-8601ê
+ku:gregory	Teqwîma Mîladî
+ku:japanese	Teqwîma Japonî
+ku:roc	Teqwîma Cimhûrîyeta Çînê
+ku:buddhist	Teqwîma Budîst
+ku:ethiopic	Teqwîma Etîyopîk
+ku:ethioaa	Teqwîma Amete Alem ya Etîyopîk
+ku:coptic	Teqwîma Qiptî
+ku:indian	Teqwîma Milî ya Hindî
+ku:persian	Teqwîma Îranî
+ku:islamic-civil	Teqwîma Hicrî (16ê tîrmeha 622yan)
+ku:islamic-tbla	Teqwîma Hicrî (15ê tîrmeha 622yan)
+ku:islamic-umalqura	Teqwîma Hicrî (Um el-Qura)
+ku:chinese	Teqwîma Çînî
+ku:dangi	Teqwîma Dangî
+ku:hebrew	Teqwîma Îbranî
+kxv:gregory	gregoriyan kelenḍr
+kxv:indian	barat jatiya kelenḍr
+ky:iso8601	ИСО-8601 жылнаамасы
+ky:gregory	Григориан жылнаамасы
+ky:japanese	Жапон жылнаамасы
+ky:roc	Мингуо жылнаамасы
+ky:buddhist	Будда жылнаамасы
+ky:ethiopic	Эфиоп жылнаамасы
+ky:ethioaa	Эфиопиялык Амет Алем жылнаамасы
+ky:coptic	Копт жылнаамасы
+ky:persian	Перс жылнаамасы
+ky:islamic-civil	Ислам жылнаамасы (жадыбал)
+ky:islamic-umalqura	Ислам жылнаамасы (Умм аль-Кура)
+ky:chinese	Кытай жылнаамасы
+ky:dangi	Данги жылнаамасы
+ky:hebrew	Иврит жылнаамасы
+lb:iso8601	ISO-8601-Kalenner
+lb:gregory	Gregorianesche Kalenner
+lb:japanese	Japanesche Kalenner
+lb:roc	Kalenner vun der Republik China
+lb:buddhist	Buddhistesche Kalenner
+lb:ethiopic	Ethiopesche Kalenner
+lb:ethioaa	Ethiopesche Kalenner "Amete Alem"
+lb:coptic	Koptesche Kalenner
+lb:indian	Indeschen Nationalkalenner
+lb:persian	Persesche Kalenner
+lb:chinese	Chinesesche Kalenner
+lb:dangi	Dangi-Kalenner
+lb:hebrew	Hebräesche Kalenner
+lij:iso8601	lunäio ISO-8601
+lij:gregory	lunäio gregorian
+lij:japanese	lunäio giaponeise
+lij:roc	lunäio repubrican cineise
+lij:buddhist	lunäio buddista
+lij:ethiopic	lunäio etiope
+lij:ethioaa	lunäio etiope Amete Alem
+lij:coptic	lunäio còpto
+lij:persian	lunäio perscian
+lij:islamic-civil	lunäio çivile egirian
+lij:islamic-umalqura	lunäio egirian (Umm al-Qura)
+lij:chinese	lunäio cineise
+lij:dangi	lunäio dangi
+lij:hebrew	lunäio ebraico
+lo:iso8601	ປະ​ຕິ​ທິນ ISO-8601
+lo:gregory	ປະຕິທິນເກຣໂກຣຽນ
+lo:japanese	ປະຕິທິນຍີ່ປຸ່ນ
+lo:roc	ປະຕິທິນໄຕ້ຫວັນ
+lo:buddhist	ປະຕິທິນ ພຸດທະສັງກາດ
+lo:ethiopic	ປະຕິທິນເອທິໂອເປຍ
+lo:ethioaa	ປະຕິທິນປີໂອເອທິໂອເປຍ
+lo:coptic	ປະຕິທິນຄັອບຕິກ
+lo:indian	ປະຕິທິນແຫ່ງຊາດອິນເດຍ
+lo:persian	ປະຕິທິນເປີຊຽນ
+lo:islamic-civil	ປະຕິທິນອິດສະລາມ
+lo:islamic-umalqura	ປະຕິທິນອິດສະລາມ (ອຳອາວຄິວຣາ)
+lo:chinese	ປະຕິທິນຈີນ
+lo:dangi	ປະ​ຕິ​ທິນ​ດັງ​ກີ
+lo:hebrew	ປະ​ຕິ​ທິນ​ຮີບ​ຣິວ
+lrc:gregory	تأقڤیم گأرئگوٙری
+lt:iso8601	ISO 8601 kalendorius
+lt:gregory	Grigaliaus kalendorius
+lt:japanese	japonų kalendorius
+lt:roc	Kinijos Respublikos kalendorius
+lt:buddhist	budistų kalendorius
+lt:ethiopic	Etiopijos kalendorius
+lt:ethioaa	Etiopijos „Amete Alem“ kalendorius
+lt:coptic	koptų kalendorius
+lt:indian	nacionalinis indų kalendorius
+lt:persian	persų kalendorius
+lt:islamic-civil	musulmonų kalendorius (lentelinis, pilietinė era)
+lt:islamic-tbla	Islamo kalendorius (lentelinis, astronominė era)
+lt:islamic-umalqura	musulmonų kalendorius (Umm al-Qura)
+lt:chinese	kinų kalendorius
+lt:dangi	dangi kalendorius
+lt:hebrew	hebrajų kalendorius
+lv:iso8601	Gregora kalendārs (nedēļu numerācija pēc ISO 8601)
+lv:gregory	Gregora kalendārs
+lv:japanese	japāņu kalendārs
+lv:roc	Ķīnas Republikas kalendārs
+lv:buddhist	budistu kalendārs
+lv:ethiopic	etiopiešu kalendārs
+lv:ethioaa	etiopiešu Amete Alem kalendārs
+lv:coptic	Koptu kalendārs
+lv:indian	Indijas nacionālais kalendārs
+lv:persian	persiešu kalendārs
+lv:islamic-civil	Hidžrī kalendārs (pilsoņu)
+lv:islamic-umalqura	Hidžrī kalendārs (Umm al-kura)
+lv:chinese	ķīniešu kalendārs
+lv:dangi	dangi kalendārs
+lv:hebrew	ebreju kalendārs
+mai:iso8601	ISO-8601 कैलेंडर
+mai:gregory	ग्रेगोरियन कैलेंडर
+mai:japanese	जापानी कैलेंडर
+mai:roc	मिंगो कैलेंडर
+mai:buddhist	बौद्ध कैलेंडर
+mai:ethiopic	इथोपियाई कैलेंडर
+mai:ethioaa	इथोपियाई एमटे अलेम कैलेंडर
+mai:coptic	काप्टिक कैलेंडर
+mai:indian	भारतीय राष्ट्रीय कैलेंडर
+mai:persian	फारसी कैलेंडर
+mai:islamic-civil	इस्लामिक कैलेंडर (टैबुलर, सिविल एपेक)
+mai:islamic-umalqura	इस्लामिक कैलेंडर (उम अल कुरा)
+mai:chinese	चीनी कैलेंडर
+mai:dangi	डांगी कैलेंडर
+mai:hebrew	हीब्रू कैलेंडर
+mgo:gregory	ngàb mə̀kala
+mi:iso8601	Maramataka Pākehā (Tau Tuatahi)
+mi:gregory	Maramataka Pākehā
+mi:japanese	Maramataka Hapanihi
+mi:roc	Maramataka Minguo
+mi:buddhist	Maramataka Puta
+mi:ethiopic	Maramataka Etiopia
+mi:ethioaa	Maramataka Etiopia Amete Arema
+mi:coptic	Maramataka Kopitika
+mi:persian	Maramataka Pāhia
+mi:islamic-civil	Maramataka Hitiuri (tūtohi, wā o naiānei)
+mi:islamic-umalqura	Maramataka Hitiuri (Uma ara Kura)
+mi:chinese	Maramataka Haina
+mi:dangi	Maramataka Tangi
+mi:hebrew	Maramataka Hīperu
+mk:iso8601	Календар ISO-8601
+mk:gregory	Грегоријански календар
+mk:japanese	Јапонски календар
+mk:roc	Мингуо-календар
+mk:buddhist	Будистички календар
+mk:ethiopic	Етиопски календар
+mk:ethioaa	Етиопски Амет Алем календар
+mk:coptic	Коптски календар
+mk:indian	Индиски национален календар
+mk:persian	Персиски календар
+mk:islamic-civil	Исламски граѓански календар
+mk:islamic-tbla	Исламски календар (астрономска епоха)
+mk:islamic-umalqura	Исламски календар (Ум ал-Кура)
+mk:chinese	Кинески календар
+mk:dangi	Дангиски календар
+mk:hebrew	Еврејски календар
+ml:iso8601	ഐഎസ്ഓ 8601 കലണ്ടർ
+ml:gregory	ഇംഗ്ലീഷ് കലണ്ടർ
+ml:japanese	ജാപ്പനീസ് കലണ്ടർ
+ml:roc	മിംഗ്വോ കലണ്ടർ
+ml:buddhist	ബുദ്ധിസ്റ്റ് കലണ്ടർ
+ml:ethiopic	എത്യോപിക് കലണ്ടർ
+ml:ethioaa	എത്യോപിക് അമെതെ അലെം കലണ്ടർ
+ml:coptic	കോപ്റ്റിക് കലണ്ടർ
+ml:indian	ശകവർഷ കലണ്ടർ
+ml:persian	പേർഷ്യൻ കലണ്ടർ
+ml:islamic-civil	ഇസ്ലാമിക് കലണ്ടർ (ടാബുലർ, സിവിൽ ഇപോക്ക്)
+ml:islamic-tbla	ഇസ്ലാം-ജ്യോതിഷ കലണ്ടർ
+ml:islamic-umalqura	ഇസ്ലാമിക് കലണ്ടർ (ഉം അൽ ഖുറ)
+ml:chinese	ചൈനീസ് കലണ്ടർ
+ml:dangi	ഡാംഗി കലണ്ടർ
+ml:hebrew	ഹീബ്രൂ കലണ്ടർ
+mn:iso8601	Григорийн цаглавар (ISO 8601 долоо хоног)
+mn:gregory	грегорийн цаглавар
+mn:japanese	япон цаглавар
+mn:roc	минго цаглавар
+mn:buddhist	буддын цаглавар
+mn:ethiopic	этиоп цаглавар
+mn:ethioaa	этиоп цаглавар
+mn:coptic	коптик цаглавар
+mn:indian	энэтхэгийн үндэсний цаглавар
+mn:persian	перс цаглавар
+mn:islamic-civil	исламын цаглавар (хүснэгт, иргэний эрин үе)
+mn:islamic-tbla	исламийн цаглавар (хүснэгтэн, одон орны эрин)
+mn:islamic-umalqura	исламын цаглавар (Umm al-Qura)
+mn:chinese	хятад цаглавар
+mn:dangi	данги цаглавар
+mn:hebrew	еврей цаглавар
+mni:gregory	গ্রিগোরিয়ান কেলেন্দর
+mr:iso8601	ग्रेगोरियन दिनदर्शिका (ISO 8601 आठवडे)
+mr:gregory	ग्रेगोरियन दिनदर्शिका
+mr:japanese	जपानी दिनदर्शिका
+mr:roc	मिनगुओ दिनदर्शिका
+mr:buddhist	बौद्ध दिनदर्शिका
+mr:ethiopic	इथिओपिक दिनदर्शिका
+mr:ethioaa	इथियोपिक अमेते अलेम दिनदर्शिका
+mr:coptic	कॉप्टिक दिनदर्शिका
+mr:indian	भारतीय राष्ट्रीय दिनदर्शिका
+mr:persian	फारसी दिनदर्शिका
+mr:islamic-civil	हिजरी दिनदर्शिका (टॅब्युलर, सिव्हील ईपॉक्)
+mr:islamic-umalqura	हिजरी दिनदर्शिका (उम-अल-कुरा)
+mr:chinese	चीनी दिनदर्शिका
+mr:dangi	डांगी दिनदर्शिका
+mr:hebrew	यहूदी दिनदर्शिका
+ms:iso8601	Kalendar Gregorian (Minggu ISO 8601)
+ms:gregory	Kalendar Gregory
+ms:japanese	Kalendar Jepun
+ms:roc	Kalendar Minguo
+ms:buddhist	Kalendar Buddha
+ms:ethiopic	Kalendar Ethiopia
+ms:ethioaa	Kalendar Amete Alem Ethiopia
+ms:coptic	Kalendar Qibti
+ms:indian	Kalendar Kebangsaan India
+ms:persian	Kalendar Parsi
+ms:islamic-civil	Kalendar Hijrah (jadual, zaman sivil)
+ms:islamic-tbla	Kalendar Hijrah (jadual, zaman astronomi)
+ms:islamic-umalqura	Kalendar Islam (Umm Al-Quran)
+ms:chinese	Kalendar Cina
+ms:dangi	Kalendar Dangi
+ms:hebrew	Kalendar Ibrani
+mt:iso8601	Kalendarju ISO-8601
+mt:gregory	Kalendarju Gregorjan
+mt:japanese	Kalendarju Ġappuniż
+mt:buddhist	Kalendarju Buddist
+mt:ethiopic	Kalendarju Etjopiku
+mt:chinese	Kalendarju Ċiniż
+mt:dangi	Kalendarju Dangi
+mt:hebrew	Kalendarju Ebrajk
+my:iso8601	ISO-8601 ပြက္ခဒိန်
+my:gregory	နိုင်ငံတကာသုံး ပြက္ခဒိန်
+my:japanese	ဂျပန် ပြက္ခဒိန်
+my:roc	မင်ဂုအို ပြက္ခဒိန်
+my:buddhist	ဗုဒ္ဓ ပြက္ခဒိန်
+my:ethiopic	အီသီယိုးပီးယား ပြက္ခဒိန်
+my:ethioaa	အီသီယိုပစ်ခ် အာမဲတဲ အာလင်မ် ပြက္ခဒိန်
+my:coptic	ကို့ပ်တစ် ပြက္ခဒိန်
+my:indian	အိန္ဒြိယ အမျိုးသား ပြက္ခဒိန်
+my:persian	ပါရှား ပြက္ခဒိန်
+my:islamic-civil	အစ္စလာမ်မစ် ပြက္ခဒိန်
+my:islamic-umalqura	အယ်လ်ကူရာ အစ္စလာမ်မစ် ပြက္ခဒိန်
+my:chinese	တရုတ် ပြက္ခဒိန်
+my:dangi	ဒန်းဂိ ပြက္ခဒိန်
+my:hebrew	ဟီဘရူး ပြက္ခဒိန်
+nb:iso8601	ISO 8601-kalender
+nb:gregory	gregoriansk kalender
+nb:japanese	japansk kalender
+nb:roc	minguo-kalender
+nb:buddhist	buddhistisk kalender
+nb:ethiopic	etiopisk kalender
+nb:ethioaa	etiopisk amete-alem-kalender
+nb:coptic	koptisk kalender
+nb:indian	indisk nasjonalkalender
+nb:persian	persisk kalender
+nb:islamic-civil	hijrikalender (tabell, sivil)
+nb:islamic-tbla	islamsk kalender (tabell, astronomisk)
+nb:islamic-umalqura	hijrikalender (Umm al-Qura)
+nb:chinese	kinesisk kalender
+nb:dangi	dangisk kalender
+nb:hebrew	hebraisk kalender
+ne:iso8601	ISO-8601 पात्रो
+ne:gregory	ग्रेगोरियन पात्रो
+ne:japanese	जापानी पात्रो
+ne:roc	चिनियाँ गणतन्त्रको पात्रो
+ne:buddhist	बुद्धिष्ट पात्रो
+ne:ethiopic	इथिओपिक पात्रो
+ne:ethioaa	इथियिपियाली आमेट आलेम पात्र
+ne:coptic	कोप्टिक पात्र
+ne:indian	भारतीय राष्ट्रिय पात्रो
+ne:persian	फारसी पात्रो
+ne:islamic-civil	हिजरी पात्रो (टेबुलर, नागरिक युग)
+ne:islamic-umalqura	इस्लामी पात्रो
+ne:chinese	चिनियाँ पात्रो
+ne:dangi	डाङ्गी पात्रो
+ne:hebrew	हिब्रु पात्रो
+nl:iso8601	ISO-8601-kalender
+nl:gregory	Gregoriaanse kalender
+nl:japanese	Japanse kalender
+nl:roc	Kalender van de Chinese Republiek
+nl:buddhist	Boeddhistische kalender
+nl:ethiopic	Ethiopische kalender
+nl:ethioaa	Ethiopische Amete Alem-kalender
+nl:coptic	Koptische kalender
+nl:indian	Indiase nationale kalender
+nl:persian	Perzische kalender
+nl:islamic-civil	Islamitische kalender (cyclisch)
+nl:islamic-tbla	Islamitische kalender (epoche)
+nl:islamic-umalqura	Islamitische kalender (Umm al-Qura)
+nl:chinese	Chinese kalender
+nl:dangi	Dangi-kalender
+nl:hebrew	Hebreeuwse kalender
+nn:iso8601	ISO 8601-kalender
+nn:gregory	gregoriansk kalender
+nn:japanese	japansk kalender
+nn:roc	minguo-kalender
+nn:buddhist	buddhistisk kalender
+nn:ethiopic	etiopisk kalender
+nn:ethioaa	etiopisk amete-alem-kalender
+nn:coptic	koptisk kalender
+nn:indian	indisk nasjonalkalender
+nn:persian	persisk kalender
+nn:islamic-civil	hijrikalender (tabell, sivil)
+nn:islamic-tbla	islamsk kalender (tabell, astronomisk)
+nn:islamic-umalqura	hijrikalender (Umm al-Qura)
+nn:chinese	kinesisk kalender
+nn:dangi	dangisk kalender
+nn:hebrew	hebraisk kalender
+no:iso8601	ISO 8601-kalender
+no:gregory	gregoriansk kalender
+no:japanese	japansk kalender
+no:roc	minguo-kalender
+no:buddhist	buddhistisk kalender
+no:ethiopic	etiopisk kalender
+no:ethioaa	etiopisk amete-alem-kalender
+no:coptic	koptisk kalender
+no:indian	indisk nasjonalkalender
+no:persian	persisk kalender
+no:islamic-civil	hijrikalender (tabell, sivil)
+no:islamic-tbla	islamsk kalender (tabell, astronomisk)
+no:islamic-umalqura	hijrikalender (Umm al-Qura)
+no:chinese	kinesisk kalender
+no:dangi	dangisk kalender
+no:hebrew	hebraisk kalender
+om:iso8601	Dhaba Baraa ISO-8601
+om:gregory	Dhaha Baraa Gorgooriyaa
+om:ethiopic	Dhaha Baraa Itoophiyaa
+or:iso8601	ISO-8601 କ୍ୟାଲେଣ୍ଡର୍‌
+or:gregory	ଗ୍ରେଗୋରିୟ କ୍ୟାଲେଣ୍ଡର୍
+or:japanese	ଜାପାନିଜ୍‌ କ୍ୟାଲେଣ୍ଡର୍‌
+or:roc	ମିଙ୍ଗୋଓ କ୍ୟାଲେଣ୍ଡର୍‌
+or:buddhist	ବୌଦ୍ଧ କ୍ୟାଲେଣ୍ଡର୍‌
+or:ethiopic	ଇଥିଓପିକ୍‌ କ୍ୟାଲେଣ୍ଡର୍‌
+or:ethioaa	ଏଥିଓପିକ୍-ଆମେଟ୍-ଆଲେମ୍
+or:coptic	କପ୍ଟିକ୍ କ୍ୟାଲେଣ୍ଡର୍‌
+or:indian	ଭାରତୀୟ ରାଷ୍ଟ୍ରୀୟ କ୍ୟାଲେଣ୍ଡର୍‌
+or:persian	ପର୍ସିଆନ୍‌ କ୍ୟାଲେଣ୍ଡର୍‌
+or:islamic-civil	ହିଜ୍ରି କ୍ୟାଲେଣ୍ଡର (ଟାବୁଲାର୍, ନାଗରିକ ଯୁଗ)
+or:islamic-umalqura	ହିଜ୍ରି କ୍ୟାଲେଣ୍ଡର (ଉମ୍ ଅଲ୍-କୁରା)
+or:chinese	ଚାଇନିଜ୍‌ କ୍ୟାଲେଣ୍ଡର୍‌
+or:dangi	ଦାଙ୍ଗି କ୍ୟାଲେଣ୍ଡର୍‌
+or:hebrew	ହିବୃ କ୍ୟାଲେଣ୍ଡର୍‌
+os:gregory	Грегориан къӕлиндар
+os:persian	Персайнаг къӕлиндар
+os:hebrew	Уирӕгты къӕлиндар
+pa:iso8601	(ISO-8601) ਕੈਲੰਡਰ
+pa:gregory	ਗਰੇਗੋਰੀਅਨ ਕੈਲੰਡਰ
+pa:japanese	ਜਪਾਨੀ ਕੈਲੰਡਰ
+pa:roc	ਮਿੰਗੂਓ ਕੈਲੰਡਰ
+pa:buddhist	ਬੋਧੀ ਕੈਲੰਡਰ
+pa:ethiopic	ਇਥੀਓਪਿਕ ਕੈਲੰਡਰ
+pa:ethioaa	ਇਥੀਓਪਿਕ-ਅਮੀਟ-ਆਲਮ
+pa:coptic	ਕੋਪਟਿਕ ਕੈਲੰਡਰ
+pa:indian	ਭਾਰਤੀ ਕੌਮੀ ਕੈਲੰਡਰ
+pa:persian	ਫ਼ਾਰਸੀ ਕੈਲੰਡਰ
+pa:islamic-civil	ਇਸਲਾਮੀ ਕੈਲੰਡਰ (ਸਾਰਨੀਬੱਧ, ਸਮਾਜਿਕ ਯੁੱਗ)
+pa:islamic-tbla	ਇਸਲਾਮੀ ਕੈਲੰਡਰ (ਸਾਰਨੀਬੱਧ, ਖਗੋਲੀ ਯੁੱਗ)
+pa:islamic-umalqura	ਇਸਲਾਮੀ ਕੈਲੰਡਰ (ਅਮ ਅਲ-ਕੁਰਾ)
+pa:chinese	ਚੀਨੀ ਕੈਲੰਡਰ
+pa:dangi	ਡਾਂਗੀ ਕੈਲੰਡਰ
+pa:hebrew	ਹਿਬਰੂ ਕੈਲੰਡਰ
+pcm:iso8601	Grẹ́górían Kalẹ́nda (ISO 8601 Wík dẹ́m)
+pcm:gregory	Grẹ́górí Kalẹ́nda
+pcm:japanese	Japán Kalẹ́nda
+pcm:roc	Ripọ́blík ọf Chaíná Kalẹ́nda
+pcm:buddhist	Búdíst Kalẹ́nda
+pcm:ethiopic	Ẹtiópiá Kalẹ́nda
+pcm:ethioaa	Ẹtiópiá Amẹtẹ́ Álẹ́m Kalénda
+pcm:coptic	Kọ́ptík Kalẹ́nda
+pcm:persian	Pẹ́shia Kalẹ́nda
+pcm:islamic-civil	Íslám Kalẹ́nda (Tébúlá Taip an Sívúl Taip)
+pcm:islamic-umalqura	Íslám Kalẹ́nda (Úmm al-Kúrá)
+pcm:chinese	Chaíníz Kalẹ́nda
+pcm:dangi	Dangi Kalẹ́nda
+pcm:hebrew	Híbrú Kalẹ́nda
+pl:iso8601	kalendarz ISO-8601
+pl:gregory	kalendarz gregoriański
+pl:japanese	kalendarz japoński
+pl:roc	kalendarz Republiki Chińskiej
+pl:buddhist	kalendarz buddyjski
+pl:ethiopic	kalendarz etiopski
+pl:ethioaa	kalendarz etiopski Amete Alem
+pl:coptic	kalendarz koptyjski
+pl:indian	narodowy kalendarz hinduski
+pl:persian	kalendarz perski
+pl:islamic-civil	kalendarz muzułmański (metoda obliczeniowa)
+pl:islamic-tbla	kalendarz islamski (metoda obliczeniowa, epoka astronomiczna)
+pl:islamic-umalqura	kalendarz muzułmański (Umm al-Kura)
+pl:chinese	kalendarz chiński
+pl:dangi	kalendarz koreański
+pl:hebrew	kalendarz hebrajski
+ps:iso8601	ISO-8601 جنتري
+ps:gregory	ګريګورين جنتري
+ps:japanese	جاپاني جنتري
+ps:roc	منگوو جنتري
+ps:buddhist	بودايي جنتري
+ps:ethiopic	ایتوپیايي جنتري
+ps:ethioaa	ایتوپیايي امیټ ایلم جنتري
+ps:coptic	قبطي جنتري
+ps:persian	فارسي جنتري
+ps:islamic-civil	اسلامي جنتري (جدولي، مدني عصر)
+ps:islamic-tbla	اسلامي جنتري (جدولي، ستورپوهنيز عصر)
+ps:islamic-umalqura	اسلامي کلیزه (ام القری)
+ps:chinese	د چين جنتري
+ps:dangi	ډانګي جنتري
+ps:hebrew	جورجویان جنتري
+pt:iso8601	Calendário ISO-8601
+pt:gregory	Calendário Gregoriano
+pt:japanese	Calendário Japonês
+pt:roc	Calendário da República da China
+pt:buddhist	Calendário Budista
+pt:ethiopic	Calendário Etíope
+pt:ethioaa	Calendário Amete Alem Etíope
+pt:coptic	Calendário Copta
+pt:indian	Calendário Nacional Indiano
+pt:persian	Calendário Persa
+pt:islamic-civil	Calendário Hegírico (tabular, época civil)
+pt:islamic-umalqura	Calendário Hegírico (Umm al‑Qura)
+pt:chinese	Calendário Chinês
+pt:dangi	Calendário Dangi
+pt:hebrew	Calendário Hebraico
+qu:iso8601	ISO-8601 Intiwatana
+qu:gregory	Gregoriano Intiwatana
+qu:japanese	Japones Intiwatana
+qu:roc	Minguo Intiwatana
+qu:buddhist	Budista Intiwatana
+qu:ethiopic	Etiope Intiwatana
+qu:ethioaa	Etíope Amete Alem Intiwatana
+qu:coptic	Copto Intiwatana
+qu:persian	Persa Intiwatana
+qu:islamic-civil	Hijri Intiwatana (tabular, epoca civil)
+qu:islamic-umalqura	Hijri Intiwatana (Umm al-Qura)
+qu:chinese	Chino Intiwatana
+qu:dangi	Dangi Intiwatana
+qu:hebrew	Hebreo Intiwatana
+rm:iso8601	chalender gregorian (cun l’onn al cumenzament)
+rm:gregory	chalender gregorian
+rm:japanese	chalender giapunais
+rm:roc	chalender minguo
+rm:buddhist	chalender budistic
+rm:ethiopic	chalender etiopic
+rm:ethioaa	chalender etiopic amete alem
+rm:coptic	chalender coptic
+rm:indian	chalender naziunal indic
+rm:persian	chalender persian
+rm:islamic-civil	chalender hijri (tabellar, epoca civila)
+rm:islamic-umalqura	chalender hijri (Umm al-Qura)
+rm:chinese	chalender chinais
+rm:dangi	chalender dangi
+rm:hebrew	chalender ebraic
+ro:iso8601	calendar ISO-8601
+ro:gregory	calendar gregorian
+ro:japanese	calendar japonez
+ro:roc	calendarul Republicii Chineze
+ro:buddhist	calendar budist
+ro:ethiopic	calendar etiopian
+ro:ethioaa	calendar etiopian amete alem
+ro:coptic	calendar copt
+ro:indian	calendar național indian
+ro:persian	calendar persan
+ro:islamic-civil	calendarul hegirei (tabular, civil)
+ro:islamic-umalqura	calendarul hegirei (Umm al-Qura)
+ro:chinese	calendar chinezesc
+ro:dangi	calendar dangi
+ro:hebrew	calendar ebraic
+ru:iso8601	григорианский (сначала год)
+ru:gregory	григорианский календарь
+ru:japanese	японский календарь
+ru:roc	календарь Миньго
+ru:buddhist	буддийский календарь
+ru:ethiopic	эфиопский календарь
+ru:ethioaa	эфиопский календарь амете-алем
+ru:coptic	коптский календарь
+ru:indian	Национальный календарь Индии
+ru:persian	персидский календарь
+ru:islamic-civil	гражданский календарь хиджры (табличный)
+ru:islamic-tbla	исламский календарь (табличный, астрономическая эпоха)
+ru:islamic-umalqura	календарь хиджры (Умм аль-Кура)
+ru:chinese	китайский календарь
+ru:dangi	календарь данги
+ru:hebrew	еврейский календарь
+sa:gregory	ग्रेगोरियन पञ्चाङ्ग
+sah:japanese	Дьоппуон халандаара
+sah:buddhist	Буудда халандаара
+sah:chinese	Кытай халандаара
+sah:hebrew	Дьэбириэй халандаара
+sat:gregory	ᱜᱨᱮᱜᱚᱨᱤᱭᱟᱱ ᱠᱟᱞᱮᱱᱰᱟᱨ
+sc:iso8601	calendàriu ISO-8601
+sc:gregory	calendàriu gregorianu
+sc:japanese	calendàriu giaponesu
+sc:roc	calendàriu minguo
+sc:buddhist	calendàriu buddhista
+sc:ethiopic	calendàriu etìope
+sc:ethioaa	calendàriu etìope Amete Alem
+sc:coptic	calendàriu coptu
+sc:indian	calendàriu natzionale indianu
+sc:persian	calendàriu persianu
+sc:islamic-civil	calendàriu egirianu (tabulare, època tzivile)
+sc:islamic-tbla	calendàriu islàmicu (tabulare, època astronòmica)
+sc:islamic-umalqura	calendàriu egirianu (Umm al-Qura)
+sc:chinese	calendàriu tzinesu
+sc:dangi	calendàriu dangi
+sc:hebrew	calendàriu ebràicu
+scn:iso8601	Calannariu grigurianu (prima l’annu)
+scn:gregory	Calannariu grigurianu
+scn:japanese	Calannariu giappunisi
+scn:roc	Calannariu minguo
+scn:buddhist	Calannariu buddista
+scn:ethiopic	Calannariu etìupi
+scn:ethioaa	Calannariu etìupi Amete-Alem
+scn:coptic	Calannariu coptu
+scn:persian	Calannariu pirsianu
+scn:islamic-civil	Calannariu slàmicu civili
+scn:islamic-umalqura	Calannariu slàmicu Umm Al-Qura
+scn:chinese	Calannariu cinisi
+scn:dangi	Calannariu dangi
+scn:hebrew	Calannariu ebbràicu
+sd:iso8601	ISO-8601 ڪئلينڊر
+sd:gregory	جارجيائي ڪئلينڊر
+sd:japanese	جاپاني ڪئلينڊر
+sd:roc	منگوو ڪئلينڊر
+sd:buddhist	ٻڌ ڌرم جو ڪئلينڊر
+sd:ethiopic	ايٿوپيائي ڪئلينڊر
+sd:ethioaa	ايٿوپڪ اميٽي عليم ڪئلينڊر
+sd:coptic	ڪاپٽڪ ڪئلينڊر
+sd:indian	هندوستاني قومي ڪئلينڊر
+sd:persian	فارسي ڪئلينڊر
+sd:islamic-civil	هجري ڪئلينڊر (ٽيبل وارو، شهري دور)
+sd:islamic-tbla	هجري ڪئلينڊر (ٽيبلر، فلڪياتي دور)
+sd:islamic-umalqura	هجري ڪئلينڊر (اُم القرا)
+sd:chinese	چيني ڪئلينڊر
+sd:dangi	دانگي ڪئلينڊر
+sd:hebrew	عبراني ڪئلينڊر
+se:gregory	gregoria kaleander
+se:buddhist	buddhista kaleander
+se:chinese	kiinna
+shn:iso8601	ပၵ်းယဵမ်ႈဝၼ်း ၵရႅၵ်ႉၵူဝ်ႇရီႇယၼ်ႇ (ပီဢွၼ်တၢင်းသုတ်း)
+shn:gregory	ပၵ်းယဵမ်ႈဝၼ်း ၵရႅၵ်ႉၵူဝ်ႇရီႇယၼ်ႇ
+shn:japanese	ပၵ်းယဵမ်ႈဝၼ်းၵျႃႇပၢၼ်ႇ
+shn:roc	ပၵ်းယဵမ်ႈဝၼ်းမိင်းၵူႈ
+shn:buddhist	ပၵ်းယဵမ်ႈဝၼ်း ၸၢဝ်းပုတ်ႉထ
+shn:ethiopic	ပၵ်းယဵမ်ႈဝၼ်း ဢီႇတီႇယူဝ်းပီးယႃး
+shn:ethioaa	ပၵ်းယဵမ်ႈဝၼ်း ဢမိတ်ႉဢလႅမ်း ဢီႇတီႇယူဝ်းပီးယႃး
+shn:coptic	ပၵ်းယဵမ်ႈဝၼ်း ၶွပ်ႉတိၵ်ႉ
+shn:indian	ပၵ်းယဵမ်ႈဝၼ်းၸိူဝ်ႉၸၢတ်ႈဢိၼ်းတီးယႃး
+shn:persian	ပၵ်းယဵမ်ႈဝၼ်းပႃႇသျႃး
+shn:islamic-civil	ပပ်ႉယဵမ်ႈဝၼ်းႁိၸရိ (လွၵ်းသဵၼ်ႈ၊ ပၢၼ်ၵူၼ်းမိူင်း)
+shn:islamic-tbla	ပၵ်းယဵမ်ႈဝၼ်းႁိၸရိ (လွၵ်းသဵၼ်ႈ၊ ပၢၼ်ပၢႆးလႅင်လၢဝ်)
+shn:islamic-umalqura	ပၵ်းယဵမ်ႈဝၼ်းႁိၸရိ (ဢုမ်ဢႄလ်ၵူးရႃႇ)
+shn:chinese	ပၵ်းယဵမ်ႈဝၼ်းၶႄႇ
+shn:dangi	ပၵ်းယဵမ်ႈဝၼ်း တႅင်းၵီႇ
+shn:hebrew	ပပ်ႉယဵမ်ႈဝၼ်း ႁီးပရူး
+si:iso8601	අයිඑස්ඕ-8601 දින දසුන
+si:gregory	ග්‍රෙගරියානු දින දසුන
+si:japanese	ජපන් දින දසුන
+si:roc	මින්ගා දින දසුන
+si:buddhist	බෞද්ධ දින දසුන
+si:ethiopic	ඉතියෝපියානු දින දසුන
+si:ethioaa	ඉතියෝපියානු ඇමෙට් ඇලෙම් දින දසුන
+si:coptic	කොප්ටික් දින දසුන
+si:persian	පර්සියානු දින දසුන
+si:islamic-civil	හිජ්රි දින දසුන (වගුව, සිවිල් වීර කාව්‍යය)
+si:islamic-umalqura	හිජ්රි දින දසුන (උම් අල් කුරා)
+si:chinese	චීන දින දසුන
+si:dangi	ඩැන්ගී දින දසුන
+si:hebrew	හීබෲ දින දසුන
+sk:iso8601	kalendár ISO 8601
+sk:gregory	gregoriánsky kalendár
+sk:japanese	japonský kalendár
+sk:roc	čínsky republikánsky kalendár
+sk:buddhist	budhistický kalendár
+sk:ethiopic	etiópsky kalendár
+sk:ethioaa	etiópsky kalendár Amete Alem
+sk:coptic	koptský kalendár
+sk:indian	Indický národný kalendár
+sk:persian	perzský kalendár
+sk:islamic-civil	kalendár podľa hidžry (občiansky)
+sk:islamic-umalqura	kalendár podľa hidžry (Umm al-Qura)
+sk:chinese	čínsky kalendár
+sk:dangi	kórejský kalendár
+sk:hebrew	židovský kalendár
+sl:iso8601	koledar ISO-8601
+sl:gregory	gregorijanski koledar
+sl:japanese	japonski koledar
+sl:roc	koledar Minguo
+sl:buddhist	budistični koledar
+sl:ethiopic	etiopski koledar
+sl:ethioaa	etiopsko ametsko alemski koledar
+sl:coptic	koptski koledar
+sl:indian	indijanski koledar
+sl:persian	perzijski koledar
+sl:islamic-civil	islamski civilni koledar
+sl:islamic-tbla	islamski koledar (tabelarni, astronomska epoha)
+sl:islamic-umalqura	islamski koledar Umm al-Qura
+sl:chinese	kitajski koledar
+sl:dangi	stari korejski koledar
+sl:hebrew	hebrejski koledar
+so:iso8601	Habeentiriska ISO-8601
+so:gregory	Habeetiriska Geregoriyaan
+so:japanese	Habeentiriska jabbaanka
+so:roc	Habeentiriska Minguwo
+so:buddhist	Habeentiriska Buudhist
+so:ethiopic	Habeentiriska Itoobiya
+so:ethioaa	Taariikhda Itoobiya ee Amete Alem
+so:coptic	Habeentiriska Koptiga
+so:indian	Habeentiris Qarameedka Hindiya
+so:persian	Habeentiriska Baarshiyaanka
+so:islamic-civil	Taariikhda Islaamiga (shax ahaan, waayo madaniyeed)
+so:islamic-tbla	Taariikhda Islaamiga (shax ahaan, waayo xiddigeed)
+so:islamic-umalqura	Taariikhda Islaamiga(Umm al-Qura)
+so:chinese	Habeetiriska Shiinaha
+so:dangi	Habeetiriska Dangi
+so:hebrew	Habeentiriska yuhuudda
+sq:iso8601	kalendar ISO-8601
+sq:gregory	kalendar gregorian
+sq:japanese	kalendar japonez
+sq:roc	kalendar minguo
+sq:buddhist	kalendar budist
+sq:ethiopic	kalendari etiopik
+sq:ethioaa	kalendar etiopik amete-alem
+sq:coptic	kalendar koptik
+sq:indian	Kalendari Kombëtar Indian
+sq:persian	kalendar persian
+sq:islamic-civil	kalendar islam (tabelor, epoka civile)
+sq:islamic-tbla	kalendar islam (tabelor, epoka astronomike)
+sq:islamic-umalqura	kalendar islam (um al-qura)
+sq:chinese	kalendar kinez
+sq:dangi	kalendar dangi
+sq:hebrew	kalendar hebraik
+sr:iso8601	ISO-8601 календар
+sr:gregory	грегоријански календар
+sr:japanese	јапански календар
+sr:roc	календар Републике Кине
+sr:buddhist	будистички календар
+sr:ethiopic	етиопски календар
+sr:ethioaa	етиопски амет алем календар
+sr:coptic	коптски календар
+sr:indian	Индијски национални календар
+sr:persian	персијски календар
+sr:islamic-civil	исламски цивилни календар
+sr:islamic-tbla	исламски астрономски календар
+sr:islamic-umalqura	исламски календар (Umm al-Qura)
+sr:chinese	кинески календар
+sr:dangi	данги календар
+sr:hebrew	хебрејски календар
+su:gregory	Kalénder Grégorian
+sv:iso8601	ISO 8601-kalender
+sv:gregory	gregoriansk kalender
+sv:japanese	japansk kalender
+sv:roc	kinesiska republikens kalender
+sv:buddhist	buddistisk kalender
+sv:ethiopic	etiopisk kalender
+sv:ethioaa	etiopisk amete-alem-kalender
+sv:coptic	koptisk kalender
+sv:indian	indisk kalender
+sv:persian	persisk kalender
+sv:islamic-civil	islamisk civil kalender
+sv:islamic-tbla	islamisk kalender, astronomisk
+sv:islamic-umalqura	islamisk kalender, Umm al-Qura
+sv:chinese	kinesisk kalender
+sv:dangi	koreansk kalender
+sv:hebrew	hebreisk kalender
+sw:iso8601	Kalenda ya ISO-8601
+sw:gregory	Kalenda ya Kigregori
+sw:japanese	Kalenda ya Kijapani
+sw:roc	Kalenda ya Jamhuri ya Uchina
+sw:buddhist	Kalenda ya Kibuddha
+sw:ethiopic	Kalenda ya Kiethiopia
+sw:ethioaa	Kalenda ya Kiethiopia ya Amete Alem
+sw:coptic	Kalenda ya Koptiki
+sw:indian	Kalenda ya Taifa ya India
+sw:persian	Kalenda ya Kiajemi
+sw:islamic-civil	Kalenda ya Hijra (inayoanza usiku wa manane)
+sw:islamic-umalqura	Kalenda ya Hijra (Umm ul-Qura)
+sw:chinese	Kalenda ya Kichina
+sw:dangi	Kalenda ya Dangi
+sw:hebrew	Kalenda ya Kiebrania
+syr:iso8601	ܣܘܪܓܕܐ ISO-8601
+syr:gregory	ܣܘܪܓܕܐ ܓܪܝܓܘܪܝܐ
+syr:japanese	ܣܘܪܓܕܐ ܝܦܢܝܐ
+syr:roc	ܣܘܪܓܕܐ ܡܝܢܓܘ
+syr:buddhist	ܣܘܪܓܕܐ ܒܘܕܗܝܝܐ
+syr:ethiopic	ܣܘܪܓܕܐ ܟܘܫܝܐ
+syr:coptic	ܣܘܪܓܕܐ ܐܓܒܛܝܐ
+syr:indian	ܣܘܪܓܕܐ ܐܘܡܬܢܝܐ ܗܢܕܘܝܐ
+syr:persian	ܣܘܪܓܕܐ ܦܪܣܝܐ
+syr:islamic-civil	ܣܘܪܓܕܐ ܡܫܠܡܢܐ ܡܕܝܢܝܐ
+syr:chinese	ܣܘܪܓܕܐ ܨܝܢܝܐ
+syr:dangi	ܣܘܪܓܕܐ ܕܢܓܝ
+syr:hebrew	ܣܘܪܓܕܐ ܝܗܘܕܝܐ
+ta:iso8601	கிரிகோரிய நாட்காட்டி
+ta:gregory	கிரிகோரியன் நாட்காட்டி
+ta:japanese	ஜப்பானிய நாட்காட்டி
+ta:roc	மின்குவோ நாட்காட்டி
+ta:buddhist	புத்த நாட்காட்டி
+ta:ethiopic	எத்தியோப்பிய நாட்காட்டி
+ta:ethioaa	எத்தியோபிக் அமேதே ஆலெம் நாட்காட்டி
+ta:coptic	காப்டிக் நாட்காட்டி
+ta:indian	இந்திய தேசிய நாட்காட்டி
+ta:persian	பாரசீக நாட்காட்டி
+ta:islamic-civil	ஹிஜ்ரி நாட்காட்டி (அட்டவணை, சிவில் இபோக்)
+ta:islamic-tbla	ஹிஜ்ரி நாட்காட்டி (அட்டவணை, வானியல் இபோக்)
+ta:islamic-umalqura	ஹிஜ்ரி நாட்காட்டி (உம்-அல்-குரா)
+ta:chinese	சீன நாட்காட்டி
+ta:dangi	டேங்கி நாட்காட்டி
+ta:hebrew	ஹீப்ரு நாட்காட்டி
+te:iso8601	ISO-8601 క్యాలెండర్
+te:gregory	గ్రేగోరియన్ క్యాలెండర్
+te:japanese	జపనీస్ క్యాలెండర్
+te:roc	మింగ్వో క్యాలెండర్
+te:buddhist	బుద్ధుల క్యాలెండర్
+te:ethiopic	ఇథియోపిక్ క్యాలెండర్
+te:ethioaa	ఇథియోపిక్ అమెటె ఆలెమ్ క్యాలెండర్
+te:coptic	కాప్టిక్ క్యాలెండర్
+te:indian	భారతదేశ జాతీయ క్యాలెండర్
+te:persian	పర్షియన్ క్యాలెండర్
+te:islamic-civil	ఇస్లామిక్-సివిల్ క్యాలెండర్
+te:islamic-tbla	ఇస్లామిక్ క్యాలెండర్
+te:islamic-umalqura	ఇస్లామిక్ క్యాలెండర్ (ఉమ్ అల్-ఖురా)
+te:chinese	చైనీస్ క్యాలెండర్
+te:dangi	దాంగీ క్యాలెండర్
+te:hebrew	హీబ్రూ క్యాలెండర్
+tg:iso8601	Тақвими ISO-8601
+tg:gregory	Тақвими грегорианӣ
+tg:islamic-civil	Тақвими ҳиҷрӣ (ҷадвал, давраи шаҳрвандӣ)
+tg:islamic-tbla	Тақвими ҳиҷрӣ (ҷадвал, давраи ситорашиносӣ)
+th:iso8601	ปฏิทินเกรกอเรียน (ระบบสัปดาห์ ISO-8601)
+th:gregory	ปฏิทินเกรกอเรียน
+th:japanese	ปฏิทินญี่ปุ่น
+th:roc	ปฏิทินไต้หวัน
+th:buddhist	ปฏิทินพุทธ
+th:ethiopic	ปฏิทินเอธิโอเปีย
+th:ethioaa	ปฏิทินปีโลกเอธิโอเปีย
+th:coptic	ปฏิทินคอปติก
+th:indian	ปฏิทินแห่งชาติอินเดีย
+th:persian	ปฏิทินเปอร์เชีย
+th:islamic-civil	ปฏิทินอิสลามซีวิล
+th:islamic-umalqura	ปฏิทินอิสลาม (อุมม์อัลกุรา)
+th:chinese	ปฏิทินจีน
+th:dangi	ปฏิทินเกาหลี
+th:hebrew	ปฏิทินฮิบรู
+ti:iso8601	ISO-8601 ዓውደ ኣዋርሕ
+ti:gregory	ጎርጎርዮሳዊ ዓውደ ኣዋርሕ
+ti:japanese	ናይ ጃፓናዊ ዓውደ ኣዋርሕ
+ti:roc	ናይ ሪፓብሊክ ቻይና ዓውደ ኣዋርሕ
+ti:buddhist	ናይ ቡድሃ ዓውደ ኣዋርሕ
+ti:ethiopic	ናይ ግእዝ ዓውደ ኣዋርሕ
+ti:ethioaa	ግእዝ ኣመተ ኣለም ዓውደ ኣዋርሕ
+ti:coptic	ናይ ቅብጣዊ ዓውደ ኣዋርሕ
+ti:persian	ናይ ፋርስ ዓውደ ኣዋርሕ
+ti:islamic-civil	ናይ ሂጅሪ ዓውደ ኣዋርሕ (ሰንጠረዥ፣ ሲቪላዊ ዘመን)
+ti:islamic-tbla	ናይ ሂጅሪ ዓውደ ኣዋርሕ (ሰንጠረዥ፣ ስነ-ፍልጠታዊ ዘመን)
+ti:islamic-umalqura	ናይ ሂጅሪ ዓውደ ኣዋርሕ (ኡም ኣል-ቁራ)
+ti:chinese	ናይ ቻይናዊ ዓውደ ኣዋርሕ
+ti:dangi	ናይ ዳንጊ ዓውደ ኣዋርሕ
+ti:hebrew	ናይ እብራይስጢ ዓውደ ኣዋርሕ
+tk:iso8601	ISO-8601 senenamasy
+tk:gregory	Grigorian senenamasy
+tk:japanese	Ýapon senenamasy
+tk:roc	Minguo senenamasy
+tk:buddhist	Buddist senenamasy
+tk:ethiopic	Efiop senenamasy
+tk:ethioaa	Efiopiýa Amete Alem senenamasy
+tk:coptic	Kopt senenamasy
+tk:persian	Pars senenamasy
+tk:islamic-civil	Hijri-kamary senenamasy (tablisaly, raýat eýýamy)
+tk:islamic-tbla	Hijri-kamary senenamasy (tablisaly, astronomik eýýam)
+tk:islamic-umalqura	Hijri-kamary senenamasy (Umm al-Kura)
+tk:chinese	Hytaý senenamasy
+tk:dangi	Dangi senenamasy
+tk:hebrew	Ýewreý senenamasy
+to:iso8601	tohi māhina faka-iso8601
+to:gregory	tohi māhina fakakelekolia
+to:japanese	fakasiapani
+to:roc	fakalepupelika siaina
+to:buddhist	fakaputa
+to:ethiopic	fakaʻītiōpia
+to:ethioaa	fakaʻītiōpia-ʻamete-ʻalemi
+to:coptic	fakakopitika
+to:indian	fakaʻinitia
+to:persian	fakapēsia
+to:islamic-civil	fakamohameti-sivile
+to:islamic-umalqura	fakamohameti-ʻumalakula
+to:chinese	fakasiaina
+to:dangi	fakataniki
+to:hebrew	fakahepelū
+tok:japanese	nasin tenpo Nijon
+tok:buddhist	nasin tenpo Puta
+tr:iso8601	ISO-8601 Takvimi
+tr:gregory	Miladi Takvim
+tr:japanese	Japon Takvimi
+tr:roc	Çin Cumhuriyeti Takvimi
+tr:buddhist	Budist Takvimi
+tr:ethiopic	Etiyopik Takvim
+tr:ethioaa	Etiyopik Amete Alem Takvimi
+tr:coptic	Kıpti Takvim
+tr:indian	Ulusal Hint Takvimi
+tr:persian	İran Takvimi
+tr:islamic-civil	Hicri Takvim (16 Temmuz 622)
+tr:islamic-tbla	Hicri Takvim (15 Temmuz 622)
+tr:islamic-umalqura	Hicri Takvim (Ümmü-l Kurra Takvimi)
+tr:chinese	Çin Takvimi
+tr:dangi	Dangi Takvimi
+tr:hebrew	İbrani Takvimi
+tt:iso8601	ISO-8601 календаре
+tt:gregory	григориан ел исәбе
+tyv:iso8601	Календарь ISO-8601
+tyv:gregory	Григориан Календарь
+ug:iso8601	ISO-8601 يىلنامەسى
+ug:gregory	مىلادىيە يىلنامەسى
+ug:japanese	ياپونىيە يىلنامەسى
+ug:roc	مىنگو يىلنامەسى
+ug:buddhist	بۇددا يىلنامەسى
+ug:ethiopic	ئېفىيوپىيە يىلنامەسى
+ug:ethioaa	ئېفىيوپىيە ئامېتې ئالېم يىلنامەسى
+ug:coptic	كوپتىك يىلنامەسى
+ug:indian	ھىندىستان دۆلەت يىلنامەسى
+ug:persian	پارىس يىلنامەسى
+ug:chinese	دېھقانلار يىلنامەسى
+ug:dangi	دانگى يىلنامەسى
+ug:hebrew	يەھۇدى يىلنامەسى
+uk:iso8601	календар ISO-8601
+uk:gregory	григоріанський календар
+uk:japanese	японський календар
+uk:roc	календар Китайської Республіки
+uk:buddhist	буддійський календар
+uk:ethiopic	ефіопський календар
+uk:ethioaa	ефіопський амете алем календар
+uk:coptic	коптський календар
+uk:indian	індійський світський календар
+uk:persian	перський календар
+uk:islamic-civil	календар Хіджра, світський
+uk:islamic-tbla	ісламський астрономічний календар
+uk:islamic-umalqura	календар Хіджра (Умм аль-Кура)
+uk:chinese	китайський календар
+uk:dangi	корейський календар
+uk:hebrew	єврейський календар
+ur:iso8601	ISO-8601 کیلنڈر
+ur:gregory	گریگورین کیلنڈر
+ur:japanese	جاپانی کیلنڈر
+ur:roc	منگوو کیلنڈر
+ur:buddhist	بودھ کلینڈر
+ur:ethiopic	ایتھوپیائی کیلنڈر
+ur:ethioaa	ایتھوپک امیٹ الیم کیلنڈر
+ur:coptic	کاپٹک کیلنڈر
+ur:indian	بھارتی قومی کیلنڈر
+ur:persian	فارسی کیلنڈر
+ur:islamic-civil	اسلامی شہری کیلنڈر (ٹیبیولر، مدنی دور)
+ur:islamic-tbla	ہجری کیلنڈر (لوحی، ایسٹرونومیکل ایپوک)
+ur:islamic-umalqura	ہجری کیلنڈر (ام القریٰ)
+ur:chinese	چینی کیلنڈر
+ur:dangi	ڈانگی کیلنڈر
+ur:hebrew	عبرانی کیلنڈر
+uz:iso8601	ISO-8601 taqvimi
+uz:gregory	grigorian taqvimi
+uz:japanese	yapon taqvimi
+uz:roc	mingo taqvimi
+uz:buddhist	buddizm taqvimi
+uz:ethiopic	habash taqvimi
+uz:ethioaa	Amete Alem habash taqvimi
+uz:coptic	qibtiy taqvim
+uz:persian	fors taqvimi
+uz:islamic-civil	jadvalli hijriy taqvim
+uz:islamic-tbla	jadvalli hijriy taqvim (astronomik davr)
+uz:islamic-umalqura	hijriy taqvim (Ummul Quro)
+uz:chinese	xitoy taqvimi
+uz:dangi	dangi taqvimi
+uz:hebrew	yahudiy taqvimi
+vec:iso8601	lunaro ISO-8601
+vec:gregory	lunaro gregorian
+vec:japanese	lunaro japoneze
+vec:roc	lunaro mìnguo
+vec:buddhist	lunaro budista
+vec:ethiopic	lunaro etiòpego
+vec:ethioaa	lunaro etiòpego (amete alem)
+vec:coptic	lunaro còptego
+vec:persian	lunaro persian
+vec:islamic-civil	lunaro izlàmego (tabular)
+vec:islamic-umalqura	lunaro izlàmego (Umm al-Qura)
+vec:chinese	lunaro sineze
+vec:dangi	lunaro dangi
+vec:hebrew	lunaro ebràego
+vi:iso8601	Lịch ISO-8601
+vi:gregory	Lịch Gregory
+vi:japanese	Lịch Nhật Bản
+vi:roc	Lịch Trung Hoa Dân Quốc
+vi:buddhist	Lịch Phật Giáo
+vi:ethiopic	Lịch Ethiopia
+vi:ethioaa	Lịch Ethiopic Amete Alem
+vi:coptic	Lịch Copts
+vi:indian	Lịch Quốc gia Ấn Độ
+vi:persian	Lịch Ba Tư
+vi:islamic-civil	Lịch Hồi Giáo (dạng bảng, kỷ nguyên dân sự)
+vi:islamic-umalqura	Lịch Hồi Giáo (Umm al-Qura)
+vi:chinese	Lịch Trung Quốc
+vi:dangi	Lịch Dangi
+vi:hebrew	Lịch Do Thái
+wae:gregory	Gregorianišä Kaländer
+wo:iso8601	ISO-8601 Calendar
+wo:gregory	Arminaatu Gregoriyee
+xh:iso8601	Ikhalenda kaGregorian
+xh:gregory	Ngokwekhalenda KaGregorian
+xh:japanese	IJapanese Calendar
+xh:roc	I-Minguo Calendar
+xh:buddhist	Ikhalenda yamaBhuda
+xh:ethiopic	I-Ethiopic Calendar
+xh:ethioaa	I-Ethiopic Amete Alem Calendar
+xh:coptic	I-Coptic Calendar
+xh:persian	I-Persian Calendar
+xh:islamic-civil	I-Hijri Calendar (tabular, civil epoch)
+xh:islamic-umalqura	I-Hijri Calendar (Umm al-Qura)
+xh:chinese	Ikhalenda yamaTshayina
+xh:dangi	IKhalenda yesiDangi
+xh:hebrew	IKhalenda yamaHebhere
+xnr:iso8601	आईएसओ-8601 कैलेंडर
+xnr:gregory	ग्रेगोरियन कैलेंडर
+xnr:japanese	जापानी पंचांग
+xnr:roc	चीनी गणतंत्र पंचांग
+xnr:buddhist	बौद्ध पंचांग
+xnr:ethiopic	इथियोपिक कैलेंडर
+xnr:indian	भारतीय रास्टरिया कैलेंडर
+xnr:persian	फ़ारसी कैलेंडर
+xnr:islamic-civil	इस्लामी नागरिक पंचांग
+xnr:chinese	चीनी पंचांग
+xnr:dangi	दांगी कैलेंडर
+xnr:hebrew	हिब्रू पंचांग
+yi:gregory	גרעגארישער קאַלענדאַר
+yo:iso8601	Kàlẹ́ńdà ISO-8601
+yo:gregory	Kàlẹ́ńdà Gregory
+yo:japanese	Kàlẹ́ńdà ti Jàpánù
+yo:roc	Kàlẹ́ńdà Minguo
+yo:buddhist	Kàlẹ́ńdà Buddhist
+yo:ethiopic	Kàlẹ́ńdà Ẹtíópíìkì
+yo:ethioaa	Èdè Kalenda Alem Amete tio Etiopia
+yo:coptic	Èdè Kopti
+yo:persian	Kàlẹ́ńdà Pásíànù
+yo:islamic-civil	Kàlẹ́ńdà ti Musulumi
+yo:islamic-umalqura	Kàlẹ́ńdà Musulumi
+yo:chinese	Kàlẹ́ńdà ti Ṣáìnà
+yo:dangi	Kàlẹ́ńdà dangi
+yo:hebrew	Kàlẹ́ńdà Hébérù
+yrl:iso8601	Akayupawa ISSO-8601
+yrl:gregory	Akayupawa Greguriuwara
+yrl:japanese	Akayupawa Nipõwara
+yrl:roc	Akayupawa Xina Repúbirikawara
+yrl:buddhist	Akayupawa Budasuera
+yrl:ethiopic	Akayupawa Etíupi
+yrl:ethioaa	Akayupawa Amete Alem Etiupiwara
+yrl:coptic	Akayupawa Kupitiku
+yrl:indian	Akayupawa Tetãmapawa Ĩdiawara
+yrl:persian	Akayupawa Persiyawara
+yrl:chinese	Akayupawa Xinawara
+yrl:dangi	Akayupawa Dãgi
+yrl:hebrew	Akayupawa Yudeu
+yue:iso8601	公曆 (元年)
+yue:gregory	公曆
+yue:japanese	日本曆
+yue:roc	民國曆
+yue:buddhist	佛曆
+yue:ethiopic	埃塞俄比亞曆
+yue:ethioaa	埃塞俄比亞阿美德阿萊姆曆
+yue:coptic	科普特曆
+yue:indian	印度國曆
+yue:persian	波斯曆
+yue:islamic-civil	伊斯蘭民用曆 (表格式)
+yue:islamic-umalqura	伊斯蘭曆 (烏姆庫拉)
+yue:chinese	農曆
+yue:dangi	檀紀曆
+yue:hebrew	希伯來曆
+zgh:gregory	ⴰⵙⵎⵍⵓⵙⵙⴰⵏ ⴰⴳⵔⵉⴳⵓⵔ
+zgh:ethiopic	ⴰⵙⵎⵍⵓⵙⵙⴰⵏ ⵏ ⵉⵜⵢⵓⴱⵢⴰ
+zgh:coptic	ⴰⵙⵎⵍⵓⵙⵙⴰⵏ ⴰⵇⴱⵟⵉ
+zh:iso8601	国际标准历法
+zh:gregory	公历
+zh:japanese	和历
+zh:roc	民国纪年
+zh:buddhist	佛历
+zh:ethiopic	埃塞俄比亚历
+zh:ethioaa	埃塞俄比亚阿米特阿莱姆日历
+zh:coptic	科普特历
+zh:indian	印度国定历
+zh:persian	波斯历
+zh:islamic-civil	表格式伊斯兰历（民用纪元）
+zh:islamic-tbla	表格式伊斯兰历（天文纪元）
+zh:islamic-umalqura	伊斯兰历（乌姆库拉）
+zh:chinese	农历
+zh:dangi	檀纪历
+zh:hebrew	希伯来历
+zu:iso8601	Ikhalenda le-ISO-8601
+zu:gregory	ikhalenda lesi-Gregorian
+zu:japanese	Ikhalenda lesi-Japanese
+zu:roc	Ikhalenda lesi-Minguo
+zu:buddhist	ikhalenda lesi-Buddhist
+zu:ethiopic	Ikhalenda lesi-Ethiopic
+zu:ethioaa	i-Ethiopic Amete Alem Calender
+zu:coptic	i-Coptic Calender
+zu:indian	i-Indian National Calender
+zu:persian	Ikhalenda lesi-Persian
+zu:islamic-civil	Ikhalenda lesiHijri (tabular, civil epoch)
+zu:islamic-umalqura	Ikhalenda lesiHijri (Umm al-Qura))
+zu:chinese	Ikhalenda lesi-Chinese
+zu:dangi	Ikhalenda lesi-Dangi
+zu:hebrew	Ikhalenda lesi-Hebrew

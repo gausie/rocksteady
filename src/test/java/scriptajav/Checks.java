@@ -363,6 +363,9 @@ public class Checks {
             "let a=new"
                 + " Uint8Array([4]);a.constructor={[Symbol.species]:Uint16Array};a.map(x=>x+256)[0];"));
     eq("1,2", eval("new Uint8Array([1,2]).toLocaleString('en-US');"));
+    eq("sr-Latn", eval("Intl.getCanonicalLocales('sh')[0];"));
+    eq("en-t-k0-qwertz-m0-din", eval("Intl.getCanonicalLocales('en-t-m0-din-k0-qwertz')[0];"));
+    eq("Buddhist Calendar", eval("new Intl.DisplayNames('en',{type:'calendar'}).of('buddhist');"));
     eq("few", eval("new Intl.PluralRules('ar').select(3);"));
     eq(true, eval("new Intl.Collator('en',{numeric:true}).compare('9','10')<0;"));
     eq(true, eval("new Intl.Collator('en',{collation:'emoji'}).compare('😀','😃')<0;"));
