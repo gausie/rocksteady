@@ -167,6 +167,15 @@ final class DateValue extends Obj {
     ctor.properties.put("prototype", proto);
     proto.properties.put("constructor", ctor);
     proto.setAttributes("constructor", Attributes.METHOD);
+    r.method(
+        proto,
+        "toTemporalInstant",
+        0,
+        (s, a) -> {
+          double millis = date(s).time;
+          if (!Double.isFinite(millis)) throw new Error("RangeError", "Invalid time value");
+          return r.temporal().fromDate((long) millis);
+        });
     r.method(ctor, "now", 0, (s, a) -> (double) System.currentTimeMillis());
     r.method(ctor, "parse", 1, (s, a) -> parse(string(arg(a, 0))));
     r.method(ctor, "UTC", 7, (s, a) -> construct(a, true));

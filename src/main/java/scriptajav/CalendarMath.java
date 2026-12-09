@@ -243,7 +243,7 @@ enum CalendarMath {
   }
 
   private static final LocalDate[] TRANSITIONS = {
-    LocalDate.of(1868, 9, 8),
+    LocalDate.of(1868, 1, 1),
     LocalDate.of(1912, 7, 30),
     LocalDate.of(1926, 12, 25),
     LocalDate.of(1989, 1, 8),
@@ -255,7 +255,8 @@ enum CalendarMath {
     return switch (this) {
       case ISO8601, CHINESE, DANGI -> null;
       case JAPANESE, GREGORY -> {
-        if (this == JAPANESE)
+        // Modern era labels begin with the Gregorian reform in Meiji 6.
+        if (this == JAPANESE && y >= 1873)
           for (int i = TRANSITIONS.length - 1; i >= 0; i--)
             if (!date.isBefore(TRANSITIONS[i])) yield ERAS.get(i);
         yield y > 0 ? "ce" : "bce";
@@ -279,6 +280,13 @@ enum CalendarMath {
   }
 
   int year(String era, int n) {
+    if (this == JAPANESE || this == GREGORY)
+      era =
+          switch (era) {
+            case "ad" -> "ce";
+            case "bc" -> "bce";
+            default -> era;
+          };
     if (this == JAPANESE && ERAS.contains(era))
       return n + TRANSITIONS[ERAS.indexOf(era)].getYear() - 1;
     if (this == ETHIOPIC && era.equals("aa")) return n - 5500;

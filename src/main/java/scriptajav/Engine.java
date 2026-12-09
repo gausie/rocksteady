@@ -4262,7 +4262,7 @@ public final class Engine {
       defer("Proxy Reflect", () -> Reflection.install(this));
       defer("JSON", () -> Json.install(this));
       defer("Intl", this::international);
-      defer("Temporal", () -> new Temporal(this));
+      defer("Temporal", this::temporal);
       defer("RegExp", this::regexes);
       defer("Date", () -> DateValue.install(this));
       bind("Infinity", Double.POSITIVE_INFINITY);
@@ -4364,6 +4364,13 @@ public final class Engine {
         symbol.properties.put(name, key);
         symbol.setAttributes(name, Attributes.FIXED);
       }
+    }
+
+    private Temporal temporal;
+
+    Temporal temporal() {
+      if (temporal == null) temporal = new Temporal(this);
+      return temporal;
     }
 
     private Intl international;

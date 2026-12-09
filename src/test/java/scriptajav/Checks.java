@@ -363,6 +363,14 @@ public class Checks {
             "let a=new"
                 + " Uint8Array([4]);a.constructor={[Symbol.species]:Uint16Array};a.map(x=>x+256)[0];"));
     eq("1,2", eval("new Uint8Array([1,2]).toLocaleString('en-US');"));
+    eq(
+        "2024-03-10T00:00:00Z",
+        eval("new Date('2024-03-10T00:00:00Z').toTemporalInstant().toString();"));
+    eq(
+        "P1D",
+        eval(
+            "let t=Temporal.ZonedDateTime.from('2024-03-10T00:00[America/New_York]');t.until(t.add({hours:23}),{largestUnit:'day'}).toString();"));
+    eq("ce", eval("Temporal.PlainDate.from('1872-12-31[u-ca=japanese]').era;"));
     eq("sr-Latn", eval("Intl.getCanonicalLocales('sh')[0];"));
     eq("en-t-k0-qwertz-m0-din", eval("Intl.getCanonicalLocales('en-t-m0-din-k0-qwertz')[0];"));
     eq("Buddhist Calendar", eval("new Intl.DisplayNames('en',{type:'calendar'}).of('buddhist');"));

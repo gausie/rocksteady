@@ -209,6 +209,10 @@ final class Temporal {
     return CalendarMath.parse(s);
   }
 
+  Value fromDate(long millis) {
+    return at(INS, Instant.ofEpochMilli(millis), UTC);
+  }
+
   private Value at(String kind, Instant epoch, TimeZoneId zone) {
     if (ns(epoch).abs().compareTo(MAX) > 0) throw range();
     return new Value(r, prototypes.get(kind), kind, zone.local(epoch), zone, epoch, null);
@@ -742,6 +746,7 @@ final class Temporal {
       k = ZDT;
     }
     if (k.equals(ZDT)) {
+      if (offset == null && prior != null) offset = z.offset(prior.epoch, false);
       Instant result = resolve(dt, z, disambiguation);
       if (offset != null) {
         long off = offsetNanos(offset);
@@ -1137,10 +1142,13 @@ final class Temporal {
     if (k.equals(ZDT) && large < 4 && !t.zone.equivalent(other.zone)) throw range();
     if (t.cal != other.cal) throw range();
     if (k.equals(YM)) {
+      if (firstDay(t.cal, t.dt).equals(firstDay(other.cal, other.dt)))
+        return duration(new long[10]);
       checkDate(firstDay(t.cal, t.dt).toLocalDate());
       checkDate(firstDay(other.cal, other.dt).toLocalDate());
     }
     BigInteger delta = stamp(other).subtract(stamp(t));
+    LocalDateTime anchor = t.dt;
     long months = 0, years = 0;
     if (large <= 1) {
       LocalDateTime shifted;
@@ -1183,6 +1191,8 @@ final class Temporal {
         long retained = small == 0 ? 0 : years;
         long near = blocks * inc;
         BigInteger rem = stamp(other).subtract(calendarStamp(t, retained, small, near));
+        if (inc > 1 && rem.signum() == 0)
+          calendarStamp(t, retained, small, near + (delta.signum() < 0 ? -inc : inc));
         if (rem.signum() != 0) {
           int sign = delta.signum();
           if (sign != 0) {
@@ -1210,10 +1220,14 @@ final class Temporal {
         }
         return duration(v);
       }
+      anchor = shifted;
       delta =
           stamp(other)
               .subtract(
                   ns(k.equals(ZDT) ? t.zone.instant(shifted) : shifted.toInstant(ZoneOffset.UTC)));
+    }
+    if (k.equals(ZDT) && large <= 3) {
+      return zonedBalance(t, other, anchor, dir, small, large, inc, mode, years, months);
     }
     int start = large <= 1 && small != 2 ? 3 : Math.max(2, large);
     long[] v =
@@ -1225,7 +1239,87 @@ final class Temporal {
             start);
     v[0] = years * dir;
     v[1] = months * dir;
+    if (large <= 1 && small > 3) carryRoundedMonth(t, anchor, large, dir, v);
     return duration(v);
+  }
+
+  private static void carryRoundedMonth(
+      Value t, LocalDateTime anchor, int large, int dir, long[] fields) {
+    if (fields[3] == 0 || t.cal != ISO8601) return;
+    int sign = Long.signum(fields[3]);
+    LocalDate next = t.dt.toLocalDate().plusMonths(dir * (12 * fields[0] + fields[1] + sign));
+    if (anchor.toLocalDate().plusDays(fields[3] * dir).equals(next)) {
+      fields[3] = 0;
+      fields[1] += sign;
+      if (large == 0) {
+        fields[0] += fields[1] / 12;
+        fields[1] %= 12;
+      }
+    }
+  }
+
+  private static BigInteger zonedPoint(Value t, LocalDateTime anchor, long days) {
+    // Preserve the original side of an overlap when no calendar units were added.
+    if (days == 0 && anchor.equals(t.dt)) return stamp(t);
+    return ns(t.zone.instant(anchor.plusDays(days)));
+  }
+
+  private Value zonedBalance(
+      Value t,
+      Value other,
+      LocalDateTime anchor,
+      int dir,
+      int small,
+      int large,
+      long inc,
+      String mode,
+      long years,
+      long months) {
+    BigInteger end = stamp(other);
+    int sign = end.compareTo(stamp(t));
+    if (sign == 0) sign = 1;
+    long days = ChronoUnit.DAYS.between(anchor, other.dt);
+    long stride = small <= 3 ? inc * (small == 2 ? 7 : 1) : 1;
+    days = days / stride * stride;
+    BigInteger near = zonedPoint(t, anchor, days);
+    if (near.compareTo(end) == sign) {
+      days -= sign * stride;
+      near = zonedPoint(t, anchor, days);
+    }
+    BigInteger rest = end.subtract(near).multiply(BigInteger.valueOf(dir));
+    if (small != 9 || inc != 1) {
+      BigInteger far = zonedPoint(t, anchor, days + sign * stride);
+      if (far.abs().compareTo(MAX) > 0) throw range();
+      BigInteger width = far.subtract(near).abs();
+      if (small <= 3) {
+        if (width.signum() == 0) throw range();
+        BigInteger count = BigInteger.valueOf(dir * (days / stride));
+        days =
+            round(width.multiply(count).add(rest), width, mode).divide(width).longValueExact()
+                * dir
+                * stride;
+        rest = BigInteger.ZERO;
+      } else {
+        BigInteger step = BigInteger.valueOf(SCALE[small]).multiply(BigInteger.valueOf(inc));
+        rest = round(rest, step, mode);
+        if (rest.abs().compareTo(width) >= 0) {
+          days += sign;
+          rest =
+              round(
+                  rest.subtract(far.subtract(near).multiply(BigInteger.valueOf(dir))), step, mode);
+        }
+      }
+    }
+    long[] fields = balance(rest, 4);
+    fields[0] = years * dir;
+    fields[1] = months * dir;
+    if (large == 2 || small == 2) {
+      fields[2] = days / 7 * dir;
+      days %= 7;
+    }
+    fields[3] = days * dir;
+    if (large <= 1 && small > 3) carryRoundedMonth(t, anchor, large, dir, fields);
+    return duration(fields);
   }
 
   private Value relativeTo(Object opts) {
@@ -1409,13 +1503,16 @@ final class Temporal {
       case "toZonedDateTime":
         {
           TimeZoneId z;
+          boolean startOfDay = k.equals(DATE);
           LocalDateTime d = t.dt;
           if (k.equals(DATE) && x instanceof Obj o && !(x instanceof Value)) {
             z = zone(r.read(o, "timeZone"));
             Object time = r.read(o, "plainTime");
+            startOfDay = time == UNDEFINED;
             if (time != UNDEFINED)
               d = d.toLocalDate().atTime(from(TIME, time, UNDEFINED).dt.toLocalTime());
           } else z = zone(x);
+          if (startOfDay) return at(ZDT, z.start(d.toLocalDate()), z).calendarIs(t.cal);
           return at(ZDT, resolve(d, z, k.equals(DT) ? disambiguation(y) : "compatible"), z)
               .calendarIs(t.cal);
         }
@@ -1451,6 +1548,8 @@ final class Temporal {
         {
           if (k.equals(ZDT) && name.equals("toPlainDateTime"))
             return plain(DT, t.dt).calendarIs(t.cal);
+          if (k.equals(ZDT) && x == UNDEFINED)
+            return at(ZDT, dayStart(t, 0), t.zone).calendarIs(t.cal);
           LocalTime time =
               x == UNDEFINED ? LocalTime.MIDNIGHT : from(TIME, x, UNDEFINED).dt.toLocalTime();
           LocalDateTime d = t.dt.toLocalDate().atTime(time);
