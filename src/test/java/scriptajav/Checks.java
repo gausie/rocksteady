@@ -822,6 +822,12 @@ public class Checks {
     eq(true, eval("let s=Symbol('a');Object(s)[Symbol.toPrimitive]()===s;"));
     eq("ba", eval("'ab'.replace(/(?<α>a)(?<β>b)/u,'$<β>$<α>');"));
     eq("b", eval("/(?<x>a)|(?<x>b)/.exec('b').groups.x;"));
+    eq("a", eval("/(a)/.test('bat');RegExp.$1;"));
+    eq("b", eval("let r=/a/; r.compile('b'); r.exec('abc')[0];"));
+    eq(0d, eval("let r=/./gu; r.lastIndex=1; r.exec('😀').index;"));
+    eq("\\x61\\x2d\\.", eval("RegExp.escape('a-.');"));
+    eq(true, eval("/[\\d-a]/.test('-');"));
+    eq(false, eval("/x$/.test('x\\n');"));
     fails("SyntaxError", () -> eval("new RegExp('(?<x>a)(?:(?<x>b)|c)');"));
     eq(
         "1,2,1,2,1,2",

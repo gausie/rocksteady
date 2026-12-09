@@ -39,8 +39,9 @@ final class Regex extends Obj {
     }
   }
 
-  private final Literal literal;
-  private final Pattern pattern;
+  private Literal literal;
+  private boolean legacyEnabled = true;
+  private Pattern pattern;
 
   // Legacy ignoreCase folds one UTF-16 unit and never maps non-ASCII to ASCII.
   private static final class LegacyCase {
@@ -56,25 +57,173 @@ final class Regex extends Obj {
   }
 
   // Java capture names have a smaller alphabet than ECMAScript identifiers.
-  private final Map<String, String> groupNames;
+  private Map<String, String> groupNames;
 
   private String translate(String source, boolean unicode, boolean ignoreCase) {
     StringBuilder out = new StringBuilder();
     Map<String, List<String>> aliases = !source.contains("(?<") ? Map.of() : new HashMap<>();
+    int captures = -1, literalDash = -1, opened = 0;
     boolean cls = false;
+    int modes = (flag('m') ? 1 : 0) | (flag('s') ? 2 : 0) | (ignoreCase ? 4 : 0);
+    ArrayDeque<Integer> scopes = null;
     for (int i = 0; i < source.length(); i++) {
       char c = source.charAt(i);
+      if (!cls) {
+        if (c == '(') {
+          if (scopes == null) scopes = new ArrayDeque<>();
+          scopes.push(modes);
+          if (source.startsWith("(?", i)) {
+            boolean adding = true;
+            for (int j = i + 2; j < source.length(); j++) {
+              char flag = source.charAt(j);
+              if (flag == '-') {
+                adding = false;
+                continue;
+              }
+              int bit =
+                  switch (flag) {
+                    case 'm' -> 1;
+                    case 's' -> 2;
+                    case 'i' -> 4;
+                    default -> 0;
+                  };
+              if (bit == 0) break;
+              modes = adding ? modes | bit : modes & ~bit;
+            }
+          }
+        } else if (c == ')' && scopes != null && !scopes.isEmpty()) modes = scopes.pop();
+        else if (c == '.') {
+          out.append((modes & 2) != 0 ? "(?s:.)" : "[^\\r\\n\\x{2028}\\x{2029}]");
+          continue;
+        } else if (c == '$') {
+          out.append((modes & 1) != 0 ? "(?=\\z|[\\r\\n\\x{2028}\\x{2029}])" : "\\z");
+          continue;
+        } else if (c == '^') {
+          out.append((modes & 1) != 0 ? "(?:\\A|(?<=[\\r\\n\\x{2028}\\x{2029}]))" : "\\A");
+          continue;
+        }
+        ignoreCase = (modes & 4) != 0;
+      }
+      if (!cls
+          && c == '('
+          && (!source.startsWith("(?", i)
+              || source.startsWith("(?<", i)
+                  && !source.startsWith("(?<=", i)
+                  && !source.startsWith("(?<!", i))) opened++;
       if (c == '[' && flag('v')) {
         i = new UnicodeSets(source, i, ignoreCase).appendClass(out);
         continue;
       }
       if (c == 92 && i + 1 < source.length()) {
         char next = source.charAt(++i);
-        if (next == '0'
-            && (i + 1 == source.length()
-                || source.charAt(i + 1) < '0'
-                || source.charAt(i + 1) > '9')) {
-          out.append((char) 92).append("x00");
+        if (unicode && !cls && next == 'Z') {
+          out.append("(?=\\z|(?:\\r\\n?|(?<!\\r)\\n|[\\x{2028}\\x{2029}])\\z)");
+          continue;
+        }
+        if (unicode && ignoreCase) {
+          if (next == 'w' || next == 'W') {
+            out.append(next == 'w' ? "[\\wſK]" : "[^\\wſK]");
+            continue;
+          }
+          if (!cls && (next == 'b' || next == 'B')) {
+            String boundary = "(?:(?<=[\\wſK])(?![\\wſK])|(?<![\\wſK])(?=[\\wſK]))";
+            out.append(next == 'b' ? boundary : "(?!" + boundary + ")");
+            continue;
+          }
+        }
+        if (cls
+            && unicode
+            && "wWdDsS".indexOf(next) >= 0
+            && ((i > 2
+                    && source.charAt(i - 2) == '-'
+                    && source.charAt(i - 3) != '['
+                    && source.charAt(i - 3) != '-')
+                || (i + 2 < source.length()
+                    && source.charAt(i + 1) == '-'
+                    && source.charAt(i + 2) != ']'
+                    && source.charAt(i + 2) != '-'))) throw syntax();
+        if (cls
+            && !unicode
+            && "sSwWdD".indexOf(next) >= 0
+            && i + 1 < source.length()
+            && source.charAt(i + 1) == '-') {
+          // In legacy classes a set escape cannot be a range endpoint.
+          literalDash = i + 1;
+        }
+        if (next == 's' || next == 'S') {
+          out.append(next == 's' ? "[" : "[^")
+              .append(
+                  "\\x09-\\x0d\\x20\\xa0\\x{1680}\\x{2000}-\\x{200a}\\x{2028}\\x{2029}\\x{202f}\\x{205f}\\x{3000}\\x{feff}]");
+          continue;
+        }
+        if (cls && next == 'b') {
+          out.append("\\x08");
+          continue;
+        }
+        if (next >= '0' && next <= '9' && (!unicode || next == '0')) {
+          if (!cls && next != '0') {
+            if (captures < 0) captures = RegexSyntax.structure(source, false, false);
+            int n = next - '0';
+            for (int j = i + 1; j < source.length() && n <= captures; j++) {
+              char d = source.charAt(j);
+              if (d < '0' || d > '9') break;
+              n = n * 10 + d - '0';
+            }
+            if (n <= captures) {
+              // A forward reference succeeds with an empty match.
+              if (n > opened) {
+                while (i + 1 < source.length()
+                    && source.charAt(i + 1) >= '0'
+                    && source.charAt(i + 1) <= '9') i++;
+                out.append("(?:)");
+              } else out.append(c).append(next);
+              continue;
+            }
+          }
+          if (next >= '8') {
+            out.append(next);
+            continue;
+          }
+          int value = next - '0';
+          for (int j = 0; j < 2 && value < 32 && i + 1 < source.length(); j++) {
+            char d = source.charAt(i + 1);
+            if (d < '0' || d > '7') break;
+            value = value * 8 + d - '0';
+            i++;
+          }
+          out.append("\\x{").append(Integer.toHexString(value)).append('}');
+          continue;
+        }
+        if (!unicode) {
+          if (next == 'c') {
+            char control = i + 1 < source.length() ? source.charAt(i + 1) : 0;
+            if (control >= 'A' && control <= 'Z'
+                || control >= 'a' && control <= 'z'
+                || cls && (control == '_' || control >= '0' && control <= '9')) {
+              out.append("\\x{").append(Integer.toHexString(control % 32)).append('}');
+              i++;
+            } else out.append("\\\\c");
+            continue;
+          }
+          if (next == 'x' || next == 'u') {
+            int count = next == 'x' ? 2 : 4;
+            boolean valid = i + count < source.length();
+            for (int j = 1; valid && j <= count; j++)
+              valid = Character.digit(source.charAt(i + j), 16) >= 0;
+            if (!valid) {
+              out.append(next);
+              continue;
+            }
+          } else if ("dDwWbfnrtv".indexOf(next) < 0
+              && !(next == 'B' && !cls)
+              && !(next == 'k' && !cls && source.contains("(?<"))
+              && Character.isLetter(next)) {
+            out.append(next);
+            continue;
+          }
+        }
+        if (next == 'v') {
+          out.append("\\x0b");
           continue;
         }
         if (!cls && next == 'k' && source.startsWith("<", i + 1)) {
@@ -95,17 +244,6 @@ final class Regex extends Obj {
             continue;
           }
         }
-        if (cls
-            && unicode
-            && "wWdDsS".indexOf(next) >= 0
-            && ((i > 2
-                    && source.charAt(i - 2) == '-'
-                    && source.charAt(i - 3) != '['
-                    && source.charAt(i - 3) != '-')
-                || (i + 2 < source.length()
-                    && source.charAt(i + 1) == '-'
-                    && source.charAt(i + 2) != ']'
-                    && source.charAt(i + 2) != '-'))) throw syntax();
         if (unicode
             && (next == 'p' || next == 'P' || next == 'u')
             && source.startsWith("{", i + 1)) {
@@ -144,6 +282,18 @@ final class Regex extends Obj {
         out.append("(?s:.)");
         i += 2;
       } else {
+        if (!unicode
+            && !cls
+            && c == '{'
+            && !RegexSyntax.COUNT.matcher(source).region(i, source.length()).lookingAt())
+          out.append((char) 92);
+        if (cls
+            && !unicode
+            && c == '-'
+            && (i == literalDash
+                || i + 2 < source.length()
+                    && source.charAt(i + 1) == 92
+                    && "sSwWdD".indexOf(source.charAt(i + 2)) >= 0)) out.append((char) 92);
         if (c == '[' && cls) out.append((char) 92);
         if (c == '[') cls = true;
         if (c == ']') cls = false;
@@ -290,8 +440,14 @@ final class Regex extends Obj {
       Pattern.compile("\\^" + "[\\\\]([pP])[{]([A-Za-z_0-9=]+)[}][+]\\$");
 
   private Object exec(String text, boolean test) {
-    boolean update = flag('g') || flag('y');
     int start = Math.max(0, integer(get("lastIndex")));
+    // ToLength may have called compile() through user code.
+    boolean update = flag('g') || flag('y');
+    if (update
+        && (flag('u') || flag('v'))
+        && start > 0
+        && start < text.length()
+        && Character.isSurrogatePair(text.charAt(start - 1), text.charAt(start))) start--;
     if (test
         && !update
         && !flag('m')
@@ -308,11 +464,13 @@ final class Regex extends Obj {
           if (set.get(cp) == negative) return false;
           i += Character.charCount(cp);
         }
+        if (!text.isEmpty()) owner.regexLegacy.update(text, null, legacyEnabled);
         return !text.isEmpty();
       }
     }
     Matcher m = find(text, update ? start : 0, flag('y'));
     if (update) index(m == null ? 0 : m.end());
+    if (m != null) owner.regexLegacy.update(text, m, legacyEnabled);
     if (test) return m != null;
     if (m == null) return null;
     return result(m, text);
@@ -617,11 +775,134 @@ final class Regex extends Obj {
         });
   }
 
+  // Keep the last match in its realm. Materialize captured substrings on demand.
+  static final class Legacy {
+    private String input = "", text = "";
+    private Matcher match;
+    private boolean valid = true;
+
+    void update(String value, Matcher result, boolean enabled) {
+      valid = enabled;
+      input = text = enabled ? value : "";
+      match = enabled ? result : null;
+    }
+
+    String get(String name) {
+      if (name.equals("input")) return input;
+      if (!valid) throw invalid();
+      if (match == null) return name.equals("lastMatch") ? text : "";
+      return switch (name) {
+        case "leftContext" -> text.substring(0, match.start());
+        case "rightContext" -> text.substring(match.end());
+        case "lastMatch" -> text.substring(match.start(), match.end());
+        default -> {
+          int i = name.equals("lastParen") ? match.groupCount() : name.charAt(1) - '0';
+          yield i == 0 || i > match.groupCount() || match.start(i) < 0
+              ? ""
+              : text.substring(match.start(i), match.end(i));
+        }
+      };
+    }
+
+    void property(Realm r, Builtin c, String slot, String key) {
+      Builtin getter =
+          new Builtin(
+              r,
+              "get " + key,
+              0,
+              (self, args) -> {
+                if (self != c) throw invalid();
+                return get(slot);
+              });
+      Builtin setter =
+          slot.equals("input")
+              ? new Builtin(
+                  r,
+                  "set " + key,
+                  1,
+                  (self, args) -> {
+                    if (self != c) throw invalid();
+                    input = string(arg(args, 0));
+                    return UNDEFINED;
+                  })
+              : null;
+      c.properties.put(key, new Accessor(getter, setter));
+      c.setAttributes(key, Attributes.INFO);
+    }
+  }
+
+  private static String escape(Object input) {
+    if (!(input instanceof String text)) throw new Error("TypeError", "Expected a string");
+    StringBuilder result = new StringBuilder(text.length());
+    for (int i = 0; i < text.length(); ) {
+      int cp = text.codePointAt(i);
+      int control = "\t\n\013\f\r".indexOf(cp);
+      if (control >= 0) result.append('\\').append("tnvfr".charAt(control));
+      else if ("^$\\.*+?()[]{}|/".indexOf(cp) >= 0) result.append('\\').append((char) cp);
+      else if (i == 0 && cp < 128 && Character.isLetterOrDigit(cp)
+          || ",-=<>#&!%:;@~'\"".indexOf(cp) >= 0
+          || cp == 96
+          || Character.isSpaceChar(cp)
+          || cp == 0xfeff
+          || cp >= 0xd800 && cp <= 0xdfff) {
+        if (cp < 256) result.append("\\x").append(HexFormat.of().toHexDigits((byte) cp));
+        else result.append("\\u").append(HexFormat.of().toHexDigits((char) cp));
+      } else result.appendCodePoint(cp);
+      i += Character.charCount(cp);
+    }
+    return result.toString();
+  }
+
   static void install(Realm r, Obj p) {
     Builtin c = new Builtin(r, "RegExp", 2, (s, a) -> construct(r, arg(a, 0), arg(a, 1), true));
-    c.construct = (s, a) -> construct(r, arg(a, 0), arg(a, 1), false);
+    c.construct =
+        (TargetConstructor)
+            (s, a) -> {
+              Obj proto = p;
+              if (s instanceof Obj target && target != c) {
+                if (r.read(target, "prototype") instanceof Obj o) proto = o;
+                else {
+                  Realm fallback = Realm.functionRealm(target);
+                  fallback.regexes();
+                  proto = fallback.regexPrototype;
+                }
+              }
+              Regex out = (Regex) construct(r, arg(a, 0), arg(a, 1), false);
+              out.prototype = proto;
+              out.legacyEnabled = s == UNDEFINED || s == c;
+              return out;
+            };
+    Legacy legacy = r.regexLegacy = new Legacy();
+    for (String[] pair :
+        new String[][] {
+          {"input", "$_"},
+          {"lastMatch", "$&"},
+          {"lastParen", "$+"},
+          {"leftContext", "$`"},
+          {"rightContext", "$'"}
+        }) {
+      for (String key : pair) legacy.property(r, c, pair[0], key);
+    }
+    for (int i = 1; i <= 9; i++) legacy.property(r, c, "$" + i, "$" + i);
+    r.method(
+        p,
+        "compile",
+        2,
+        (self, args) -> {
+          Regex rx = require(self);
+          if (rx.owner != r || !rx.legacyEnabled) throw invalid();
+          Object src = arg(args, 0), flags = arg(args, 1);
+          if (src instanceof Regex && flags != UNDEFINED) throw invalid();
+          Regex next = create(r, src, flags);
+          rx.literal = next.literal;
+          rx.pattern = next.pattern;
+          rx.groupNames = next.groupNames;
+          rx.index(0);
+          return rx;
+        });
     r.regexpConstructor = c;
     r.install("RegExp", c);
+    r.method(c, "escape", 1, (self, args) -> escape(arg(args, 0)));
     c.properties.put("prototype", p);
     p.properties.put("constructor", c);
     p.setAttributes("constructor", Attributes.METHOD);

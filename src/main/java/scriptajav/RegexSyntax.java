@@ -115,7 +115,7 @@ final class RegexSyntax {
     return decoded.toString();
   }
 
-  private static final java.util.regex.Pattern COUNT =
+  static final java.util.regex.Pattern COUNT =
       java.util.regex.Pattern.compile("[{]([0-9]++)(?:,([0-9]*+))?[}]");
 
   private static boolean digits(char c) {
@@ -144,7 +144,7 @@ final class RegexSyntax {
 
   // Check the grammar before lowering. A Java Pattern failure by itself is
   // insufficient evidence of a JavaScript early error.
-  private static void structure(String s, boolean unicode, boolean sets) {
+  static int structure(String s, boolean unicode, boolean sets) {
     ArrayDeque<Boolean> assertions = new ArrayDeque<>();
     Set<String> names = new HashSet<>();
     List<Integer> references = new ArrayList<>();
@@ -296,6 +296,7 @@ final class RegexSyntax {
         String name = groupName(s, i + 2, s.indexOf('>', i + 2));
         if (!names.contains(name)) reject("Unknown named reference");
       }
+    return captures;
   }
 
   static void validate(String source, String flags) {

@@ -928,6 +928,7 @@ public final class Engine {
         matchAllKey = new Symbol("Symbol.matchAll");
     Obj regexPrototype;
     Builtin regexpConstructor;
+    Regex.Legacy regexLegacy;
 
     void regexes() {
       if (regexPrototype == null) {
