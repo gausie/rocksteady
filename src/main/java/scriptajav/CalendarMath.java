@@ -201,6 +201,28 @@ enum CalendarMath {
   // TC39 Intl Era and MonthCode, NonISOMonthDayToISOReferenceDate, Table 6.
   // Search by ISO reference year, since the end of a lunar year can be in January.
   LocalDate referenceDate(String code, int day, boolean constrain) {
+    if (!eastAsian()) {
+      if (day < 1) throw invalid();
+      LocalDate ceiling = LocalDate.of(1972, 12, 31);
+      int y = fields(ceiling).year();
+      LocalDate best = null;
+      int longest = 0;
+      // Find the most recent occurrence, retaining the longest valid day
+      // for constrain. This spans the tabular Islamic and Hebrew leap cycles.
+      for (int i = 0; i < 40; i++, y--) {
+        if (this == HEBREW && code.equals("M05L") && months(y) != 13) continue;
+        int m = month(y, code, false);
+        int d = Math.min(day, length(y, m));
+        if (d <= longest) continue;
+        LocalDate candidate = date(y, m, d, false);
+        if (candidate.isAfter(ceiling)) continue;
+        if (d == day) return candidate;
+        longest = d;
+        best = candidate;
+      }
+      if (!constrain || best == null) throw invalid();
+      return best;
+    }
     if (!code.matches("M(0[1-9]|1[0-2])L?") || day < 1 || (!constrain && day > 30)) throw invalid();
     day = Math.min(day, 30);
     int n = Integer.parseInt(code.substring(1, 3));

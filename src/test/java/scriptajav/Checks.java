@@ -378,6 +378,10 @@ public class Checks {
         eval(
             "Temporal.Duration.from({nanoseconds:1e21}).subtract({nanoseconds:1e21}).nanoseconds;"));
     fails("RangeError", () -> eval("Temporal.Duration.from({nanoseconds:1e25});"));
+    eq("M06L", eval("Temporal.PlainDate.from('1987-07-26[u-ca=chinese]').monthCode;"));
+    eq(1d, eval("Temporal.PlainDate.from('2027-02-06[u-ca=chinese]').dayOfYear;"));
+    eq(1d, eval("Temporal.PlainDate.from('2030-02-03[u-ca=chinese]').dayOfYear;"));
+    eq(30d, eval("Temporal.PlainMonthDay.from({calendar:'hebrew',monthCode:'M05L',day:31}).day;"));
     eq("sr-Latn", eval("Intl.getCanonicalLocales('sh')[0];"));
     eq("en-t-k0-qwertz-m0-din", eval("Intl.getCanonicalLocales('en-t-m0-din-k0-qwertz')[0];"));
     eq("Buddhist Calendar", eval("new Intl.DisplayNames('en',{type:'calendar'}).of('buddhist');"));

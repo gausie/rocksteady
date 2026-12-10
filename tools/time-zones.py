@@ -23,6 +23,12 @@ def generate(directory):
 
     # Preserve same-territory links flattened to a different country by zic.
     names.update({
+        "Africa/Asmera": "Africa/Asmara",
+        "Africa/Timbuktu": "Africa/Bamako",
+        "America/Coral_Harbour": "America/Atikokan",
+        "America/Virgin": "America/St_Thomas",
+        "Antarctica/South_Pole": "Antarctica/McMurdo",
+        "Iceland": "Atlantic/Reykjavik",
         "Atlantic/Jan_Mayen": "Arctic/Longyearbyen",
         "Pacific/Truk": "Pacific/Chuuk",
         "Pacific/Yap": "Pacific/Chuuk",

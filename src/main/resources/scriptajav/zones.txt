@@ -4,7 +4,7 @@ Africa/Accra
 Africa/Addis_Ababa
 Africa/Algiers
 Africa/Asmara
-Africa/Asmera Africa/Nairobi
+Africa/Asmera Africa/Asmara
 Africa/Bamako
 Africa/Bangui
 Africa/Banjul
@@ -49,7 +49,7 @@ Africa/Nouakchott
 Africa/Ouagadougou
 Africa/Porto-Novo
 Africa/Sao_Tome
-Africa/Timbuktu Africa/Abidjan
+Africa/Timbuktu Africa/Bamako
 Africa/Tripoli
 Africa/Tunis
 Africa/Windhoek
@@ -95,7 +95,7 @@ America/Cayman
 America/Chicago
 America/Chihuahua
 America/Ciudad_Juarez
-America/Coral_Harbour America/Panama
+America/Coral_Harbour America/Atikokan
 America/Cordoba America/Argentina/Cordoba
 America/Costa_Rica
 America/Coyhaique
@@ -217,7 +217,7 @@ America/Tijuana
 America/Toronto
 America/Tortola
 America/Vancouver
-America/Virgin America/Puerto_Rico
+America/Virgin America/St_Thomas
 America/Whitehorse
 America/Winnipeg
 America/Yakutat
@@ -230,7 +230,7 @@ Antarctica/Mawson
 Antarctica/McMurdo
 Antarctica/Palmer
 Antarctica/Rothera
-Antarctica/South_Pole Pacific/Auckland
+Antarctica/South_Pole Antarctica/McMurdo
 Antarctica/Syowa
 Antarctica/Troll
 Antarctica/Vostok
@@ -499,7 +499,7 @@ GMT0 UTC
 Greenwich UTC
 HST Pacific/Honolulu
 Hongkong Asia/Hong_Kong
-Iceland Africa/Abidjan
+Iceland Atlantic/Reykjavik
 Indian/Antananarivo
 Indian/Chagos
 Indian/Christmas

@@ -534,6 +534,10 @@ final class Temporal {
     }
     constrain(opts);
     if (k.equals(YM)) dt = firstDay(cal, dt);
+    if (k.equals(MD) && cal != ISO8601) {
+      checkDate(date);
+      return referenceMonthDay(cal, date, true);
+    }
     if (k.equals(MD) && cal == ISO8601) dt = dt.withYear(1972);
     return plain(k, dt).calendarIs(cal);
   }
@@ -584,7 +588,7 @@ final class Temporal {
           && !v.kind.equals(TIME)
           && (!k.equals(TIME) || !v.kind.equals(DATE))) {
         boolean overflow = constrain(opts);
-        if (k.equals(MD) && v.cal.eastAsian())
+        if (k.equals(MD) && v.cal != ISO8601)
           return referenceMonthDay(v.cal, v.dt.toLocalDate(), overflow);
         return plain(
                 k,
@@ -735,8 +739,10 @@ final class Temporal {
       var priorDate = cal.fields(prior.dt.toLocalDate());
       code = cal.code(priorDate.year(), priorDate.month());
     }
-    if (md && cal.eastAsian() && !year && prior == null) {
-      if (month || code == null || !day) throw type();
+    if (md && cal != ISO8601 && !year) {
+      if (month) throw type();
+      if (code == null && prior != null) code = cal.code(fields[0], fields[1]);
+      if (code == null || !day && prior == null) throw type();
       return plain(MD, cal.referenceDate(code, fields[2], constrain).atStartOfDay())
           .calendarIs(cal);
     }
@@ -749,7 +755,7 @@ final class Temporal {
 
     if (cal != ISO8601) {
       LocalDate iso = cal.date(fields[0], fields[1], fields[2], constrain);
-      if (md && cal.eastAsian()) return referenceMonthDay(cal, iso, constrain);
+      if (md) return referenceMonthDay(cal, iso, constrain);
       fields[0] = iso.getYear();
       fields[1] = iso.getMonthValue();
       fields[2] = iso.getDayOfMonth();
@@ -1554,7 +1560,20 @@ final class Temporal {
           LocalDateTime d = t.dt;
           if (k.equals(MD) || k.equals(YM)) {
             Obj o = r.requireObject(x);
+            Integer eraDate = null;
+            if (k.equals(MD) && t.cal.hasEra()) {
+              Object rawEra = r.read(o, "era");
+              String era = rawEra == UNDEFINED ? null : string(rawEra);
+              Object rawYear = r.read(o, "eraYear");
+              Integer eraYear = rawYear == UNDEFINED ? null : field(rawYear);
+              if ((era == null) != (eraYear == null)) throw type();
+              if (era != null) eraDate = t.cal.year(era, eraYear);
+            }
             Object supplied = r.read(o, k.equals(MD) ? "year" : "day");
+            if (eraDate != null) {
+              if (supplied != UNDEFINED && field(supplied) != eraDate) throw range();
+              supplied = eraDate.doubleValue();
+            }
             if (supplied == UNDEFINED) throw type();
             if (t.cal != ISO8601) {
               var f = t.cal.fields(d.toLocalDate());
@@ -1574,7 +1593,7 @@ final class Temporal {
       case "toPlainTime":
         return plain(TIME, t.dt);
       case "toPlainMonthDay":
-        if (t.cal.eastAsian()) return referenceMonthDay(t.cal, t.dt.toLocalDate(), true);
+        if (t.cal != ISO8601) return referenceMonthDay(t.cal, t.dt.toLocalDate(), true);
         return plain(MD, t.cal == ISO8601 ? t.dt.withYear(1972) : t.dt).calendarIs(t.cal);
       case "toPlainYearMonth":
         return plain(YM, firstDay(t.cal, t.dt)).calendarIs(t.cal);
