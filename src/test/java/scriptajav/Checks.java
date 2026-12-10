@@ -853,6 +853,10 @@ public class Checks {
     eq(true, eval("let s=Symbol('a');Object(s)[Symbol.toPrimitive]()===s;"));
     eq("ba", eval("'ab'.replace(/(?<α>a)(?<β>b)/u,'$<β>$<α>');"));
     eq("b", eval("/(?<x>a)|(?<x>b)/.exec('b').groups.x;"));
+    eq("bbb", eval("/(?<=(b+))c/.exec('abbbc')[1];"));
+    eq(true, eval("/^(?:a|(b))+\\1$/.test('ba');"));
+    eq(1d, eval("let r=/./; r.test('a'); r.exec('😀')[0].length;"));
+    eq(true, eval("/[\\u0390]/iu.test('\\u1fd3');"));
     eq("a", eval("/(a)/.test('bat');RegExp.$1;"));
     eq("b", eval("let r=/a/; r.compile('b'); r.exec('abc')[0];"));
     eq(0d, eval("let r=/./gu; r.lastIndex=1; r.exec('😀').index;"));

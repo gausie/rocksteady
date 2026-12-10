@@ -164,6 +164,25 @@ final class UnicodeSets {
     }
   }
 
+  // Build equivalence classes once for literal atoms. Avoid scanning all mappings per atom.
+  private static final class Classes {
+    static final Map<Integer, String> equivalents = new HashMap<>();
+
+    static {
+      Map<Integer, StringBuilder> groups = new HashMap<>();
+      Folding.map.forEach(
+          (from, to) ->
+              groups
+                  .computeIfAbsent(to, k -> new StringBuilder().appendCodePoint(k))
+                  .appendCodePoint(from));
+      groups.forEach((cp, group) -> equivalents.put(cp, group.toString()));
+    }
+  }
+
+  static String equivalents(int cp) {
+    return Classes.equivalents.get(canonical(cp));
+  }
+
   private static int canonical(int cp) {
     return Folding.map.getOrDefault(cp, cp);
   }

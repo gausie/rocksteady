@@ -34,14 +34,42 @@ final class Regex extends Obj {
       if (sorted.length() != flags.length() || flags.contains("u") && flags.contains("v"))
         throw new Error("SyntaxError", "Invalid regular expression flags", Error.Origin.EARLY);
       flags = sorted.toString();
-      if (source.length() > 65536) throw new Error("RangeError", "Pattern too large");
+      if (source.length() > 65536 && compact(source, flags).length() > 65536)
+        throw new Error("RangeError", "Pattern too large");
       RegexSyntax.validate(source, flags);
     }
+  }
+
+  // Bound the compiled expression, allowing redundant zeroes in braced Unicode escapes.
+  private static String compact(String source, String flags) {
+    if (source.length() <= 65536 || !flags.contains("u") && !flags.contains("v")) return source;
+    StringBuilder out = new StringBuilder();
+    for (int i = 0; i < source.length(); i++) {
+      char c = source.charAt(i);
+      out.append(c);
+      if (out.length() > 65536) return source;
+      if (c != '\\' || i + 1 == source.length()) continue;
+      if (!source.startsWith("u{0", i + 1)) {
+        out.append(source.charAt(++i));
+        continue;
+      }
+      out.append("u{");
+      i += 2;
+      while (source.startsWith("00", i + 1)) i++;
+    }
+    return out.toString();
   }
 
   private Literal literal;
   private boolean legacyEnabled = true;
   private Pattern pattern;
+  private CapturePattern captures;
+  private boolean checkPairs;
+  private int compileFlags;
+  private static final Pattern CAPTURE_FEATURES =
+      Pattern.compile("\\\\[1-9]|\\)[+*?{]|\\(\\?<([=!])|\\\\k<");
+  private static final Pattern BIG_COUNT = Pattern.compile("[{][0-9]{10}");
+  private static final Pattern SURROGATE = Pattern.compile("\\\\[uU][dD][89a-fA-F]");
 
   // Legacy ignoreCase folds one UTF-16 unit and never maps non-ASCII to ASCII.
   private static final class LegacyCase {
@@ -59,7 +87,20 @@ final class Regex extends Obj {
   // Java capture names have a smaller alphabet than ECMAScript identifiers.
   private Map<String, String> groupNames;
 
-  private String translate(String source, boolean unicode, boolean ignoreCase) {
+  private static boolean folded(StringBuilder out, int cp, boolean unicode) {
+    if (unicode) {
+      String values = UnicodeSets.equivalents(cp);
+      if (values == null) return false;
+      out.append('[').append(values).append(']');
+      return true;
+    }
+    var variants = LegacyCase.variants.get(Character.toUpperCase((char) cp));
+    if (variants == null || variants.indexOf(String.valueOf((char) cp)) < 0) return false;
+    out.append('[').append(variants).append(']');
+    return true;
+  }
+
+  String translate(String source, boolean unicode, boolean ignoreCase) {
     StringBuilder out = new StringBuilder();
     Map<String, List<String>> aliases = !source.contains("(?<") ? Map.of() : new HashMap<>();
     int captures = -1, literalDash = -1, opened = 0;
@@ -116,8 +157,36 @@ final class Regex extends Obj {
       }
       if (c == 92 && i + 1 < source.length()) {
         char next = source.charAt(++i);
+        int digits = next == 'x' ? 2 : next == 'u' ? 4 : 0;
+        if (digits != 0 && i + digits < source.length()) {
+          int value = 0;
+          for (int j = 1; j <= digits; j++) {
+            int h = Character.digit(source.charAt(i + j), 16);
+            if (h < 0) {
+              value = -1;
+              break;
+            }
+            value = value * 16 + h;
+          }
+          if (value >= 0 && (!unicode && Character.isSurrogate((char) value))) {
+            out.append("\\x{").append(Integer.toHexString(value)).append('}');
+            i += digits;
+            continue;
+          }
+          if (value >= 128
+              && ignoreCase
+              && (!cls || source.charAt(i - 2) != '-' && !source.startsWith("-", i + digits + 1))
+              && folded(out, value, unicode)) {
+            i += digits;
+            continue;
+          }
+        }
+        if (unicode && next == 'c' && i + 1 < source.length()) {
+          out.append("\\x{").append(Integer.toHexString(source.charAt(++i) % 32)).append('}');
+          continue;
+        }
         if (unicode && !cls && next == 'Z') {
-          out.append("(?=\\z|(?:\\r\\n?|(?<!\\r)\\n|[\\x{2028}\\x{2029}])\\z)");
+          out.append("(?=\\z|(?:\\r\\n?|\\n|[\\x{2028}\\x{2029}])\\z)");
           continue;
         }
         if (unicode && ignoreCase) {
@@ -257,7 +326,11 @@ final class Regex extends Obj {
               UnicodeSets.property(value, next == 'P', ignoreCase).appendTo(out);
             else {
               if (prop == null) throw syntax();
-              prop.appendTo(out, next == 'P');
+              if (ignoreCase && next == 'P') {
+                var set = UnicodeSets.property(value, true, false);
+                set.fold();
+                set.appendTo(out);
+              } else prop.appendTo(out, next == 'P');
             }
           }
           i = end;
@@ -297,11 +370,16 @@ final class Regex extends Obj {
         if (c == '[' && cls) out.append((char) 92);
         if (c == '[') cls = true;
         if (c == ']') cls = false;
-        if (ignoreCase && !unicode && !cls && c >= 128) {
-          char upper = Character.toUpperCase(c);
-          var variants = LegacyCase.variants.get(upper);
-          if (variants != null && variants.indexOf(String.valueOf(c)) >= 0) {
-            out.append('[').append(variants).append(']');
+        if (!unicode && Character.isSurrogate(c)) {
+          out.append("\\x{").append(Integer.toHexString(c)).append('}');
+          continue;
+        }
+        if (ignoreCase && c >= 128) {
+          int cp = unicode ? source.codePointAt(i) : c;
+          int size = Character.charCount(cp);
+          if ((!cls || source.charAt(i - 1) != '-' && !source.startsWith("-", i + size))
+              && folded(out, cp, unicode)) {
+            i += size - 1;
             continue;
           }
         }
@@ -322,8 +400,27 @@ final class Regex extends Obj {
             | (flag('s') ? Pattern.DOTALL : 0)
             | (flag('m') ? Pattern.MULTILINE : 0);
     try {
-      pattern =
-          Pattern.compile(translate(literal.source, flag('u') || flag('v'), flag('i')), flags);
+      String text = compact(literal.source, literal.flags);
+      boolean unicode = flag('v') || flag('u');
+      compileFlags = flags;
+      checkPairs = !unicode && (text.indexOf('.') >= 0 || text.indexOf('[') >= 0);
+      boolean splitUnits =
+          !unicode
+              && (text.indexOf('\\') >= 0 && SURROGATE.matcher(text).find()
+                  || text.codePointCount(0, text.length()) != text.length());
+      if (!flag('v')
+          && (splitUnits
+              || text.indexOf('{') >= 0 && BIG_COUNT.matcher(text).find()
+              || text.indexOf('(') >= 0 && CAPTURE_FEATURES.matcher(text).find())) {
+        try {
+          captures = new CapturePattern(this, text, flags, flag('u'));
+          captures.names(groupNames);
+        } catch (IllegalArgumentException unsupported) {
+          captures = null;
+        }
+      }
+      if (captures == null)
+        pattern = Pattern.compile(translate(text, flag('u') || flag('v'), flag('i')), flags);
     } catch (IllegalArgumentException e) {
       throw syntax();
     } catch (StackOverflowError e) {
@@ -347,6 +444,7 @@ final class Regex extends Obj {
         if (c == ']') cls = false;
         if (c == '/' && !cls) s.append((char) 92);
       }
+      if (escaped && "\r\n\u2028\u2029".indexOf(c) >= 0) s.setLength(s.length() - 1);
       switch (c) {
         case 10 -> s.append("\\n");
         case 13 -> s.append("\\r");
@@ -371,6 +469,11 @@ final class Regex extends Obj {
   }
 
   private static Object construct(Realm r, Object source, Object flags, boolean asFunction) {
+    return construct(r, source, flags, asFunction, UNDEFINED);
+  }
+
+  private static Object construct(
+      Realm r, Object source, Object flags, boolean asFunction, Object newTarget) {
     boolean regex = isRegExp(r, source);
     if (regex) {
       Obj obj = (Obj) source;
@@ -381,7 +484,25 @@ final class Regex extends Obj {
         if (flags == UNDEFINED) flags = r.read(obj, "flags");
       }
     }
-    return create(r, source, flags);
+    if (source instanceof Regex original) {
+      if (flags == UNDEFINED) flags = original.literal.flags;
+      source = original.literal.source;
+    }
+
+    Builtin c = r.regexpConstructor;
+    Obj proto = r.regexPrototype;
+    if (newTarget instanceof Obj target && target != c) {
+      if (r.read(target, "prototype") instanceof Obj o) proto = o;
+      else {
+        Realm fallback = Realm.functionRealm(target);
+        fallback.regexes();
+        proto = fallback.regexPrototype;
+      }
+    }
+    Regex out = create(r, source, flags);
+    out.prototype = proto;
+    out.legacyEnabled = newTarget == UNDEFINED || newTarget == c;
+    return out;
   }
 
   private static Regex create(Realm r, Object source, Object flags) {
@@ -418,10 +539,21 @@ final class Regex extends Obj {
     write("lastIndex", n);
   }
 
-  private Matcher find(String text, int start, boolean sticky) {
+  private MatchResult find(String text, int start, boolean sticky) {
     if (start > text.length()) return null;
-    Matcher m = pattern.matcher(new Input(owner, text));
     try {
+      if (captures == null && checkPairs && owner.regexLegacy.hasPairs(text)) {
+        checkPairs = false;
+        try {
+          captures = new CapturePattern(this, literal.source, compileFlags, false);
+          if (!groupNames.isEmpty()) groupNames.clear();
+          captures.names(groupNames);
+        } catch (IllegalArgumentException unsupported) {
+          captures = null;
+        }
+      }
+      if (captures != null) return captures.find(text, start, sticky);
+      Matcher m = pattern.matcher(new Input(owner, text));
       if (!sticky) return m.find(start) ? m : null;
       return m.region(start, text.length())
               .useTransparentBounds(true)
@@ -468,7 +600,7 @@ final class Regex extends Obj {
         return !text.isEmpty();
       }
     }
-    Matcher m = find(text, update ? start : 0, flag('y'));
+    MatchResult m = find(text, update ? start : 0, flag('y'));
     if (update) index(m == null ? 0 : m.end());
     if (m != null) owner.regexLegacy.update(text, m, legacyEnabled);
     if (test) return m != null;
@@ -476,7 +608,7 @@ final class Regex extends Obj {
     return result(m, text);
   }
 
-  private Obj result(Matcher m, String text) {
+  private Obj result(MatchResult m, String text) {
     Obj out = owner.array(0), indices = flag('d') ? owner.array(0) : null;
     for (int i = 0; i <= m.groupCount(); i++) {
       owner.tick();
@@ -492,11 +624,14 @@ final class Regex extends Obj {
     out.write("input", text);
     out.write("index", (double) m.start());
     Obj groups = null, spans = null;
-    if (!pattern.namedGroups().isEmpty()) {
+    if (!groupNames.isEmpty()) {
       groups = new Obj(owner, null);
       spans = new Obj(owner, null);
       for (var entry : groupNames.entrySet()) {
-        String index = pattern.namedGroups().get(entry.getKey()).toString();
+        String index =
+            captures != null
+                ? entry.getKey()
+                : pattern.namedGroups().get(entry.getKey()).toString();
         if (groups.owns(entry.getValue()) && out.get(index) == UNDEFINED) continue;
         groups.write(entry.getValue(), out.get(index));
         if (indices != null) spans.write(entry.getValue(), indices.get(index));
@@ -777,11 +912,22 @@ final class Regex extends Obj {
 
   // Keep the last match in its realm. Materialize captured substrings on demand.
   static final class Legacy {
+    private String checked;
+    private boolean paired;
+
+    boolean hasPairs(String text) {
+      if (text != checked) {
+        checked = text;
+        paired = text.codePointCount(0, text.length()) != text.length();
+      }
+      return paired;
+    }
+
     private String input = "", text = "";
-    private Matcher match;
+    private MatchResult match;
     private boolean valid = true;
 
-    void update(String value, Matcher result, boolean enabled) {
+    void update(String value, MatchResult result, boolean enabled) {
       valid = enabled;
       input = text = enabled ? value : "";
       match = enabled ? result : null;
@@ -858,19 +1004,7 @@ final class Regex extends Obj {
     c.construct =
         (TargetConstructor)
             (s, a) -> {
-              Obj proto = p;
-              if (s instanceof Obj target && target != c) {
-                if (r.read(target, "prototype") instanceof Obj o) proto = o;
-                else {
-                  Realm fallback = Realm.functionRealm(target);
-                  fallback.regexes();
-                  proto = fallback.regexPrototype;
-                }
-              }
-              Regex out = (Regex) construct(r, arg(a, 0), arg(a, 1), false);
-              out.prototype = proto;
-              out.legacyEnabled = s == UNDEFINED || s == c;
-              return out;
+              return construct(r, arg(a, 0), arg(a, 1), false, s);
             };
     Legacy legacy = r.regexLegacy = new Legacy();
     for (String[] pair :
@@ -896,6 +1030,9 @@ final class Regex extends Obj {
           Regex next = create(r, src, flags);
           rx.literal = next.literal;
           rx.pattern = next.pattern;
+          rx.captures = next.captures;
+          rx.checkPairs = next.checkPairs;
+          rx.compileFlags = next.compileFlags;
           rx.groupNames = next.groupNames;
           rx.index(0);
           return rx;
