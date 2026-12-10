@@ -74,7 +74,7 @@ final class Reflection extends Obj {
     } else if (!target.writable(key) && !Objects.equals(v, value)) throw invalid();
   }
 
-  private static Object read(Realm r, Obj o, Object key, Object receiver) {
+  static Object read(Realm r, Obj o, Object key, Object receiver) {
     if (o instanceof Reflection proxy) return proxy.fetch(key, receiver);
     Object v = o.get(key);
     if (v instanceof Accessor a)

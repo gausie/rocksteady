@@ -46,7 +46,8 @@ final class Resources extends Obj {
       owner.tick();
       Task t = tasks.pop();
       try {
-        Object v = owner.invokeCallback(t.method, t.receiver, t.args);
+        Object v =
+            t.method == null ? UNDEFINED : owner.invokeCallback(t.method, t.receiver, t.args);
         if (async) {
           var promise = owner.resolved(t.sync ? UNDEFINED : v);
           Object prior = previous;
@@ -178,6 +179,10 @@ final class Resources extends Obj {
             Resources stack = check(s, async);
             stack.active();
             Object v = arg(a, 0);
+            if (async && (v == null || v == UNDEFINED)) {
+              stack.tasks.push(new Task(null, UNDEFINED, null, false));
+              return v;
+            }
             return stack.register(v);
           });
     }

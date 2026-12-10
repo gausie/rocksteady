@@ -3015,7 +3015,7 @@ public final class Engine {
                   yield s.startsWith(needle, end - needle.length());
                 }
                 case "toUpperCase" -> s.toUpperCase(Locale.ROOT);
-                case "toLowerCase" -> s.toLowerCase(Locale.ROOT);
+                case "toLowerCase" -> StringMethods.lower(s, Locale.ROOT);
                 case "padStart" -> Padding.START.apply(s, args);
                 case "padEnd" -> Padding.END.apply(s, args);
                 default -> {
@@ -3156,11 +3156,12 @@ public final class Engine {
 
       Obj advance() {
         if (index >= 0 && source instanceof BinaryData.Typed typed) typed.check();
-        if (index < 0 || index >= lengthOf(source)) {
+        long i = index;
+        if (i < 0 || i >= lengthOf(source)) {
           index = -1;
           return iteration(UNDEFINED, true);
         }
-        long i = index++;
+        index = i + 1;
         if (kind.equals("keys")) return iteration((double) i, false);
         Object value = read(source, Long.toString(i));
         return iteration(
@@ -3741,6 +3742,10 @@ public final class Engine {
               "BigInt",
               1,
               (self, args) -> BigInts.from(numericPrimitive(arg(args, 0)), true));
+      big.construct =
+          (self, a) -> {
+            throw new Error("TypeError", "BigInt cannot be constructed");
+          };
       install("BigInt", big);
       big.properties.put("prototype", bigIntPrototype);
       bigIntPrototype.properties.put("constructor", big);
@@ -4622,6 +4627,13 @@ public final class Engine {
     }
 
     private Builtin sourceConstructor;
+    private Obj moduleSourcePrototype;
+
+    private final class ModuleSourceObject extends Obj {
+      ModuleSourceObject() {
+        super(Realm.this, moduleSourcePrototype);
+      }
+    }
 
     private Builtin sourceConstructor() {
       if (sourceConstructor == null) {
@@ -4636,6 +4648,17 @@ public final class Engine {
         Obj proto = new Obj(this, objectPrototype);
         proto.properties.put("constructor", sourceConstructor);
         proto.setAttributes("constructor", Attributes.METHOD);
+        proto.properties.put(
+            tagKey,
+            new Accessor(
+                new Builtin(
+                    this,
+                    "get [Symbol.toStringTag]",
+                    0,
+                    (s, a) -> s instanceof ModuleSourceObject ? "ModuleSource" : UNDEFINED),
+                null));
+        proto.setAttributes(tagKey, Attributes.INFO);
+        moduleSourcePrototype = new Obj(this, proto);
         sourceConstructor.properties.put("prototype", proto);
       }
       return sourceConstructor;
@@ -4646,7 +4669,11 @@ public final class Engine {
       if (agent != null) entries.put("agent", agent);
       entries.put("IsHTMLDDA", new Builtin(this, "", 0, HTML_DDA));
       entries.put("AbstractModuleSource", sourceConstructor());
-      bind(name, new Namespace(Map.copyOf(entries)));
+      // Test262 installs its host namespace as a writable global var.
+      Cell cell = new Cell(false, new Namespace(Map.copyOf(entries)));
+      cell.variable = true;
+      if (globals.cells.putIfAbsent(name, cell) != null) throw new IllegalArgumentException(name);
+      globalObject.properties.put(name, cell);
     }
 
     private void bind(String name, Object value) {
@@ -5098,8 +5125,8 @@ public final class Engine {
               if (!resolver.hasSourceObject(key))
                 throw new Error(
                     "SyntaxError", "Module has no source representation", Error.Origin.LINKAGE);
-              return new Cell(
-                  true, new Obj(Realm.this, (Obj) sourceConstructor().get("prototype")));
+              sourceConstructor();
+              return new Cell(true, new ModuleSourceObject());
             });
       }
 

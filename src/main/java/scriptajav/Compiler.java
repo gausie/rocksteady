@@ -136,6 +136,7 @@ final class Compiler {
     boolean generator, async, usesArguments, arrow, topArrow, awaitRestricted;
     final Deque<Set<String>> varScopes = new ArrayDeque<>();
     final Set<String> vars = new HashSet<>();
+    boolean exportingVars;
 
     int alloc() {
       return registers++;
@@ -190,7 +191,7 @@ final class Compiler {
     return new Engine.Error("SyntaxError", rule + " at offset " + pos, Engine.Error.Origin.EARLY);
   }
 
-  private boolean lineBefore;
+  private boolean lineBefore, leadingHtmlComment;
   private String decoded;
 
   private static boolean terminator(char c) {
@@ -424,7 +425,14 @@ final class Compiler {
         end++;
         continue;
       }
-      if (source.startsWith("//", end) || end == 0 && source.startsWith("#!")) {
+      boolean html =
+          c == '<' && source.startsWith("<!--", end)
+              || c == '-' && (lineBefore || lastEnd == 0) && source.startsWith("-->", end);
+      if (html) {
+        if (dependencies != null) throw early("HTML comment in module");
+        if (lastEnd == 0) leadingHtmlComment = true;
+      }
+      if (html || source.startsWith("//", end) || end == 0 && source.startsWith("#!")) {
         end += 2;
         while (end < source.length() && !terminator(source.charAt(end))) end++;
         continue;
@@ -736,6 +744,7 @@ final class Compiler {
   private Map<String, String> exports;
 
   ModuleCode module() {
+    if (leadingHtmlComment) throw early("HTML comment in module");
     builder.async = true;
     dependencies = new ArrayList<>();
     exports = new LinkedHashMap<>();
@@ -976,9 +985,9 @@ final class Compiler {
       throw syntax("Unsupported export");
     if (token.equals("var")) {
 
-      var before = new HashSet<>(builder.vars);
+      builder.exportingVars = true;
       statement(true);
-      for (String key : builder.vars) if (!before.contains(key)) export(key, key);
+      builder.exportingVars = false;
       return;
     }
     int count = scope.size();
@@ -1614,6 +1623,7 @@ final class Compiler {
     switch (mode) {
       case "var" -> {
         if (id.equals("eval") || id.equals("arguments")) throw early("Restricted var binding");
+        if (builder.exportingVars) export(id, id);
         builder.vars.add(id);
         for (var names : builder.varScopes) names.add(id);
         emit(Op.SET, 0, input, 0, id);
@@ -2360,6 +2370,7 @@ final class Compiler {
         String id = name();
         annotation();
         if (id.equals("eval") || id.equals("arguments")) throw early("Restricted var binding");
+        if (builder.exportingVars) export(id, id);
         builder.vars.add(id);
         for (var names : builder.varScopes) names.add(id);
         if (take("=")) {

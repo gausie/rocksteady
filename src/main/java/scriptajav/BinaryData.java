@@ -1107,6 +1107,10 @@ final class BinaryData {
     return new Error("SyntaxError", "Invalid encoded bytes");
   }
 
+  private static boolean space64(char c) {
+    return c == 32 || c == 9 || c == 10 || c == 12 || c == 13;
+  }
+
   private void codecs(Builtin ctor, Obj p) {
     for (String name :
         List.of("fromHex", "fromBase64", "toBase64", "toHex", "setFromHex", "setFromBase64")) {
@@ -1122,6 +1126,7 @@ final class BinaryData {
             if (!create) {
               if (!(s instanceof Typed v) || v.kind != Kind.Uint8) throw type();
               t = v;
+              if (!encode && t.buffer.immutable) throw type();
             }
             if (!encode && !(arg(a, 0) instanceof String)) throw type();
             Object opts = hex ? UNDEFINED : arg(a, encode ? 0 : 1);
@@ -1160,40 +1165,56 @@ final class BinaryData {
                 read += 2;
               }
             } else {
-              StringBuilder block = new StringBuilder();
-              boolean padded = false;
-              for (int i = 0; i <= input.length(); i++) {
+              int bits = 0, digits = 0;
+              boolean stop = "stop-before-partial".equals(mode), strict = "strict".equals(mode);
+              for (int i = 0; written < capacity; ) {
                 r.tick();
-                if (i < input.length()) {
-                  char c = input.charAt(i);
-                  if (c == 32 || c == 9 || c == 10 || c == 12 || c == 13) continue;
-                  if (padded) throw malformed();
-                  if (written == capacity) break;
-                  if (c != '='
-                      && (capacity - written == 1 && block.length() == 2
-                          || capacity - written == 2 && block.length() == 3)) break;
-                  block.append(c);
-                  if (block.length() < 4) continue;
-                } else if (block.isEmpty()) {
+                while (i < input.length() && space64(input.charAt(i))) i++;
+                boolean end = i == input.length();
+                if (end && digits == 0) {
                   read = i;
                   break;
-                } else if ("stop-before-partial".equals(mode)) break;
-                else if ("strict".equals(mode)) throw malformed();
-                try {
-                  String raw = block.toString();
-                  byte[] decoded = (url ? Base64.getUrlDecoder() : Base64.getDecoder()).decode(raw);
-                  if ("strict".equals(mode)
-                      && !(url ? Base64.getUrlEncoder() : Base64.getEncoder())
-                          .encodeToString(decoded)
-                          .equals(raw)) throw malformed();
-                  if (written + decoded.length > capacity) break;
-                  System.arraycopy(decoded, 0, bytes, start + written, decoded.length);
-                  written += decoded.length;
-                  read = Math.min(i + 1, input.length());
-                  padded = raw.endsWith("=");
-                  block.setLength(0);
-                } catch (IllegalArgumentException e) {
-                  throw malformed();
+                }
+                boolean padding = !end && input.charAt(i) == '=';
+                if (padding || end) {
+                  if (end && stop) break;
+                  if (digits < 2 || end && strict) throw malformed();
+                  if (padding) {
+                    i++;
+                    while (i < input.length() && space64(input.charAt(i))) i++;
+                    if (digits == 2) {
+                      if (i == input.length() && stop) break;
+                      if (i >= input.length() || input.charAt(i++) != '=') throw malformed();
+                      while (i < input.length() && space64(input.charAt(i))) i++;
+                    }
+                    if (i != input.length()) throw malformed();
+                  }
+                  int unused = digits == 2 ? 4 : 2;
+                  if (strict && (bits & ((1 << unused) - 1)) != 0) throw malformed();
+                  bits >>>= unused;
+                  if (digits == 3) bytes[start + written++] = (byte) (bits >>> 8);
+                  bytes[start + written++] = (byte) bits;
+                  read = i;
+                  break;
+                }
+                if (digits > capacity - written) break;
+                char c = input.charAt(i++);
+                int n =
+                    c >= 'A' && c <= 'Z'
+                        ? c - 'A'
+                        : c >= 'a' && c <= 'z'
+                            ? c - 'a' + 26
+                            : c >= '0' && c <= '9'
+                                ? c - '0' + 52
+                                : c == (url ? '-' : '+') ? 62 : c == (url ? '_' : '/') ? 63 : -1;
+                if (n < 0) throw malformed();
+                bits = (bits << 6) | n;
+                if (++digits == 4) {
+                  bytes[start + written++] = (byte) (bits >>> 16);
+                  bytes[start + written++] = (byte) (bits >>> 8);
+                  bytes[start + written++] = (byte) bits;
+                  bits = digits = 0;
+                  read = i;
                 }
               }
             }

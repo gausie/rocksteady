@@ -7,6 +7,36 @@ import java.util.*;
 import scriptajav.Engine.Error;
 
 final class StringMethods {
+  // Unicode Final_Sigma ignores Case_Ignorable characters, including astral marks.
+  static String lower(String text, Locale locale) {
+    int sigma = text.indexOf('Σ');
+    if (sigma < 0) return text.toLowerCase(locale);
+    BitSet ignored = UnicodeProperties.lookup("Case_Ignorable").characters();
+    BitSet cased = UnicodeProperties.lookup("Cased").characters();
+    StringBuilder mapped = new StringBuilder(text);
+    for (; sigma >= 0; sigma = text.indexOf('Σ', sigma + 1)) {
+      boolean before = false, after = false;
+      for (int i = sigma; i > 0; ) {
+        int cp = text.codePointBefore(i);
+        if (!ignored.get(cp)) {
+          before = cased.get(cp);
+          break;
+        }
+        i -= Character.charCount(cp);
+      }
+      for (int i = sigma + 1; i < text.length(); ) {
+        int cp = text.codePointAt(i);
+        if (!ignored.get(cp)) {
+          after = cased.get(cp);
+          break;
+        }
+        i += Character.charCount(cp);
+      }
+      mapped.setCharAt(sigma, before && !after ? 'ς' : 'σ');
+    }
+    return mapped.toString().toLowerCase(locale);
+  }
+
   private static final int LIMIT = 16_777_216;
 
   // Lithuanian uppercasing removes dot above after a soft-dotted starter.
@@ -194,9 +224,7 @@ final class StringMethods {
                     && name.equals("toLocaleUpperCase")
                     && s.indexOf(0x307) >= 0)
                   yield withoutLithuanianDots(s).toUpperCase(Locale.ROOT);
-                yield name.equals("toLocaleLowerCase")
-                    ? s.toLowerCase(locale)
-                    : s.toUpperCase(locale);
+                yield name.equals("toLocaleLowerCase") ? lower(s, locale) : s.toUpperCase(locale);
               }
               default -> {
                 StringBuilder b = null;

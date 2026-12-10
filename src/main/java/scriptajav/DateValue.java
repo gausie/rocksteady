@@ -91,7 +91,7 @@ final class DateValue extends Obj {
   private static double make(double[] v, ZoneId zone, boolean legacy) {
     for (int i = 0; i < v.length; i++) {
       if (!Double.isFinite(v[i])) return Double.NaN;
-      v[i] = (long) v[i];
+      v[i] = v[i] < 0 ? Math.ceil(v[i]) : Math.floor(v[i]);
     }
     if (legacy && v[0] >= 0 && v[0] <= 99) v[0] += 1900;
     try {

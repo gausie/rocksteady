@@ -222,8 +222,9 @@ final class Json {
       Set<String> keys = new LinkedHashSet<>();
       for (int i = 0; i < count; i++) {
         r.tick();
-        Object key = unbox(r.read(a, Integer.toString(i)));
-        if (key instanceof String || key instanceof Double) keys.add(string(key));
+        Object key = r.read(a, Integer.toString(i));
+        Object primitive = key instanceof Realm.Box box ? box.value : key;
+        if (primitive instanceof String || primitive instanceof Double) keys.add(string(key));
       }
       list = new ArrayList<>(keys);
     }
@@ -241,7 +242,10 @@ final class Json {
     if (depth > 256) throw limit();
     Object v = r.read(parent, key);
     if (v instanceof Obj || v instanceof BigInteger) {
-      Object fn = r.read(r.box(v), "toJSON");
+      Object fn =
+          v instanceof BigInteger
+              ? Reflection.read(r, r.box(v), "toJSON", v)
+              : r.read((Obj) v, "toJSON");
       if (typeOf(fn).equals("function")) v = r.invokeCallback(fn, v, key);
     }
     if (replacer != null) v = r.invokeCallback(replacer, parent, key, v);
