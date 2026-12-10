@@ -66,9 +66,9 @@ if metric:=summary.get('strict_language'):
 if profile:=summary.get('compatibility'):
     lines.extend(['','Strict compatibility is reported separately from the upstream release gate.'])
     for name,metric in profile.items():
-        lines.append(f"- {name.title()} passed {metric['passes']:,} of {metric['variants']:,} ({metric['percent']:.2f}%), including {metric['adapted']} additional passes with the test-only receiver adapter and {metric['excluded']} exclusions from the denominator.")
+        lines.append(f"- {name.title()} passed {metric['passes']:,} of {metric['variants']:,} ({metric['percent']:.2f}%), including {metric['adapted']} additional passes with test-only compatibility support and {metric['excluded']} exclusions from the denominator.")
 if summary.get('global_helper'):
-    lines.extend(['','The runner uses globalThis in the Test262 fnGlobalObject helper. Guest sources remain strict.'])
+    lines.extend(['','Compatibility reruns enable limited non-strict behavior for dynamic code and reviewed dependencies. Normal execution stays strict.'])
 if negative_counts:
     lines.extend(['',f"Successful variants include {negative_counts['parse']:,} parse, {negative_counts['resolution']:,} resolution and {negative_counts['runtime']:,} runtime negatives. The preview includes the individual cases in `verified-negative.tsv.gz`."])
 lines.extend(['', summary['system']+' · '+summary['java'],'',

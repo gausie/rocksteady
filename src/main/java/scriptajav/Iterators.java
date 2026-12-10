@@ -333,8 +333,10 @@ final class Iterators extends Obj {
         (s, a) -> {
           var it = cursor(r, arg(a, 0));
           if (it.iterator != null)
-            for (Obj o = it.iterator.prototype; o != null; o = o.prototype)
+            for (Obj o = Reflection.proto(it.iterator); o != null; o = Reflection.proto(o)) {
+              r.tick();
               if (o == p) return it.iterator;
+            }
           return new Iterators(r, wrapper, it, "from", null, 0);
         });
     for (String name :

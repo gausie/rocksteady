@@ -14,16 +14,24 @@ final class StrictProfile {
   private static final Path DIR = Path.of("strict-profile");
   static final String HELPER = "harness/fnGlobalObject.js";
 
+  static final String STRICT_SHELL = "harness/sm/non262-strict-shell.js";
+  final String shellSource;
+
   StrictProfile() throws Exception {
     for (String line : Files.readAllLines(DIR.resolve("fixtures.tsv"))) {
       String[] fields = line.split("\t");
       String path = fields[1];
       if (fields.length != 2
-          || !(path.equals(HELPER) || path.startsWith("test/") && path.endsWith("_FIXTURE.js")))
+          || !(path.equals(HELPER)
+              || path.equals(STRICT_SHELL)
+              || path.startsWith("test/") && path.endsWith("_FIXTURE.js")))
         throw new IllegalStateException(line);
       verified(path, fields[0]);
       if (!dependencies.add(path)) throw new IllegalStateException("Duplicate dependency " + path);
     }
+    if (!dependencies.contains(STRICT_SHELL))
+      throw new IllegalStateException("Missing strict shell digest");
+    shellSource = Files.readString(Path.of("test262", STRICT_SHELL));
     for (String line : Files.readAllLines(DIR.resolve("exclusions.tsv"))) {
       String[] fields = line.split("\t");
       if (fields.length != 4
@@ -50,7 +58,11 @@ final class StrictProfile {
 
   final class Run {
     final boolean adapted;
-    boolean invokedFunction, dynamicBody;
+    boolean invokedFunction, invokedGlobal, dynamicBody;
+
+    String shell() {
+      return shellSource;
+    }
 
     boolean dynamicFunction() {
       invokedFunction = true;

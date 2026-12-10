@@ -16,3 +16,4 @@ e6c9b77d88e2d7bba9a4aa82dd410c82d54f9b753a7b794b3aed46b9700bebe9	test/language/m
 2dcca213985438e5376357e19866341af0e5d78995d02a5631934f0c544be930	test/language/module-code/eval-rqstd-order-8_FIXTURE.js
 aa255b335b9c9309ba4e630256f102a6bbaeae107905698cbf19c1ecb642e891	test/language/module-code/eval-rqstd-order-9_FIXTURE.js
 ac117f0e7632295f0e7b67bace1d65b72e2f4d9a3dd2b66643b3b27d24f48f8f	test/language/module-code/instn-same-global-set_FIXTURE.js
+fe77ba782cbddebef6bc7f86f354f48c9b435557222ab585c6b2ee1b6c6804b6	harness/sm/non262-strict-shell.js

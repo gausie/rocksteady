@@ -831,6 +831,17 @@ public class Checks {
         List.of("'use strict';function f(){}", "function f(){} let x;", "function f(){} var y;"))
       if (Suite.globalFunctionScript(source, new Compiler(source).compile()))
         throw new AssertionError("Unsafe diagnostic scope: " + source);
+    eq(
+        true,
+        eval(
+            "let ok=false;try{Function('eval=1')}catch(e){ok=SyntaxError.prototype.isPrototypeOf(e)}ok;"));
+    eq("undefined", eval("(0,eval)('var hidden=1');typeof hidden;"));
+    fails("SyntaxError", () -> eval("new ShadowRealm().evaluate('var public=1');"));
+    eq(
+        1d,
+        eval(
+            "let n=0;Iterator.from(new Proxy({next(){}},{getPrototypeOf(t){n++;return"
+                + " null;}}));n;"));
     fails("SyntaxError", () -> eval("new ShadowRealm().evaluate('with({}){}');"));
     fails(
         "Cancelled",

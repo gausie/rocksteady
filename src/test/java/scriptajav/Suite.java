@@ -119,7 +119,25 @@ public class Suite {
     var execution =
         Boolean.getBoolean("scriptajav.eager") ? Engine.Execution.EAGER : Engine.Execution.TIERED;
     var realm = new Engine.Realm(stepBudget(file, meta), execution);
-    if (shadowDiagnostic) realm.globalShadowScriptForTests = Suite::globalFunctionScript;
+    if (shadowDiagnostic) realm.globalEvalForTests = Suite::globalFunctionScript;
+    else if (profile != null)
+      realm.globalEvalForTests =
+          (text, code) -> {
+            if (!globalFunctionScript(text, code)
+                && !(text.stripLeading().startsWith("var ")
+                    && !code.vars().isEmpty()
+                    && ((Map<?, ?>) code.instructions().getFirst().data()).isEmpty())) return false;
+            profile.invokedGlobal = true;
+            if (profile.adapted) profile.used.add("global declarations");
+            return profile.adapted;
+          };
+    if (profile != null)
+      realm.legacyShadowForTests =
+          () -> {
+            profile.invokedGlobal = true;
+            if (profile.adapted) profile.used.add("ShadowRealm evaluate");
+            return profile.adapted;
+          };
     boolean agentTest =
         meta.get("includes") instanceof List<?> deps && deps.contains("atomicsHelper.js")
             || source.contains("$262.agent");
@@ -165,7 +183,10 @@ public class Suite {
             if (profile != null) profile.observe(path);
             if (profile != null && profile.adapted && path.equals(StrictProfile.HELPER))
               realm.legacyDynamicForTests = () -> true;
-            realm.run(include(name.toString()));
+            if (profile != null && profile.adapted && path.equals(StrictProfile.STRICT_SHELL)) {
+              realm.legacyHarnessForTests = profile.shell();
+              realm.run(Engine.compile(realm.legacyHarnessForTests));
+            } else realm.run(include(name.toString()));
             realm.legacyDynamicForTests = null;
           }
         } catch (Engine.Error e) {
@@ -332,7 +353,8 @@ public class Suite {
         }
         differences.append(prefix + "excluded\t" + profile.exclusions.get(variant) + "\n");
       } else if (!original.used.isEmpty()
-          || original.invokedFunction && !status.equals("harness-pass")) {
+          || (original.invokedFunction || original.invokedGlobal)
+              && !status.equals("harness-pass")) {
         var shadow = profile.new Run(true);
         shadow.dynamicBody =
             original.invokedFunction && !status.equals("harness-pass")

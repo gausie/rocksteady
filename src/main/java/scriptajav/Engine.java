@@ -2589,6 +2589,8 @@ public final class Engine {
 
     private Builtin intrinsicFunction, defaultHasInstance;
     // Optional Test262 instrumentation. Absent in normal realms.
+    String legacyHarnessForTests;
+    BooleanSupplier legacyShadowForTests;
     BooleanSupplier legacyDynamicForTests;
 
     private Builtin dynamicConstructor(boolean generator, boolean async) {
@@ -4039,7 +4041,14 @@ public final class Engine {
       if (!(source instanceof String text)) return source;
       return boundary(
           () -> {
-            Compiler parser = new Compiler(text);
+            Compiler parser =
+                new Compiler(
+                    text,
+                    false,
+                    legacyHarnessForTests != null
+                        && caller != null
+                        && caller.code.span() != null
+                        && caller.code.span().source() == legacyHarnessForTests);
             if (caller != null) {
               Set<String> privateNames = new HashSet<>();
               for (Env e = caller.env; e != null; e = e.parent)
@@ -4054,6 +4063,8 @@ public final class Engine {
               parser.allowSuperCall = caller.callee.derived;
             }
             Code code = parser.compile();
+            if (caller == null && globalEvalForTests != null && globalEvalForTests.test(text, code))
+              return shadowEval(code, true);
             Env scope = new Env(caller == null ? globals : caller.env);
             Frame frame = new Frame(code, scope, Frame.SCRIPT);
             if (caller != null) frame.newTarget = caller.newTarget;
@@ -4491,7 +4502,7 @@ public final class Engine {
     }
 
     // Package-private hook for isolated Test262 diagnostics. No public configuration.
-    java.util.function.BiPredicate<String, Code> globalShadowScriptForTests;
+    java.util.function.BiPredicate<String, Code> globalEvalForTests;
 
     private Object shadowEval(Code code, boolean global) {
       Frame frame = new Frame(code, global ? globals : new Env(globals), Frame.SCRIPT);
@@ -4526,9 +4537,13 @@ public final class Engine {
           (s, a) -> {
             if (!(s instanceof Shadow shadow) || !(arg(a, 0) instanceof String text))
               throw shadowType();
-            Code code = new Compiler(text).compile();
-            boolean global =
-                globalShadowScriptForTests != null && globalShadowScriptForTests.test(text, code);
+            Code code =
+                new Compiler(
+                        text,
+                        false,
+                        legacyShadowForTests != null && legacyShadowForTests.getAsBoolean())
+                    .compile();
+            boolean global = globalEvalForTests != null && globalEvalForTests.test(text, code);
             return shadowCall(shadow.child, () -> shadow.child.shadowEval(code, global));
           });
       method(
@@ -4581,6 +4596,7 @@ public final class Engine {
       check();
       Realm child = new Realm(budget, execution);
       child.legacyDynamicForTests = legacyDynamicForTests;
+      child.globalEvalForTests = globalEvalForTests;
       child.family = family;
       child.symbolRegistry = symbolRegistry();
       Obj record = new Obj(this, objectPrototype);
@@ -5708,7 +5724,7 @@ public final class Engine {
           f.result = UNDEFINED;
           if (h.name() != null) {
             f.env = new Env(f.env);
-            f.env.cells.put(h.name(), new Cell(false, error.thrown));
+            f.env.cells.put(h.name(), new Cell(false, reason(error)));
           }
           return true;
         }
@@ -6376,7 +6392,7 @@ public final class Engine {
         if (acc.write == null) {
           throw new Error("TypeError", "No setter");
         }
-        if (!(acc.write instanceof Closure)) {
+        if (!(acc.write instanceof Closure setterFn) || setterFn.owner != this) {
           invokeCallback(acc.write, o, r[b]);
           return;
         }
@@ -6483,7 +6499,7 @@ public final class Engine {
             throw new Error("TypeError", "Private accessor has no getter");
           if (acc.read == null) r[d] = UNDEFINED;
           else {
-            if (!(acc.read instanceof Closure)) {
+            if (!(acc.read instanceof Closure getterFn) || getterFn.owner != this) {
               r[d] = invokeCallback(acc.read, i.right() > 0 ? r[i.right() - 1] : o);
               return;
             }
@@ -6732,6 +6748,24 @@ public final class Engine {
       var data = i.data();
       var r = f.regs;
 
+      // Identifier deletion is emitted only for non-strict test code.
+      if (a < 0) {
+        for (Env env = f.env; env != null && env != globals; env = env.parent) {
+          if (env.cells.containsKey(data)) {
+            r[d] = false;
+            return;
+          }
+        }
+        Cell binding = globals.cells.get(data);
+        if (binding != null && !binding.intrinsic || !globalObject.attributes(data).configurable) {
+          r[d] = false;
+          return;
+        }
+        globals.cells.remove(data);
+        globalObject.remove(data);
+        r[d] = true;
+        return;
+      }
       if (i.right() > 0) throw new Error("ReferenceError", "Cannot delete super property");
       Object key = data instanceof Integer slot ? propertyKey(r[slot]) : data;
       if (key instanceof PrivateName p) {

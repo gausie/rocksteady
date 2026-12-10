@@ -175,6 +175,11 @@ final class Compiler {
   }
 
   Compiler(String source, boolean ts) {
+    this(source, ts, false);
+  }
+
+  Compiler(String source, boolean ts, boolean legacyForTests) {
+    if (legacyForTests) legacyBody = builder;
     this.ts = ts;
     this.source = source;
     lexer = TOKEN.matcher(source);
@@ -275,7 +280,8 @@ final class Compiler {
           default -> {
             if (escape >= '0' && escape <= '9') {
               boolean decimal = end < source.length() && Character.isDigit(source.charAt(end));
-              if ((escape != '0' || decimal)) throw early("Legacy numeric escape");
+              if (builder != legacyBody && (escape != '0' || decimal))
+                throw early("Legacy numeric escape");
               if (escape < '8') {
                 int octal = escape - '0';
                 for (int i = 1; i < 3 && octal < 32 && end < source.length(); i++) {
@@ -634,7 +640,7 @@ final class Compiler {
 
   private boolean reserved(String id) {
     return switch (id) {
-      case "yield" -> true;
+      case "yield" -> builder != legacyBody || builder.generator;
       case "await" ->
           builder.async
               || builder.awaitRestricted
@@ -648,7 +654,7 @@ final class Compiler {
           "private",
           "protected",
           "public" ->
-          true;
+          builder != legacyBody;
       default -> RESERVED.contains(id);
     };
   }
@@ -669,7 +675,7 @@ final class Compiler {
             case "<" -> Op.LESS;
             default -> op;
           };
-    if (op == Op.SET && ("eval".equals(data) || "arguments".equals(data)))
+    if (builder != legacyBody && op == Op.SET && ("eval".equals(data) || "arguments".equals(data)))
       throw early("Restricted assignment");
     if ((op == Op.GET || op == Op.SET) && "arguments".equals(data)) {
       if (builder.classInitializer) throw early("Arguments in class initializer");
@@ -1127,7 +1133,8 @@ final class Compiler {
   }
 
   private void declare(String id, Binding binding) {
-    if (id.equals("eval") || id.equals("arguments")) throw early("Restricted binding");
+    if (builder != legacyBody && (id.equals("eval") || id.equals("arguments")))
+      throw early("Restricted binding");
     var previous = scope.putIfAbsent(id, binding);
     if (previous == null) return;
     // Top-level function declarations are var-scoped in scripts and function bodies.
@@ -1622,7 +1629,8 @@ final class Compiler {
   private void bindValue(String id, int input, String mode) {
     switch (mode) {
       case "var" -> {
-        if (id.equals("eval") || id.equals("arguments")) throw early("Restricted var binding");
+        if (builder != legacyBody && (id.equals("eval") || id.equals("arguments")))
+          throw early("Restricted var binding");
         if (builder.exportingVars) export(id, id);
         builder.vars.add(id);
         for (var names : builder.varScopes) names.add(id);
@@ -1872,14 +1880,16 @@ final class Compiler {
     builder.derivedConstructor = derived;
     builder.formal = true;
     if (!token.equals("(")) throw early("Missing function parameter list");
-    if (testDynamic && parent == scriptBuilder) legacyBody = builder;
+    Builder previousLegacy = legacyBody;
+    if ((testDynamic && parent == scriptBuilder) || parent == legacyBody && !method)
+      legacyBody = builder;
     var params = parameters();
     builder.formal = false;
     annotation();
     if (!take("{")) throw early("Missing function body");
     block(false);
     if (builder != legacyBody) {
-      if (testDynamic && new HashSet<>(params).size() != params.size())
+      if ((testDynamic || previousLegacy != null) && new HashSet<>(params).size() != params.size())
         throw early("Duplicate parameter");
       for (String p : params)
         if (p.equals("arguments") || p.equals("eval")) throw early("Restricted parameter");
@@ -1892,6 +1902,7 @@ final class Compiler {
     for (String param : params)
       if (bindings.containsKey(param)) throw early("Parameter redeclared");
     var code = finish(params).withSpan(new SourceSpan(source, start, lastEnd));
+    legacyBody = previousLegacy;
     builder = parent;
     return code;
   }
@@ -2269,7 +2280,8 @@ final class Compiler {
             bindingGroup();
             param = "@catch";
           } else {
-            if (!identifier(token) || token.equals("arguments") || token.equals("eval"))
+            if (!identifier(token)
+                || builder != legacyBody && (token.equals("arguments") || token.equals("eval")))
               throw early("Invalid catch parameter");
             param = name();
             annotation();
@@ -2369,7 +2381,8 @@ final class Compiler {
         if (Set.of("=", "--", "++").contains(token)) throw early("Invalid variable binding");
         String id = name();
         annotation();
-        if (id.equals("eval") || id.equals("arguments")) throw early("Restricted var binding");
+        if (builder != legacyBody && (id.equals("eval") || id.equals("arguments")))
+          throw early("Restricted var binding");
         if (builder.exportingVars) export(id, id);
         builder.vars.add(id);
         for (var names : builder.varScopes) names.add(id);
@@ -2868,7 +2881,10 @@ final class Compiler {
         return value;
       }
       if (mark() == start + 1 && last.op == Op.GET) {
-        throw early("Cannot delete identifier");
+        if (builder != legacyBody) throw early("Cannot delete identifier");
+        builder.instructions.set(
+            start, new Instruction(Op.DELETE, value, -1, 0, last.data, last.offset));
+        return value;
       }
       return value(true);
     }
