@@ -596,10 +596,11 @@ final class BinaryData {
               (s, a) -> {
                 View v = view(s, false);
                 if (write && v.buffer.immutable) throw type();
-                int index = indexOf(arg(a, 0));
+                long requested = bufferIndex(arg(a, 0));
                 long bits = write ? kind.encode(arg(a, 1)) : 0;
                 v.check();
-                if (index + kind.bytes > v.size()) throw range();
+                if (requested + kind.bytes > v.size()) throw range();
+                int index = (int) requested;
                 ByteBuffer bytes = v.buffer.access(truth(arg(a, write ? 2 : 1)));
                 if (!write) return kind.load(bytes, index + v.offset);
                 kind.store(bytes, index + v.offset, bits);
@@ -845,7 +846,23 @@ final class BinaryData {
     for (Kind k : Kind.values()) {
       Obj proto = new Obj(r, typedProto);
       prototypes.put(k, proto);
-      Builtin ctor = constructor(k + "Array", 3, proto, (s, a) -> make(k, a));
+      Builtin ctor =
+          constructor(
+              k + "Array",
+              3,
+              proto,
+              (TargetConstructor)
+                  (s, a) -> {
+                    if (!(s instanceof Obj target) || constructors.get(target) == k)
+                      return make(k, a);
+                    Obj selected =
+                        r.read(target, "prototype") instanceof Obj custom
+                            ? custom
+                            : Realm.functionRealm(target).binaryData().prototypes.get(k);
+                    Typed result = make(k, a);
+                    result.prototype = selected;
+                    return result;
+                  });
       ctor.prototype = base;
       constructors.put(ctor, k);
       intrinsicConstructors.put(k, ctor);

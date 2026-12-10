@@ -2328,8 +2328,10 @@ public final class Engine {
         boolean result = Reflection.extensions(o, !test);
         if (test && result) return false;
         if (!test && !result) throw new Error("TypeError", "Cannot prevent extensions");
-        if (!test && o instanceof BinaryData.Typed t && t.buffer.maximum >= 0 && !t.buffer.shared)
-          throw new Error("TypeError", "Resizable typed array");
+        if (o instanceof BinaryData.Typed t && t.count() > 0) {
+          if (test) return false;
+          throw new Error("TypeError", "Cannot reconfigure typed array elements");
+        }
         for (Object key : keys(o)) {
           Object current = test || freeze ? Reflection.desc(o, key) : UNDEFINED;
           if ((test || freeze) && current == UNDEFINED) continue;
@@ -2338,10 +2340,6 @@ public final class Engine {
             if (truth(desc.get("configurable")) || freeze && truth(desc.get("writable")))
               return false;
           } else {
-            if (o instanceof BinaryData.Typed t && t.indexed(key)) {
-              if (freeze) throw new Error("TypeError", "Cannot freeze typed array elements");
-              continue;
-            }
             Obj desc = new Obj(this, null);
             desc.properties.put("configurable", false);
             if (freeze && ((Obj) current).owns("value")) desc.properties.put("writable", false);
@@ -3097,7 +3095,8 @@ public final class Engine {
     private void copyIndex(Obj source, long from, Obj target, long to, boolean holes) {
       tick();
       String key = Long.toString(from);
-      if (holes && !source.has(key)) removeIndex(target, to);
+      if (!holes) createIndex(target, to, read(source, key));
+      else if (!source.has(key)) removeIndex(target, to);
       else assign(target, Long.toString(to), read(source, key));
     }
 
@@ -3159,7 +3158,7 @@ public final class Engine {
       Obj advance() {
         if (index >= 0 && source instanceof BinaryData.Typed typed) typed.check();
         long i = index;
-        if (i < 0 || i >= lengthOf(source)) {
+        if (i < 0 || i >= (source instanceof BinaryData.Typed t ? t.count() : lengthOf(source))) {
           index = -1;
           return iteration(UNDEFINED, true);
         }
@@ -3196,7 +3195,7 @@ public final class Engine {
         throw new Error("TypeError", "Invalid mapping callback");
       Obj ctor = self instanceof Obj c && constructor(c) && c != arrayConstructor ? c : null;
       Obj src = box(input);
-      Object method = read(src, iteratorKey);
+      Object method = read(src, iteratorKey, input);
       boolean iterable = method != UNDEFINED && method != null;
       if (iterable && !typeOf(method).equals("function") && !htmlDda(method))
         throw new Error("TypeError", "Invalid iterator method");
@@ -3391,7 +3390,7 @@ public final class Engine {
             for (long i = 0; i < removed; i++) {
               tick();
               String key = Long.toString(start + i);
-              if (source.has(key)) createIndex(out, i, read(source, key));
+              if (shift || source.has(key)) createIndex(out, i, read(source, key));
             }
             assign(out, "length", (double) removed);
             if (added < removed) {
@@ -3405,7 +3404,8 @@ public final class Engine {
               }
           }
           for (int i = 0; i < added; i++)
-            assign(copy ? out : source, Long.toString(start + i), args[offset + i]);
+            if (copy) createIndex(out, start + i, args[offset + i]);
+            else assign(source, Long.toString(start + i), args[offset + i]);
           if (copy) return out;
           assign(source, "length", (double) newSize);
           if (shift) return out.get("0");
@@ -3535,7 +3535,7 @@ public final class Engine {
                   && arg(args, 0) != UNDEFINED
                   && !typeOf(args[0]).equals("function"))
                 throw new Error("TypeError", "Invalid comparator");
-              return arrayExtra(o, name, args, lengthOf(o));
+              return arrayExtra(o, name, args, name.equals("concat") ? 0 : lengthOf(o));
             });
       }
 
@@ -3579,7 +3579,7 @@ public final class Engine {
         if (i > 0) out.append(',');
         Object value = read(source, Long.toString(i));
         if (value == UNDEFINED || value == null) continue;
-        Object fn = read(box(value), "toLocaleString");
+        Object fn = read(box(value), "toLocaleString", value);
         out.append(string(invokeCallback(fn, value, arg(args, 0), arg(args, 1))));
         if (out.length() > 16777216) throw new Error("RangeError", "String length limit");
       }
@@ -4064,7 +4064,7 @@ public final class Engine {
             }
             Code code = parser.compile();
             if (caller == null && globalEvalForTests != null && globalEvalForTests.test(text, code))
-              return shadowEval(code, true);
+              return shadowEval(new Compiler(text, false, true).compile(), true);
             Env scope = new Env(caller == null ? globals : caller.env);
             Frame frame = new Frame(code, scope, Frame.SCRIPT);
             if (caller != null) frame.newTarget = caller.newTarget;
@@ -4598,6 +4598,16 @@ public final class Engine {
       child.legacyDynamicForTests = legacyDynamicForTests;
       child.globalEvalForTests = globalEvalForTests;
       child.family = family;
+      child.namespaceWithAgent(
+          "$262",
+          Map.of(
+              "createRealm",
+              a -> child.createRelatedRealm(),
+              "detachArrayBuffer",
+              a -> BinaryData.detach(arg(a, 0)),
+              "evalScript",
+              a -> child.run(Engine.compile(string(arg(a, 0))))),
+          null);
       child.symbolRegistry = symbolRegistry();
       Obj record = new Obj(this, objectPrototype);
       record.write("global", child.globalObject);
@@ -5766,10 +5776,14 @@ public final class Engine {
         asyncIteratorKey = new Symbol("Symbol.asyncIterator");
 
     Object read(Obj object, Object key) {
+      return read(object, key, object);
+    }
+
+    private Object read(Obj object, Object key, Object receiver) {
       Object value = object.get(key);
       if (value instanceof Cell cell) return cell.get();
       if (value instanceof Accessor acc)
-        return acc.read == null ? UNDEFINED : invokeCallback(acc.read, object);
+        return acc.read == null ? UNDEFINED : invokeCallback(acc.read, receiver);
       return value;
     }
 
@@ -7119,16 +7133,6 @@ public final class Engine {
 
   private static boolean ordinaryHasInstance(Object y, Object x) {
     if (y instanceof Bound b) return truth(binary("instanceof", x, b.target));
-    if (y instanceof Builtin b && b == b.owner.objectConstructor) {
-      if (!(x instanceof Obj o)) return false;
-      for (Obj p = o.prototype; p != null; p = p.prototype)
-        if (p == b.owner.objectPrototype) return true;
-      return false;
-    }
-    if (y instanceof Builtin b && b == b.owner.arrayConstructor)
-      return x instanceof Obj o && o.array;
-    if (y instanceof Builtin b && b == b.owner.promiseConstructor)
-      return x instanceof Realm.Promise;
     if (y instanceof ErrorConstructor ctor) {
       if (x instanceof Obj obj) {
         for (Obj p = obj.prototype; p != null; p = p.prototype) if (p == ctor.proto) return true;
@@ -7145,7 +7149,7 @@ public final class Engine {
     if (!(fn.owner.read(fn, "prototype") instanceof Obj proto))
       throw new Error("TypeError", "Invalid prototype");
     for (Obj p = Reflection.proto(o); p != null; p = Reflection.proto(p)) {
-      fn.owner.tick();
+      if (p instanceof Reflection) fn.owner.tick();
       if (p == proto) return true;
     }
     return false;

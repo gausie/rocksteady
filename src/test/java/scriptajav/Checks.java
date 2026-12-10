@@ -111,6 +111,19 @@ public class Checks {
         eval("Array.prototype.reduceRight.call({0:2,get 1(){return 4;},length:2},(a,b)=>a+b,'');"));
     eq(2d, eval("[1,,1].lastIndexOf(1);"));
     eq(-1d, eval("[1,,1].lastIndexOf(1,-4);"));
+    eq(
+        false,
+        eval(
+            "let b=new ArrayBuffer(4,{maxByteLength:8});Reflect.preventExtensions(new"
+                + " Uint8Array(b,0,1));"));
+    fails("TypeError", () -> eval("Object.seal(new Uint8Array(1));"));
+    eq(
+        1d,
+        eval("let a=new Uint8Array(1);Object.defineProperty(a,'length',{value:0});[...a].length;"));
+    eq("0,index,input,groups", eval("Object.keys(/a/.exec('a')).join();"));
+    eq(
+        1d,
+        eval("Object.defineProperty(Array.prototype,0,{set(){throw 1;}});[].toSpliced(0,0,1)[0];"));
     eq("2,4,6", eval("Array.from([1,2,3],x=>x*2).join();"));
     eq("1,4,5,3", eval("let a=[1,2,3];a.splice(1,1,4,5);a.join();"));
     eq("2,3,3", eval("[1,2,3].copyWithin(0,1).join();"));

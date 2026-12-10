@@ -320,6 +320,10 @@ final class Reflection extends Obj {
         throw invalid();
       return result;
     }
+    if (prevent
+        && o instanceof BinaryData.Typed t
+        && t.buffer.maximum >= 0
+        && (!t.buffer.shared || t.fixed < 0)) return false;
     if (prevent) o.extensible = false;
     return prevent || o.extensible;
   }

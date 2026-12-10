@@ -621,8 +621,8 @@ final class Regex extends Obj {
                 ? UNDEFINED
                 : owner.elements(new Object[] {(double) m.start(i), (double) m.end(i)}));
     }
-    out.write("input", text);
     out.write("index", (double) m.start());
+    out.write("input", text);
     Obj groups = null, spans = null;
     if (!groupNames.isEmpty()) {
       groups = new Obj(owner, null);
