@@ -89,6 +89,7 @@ final class Compiler {
       boolean usesArguments,
       boolean arrow,
       boolean classInitializer,
+      boolean legacyForTests,
       Set<String> vars,
       int registers,
       List<Instruction> instructions,
@@ -101,6 +102,7 @@ final class Compiler {
           usesArguments,
           arrow,
           classInitializer,
+          legacyForTests,
           vars,
           registers,
           instructions,
@@ -472,8 +474,10 @@ final class Compiler {
                 || source.charAt(end) == 92
                 || Character.isDigit(source.charAt(end))))
           throw early("Identifier or digit immediately after number");
-        if (token.length() > 1 && token.charAt(0) == '0' && Character.isDigit(token.charAt(1)))
-          throw early("Invalid leading zero");
+        if (builder != legacyBody
+            && token.length() > 1
+            && token.charAt(0) == '0'
+            && Character.isDigit(token.charAt(1))) throw early("Invalid leading zero");
       }
       if (end < source.length()
           && identifier(token)
@@ -630,6 +634,8 @@ final class Compiler {
 
   private boolean take(String s) {
     if (!token.equals(s)) return false;
+    if (end - pos != s.length() && RESERVED.contains(s) && !source.startsWith(s, pos))
+      throw early("Escaped keyword");
     advance();
     return true;
   }
@@ -1122,6 +1128,7 @@ final class Compiler {
         builder.usesArguments,
         builder.arrow,
         builder.classInitializer,
+        builder == legacyBody,
         Set.copyOf(builder.vars),
         builder.registers,
         List.copyOf(builder.instructions),
@@ -1251,6 +1258,10 @@ final class Compiler {
         continue;
       }
       String first = token;
+      if (directives
+          && builder == legacyBody
+          && (first.equals("'use strict'") || first.equals("\"use strict\""))
+          && source.startsWith(";", end)) legacyBody = null;
       int before = mark();
       statement(true);
       directives =
@@ -1521,6 +1532,7 @@ final class Compiler {
               false,
               false,
               false,
+              false,
               Set.of(),
               0,
               List.of(new Instruction(Op.ENTER, 0, 0, 0, Map.of(), pos)),
@@ -1761,6 +1773,7 @@ final class Compiler {
         endRest("}");
         break;
       }
+      boolean shorthand = identifier(token);
       Object key;
       if (take("[")) {
         key = expression(1);
@@ -1772,7 +1785,7 @@ final class Compiler {
       excluded.add(key);
       int item = emit(Op.PROPERTY, builder.alloc(), source, 0, key);
       if (take(":")) binding(item, mode, true);
-      else if (key instanceof String id && id.matches(ID)) {
+      else if (shorthand && key instanceof String id && id.matches(ID)) {
         if (reserved(id)) throw early("Reserved shorthand binding " + id);
         bindValue(id, fallback(item, id), mode);
       } else throw syntax("Expected binding");
@@ -1915,6 +1928,16 @@ final class Compiler {
 
   private void enter() {
     if (++depth > 200) throw syntax("Nesting limit");
+  }
+
+  private boolean legacyDeclaration() {
+    return builder == legacyBody
+        && token.equals("function")
+        && probe(
+            () -> {
+              advance();
+              return !token.equals("*");
+            });
   }
 
   private void statement(boolean declarations) {
@@ -2061,7 +2084,7 @@ final class Compiler {
       if (builder.labels.putIfAbsent(label, target) != null) throw early("Duplicate label");
       if (builder.pendingLabels == null) builder.pendingLabels = new ArrayList<>();
       builder.pendingLabels.add(label);
-      statement(false);
+      statement(legacyDeclaration());
       for (int exit : target.exits) patch(exit, mark());
       builder.labels.remove(label);
       return;
@@ -2333,12 +2356,12 @@ final class Compiler {
       need(")");
       int branch = mark();
       emit(Op.FALSE, 0, cond, 0, null);
-      statement(false);
+      statement(legacyDeclaration());
       if (take("else")) {
         int jump = mark();
         emit(Op.JUMP, 0, 0, 0, null);
         patch(branch, mark());
-        statement(false);
+        statement(legacyDeclaration());
         patch(jump, mark());
       } else patch(branch, mark());
       return;
@@ -2397,7 +2420,8 @@ final class Compiler {
           emit(Op.SET, 0, rhs, 0, id);
         }
       } while (take(","));
-    } else if (declarations && (token.equals("let") || token.equals("const"))) {
+    } else if (declarations
+        && (token.equals("let") && source.startsWith("let", pos) || token.equals("const"))) {
       boolean constant = advance().equals("const");
       do {
         if (pattern()) {
@@ -2496,6 +2520,7 @@ final class Compiler {
       for (String id : params) if (declared.containsKey(id)) throw early("Parameter redeclared");
     } else {
       emit(Op.ENTER, 0, 0, 0, Map.of());
+      builder.noIn = parent.noIn;
       int result = expression(1);
       emit(Op.RETURN, 0, result, 0, null);
     }
@@ -3119,6 +3144,12 @@ final class Compiler {
         && (Character.isDigit(token.charAt(0))
             || token.startsWith(".") && token.length() > 1 && Character.isDigit(token.charAt(1)))) {
       String literal = advance();
+      if (literal.length() > 1
+          && literal.charAt(0) == '0'
+          && Character.isDigit(literal.charAt(1))) {
+        if (builder != legacyBody) throw early("Invalid leading zero");
+        if (literal.matches("[0-7]+")) literal = "0o" + literal;
+      }
       if (literal.endsWith("n"))
         r = value(BigInts.parse(literal.substring(0, literal.length() - 1)));
       else {

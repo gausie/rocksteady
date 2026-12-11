@@ -139,6 +139,7 @@ final class Jvm {
         false,
         code.arrow(),
         code.classInitializer(),
+        code.legacyForTests(),
         code.vars(),
         regs,
         List.copyOf(ops),

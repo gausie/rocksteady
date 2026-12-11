@@ -868,6 +868,10 @@ public class Checks {
         true,
         eval(
             "let ok=false;try{Function('eval=1')}catch(e){ok=SyntaxError.prototype.isPrototypeOf(e)}ok;"));
+    fails("ReferenceError", () -> eval("(0,eval)('unboundName=2');"));
+    fails("SyntaxError", () -> eval("Function('010');"));
+    fails("SyntaxError", () -> eval("Function('for (x => 0 in 1;;) break;');"));
+    fails("TypeError", () -> eval("delete 'abc'[0];"));
     eq("undefined", eval("(0,eval)('var hidden=1');typeof hidden;"));
     fails("SyntaxError", () -> eval("new ShadowRealm().evaluate('var public=1');"));
     eq(

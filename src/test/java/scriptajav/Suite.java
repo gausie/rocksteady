@@ -138,6 +138,13 @@ public class Suite {
             if (profile.adapted) profile.used.add("ShadowRealm evaluate");
             return profile.adapted;
           };
+    if (profile != null)
+      realm.indirectEvalForTests =
+          () -> {
+            profile.invokedGlobal = true;
+            if (profile.adapted) profile.used.add("indirect eval");
+            return profile.adapted;
+          };
     boolean agentTest =
         meta.get("includes") instanceof List<?> deps && deps.contains("atomicsHelper.js")
             || source.contains("$262.agent");
@@ -357,7 +364,8 @@ public class Suite {
               && !status.equals("harness-pass")) {
         var shadow = profile.new Run(true);
         shadow.dynamicBody =
-            original.invokedFunction && !status.equals("harness-pass")
+            original.used.contains(StrictProfile.STRICT_SHELL)
+                || original.invokedFunction && !status.equals("harness-pass")
                 || original.used.stream().anyMatch(path -> path.startsWith("test/"));
         String actual = run(input, meta, flags, file, null, shadow);
         differences.append(prefix + actual + "\t" + String.join(",", shadow.used) + "\n");

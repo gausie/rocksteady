@@ -2608,6 +2608,7 @@ public final class Engine {
     private Builtin intrinsicFunction, defaultHasInstance;
     // Optional Test262 instrumentation. Absent in normal realms.
     String legacyHarnessForTests;
+    BooleanSupplier indirectEvalForTests;
     BooleanSupplier legacyShadowForTests;
     BooleanSupplier legacyDynamicForTests;
 
@@ -2627,10 +2628,7 @@ public final class Engine {
                         body,
                         generator,
                         async,
-                        !async
-                            && !generator
-                            && legacyDynamicForTests != null
-                            && legacyDynamicForTests.getAsBoolean());
+                        legacyDynamicForTests != null && legacyDynamicForTests.getAsBoolean());
                 Closure fn = new Closure(this, code, globals);
                 fn.properties.put("name", "anonymous");
                 if (!generator && !async) fn.get("prototype");
@@ -2858,6 +2856,8 @@ public final class Engine {
                 s instanceof Builtin b && !(b instanceof Bound)
                     ? b.initialName
                     : s instanceof ErrorConstructor e ? e.kind : "";
+            if (!name.matches(
+                "(?:get |set )?(?:[a-zA-Z_$][a-zA-Z_$0-9]*|\\[Symbol\\.[A-Za-z]+\\])")) name = "";
             return "function " + name + "() { [native code] }";
           });
       bind("Function", functionConstructor);
@@ -2930,9 +2930,9 @@ public final class Engine {
           });
     }
 
-    private Object stringMethod(Object key) {
+    private Object stringMethod(Object key, Object receiver) {
       strings();
-      return stringPrototype.get(key);
+      return stringPrototype.lookup(key, receiver);
     }
 
     private void strings() {
@@ -4072,10 +4072,12 @@ public final class Engine {
                 new Compiler(
                     text,
                     false,
-                    legacyHarnessForTests != null
-                        && caller != null
-                        && caller.code.span() != null
-                        && caller.code.span().source() == legacyHarnessForTests);
+                    caller == null
+                        ? indirectEvalForTests != null && indirectEvalForTests.getAsBoolean()
+                        : caller.code.legacyForTests()
+                            || legacyHarnessForTests != null
+                                && caller.code.span() != null
+                                && caller.code.span().source() == legacyHarnessForTests);
             if (caller != null) {
               Set<String> privateNames = new HashSet<>();
               for (Env e = caller.env; e != null; e = e.parent)
@@ -4090,9 +4092,12 @@ public final class Engine {
               parser.allowSuperCall = caller.receiver instanceof DerivedThis;
             }
             Code code = parser.compile();
-            if (caller == null && globalEvalForTests != null && globalEvalForTests.test(text, code))
-              return shadowEval(new Compiler(text, false, true).compile(), true);
-            Env scope = new Env(caller == null ? globals : caller.env);
+            Env parent = caller == null ? globals : caller.env;
+            boolean persist =
+                code.legacyForTests()
+                    && ((Map<?, ?>) code.instructions().getFirst().data())
+                        .values().stream().allMatch(v -> ((Binding) v).function() != null);
+            Env scope = persist ? parent : new Env(parent);
             Frame frame = new Frame(code, scope, Frame.SCRIPT);
             if (caller != null) frame.newTarget = caller.newTarget;
             frame.evalHome = caller == null ? null : caller.home();
@@ -4624,6 +4629,7 @@ public final class Engine {
       Realm child = new Realm(budget, execution);
       child.legacyDynamicForTests = legacyDynamicForTests;
       child.globalEvalForTests = globalEvalForTests;
+      child.indirectEvalForTests = indirectEvalForTests;
       child.family = family;
       child.namespaceWithAgent(
           "$262",
@@ -4819,7 +4825,7 @@ public final class Engine {
           if (global) {
             if (!globalObject.properties.containsKey(id)) {
               globalObject.properties.put(id, variable);
-              globalObject.setAttributes(id, new Attributes(true, true, false));
+              globalObject.setAttributes(id, new Attributes(true, true, f.code.legacyForTests()));
             }
           }
         }
@@ -6246,6 +6252,10 @@ public final class Engine {
       var data = i.data();
       var r = f.regs;
 
+      if (i.right() != 0 && Boolean.FALSE.equals(r[i.right() - 1]) && f.code.legacyForTests()) {
+        Reflection.put(this, globalObject, data, r[a], globalObject);
+        return;
+      }
       if (i.right() != 0 && Boolean.FALSE.equals(r[i.right() - 1]))
         throw new Error(
             "ReferenceError", "Unresolvable assignment " + data, Error.Origin.UNBOUND_WRITE);
@@ -6403,6 +6413,13 @@ public final class Engine {
         if (!(r[a] instanceof Obj receiver) || !receiver.properties.containsKey(key))
           throw new Error("TypeError", "Invalid private receiver");
       }
+      if (f.code.legacyForTests()
+          && !(key instanceof Brand)
+          && !(r[a] instanceof Obj mapped && mapped.properties.get(key) instanceof Cell)) {
+        Object receiver = i.dest() > 0 ? r[i.dest() - 1] : r[a];
+        Reflection.put(this, box(r[a]), key, r[b], receiver);
+        return;
+      }
       if (i.dest() > 0 || !(r[a] instanceof Obj)) {
         Object receiver = i.dest() > 0 ? r[i.dest() - 1] : r[a];
         Obj base = i.dest() > 0 ? requireObject(r[a]) : box(r[a]).prototype;
@@ -6522,13 +6539,13 @@ public final class Engine {
                 (r[a] instanceof Double
                         ? numberPrototype
                         : r[a] instanceof Boolean ? booleanPrototype : symbolPrototype)
-                    .get(key),
+                    .lookup(key, r[a]),
                 r[a]);
         return;
       }
       if (r[a] instanceof BigInteger) {
         numbers();
-        r[d] = primitiveRead(bigIntPrototype.get(key), r[a]);
+        r[d] = primitiveRead(bigIntPrototype.lookup(key, r[a]), r[a]);
         return;
       }
       if (r[a] instanceof String text) {
@@ -6538,7 +6555,7 @@ public final class Engine {
           r[d] =
               index >= 0 && index < text.length()
                   ? String.valueOf(text.charAt((int) index))
-                  : primitiveRead(stringMethod(key), r[a]);
+                  : primitiveRead(stringMethod(key, r[a]), r[a]);
         return;
       }
       if (r[a] instanceof Obj o) {
@@ -6812,8 +6829,7 @@ public final class Engine {
             return;
           }
         }
-        Cell binding = globals.cells.get(data);
-        if (binding != null && !binding.intrinsic || !globalObject.attributes(data).configurable) {
+        if (!globalObject.attributes(data).configurable) {
           r[d] = false;
           return;
         }
@@ -6830,13 +6846,21 @@ public final class Engine {
           throw new Error("TypeError", "Invalid private receiver");
       }
       if (r[a] == null || r[a] == UNDEFINED) throw new Error("TypeError", "Missing receiver");
+      if (f.code.legacyForTests()) {
+        r[d] = Reflection.delete(box(r[a]), key);
+        return;
+      }
       if (r[a] instanceof Reflection proxy) {
         boolean ok = Reflection.delete(proxy, key);
         if (!ok) throw new Error("TypeError", "Proxy rejected deletion");
         r[d] = ok;
         return;
       }
+      if (r[a] instanceof String text
+          && (key.equals("length") || Obj.index(key) >= 0 && Obj.index(key) < text.length()))
+        throw new Error("TypeError", "String property is not configurable");
       if (r[a] instanceof Obj target) {
+        target.materializePrototype(key);
         if (target instanceof BinaryData.Typed t && t.validIndex(key)
             || !target.attributes(key).configurable
             || target == globalObject
