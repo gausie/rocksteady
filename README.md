@@ -105,6 +105,32 @@ The default `Engine.Execution.TIERED` mode attempts specialization on call 64 or
 
 Specialization supports numeric locals, arithmetic, comparisons, branches, loops, some nonescaping literals and a single unary callback from an immutable global binding. Dynamic callback results can stay boxed until a numeric operation consumes them. Argument guards run before guest effects. The compiler declines functions with unsupported control flow, unresolved initialization, more than 256 input registers or more than 512 instructions. The general path handles other inputs and functions.
 
+### Explicit native bindings
+
+```java
+var count = NativeType.<java.util.concurrent.atomic.AtomicInteger>builder("Count")
+    .constructor(1, (ctx, args) -> new java.util.concurrent.atomic.AtomicInteger(args.getInt(0)))
+    .property("value", (counter, ctx, args) -> counter.get())
+    .method("increment", 0, (counter, ctx, args) -> counter.incrementAndGet())
+    .build();
+var api = NativeModule.builder()
+    .type(count)
+    .constant("version", 1)
+    .function("uppercase", 1, (ctx, args) -> args.getString(0).toUpperCase(java.util.Locale.ROOT))
+    .build();
+var realm = new Engine.Realm().nativeModule("counter", api);
+var exports = realm.runModule("main", id -> """
+    import {Count, uppercase} from 'counter';
+    const count = new Count(41);
+    export const answer = count.increment();
+    export const label = uppercase('items');
+    """);
+```
+
+Register the exact ID returned by the host resolver. Native IDs take precedence over script source for ordinary imports. Use `realm.nativeGlobal("host", api)` for an explicit global namespace. A type with no registered constructor is available for wrapping existing objects. Return `ctx.wrap(type, value)` from a callback and use `args.get(index, type)` to recover the Java object after checking its realm and registration. The realm retains wrapped objects and reuses the same wrapper for each registration and Java identity. Use bounded realm lifetimes for large object sets.
+
+Function and method overloads use exact argument counts. A function registered without a count accepts any arity. Typed readers reject incompatible values, including fractional or out-of-range integers. Use `throw ctx.typeError(message)` for a public diagnostic. Other Java exceptions become a generic guest error. Exported values are read-only, and a property is writable only when its setter is registered. Callbacks determine which operations are available. No Java reflection bridge is installed.
+
 ## Application compatibility
 
 Run `./gradlew compatibility` for five [offline npm package fixtures and two TypeScript workflows](src/test/compat/README.md). These checks also run with `check` on each tracked commit. CommonJS tests supply a local module.exports wrapper. The runtime has no Node package loader.

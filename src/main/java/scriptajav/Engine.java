@@ -4443,7 +4443,7 @@ public final class Engine {
       if (cell != null && cell.value instanceof Deferred) cell.value = value;
     }
 
-    private void check() {
+    void check() {
       if (owner != Thread.currentThread()) throw new IllegalStateException("Wrong owner thread");
       if (retired) throw new Error("Cancelled", "Realm retired");
     }
@@ -4684,6 +4684,33 @@ public final class Engine {
         remaining = target.remaining;
         target.nesting = suspended;
       }
+    }
+
+    private NativeModule.Registry nativeBindings;
+
+    private NativeModule.Registry nativeBindings() {
+      check();
+      if (nativeBindings == null) nativeBindings = new NativeModule.Registry(this);
+      return nativeBindings;
+    }
+
+    /** Register an exact resolved module ID. Host exports are instantiated on first import. */
+    public Realm nativeModule(String id, NativeModule module) {
+      if (nativeBindings()
+              .modules
+              .putIfAbsent(Objects.requireNonNull(id), Objects.requireNonNull(module))
+          != null) throw new IllegalArgumentException("Already registered " + id);
+      return this;
+    }
+
+    /** Install a read-only namespace as a global without exposing any host class members. */
+    public Realm nativeGlobal(String name, NativeModule module) {
+      NativeModule.Registry registry = nativeBindings();
+      Objects.requireNonNull(name);
+      Objects.requireNonNull(module);
+      if (globalObject.has(name)) throw new IllegalArgumentException("Already defined " + name);
+      bind(name, registry.global(module));
+      return this;
     }
 
     public void namespace(String name, Map<String, Host> methods) {
@@ -5268,6 +5295,14 @@ public final class Engine {
         return root;
       }
 
+      ModuleSource input(String id) {
+        return new ModuleSource(
+            id,
+            nativeBindings != null && nativeBindings.modules.containsKey(id)
+                ? null
+                : resolver.source(id));
+      }
+
       ModuleInstance linked(String id) {
         if (id == null) throw new Error("ResolutionError", "Unknown module");
         ModuleInstance previous = modules.get(id);
@@ -5276,7 +5311,7 @@ public final class Engine {
         ModuleInstance root;
         Set<String> existing = new HashSet<>(modules.keySet());
         try {
-          root = link(new ModuleSource(id, resolver.source(id)), this, order, 0);
+          root = link(input(id), this, order, 0);
           for (var instance : order) instance.bindImports();
         } catch (Error error) {
           modules.keySet().retainAll(existing);
@@ -5379,8 +5414,27 @@ public final class Engine {
       var resolver = context.resolver;
       if (depth > 128) throw new Error("RangeError", "Module depth limit");
       if (graph.containsKey(input.id())) return graph.get(input.id());
-      if (input.source() == null)
-        throw new Error("ResolutionError", "Missing module " + input.id());
+      if (input.source() == null) {
+        NativeModule nativeModule =
+            nativeBindings == null ? null : nativeBindings.modules.get(input.id());
+        if (nativeModule == null)
+          throw new Error("ResolutionError", "Missing module " + input.id());
+        Map<String, Object> values = nativeBindings.exports(nativeModule);
+        Map<String, String> names = new LinkedHashMap<>();
+        values.keySet().forEach(key -> names.put(key, key));
+        var module =
+            new ModuleInstance(new ModuleCode(new Compiler("").compile(), List.of(), names));
+        values.forEach(
+            (key, value) -> {
+              var cell = new Cell(true, value);
+              module.env.cells.put(key, cell);
+              module.exports.put(key, cell);
+            });
+        module.evaluated = true;
+        graph.put(input.id(), module);
+        order.add(module);
+        return module;
+      }
       ModuleCode parsed;
       try {
         parsed = new Compiler(input.source(), isTypeScript(input.id())).module();
@@ -5405,8 +5459,7 @@ public final class Engine {
         }
         ModuleInstance target =
             dep.type() == null ? graph.get(id) : context.dataModule(id, dep.type());
-        if (target == null)
-          target = link(new ModuleSource(id, resolver.source(id)), context, order, depth + 1);
+        if (target == null) target = link(context.input(id), context, order, depth + 1);
         instance.edges.add(new ModuleEdge(target, dep.deferred()));
         if (dep.star()) instance.stars.add(target);
         for (var spec : dep.imports().entrySet()) {
@@ -5578,6 +5631,11 @@ public final class Engine {
               Object value = specialized(c, args);
               if (value != EMPTY) return value;
             }
+            if (function instanceof Builtin b && b.owner == this) {
+              Object[] converted = new Object[args.length];
+              for (int i = 0; i < args.length; i++) converted[i] = importValue(args[i]);
+              return invokeCallback(b, UNDEFINED, converted);
+            }
             Frame start = frame(function, args, Frame.HOST_CALL);
             return start(start);
           });
@@ -5679,7 +5737,7 @@ public final class Engine {
       return invokeHost(host, x);
     }
 
-    private Object importValue(Object v) {
+    Object importValue(Object v) {
       if (v == null
           || v == UNDEFINED
           || v instanceof String

@@ -1,0 +1,120 @@
+package scriptajav;
+
+import static scriptajav.Checks.*;
+
+import java.util.*;
+
+final class NativeChecks {
+  private static final class Counter {
+    int n;
+
+    Counter(int start) {
+      n = start;
+    }
+
+    public String secret() {
+      return "hidden";
+    }
+
+    @Override
+    public boolean equals(Object other) {
+      return other instanceof Counter;
+    }
+
+    @Override
+    public int hashCode() {
+      return 0;
+    }
+  }
+
+  static void run() {
+    Counter shared = new Counter(2);
+    var type =
+        NativeType.<Counter>builder("Counter")
+            .constructor(1, (ctx, args) -> new Counter(args.getInt(0)))
+            .constant("unit", "items")
+            .staticFunction("zero", 0, (ctx, args) -> 0)
+            .property("value", (c, ctx, args) -> c.n, (c, ctx, args) -> c.n = args.getInt(0))
+            .property("doubleValue", (c, ctx, args) -> 2 * c.n)
+            .method("add", 0, (c, ctx, args) -> ++c.n)
+            .method("add", 1, (c, ctx, args) -> c.n += args.getInt(0))
+            .build();
+    var module =
+        NativeModule.builder()
+            .type(type)
+            .constant("version", 1)
+            .function("shared", 0, (ctx, args) -> ctx.wrap(type, shared))
+            .function("same", 1, (ctx, args) -> args.get(0, type) == shared)
+            .function("format", 1, (ctx, args) -> args.getString(0))
+            .function("format", 2, (ctx, args) -> args.getBoolean(0) ? args.getDouble(1) : 0)
+            .function(
+                "broken",
+                (ctx, args) -> {
+                  throw new java.io.IOException("secret");
+                })
+            .function("leak", (ctx, args) -> shared)
+            .build();
+    var realm = new Engine.Realm().nativeModule("counter", module).nativeGlobal("host", module);
+    Engine.ModuleResolver resolver =
+        id -> {
+          if (id.equals("counter")) throw new AssertionError("Native module requested as source");
+          if (id.equals("bridge")) return "export * from 'counter';";
+          return """
+          import {Counter, shared, same, version, format} from 'bridge';
+          import * as api from 'counter';
+          const c = shared();
+          c.value = 4;
+          const other = new Counter(11);
+          export const ok = c === host.shared() && c === api.shared() && same(c)
+            && c !== other && !same(other) && c instanceof Counter
+            && Object.getPrototypeOf(c) === Counter.prototype
+            && c.add() === 5 && c.add(2) === 7 && c.doubleValue === 14
+            && Counter.zero() === 0 && Counter.unit === 'items' && version === 1
+            && format('x') === 'x' && format(true,1.25) === 1.25
+            && c.getClass === undefined && c.class === undefined && c.secret === undefined
+            && Object.getOwnPropertyDescriptor(Counter.prototype,'doubleValue').set === undefined
+            && !Object.getOwnPropertyDescriptor(host,'version').writable;
+          export {c};
+          """;
+        };
+    var exports = realm.runModule("main", resolver);
+    eq(true, exports.get("ok"));
+    var functions = realm.runModule("counter", resolver);
+    if (realm.call(functions.get("shared")) != exports.get("c"))
+      throw new AssertionError("Wrapper identity");
+    eq("a", realm.call(functions.get("format"), "a"));
+    for (String script :
+        List.of(
+            "host.shared().doubleValue=1",
+            "host.version=0",
+            "host.Counter.unit=0",
+            "host.Counter.prototype.add.call({})",
+            "host.format(2)",
+            "host.format()",
+            "host.same({})",
+            "new host.Counter(2.5)",
+            "host.shared().add('1')")) {
+      fails("TypeError", () -> realm.run(Engine.compile(script)));
+    }
+    eq(
+        "Native callback failed",
+        realm.run(Engine.compile("try{host.broken()}catch(e){e.message}")));
+    fails("Error", () -> realm.run(Engine.compile("host.leak()")));
+    var second = new Engine.Realm().nativeGlobal("host", module);
+    if (second.run(Engine.compile("host.shared()")) == exports.get("c"))
+      throw new AssertionError("Cross-realm wrapper");
+    try {
+      second.call(second.run(Engine.compile("host.same")), exports.get("c"));
+      throw new AssertionError("Foreign argument");
+    } catch (IllegalArgumentException expected) {
+    }
+    try {
+      NativeModule.builder().constant("x", 1).function("x", (c, a) -> null);
+      throw new AssertionError("duplicate");
+    } catch (IllegalArgumentException expected) {
+    }
+    var dynamic =
+        realm.runModule("importer", id -> "export const v=(await import('counter')).version;");
+    eq(1d, dynamic.get("v"));
+  }
+}

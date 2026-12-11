@@ -1,0 +1,222 @@
+package scriptajav;
+
+import java.util.*;
+import scriptajav.Engine.*;
+import scriptajav.Engine.Error;
+
+/** An immutable allow-list of exports. No Java member discovery is performed. */
+public final class NativeModule {
+  @FunctionalInterface
+  public interface Function {
+    Object call(Context context, Arguments arguments) throws Exception;
+  }
+
+  /** Values returned by wrap belong to this callback's realm. */
+  public static final class Context {
+    final Realm realm;
+    final IdentityHashMap<NativeType<?>, NativeType.Installed<?>> types = new IdentityHashMap<>();
+
+    private Context(Realm realm) {
+      this.realm = realm;
+    }
+
+    @SuppressWarnings("unchecked")
+    <T> NativeType.Installed<T> type(NativeType<T> type) {
+      realm.check();
+      return (NativeType.Installed<T>) types.computeIfAbsent(type, t -> type.install(this));
+    }
+
+    public <T> Object wrap(NativeType<T> type, T value) {
+      return type(type).wrap(value);
+    }
+
+    public Error typeError(String detail) {
+      return new Error("TypeError", detail);
+    }
+  }
+
+  /** Strict conversions. Missing values are undefined. Numbers are never silently truncated. */
+  public static final class Arguments {
+    private final Context context;
+    private final Object[] values;
+
+    private Arguments(Context context, Object[] values) {
+      this.context = context;
+      this.values = values;
+    }
+
+    public int size() {
+      return values.length;
+    }
+
+    public Object get(int index) {
+      if (index < 0) throw new IndexOutOfBoundsException(index);
+      return Engine.arg(values, index);
+    }
+
+    public String getString(int i) {
+      if (get(i) instanceof String v) return v;
+      throw expected(i, "string");
+    }
+
+    public double getDouble(int i) {
+      if (get(i) instanceof Double v) return v;
+      throw expected(i, "number");
+    }
+
+    public boolean getBoolean(int i) {
+      if (get(i) instanceof Boolean v) return v;
+      throw expected(i, "boolean");
+    }
+
+    public int getInt(int i) {
+      double n = getDouble(i);
+      if (n == (int) n) return (int) n;
+      throw expected(i, "integer");
+    }
+
+    public <T> T get(int i, NativeType<T> type) {
+      return type.unwrap(context, get(i));
+    }
+
+    private Error expected(int i, String name) {
+      return context.typeError("Expected " + name + " at argument " + i);
+    }
+  }
+
+  interface Member {
+    Object create(Context context, String name);
+  }
+
+  private final Map<String, Member> members;
+
+  private NativeModule(Builder b) {
+    members = b.snapshot();
+  }
+
+  public static Builder builder() {
+    return new Builder();
+  }
+
+  public static final class Builder {
+    private Builder() {}
+
+    private final Map<String, Member> members = new LinkedHashMap<>();
+    private final Map<String, Map<Integer, Function>> functions = new LinkedHashMap<>();
+
+    private void add(String name, Member member) {
+      Objects.requireNonNull(name);
+      if (functions.containsKey(name) || members.putIfAbsent(name, member) != null)
+        throw duplicate(name);
+    }
+
+    public Builder constant(String name, Object value) {
+      if (value != null
+          && value != Engine.UNDEFINED
+          && !(value instanceof Boolean || value instanceof String || value instanceof Number))
+        throw new IllegalArgumentException("Constants must be scalar values");
+      add(name, (ctx, key) -> ctx.realm.importValue(value));
+      return this;
+    }
+
+    public Builder type(NativeType<?> type) {
+      add(type.name, (ctx, key) -> ctx.type(type).constructor);
+      return this;
+    }
+
+    public Builder function(String name, Function body) {
+      return register(name, -1, body);
+    }
+
+    public Builder function(String name, int arity, Function body) {
+      if (arity < 0) throw new IllegalArgumentException("Negative arity");
+      return register(name, arity, body);
+    }
+
+    private Builder register(String name, int arity, Function body) {
+      Objects.requireNonNull(body);
+      Objects.requireNonNull(name);
+      if (members.containsKey(name)) throw duplicate(name);
+      var set = functions.computeIfAbsent(name, n -> new TreeMap<>());
+      if (set.containsKey(-1)
+          || arity < 0 && !set.isEmpty()
+          || set.putIfAbsent(arity, body) != null) throw duplicate(name);
+      return this;
+    }
+
+    Map<String, Member> snapshot() {
+      var result = new LinkedHashMap<>(members);
+      functions.forEach(
+          (name, options) -> {
+            var calls = Map.copyOf(options);
+            int length = Math.max(0, Collections.min(calls.keySet()));
+            result.put(
+                name,
+                (ctx, key) ->
+                    new Builtin(
+                        ctx.realm,
+                        key,
+                        length,
+                        (receiver, args) -> {
+                          Function fn = calls.getOrDefault(args.length, calls.get(-1));
+                          if (fn == null)
+                            throw ctx.typeError(
+                                "No overload for " + key + " with " + args.length + " arguments");
+                          return invoke(ctx, args, fn);
+                        }));
+          });
+      return Collections.unmodifiableMap(result);
+    }
+
+    public NativeModule build() {
+      return new NativeModule(this);
+    }
+  }
+
+  static IllegalArgumentException duplicate(String name) {
+    return new IllegalArgumentException("Duplicate member " + name);
+  }
+
+  static Object invoke(Context ctx, Object[] args, Function body) {
+    try {
+      return ctx.realm.importValue(body.call(ctx, new Arguments(ctx, args)));
+    } catch (Error e) {
+      throw e;
+    } catch (Exception ex) {
+      if (ex instanceof InterruptedException) Thread.currentThread().interrupt();
+      throw new Error("Error", "Native callback failed");
+    }
+  }
+
+  static final class Registry {
+    final Context context;
+    final Map<String, NativeModule> modules = new HashMap<>();
+    final IdentityHashMap<NativeModule, Map<String, Object>> cache = new IdentityHashMap<>();
+
+    Registry(Realm realm) {
+      context = new Context(realm);
+    }
+
+    Map<String, Object> exports(NativeModule module) {
+      return cache.computeIfAbsent(
+          module,
+          m -> {
+            Map<String, Object> exports = new LinkedHashMap<>();
+            m.members.forEach((name, member) -> exports.put(name, member.create(context, name)));
+            return exports;
+          });
+    }
+
+    Obj global(NativeModule module) {
+      Obj obj = new Obj(context.realm, null);
+      exports(module)
+          .forEach(
+              (name, value) -> {
+                obj.properties.put(name, value);
+                obj.setAttributes(name, new Attributes(false, true, false));
+              });
+      obj.extensible = false;
+      return obj;
+    }
+  }
+}
