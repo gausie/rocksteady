@@ -1889,6 +1889,16 @@ final class Compiler {
 
   private Code function(
       boolean generator, boolean async, int start, boolean method, boolean derived) {
+    return function(generator, async, start, method, derived, !method);
+  }
+
+  private Code function(
+      boolean generator,
+      boolean async,
+      int start,
+      boolean method,
+      boolean derived,
+      boolean inheritLegacy) {
     if (ts && token.equals("<")) group();
     var parent = builder;
     builder = new Builder();
@@ -1899,7 +1909,7 @@ final class Compiler {
     builder.formal = true;
     if (!token.equals("(")) throw early("Missing function parameter list");
     Builder previousLegacy = legacyBody;
-    if ((testDynamic && parent == scriptBuilder) || parent == legacyBody && !method)
+    if ((testDynamic && parent == scriptBuilder) || parent == legacyBody && inheritLegacy)
       legacyBody = builder;
     var params = parameters();
     builder.formal = false;
@@ -2094,7 +2104,17 @@ final class Compiler {
     if (builder == scriptBuilder && Set.of("while", "do", "for", "if", "switch").contains(token))
       emit(Op.RESULT, 0, value(Engine.UNDEFINED), 0, null);
     if (resourceStart(false)) throw early("Resource declaration outside a block or module");
-    if (token.equals("with")) throw early("Strict with statement");
+    if (token.equals("with")) {
+      if (builder != legacyBody) throw early("Strict with statement");
+      advance();
+      need("(");
+      int obj = expression(1);
+      need(")");
+      emit(Op.ENTER, 0, -1, obj, Map.of());
+      statement(false);
+      emit(Op.LEAVE, 0, 0, 0, null);
+      return;
+    }
     if (!declarations
         && (token.equals("class")
             || token.equals("const")
@@ -2393,7 +2413,10 @@ final class Compiler {
       boolean generator = take("*");
       if (token.equals("(") || token.equals("=")) throw early("Missing function name");
       String id = name();
-      declare(id, new Binding(false, function(generator, async, fnStart)));
+      Code functionCode = function(generator, async, fnStart);
+      if (!functionCode.legacyForTests() && (id.equals("eval") || id.equals("arguments")))
+        throw early("Restricted function name");
+      declare(id, new Binding(false, functionCode));
       return;
     }
     if (token.equals("throw")) {
@@ -3063,7 +3086,7 @@ final class Compiler {
         if (colon && (gen || async)) throw early("Expected method parameters");
         if (colon) v = key.equals("__proto__") ? expression(1) : named(key);
         else if (token.equals("(")) {
-          Code method = function(gen, async, methodStart, true, false);
+          Code method = function(gen, async, methodStart, true, false, true);
           if (define == Op.GETTER && !method.params.isEmpty()
               || define == Op.SETTER
                   && (method.params.size() != 1 || method.params.getFirst().startsWith("...")))
@@ -3111,7 +3134,8 @@ final class Compiler {
               ? null
               : token.equals("await") && !async && dependencies == null ? advance() : name();
       var code = function(gen, async, methodStart);
-      if (("eval".equals(id) || "arguments".equals(id))) throw early("Restricted function name");
+      if (!code.legacyForTests() && ("eval".equals(id) || "arguments".equals(id)))
+        throw early("Restricted function name");
       r = emit(Op.FUNCTION, builder.alloc(), 0, 0, id == null ? code : new NamedFunction(id, code));
     } else if (token.equals("typeof")
         || token.equals("void")

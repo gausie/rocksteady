@@ -1629,7 +1629,16 @@ public class Checks {
     fails(
         "SyntaxError",
         () -> diagnostic.run(Engine.compile("Function('a','a','\"use strict\";return a');")));
+    eq(3d, diagnostic.run(Engine.compile("Function('o','with(o){x++;return x;}')({x:2});")));
+    fails(
+        "SyntaxError",
+        () -> diagnostic.run(Engine.compile("Function(\"'use strict';with({}){}\");")));
+    fails(
+        "SyntaxError",
+        () -> diagnostic.run(Engine.compile("Function(\"function eval(){'use strict';}\");")));
     diagnostic.legacyDynamicForTests = null;
+    fails("SyntaxError", () -> diagnostic.run(Engine.compile("Function('with({}){}');")));
+    fails("RangeError", () -> diagnostic.run(Engine.compile("new ArrayBuffer(20*1024*1024);")));
     fails("SyntaxError", () -> diagnostic.run(Engine.compile("Function('a','a','return a');")));
     eq(true, diagnostic.run(Engine.compile("Function('return this')() === undefined;")));
     eq(

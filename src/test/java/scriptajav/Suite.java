@@ -119,6 +119,8 @@ public class Suite {
     var execution =
         Boolean.getBoolean("scriptajav.eager") ? Engine.Execution.EAGER : Engine.Execution.TIERED;
     var realm = new Engine.Realm(stepBudget(file, meta), execution);
+    if (file.startsWith(root.resolve("staging/sm/extensions")))
+      realm.bufferLimit = 32 * 1024 * 1024;
     if (shadowDiagnostic) realm.globalEvalForTests = Suite::globalFunctionScript;
     else if (profile != null)
       realm.globalEvalForTests =

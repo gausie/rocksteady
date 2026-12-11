@@ -729,7 +729,7 @@ public final class Engine {
 
   private record Deferred(Runnable init) {}
 
-  private static final class Cell {
+  private static class Cell {
     Object get() {
       if (value == EMPTY)
         throw new Error("ReferenceError", "Uninitialized export", Error.Origin.UNINITIALIZED);
@@ -740,6 +740,10 @@ public final class Engine {
     boolean variable, intrinsic;
     final boolean constant;
     Object value;
+
+    void set(Object next, boolean strict) {
+      value = next;
+    }
 
     Cell(boolean constant, Object value) {
       this.constant = constant;
@@ -4108,6 +4112,7 @@ public final class Engine {
           });
     }
 
+    int bufferLimit = BinaryData.MAX;
     private BinaryData binary;
     long blockDeadline;
 
@@ -6101,8 +6106,41 @@ public final class Engine {
       else if (t.pendingReturn != EMPTY) unwind(f, t.pendingReturn, null);
     }
 
+    // Only the compatibility runner can compile a with statement.
+    private Map<String, Cell> objectScope(Obj obj) {
+      return new AbstractMap<>() {
+        public Set<Entry<String, Cell>> entrySet() {
+          return Collections.emptySet();
+        }
+
+        public boolean containsKey(Object key) {
+          if (!obj.has(key)) return false;
+          Object excluded = read(obj, unscopablesKey);
+          return !(excluded instanceof Obj list && truth(read(list, key)));
+        }
+
+        public Cell get(Object key) {
+          if (!containsKey(key)) return null;
+          return new Cell(false, UNDEFINED) {
+            @Override
+            Object get() {
+              return read(obj, key);
+            }
+
+            @Override
+            void set(Object next, boolean strict) {
+              if (!Reflection.put(Realm.this, obj, key, next, obj) && strict)
+                throw new Error("TypeError", "Read-only property");
+            }
+          };
+        }
+      };
+    }
+
     void opENTER(Frame f) {
-      enter(f, next(f));
+      Instruction i = next(f);
+      if (i.left() < 0) f.env = new Env(f.env, objectScope(box(f.regs[i.right()])));
+      else enter(f, i);
     }
 
     void opREGEXP(Frame f) {
@@ -6267,7 +6305,7 @@ public final class Engine {
         return;
       }
       if (cell.constant) throw new Error("TypeError", "Assignment to constant " + data);
-      cell.value = r[a];
+      cell.set(r[a], !f.code.legacyForTests());
     }
 
     void opARRAY(Frame f) {
@@ -6516,6 +6554,13 @@ public final class Engine {
         key = f.env.resolve(p.id()).value;
         if (!(r[a] instanceof Obj receiver) || !receiver.properties.containsKey(key))
           throw new Error("TypeError", "Invalid private receiver");
+      }
+      if ("caller".equals(key) && r[a] instanceof Closure fn && fn.code.legacyForTests()) {
+        Frame active = f;
+        while (active != null && active.callee != fn) active = active.caller;
+        Frame caller = active == null ? null : active.caller;
+        r[d] = caller != null && caller.code.legacyForTests() ? caller.callee : null;
+        return;
       }
       if (r[a] instanceof Error err) {
         if (key.equals("constructor")) {

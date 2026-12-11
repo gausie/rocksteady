@@ -10,7 +10,7 @@ import scriptajav.Engine.Error;
 
 final class BinaryData {
   static final Object NUMERIC_SORT = new Object();
-  private static final int MAX = 16 * 1024 * 1024;
+  static final int MAX = 16 * 1024 * 1024;
   private final Realm r;
   private final Obj bufferProto, sharedProto, viewProto, typedProto;
   private final Map<Kind, Obj> intrinsicConstructors = new EnumMap<>(Kind.class);
@@ -201,7 +201,7 @@ final class BinaryData {
 
     Buffer(Realm r, Obj proto, int length, int max, boolean shared) {
       super(r, proto);
-      if (length < 0 || length > MAX || max >= 0 && length > max) throw range();
+      if (length < 0 || length > r.bufferLimit || max >= 0 && length > max) throw range();
       bytes = shared ? null : new byte[length];
       memory = shared ? new Shared(new byte[length], max) : null;
       maximum = max;
@@ -439,7 +439,7 @@ final class BinaryData {
                   prototype = shared ? data.sharedProto : data.bufferProto;
                 }
               }
-              if (size > MAX || maximum > MAX) throw range();
+              if (size > r.bufferLimit || maximum > r.bufferLimit) throw range();
               return new Buffer(r, prototype, (int) size, (int) maximum, shared);
             });
     getter(ctor, r.speciesKey, (s, a) -> s);
