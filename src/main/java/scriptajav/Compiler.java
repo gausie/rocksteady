@@ -1490,7 +1490,9 @@ final class Compiler {
         throw early("Invalid class constructor");
       Code code = function(gen, async, methodStart, true, constructorKey && base >= 0);
       if (kind == Op.GETTER && !code.params.isEmpty()
-          || kind == Op.SETTER && code.params.size() != 1) throw early("Invalid accessor arity");
+          || kind == Op.SETTER
+              && (code.params.size() != 1 || code.params.getFirst().startsWith("...")))
+        throw early("Invalid accessor arity");
       if (!isStatic && key.equals("constructor")) {
         if (constructor != null || kind != Op.DEFINE) throw early("Invalid class constructor");
         constructor = code;
@@ -1945,7 +1947,7 @@ final class Compiler {
 
   private void scanLoopTarget(boolean declaration) {
     if (pattern() || !declaration && token.equals("(")) bindingGroup();
-    else if (!declaration && token.equals("this")) advance();
+    else if (!declaration && (token.equals("this") || token.equals("super"))) advance();
     else name();
     if (!declaration)
       while (true) {
@@ -2950,7 +2952,7 @@ final class Compiler {
       if ((builder == scriptBuilder || builder.topArrow)
           && !(parent ? allowSuperProperty : allowSuperCall)) throw early("super outside method");
       if (parent && !token.equals(".") && !token.equals("[")) throw early("Invalid super");
-      r = emit(Op.SUPER, builder.alloc(), 0, 0, parent);
+      r = parent ? -1 : emit(Op.SUPER, builder.alloc(), 0, 0, false);
     } else if (take("(")) {
       r = expression(1);
       if (take(",")) {
@@ -3013,6 +3015,8 @@ final class Compiler {
         } else key = key();
         Op define = Op.DEFINE;
         if (accessorKeyword
+            && !gen
+            && !async
             && (key.equals("get") || key.equals("set"))
             && !Set.of(":", ",", "}", "(").contains(token)) {
           define = key.equals("get") ? Op.GETTER : Op.SETTER;
@@ -3025,11 +3029,13 @@ final class Compiler {
         if (key instanceof Integer k) key = emit(Op.PROPERTY_KEY, builder.alloc(), k, r, null);
         boolean colon = take(":");
         int v;
+        if (colon && (gen || async)) throw early("Expected method parameters");
         if (colon) v = key.equals("__proto__") ? expression(1) : named(key);
         else if (token.equals("(")) {
           Code method = function(gen, async, methodStart, true, false);
           if (define == Op.GETTER && !method.params.isEmpty()
-              || define == Op.SETTER && method.params.size() != 1)
+              || define == Op.SETTER
+                  && (method.params.size() != 1 || method.params.getFirst().startsWith("...")))
             throw early("Invalid accessor arity");
           v = emit(Op.FUNCTION, builder.alloc(), r, 1, method);
           emit(Op.NAME, v, v, define == Op.GETTER ? 1 : define == Op.SETTER ? 2 : 0, key);
@@ -3177,6 +3183,7 @@ final class Compiler {
             key = advance();
           }
         }
+        if (parent) r = emit(Op.SUPER, builder.alloc(), 0, 0, true);
         if (guards != null && (token.equals("=") || COMPOUND.contains(token)))
           throw early("Invalid optional assignment");
         if (!construct && min == 1 && take("=")) {

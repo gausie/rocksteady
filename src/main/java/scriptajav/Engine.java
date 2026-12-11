@@ -278,7 +278,7 @@ public final class Engine {
     int calls;
 
     Object lexicalThis;
-    Obj lexicalTarget;
+    Object lexicalTarget;
     boolean classConstructor, method, derived, implicit;
     Obj home;
     List<Element> initializers;
@@ -704,10 +704,14 @@ public final class Engine {
     }
 
     Object get(Object key) {
+      return lookup(key, this);
+    }
+
+    Object lookup(Object key, Object receiver) {
       for (Obj current = this; current != null; current = current.prototype) {
         if (current instanceof Realm.ModuleNamespace ns) ns.observe(key);
         if (current instanceof BinaryData.Typed t && t.indexed(key)) return t.get(key);
-        if (current instanceof Reflection proxy) return proxy.fetch(key, this);
+        if (current instanceof Reflection proxy) return proxy.fetch(key, receiver);
         if (current.properties.containsKey(key)) return current.properties.get(key);
       }
       return UNDEFINED;
@@ -853,7 +857,7 @@ public final class Engine {
 
     int yieldSlot = -1;
     boolean constructing;
-    Obj newTarget;
+    Object newTarget;
     Object receiver = UNDEFINED;
 
     Frame(Code code, Env env, int dest) {
@@ -4057,10 +4061,10 @@ public final class Engine {
                     privateNames.add(entry.getKey());
               parser.evalContext(privateNames, caller.code.classInitializer());
             }
-            if (caller != null && caller.callee != null) {
-              parser.directFunctionEval = !caller.code.arrow();
+            if (caller != null) {
+              parser.directFunctionEval = caller.newTarget != null;
               parser.allowSuperProperty = caller.home() != null;
-              parser.allowSuperCall = caller.callee.derived;
+              parser.allowSuperCall = caller.receiver instanceof DerivedThis;
             }
             Code code = parser.compile();
             if (caller == null && globalEvalForTests != null && globalEvalForTests.test(text, code))
@@ -5717,7 +5721,7 @@ public final class Engine {
       if (c.code.arrow()) {
         result.receiver = c.lexicalThis;
         result.newTarget = c.lexicalTarget;
-      }
+      } else result.newTarget = UNDEFINED;
       result.callee = c;
       return result;
     }
@@ -6253,7 +6257,7 @@ public final class Engine {
       if (f.callee.derived) {
         f.receiver = new DerivedThis(f.callee, target);
 
-        if (f.callee.implicit) superCall(f, args);
+        if (f.callee.implicit) superCall(f, args, f.callee.prototype);
       } else {
         Object proto = read(target, "prototype");
         f.receiver =
@@ -6264,13 +6268,17 @@ public final class Engine {
 
     private int superDepth;
 
-    private Object superCall(Frame f, Object[] args) {
+    private Object superCall(Frame f, Object[] args, Obj base) {
       if (!(f.receiver instanceof DerivedThis binding))
         throw new Error("ReferenceError", "Invalid super call");
       Obj target = binding.target;
-      Obj base = binding.constructor.prototype;
       Object value;
-      if (base instanceof Closure c) {
+      if (base instanceof Reflection
+          || base instanceof Bound
+          || base != null && base.owner != this) {
+        if (!constructor(base)) throw new Error("TypeError", "Invalid base constructor");
+        value = constructReflect(base, args, target);
+      } else if (base instanceof Closure c) {
         if (superDepth >= 128) cancel();
         superDepth++;
         try {
@@ -6314,7 +6322,10 @@ public final class Engine {
           throw new Error("ReferenceError", "Missing super call").completionOf(f.callee);
         if (f.home() == null) throw new Error("ReferenceError", "Missing home object");
         f.regs[i.dest()] = f.home().prototype;
-      } else f.regs[i.dest()] = new Builtin(this, "super", 0, (s, a) -> superCall(f, a));
+      } else {
+        Obj base = f.receiver instanceof DerivedThis binding ? binding.constructor.prototype : null;
+        f.regs[i.dest()] = new Builtin(this, "super", 0, (s, a) -> superCall(f, a, base));
+      }
     }
 
     void opTHIS(Frame f) {
@@ -6386,12 +6397,16 @@ public final class Engine {
         return;
       }
       if (o instanceof ModuleNamespace) throw new Error("TypeError", "Read-only namespace");
-      if ((o.prototype instanceof Reflection
-              || o.prototype instanceof BinaryData.Typed typed && typed.indexed(key))
-          && !o.owns(key)) {
-        if (!Reflection.put(this, o.prototype, key, r[b], o))
-          throw new Error("TypeError", "Property assignment rejected");
-        return;
+      if (!(key instanceof Brand) && !o.properties.containsKey(key)) {
+        for (Obj proto = o.prototype; proto != null; proto = proto.prototype) {
+          if (proto instanceof Reflection
+              || proto instanceof BinaryData.Typed typed && typed.indexed(key)) {
+            if (!Reflection.put(this, proto, key, r[b], o))
+              throw new Error("TypeError", "Property assignment rejected");
+            return;
+          }
+          if (proto.properties.containsKey(key)) break;
+        }
       }
       Object current = key instanceof Brand ? o.properties.get(key) : o.get(key);
       if (current instanceof Cell mapped) {
@@ -6503,7 +6518,10 @@ public final class Engine {
         return;
       }
       if (r[a] instanceof Obj o) {
-        Object value = key instanceof Brand ? o.properties.get(key) : o.get(key);
+        Object value =
+            key instanceof Brand
+                ? o.properties.get(key)
+                : i.right() > 0 ? o.lookup(key, r[i.right() - 1]) : o.get(key);
         if (value instanceof Cell mapped) {
           r[d] = mapped.get();
           return;

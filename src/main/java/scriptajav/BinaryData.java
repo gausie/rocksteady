@@ -855,11 +855,12 @@ final class BinaryData {
                   (s, a) -> {
                     if (!(s instanceof Obj target) || constructors.get(target) == k)
                       return make(k, a);
+                    int length = arg(a, 0) instanceof Obj ? -1 : indexOf(arg(a, 0));
                     Obj selected =
                         r.read(target, "prototype") instanceof Obj custom
                             ? custom
                             : Realm.functionRealm(target).binaryData().prototypes.get(k);
-                    Typed result = make(k, a);
+                    Typed result = length < 0 ? make(k, a) : allocate(k, length);
                     result.prototype = selected;
                     return result;
                   });

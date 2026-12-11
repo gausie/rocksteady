@@ -256,6 +256,19 @@ public class Checks {
     fails(
         "RangeError",
         () -> eval("Temporal.PlainDate.from({year:2023,month:2,day:29},{overflow:'reject'});"));
+    eq(true, eval("function F(){this.ok=(()=>eval('new.target'))()===F;}new F().ok;"));
+    eq(
+        3d,
+        eval(
+            "class A{constructor(){this.x=3;}}class B extends"
+                + " A{constructor(){super(Object.setPrototypeOf(B,null));}}new B().x;"));
+    fails("SyntaxError", () -> eval("({set x(...a){}});"));
+    fails(
+        "TypeError",
+        () ->
+            eval(
+                "let t=function(){}.bind(null);Object.defineProperty(t,'prototype',{get(){throw"
+                    + " 42;}});Reflect.construct(Int32Array,[Symbol()],t);"));
     fails("SyntaxError", () -> eval("function f(){eval('super()');} f();"));
     eq(4d, eval("let p=new Proxy({x:3},{get(t,k,r){return Reflect.get(t,k,r)+1;}});p.x;"));
     eq(1d, eval("let o={};Reflect.set(o,'k',1);o.k;"));

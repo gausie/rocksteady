@@ -144,7 +144,7 @@ final class Reflection extends Obj {
     }
     if (out instanceof BinaryData.Typed typed && typed.indexed(key) && !typed.validIndex(key))
       return false;
-    if (!out.writable(key)
+    if (out.owns(key) && !out.writable(key)
         || !out.extensible && !out.owns(key)
         || out.properties.get(key) instanceof Accessor) return false;
     if (out.array && key.equals("length")) return out.writeLength(value, false);
