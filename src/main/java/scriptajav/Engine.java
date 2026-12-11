@@ -143,12 +143,14 @@ public final class Engine {
   interface TargetConstructor extends NativeBody {}
 
   static sealed class Builtin extends Obj permits Bound {
+    final String initialName;
     final NativeBody body;
     NativeBody construct;
 
     Builtin(Realm realm, String name, int length, NativeBody body) {
       super(
           realm, realm.functionPrototype == null ? realm.objectPrototype : realm.functionPrototype);
+      this.initialName = name;
       this.body = body;
       properties.put("length", (double) length);
       properties.put("name", name);
@@ -676,6 +678,7 @@ public final class Engine {
     }
 
     List<String> ownNames() {
+      if (this instanceof Closure) get("prototype");
       List<String> names = new ArrayList<>();
       for (Object key : properties.keySet()) if (key instanceof String name) names.add(name);
       names.sort(Comparator.comparingLong(k -> index(k) < 0 ? Long.MAX_VALUE : index(k)));
@@ -1506,8 +1509,18 @@ public final class Engine {
         return constructReflect(
             target, bound.combine.apply(args), newTarget == bound ? target : newTarget);
       Object value;
-      if (fn instanceof ErrorConstructor error) value = error.invoke(args);
-      else if (fn instanceof Builtin b) {
+      if (fn instanceof ErrorConstructor error) {
+        if (fn == newTarget) return error.invoke(args);
+        Object proto = read(newTarget, "prototype");
+        if (!(proto instanceof Obj)) {
+          Realm fallback = functionRealm(newTarget);
+          fallback.errors();
+          proto = fallback.errorPrototypes.get(error.kind);
+        }
+        Obj result = (Obj) error.invoke(args);
+        result.prototype = (Obj) proto;
+        return result;
+      } else if (fn instanceof Builtin b) {
         if (b == objectConstructor && fn != newTarget) value = new Obj(this, objectPrototype);
         else if (fn != newTarget && binary != null && binary.isBufferConstructor(b))
           return b.construct.apply(newTarget, args);
@@ -2557,7 +2570,10 @@ public final class Engine {
             name,
             name.equals("toString") && empty instanceof Double ? 1 : 0,
             (self, a) -> {
-              Object value = self == proto ? empty : self instanceof Box b ? b.value : self;
+              Object value =
+                  self == proto && !(empty instanceof Symbol)
+                      ? empty
+                      : self instanceof Box b ? b.value : self;
               if (!empty.getClass().isInstance(value))
                 throw new Error("TypeError", "Incompatible receiver");
               if (name.equals("valueOf")) return value;
@@ -2695,7 +2711,10 @@ public final class Engine {
           objectPrototype,
           "propertyIsEnumerable",
           1,
-          (self, args) -> box(self).enumerable(propertyKey(arg(args, 0))));
+          (self, args) -> {
+            Object key = propertyKey(arg(args, 0));
+            return box(self).enumerable(key);
+          });
       objectPrototype.properties.put(
           "__proto__",
           new Accessor(
@@ -2835,7 +2854,11 @@ public final class Engine {
             if (!typeOf(s).equals("function") && s != functionPrototype)
               throw new Error("TypeError", "Not callable");
             if (s instanceof Closure fn && fn.code.span() != null) return fn.code.span().text();
-            return "function () { [native code] }";
+            String name =
+                s instanceof Builtin b && !(b instanceof Bound)
+                    ? b.initialName
+                    : s instanceof ErrorConstructor e ? e.kind : "";
+            return "function " + name + "() { [native code] }";
           });
       bind("Function", functionConstructor);
       functionConstructor.properties.put("prototype", functionPrototype);
@@ -3018,7 +3041,7 @@ public final class Engine {
                   int end = second == UNDEFINED ? size : Math.clamp(integer(second), 0, size);
                   yield s.startsWith(needle, end - needle.length());
                 }
-                case "toUpperCase" -> s.toUpperCase(Locale.ROOT);
+                case "toUpperCase" -> StringMethods.upper(s, Locale.ROOT);
                 case "toLowerCase" -> StringMethods.lower(s, Locale.ROOT);
                 case "padStart" -> Padding.START.apply(s, args);
                 case "padEnd" -> Padding.END.apply(s, args);
@@ -5783,8 +5806,8 @@ public final class Engine {
       return read(object, key, object);
     }
 
-    private Object read(Obj object, Object key, Object receiver) {
-      Object value = object.get(key);
+    Object read(Obj object, Object key, Object receiver) {
+      Object value = receiver == object ? object.get(key) : object.lookup(key, receiver);
       if (value instanceof Cell cell) return cell.get();
       if (value instanceof Accessor acc)
         return acc.read == null ? UNDEFINED : invokeCallback(acc.read, receiver);
@@ -6229,7 +6252,8 @@ public final class Engine {
       var cell = f.env.writable((String) data);
       if (cell == null) {
         if (!globalObject.has(data)) throw new Error("ReferenceError", "Unknown " + data);
-        assign(globalObject, data, r[a]);
+        if (!Reflection.put(this, globalObject, data, r[a], globalObject))
+          throw new Error("TypeError", "Global assignment rejected");
         return;
       }
       if (cell.constant) throw new Error("TypeError", "Assignment to constant " + data);

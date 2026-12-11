@@ -641,11 +641,7 @@ final class Compiler {
   private boolean reserved(String id) {
     return switch (id) {
       case "yield" -> builder != legacyBody || builder.generator;
-      case "await" ->
-          builder.async
-              || builder.awaitRestricted
-              || dependencies != null
-              || builder.classInitializer && !builder.arrow;
+      case "await" -> builder.async || builder.awaitRestricted || dependencies != null;
       case "let",
           "static",
           "implements",
@@ -1285,6 +1281,12 @@ final class Compiler {
           && (b.function == null || start != 0 && !parameterBody || script && dependencies != null))
         throw early("Conflicting var " + id);
     }
+    if (parameterBody) {
+      Map<?, ?> params = (Map<?, ?>) builder.instructions.getFirst().data;
+      for (var binding : scope.entrySet())
+        if (binding.getValue().function == null && params.containsKey(binding.getKey()))
+          throw early("Parameter redeclared");
+    }
     patch(start, Map.copyOf(scope));
     // Only nested blocks with lexical declarations allocate an environment.
     if (start != 0 && !scope.isEmpty()) emit(Op.LEAVE, 0, 0, 0, null);
@@ -1421,6 +1423,7 @@ final class Compiler {
         Builder parent = builder;
         builder = new Builder();
         builder.classInitializer = true;
+        builder.awaitRestricted = true;
         block(false);
         methods.add(new ClassMethod(null, true, Op.ENTER, finish(List.of()), List.of(), false));
         builder = parent;
@@ -1902,7 +1905,8 @@ final class Compiler {
     }
     var bindings = (Map<?, ?>) builder.instructions.getFirst().data;
     for (String param : params)
-      if (bindings.containsKey(param)) throw early("Parameter redeclared");
+      if (bindings.get(param) instanceof Binding binding && binding.function == null)
+        throw early("Parameter redeclared");
     var code = finish(params).withSpan(new SourceSpan(source, start, lastEnd));
     legacyBody = previousLegacy;
     builder = parent;
@@ -2952,6 +2956,8 @@ final class Compiler {
       if ((builder == scriptBuilder || builder.topArrow)
           && !(parent ? allowSuperProperty : allowSuperCall)) throw early("super outside method");
       if (parent && !token.equals(".") && !token.equals("[")) throw early("Invalid super");
+      // Resolve this before computing the key, but read the home prototype afterwards.
+      if (parent) receiver = emit(Op.THIS, builder.alloc(), 0, 0, null);
       r = parent ? -1 : emit(Op.SUPER, builder.alloc(), 0, 0, false);
     } else if (take("(")) {
       r = expression(1);
@@ -3187,12 +3193,12 @@ final class Compiler {
         if (guards != null && (token.equals("=") || COMPOUND.contains(token)))
           throw early("Invalid optional assignment");
         if (!construct && min == 1 && take("=")) {
-          int receiverSlot = parent ? emit(Op.THIS, builder.alloc(), 0, 0, null) + 1 : 0;
+          int receiverSlot = parent ? receiver + 1 : 0;
           int v = expression(1);
           emit(Op.PUT, receiverSlot, r, v, key);
           return v;
         }
-        receiver = parent ? emit(Op.THIS, builder.alloc(), 0, 0, null) : r;
+        if (!parent) receiver = r;
         r = emit(Op.PROPERTY, builder.alloc(), r, parent ? receiver + 1 : 0, key);
         parent = false;
         if (!construct && min == 1 && COMPOUND.contains(token))

@@ -7,8 +7,35 @@ import java.util.*;
 import scriptajav.Engine.Error;
 
 final class StringMethods {
+  // Unicode 17 pairs added after Java 25's Unicode data (casefold17.tsv).
+  private static String supplement(String text, boolean upper) {
+    if (text.indexOf('\ua7ce') < 0
+        && text.indexOf('\ua7cf') < 0
+        && text.indexOf('\ua7d2') < 0
+        && text.indexOf('\ua7d3') < 0
+        && text.indexOf('\ua7d4') < 0
+        && text.indexOf('\ua7d5') < 0
+        && text.indexOf('\ud81b') < 0) return text;
+    StringBuilder result = new StringBuilder(text.length());
+    for (int i = 0; i < text.length(); ) {
+      int cp = text.codePointAt(i);
+      i += Character.charCount(cp);
+      if (cp >= 0x16ea0 && cp <= 0x16eb8 && !upper) cp += 27;
+      else if (cp >= 0x16ebb && cp <= 0x16ed3 && upper) cp -= 27;
+      else if ((cp & ~1) == 0xa7ce || (cp & ~1) == 0xa7d2 || (cp & ~1) == 0xa7d4)
+        cp = upper ? cp & ~1 : cp | 1;
+      result.appendCodePoint(cp);
+    }
+    return result.toString();
+  }
+
+  static String upper(String text, Locale locale) {
+    return supplement(text.toUpperCase(locale), true);
+  }
+
   // Unicode Final_Sigma ignores Case_Ignorable characters, including astral marks.
   static String lower(String text, Locale locale) {
+    text = supplement(text, false);
     int sigma = text.indexOf('Σ');
     if (sigma < 0) return text.toLowerCase(locale);
     BitSet ignored = UnicodeProperties.lookup("Case_Ignorable").characters();
@@ -224,7 +251,7 @@ final class StringMethods {
                     && name.equals("toLocaleUpperCase")
                     && s.indexOf(0x307) >= 0)
                   yield withoutLithuanianDots(s).toUpperCase(Locale.ROOT);
-                yield name.equals("toLocaleLowerCase") ? lower(s, locale) : s.toUpperCase(locale);
+                yield name.equals("toLocaleLowerCase") ? lower(s, locale) : upper(s, locale);
               }
               default -> {
                 StringBuilder b = null;

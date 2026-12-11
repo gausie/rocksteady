@@ -76,10 +76,7 @@ final class Reflection extends Obj {
 
   static Object read(Realm r, Obj o, Object key, Object receiver) {
     if (o instanceof Reflection proxy) return proxy.fetch(key, receiver);
-    Object v = o.get(key);
-    if (v instanceof Accessor a)
-      return a.read() == null ? UNDEFINED : r.invokeCallback(a.read(), receiver);
-    return r.read(o, key);
+    return r.read(o, key, receiver);
   }
 
   Object fetch(Object key, Object receiver) {
@@ -139,7 +136,9 @@ final class Reflection extends Obj {
     if (out instanceof Reflection proxy) {
       Obj desc = new Obj(r, r.objectPrototype);
       desc.write("value", value);
-      if (!proxy.owns(key)) r.describeNumber(desc, value);
+      Object existing = desc(proxy, key);
+      if (existing == UNDEFINED) r.describeNumber(desc, value);
+      else if (!truth(((Obj) existing).get("writable"))) return false;
       return proxy.defineKey(r, key, desc);
     }
     if (out instanceof BinaryData.Typed typed && typed.indexed(key) && !typed.validIndex(key))

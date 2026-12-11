@@ -264,6 +264,13 @@ public class Checks {
                 + " A{constructor(){super(Object.setPrototypeOf(B,null));}}new B().x;"));
     fails("SyntaxError", () -> eval("({set x(...a){}});"));
     fails(
+        "ReferenceError",
+        () -> eval("class D extends Object{constructor(){super[super()]}}new D();"));
+    fails("SyntaxError", () -> eval("function foo(a=1){let a;}"));
+    fails("TypeError", () -> eval("Symbol.prototype.valueOf();"));
+    eq("5e-324", eval("Number.MIN_VALUE.toExponential();"));
+    eq(true, eval("Date.parse('1997-3-8 1:1:1')===Date.parse('1997-03-08T01:01:01');"));
+    fails(
         "TypeError",
         () ->
             eval(

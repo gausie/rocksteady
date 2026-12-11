@@ -35,7 +35,7 @@ final class Globals {
     if (!exponential) return sign + exact.setScale(digits, RoundingMode.HALF_UP).toPlainString();
     BigDecimal rounded =
         fraction == UNDEFINED
-            ? BigDecimal.valueOf(Math.abs(n)).stripTrailingZeros()
+            ? new BigDecimal(display(Math.abs(n))).stripTrailingZeros()
             : exact.round(new MathContext(digits + 1, RoundingMode.HALF_UP));
     int exponent = rounded.signum() == 0 ? 0 : rounded.precision() - rounded.scale() - 1;
     BigDecimal coefficient = rounded.movePointLeft(exponent);
