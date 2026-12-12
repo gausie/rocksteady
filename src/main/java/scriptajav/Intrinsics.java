@@ -7,11 +7,7 @@ final class Intrinsics {
   private Intrinsics() {}
 
   static Obj namespace(Realm realm, String name) {
-    return installNamespace(new Obj(realm, realm.objectPrototype), name);
-  }
-
-  static Obj installNamespace(Obj namespace, String name) {
-    Realm realm = namespace.owner;
+    Obj namespace = new Obj(realm, realm.objectPrototype);
     namespace.properties.put(realm.tagKey, name);
     namespace.setAttributes(realm.tagKey, Attributes.INFO);
     realm.install(name, namespace);

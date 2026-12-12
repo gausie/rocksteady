@@ -25,6 +25,7 @@ when the lookup needs the full JavaScript property rules.
 | Resolve imports and link modules | `module` in [Compiler](Compiler.java), then `Realm.runModule`, `link` and `opIMPORT` in [Engine](Engine.java) |
 | Change objects, arrays or promises | `Obj`, `Realm.objects`, `arrays` and `promises` in [Engine](Engine.java) |
 | Register a lazy global | `Realm.defer` in [Engine](Engine.java), [MathLibrary](MathLibrary.java) and [Json](Json.java) |
+| Install a built-in namespace, constructor or getter | [Intrinsics](Intrinsics.java) |
 | Handle numbers, strings and URIs | [BigInts](BigInts.java), [Globals](Globals.java) and [StringMethods](StringMethods.java) |
 | Parse or match a regular expression | [RegexSyntax](RegexSyntax.java), [Regex](Regex.java) and [CapturePattern](CapturePattern.java) |
 | Handle Unicode properties and sets | [UnicodeProperties](UnicodeProperties.java) and [UnicodeSets](UnicodeSets.java) |
@@ -37,7 +38,9 @@ when the lookup needs the full JavaScript property rules.
 ## Package boundaries
 
 The compiler, generated JVM classes and built-ins share package-private runtime
-types in `scriptajav`. Helpers under `internal` work with ordinary Java values
+types in `scriptajav`. Each realm creates its own built-in objects on first
+access. The public binding API handles Java objects, host modules and globals.
+Helpers under `internal` work with ordinary Java values
 and can be used without a realm. Treat these helpers as implementation details
 even where Java requires `public` for calls across packages.
 
@@ -47,7 +50,8 @@ even where Java requires `public` for calls across packages.
   supply locale preferences and plural rules to Intl.
 
 The [data tables](../../resources/scriptajav/) live at `/scriptajav/` in the JAR.
-For regression tests, see [Checks](../../../test/java/scriptajav/Checks.java)
+For regression tests, see [Checks](../../../test/java/scriptajav/Checks.java),
+[LibraryChecks](../../../test/java/scriptajav/LibraryChecks.java)
 and [NativeChecks](../../../test/java/scriptajav/NativeChecks.java).
 [MyNativeDate](../../../test/java/embedding/MyNativeDate.java) shows a plain
 Java class. [LinkedDate](../../../test/java/embedding/LinkedDate.java) adds

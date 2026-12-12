@@ -95,17 +95,6 @@ public final class NativeModule {
     Object create(Context context, String name);
   }
 
-  private record Intrinsic(int length, java.util.function.Function<Realm, NativeBody> factory)
-      implements Member {
-    Builtin bind(Realm realm, String key) {
-      return new Builtin(realm, key, length, factory.apply(realm));
-    }
-
-    public Object create(Context context, String name) {
-      return bind(context.realm, name);
-    }
-  }
-
   private record Export(String key, Member member) {}
 
   private final Export[] exports;
@@ -115,24 +104,6 @@ public final class NativeModule {
         b.snapshot().entrySet().stream()
             .map(e -> new Export(e.getKey(), e.getValue()))
             .toArray(Export[]::new);
-  }
-
-  // Intrinsics bind directly without allocating a host context or iterator.
-  Obj install(Realm realm, String name) {
-    Context context = null;
-    Obj namespace = new Obj(realm, realm.objectPrototype);
-    for (Export export : exports) {
-      String key = export.key;
-      Object value;
-      if (export.member instanceof Intrinsic fn) value = fn.bind(realm, key);
-      else {
-        if (context == null) context = new Context(realm);
-        value = export.member.create(context, key);
-      }
-      namespace.properties.put(key, value);
-      namespace.setAttributes(key, value instanceof Builtin ? Attributes.METHOD : Attributes.FIXED);
-    }
-    return Intrinsics.installNamespace(namespace, name);
   }
 
   public static Builder builder() {
@@ -162,16 +133,6 @@ public final class NativeModule {
 
     public Builder type(NativeType<?> type) {
       add(type.name, (ctx, key) -> ctx.type(type).constructor);
-      return this;
-    }
-
-    Builder intrinsic(String name, int length, NativeBody body) {
-      return intrinsicFactory(name, length, r -> body);
-    }
-
-    Builder intrinsicFactory(
-        String name, int length, java.util.function.Function<Realm, NativeBody> factory) {
-      add(name, new Intrinsic(length, factory));
       return this;
     }
 
