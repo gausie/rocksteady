@@ -4142,7 +4142,7 @@ public final class Engine {
       defer("DisposableStack AsyncDisposableStack", () -> Resources.install(this));
       objects();
       defer("BigInt Number isNaN isFinite Boolean parseInt parseFloat", this::numbers);
-      defer("Math", () -> MathLibrary.MODULE.install(this, "Math"));
+      defer("Math", () -> MathLibrary.install(this));
       defer(
           "escape unescape encodeURI decodeURI encodeURIComponent decodeURIComponent",
           () -> Globals.install(this));
