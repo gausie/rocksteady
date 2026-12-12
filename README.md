@@ -129,7 +129,11 @@ var exports = realm.runModule("main", id -> """
     """);
 ```
 
-Register the exact ID returned by the host resolver. Native IDs take precedence over script source for ordinary imports. Use `realm.nativeGlobal("host", api)` for an explicit global namespace. A type with no registered constructor is available for wrapping existing objects. Return `ctx.wrap(type, value)` from a callback and use `args.get(index, type)` to recover the Java object after checking its realm and registration. The realm retains wrapped objects and reuses the same wrapper for each registration and Java identity. Use bounded realm lifetimes for large object sets.
+Register the exact ID returned by the host resolver. Native IDs take precedence over script source for ordinary imports. Use `realm.nativeGlobal("host", api)` for an explicit global namespace. A type with no registered constructor is available for wrapping existing objects. Return `ctx.wrap(type, value)` from a callback and use `args.get(index, type)` to recover the Java object after checking its realm and registration.
+
+**Instance lifetime.** A live JS wrapper keeps its Java payload alive. Within one realm and type registration, constructors and `ctx.wrap` reuse the same live wrapper for the same Java object, even across modules and globals. Separate registrations and realms have separate wrappers.
+
+The identity cache holds weak references. Keeping only the Java payload allows the wrapper to be collected. For example, if JS sets `counter.label = "cart"` and drops its last reference, a later export of that Java counter can have the same count but no `label`. Keep the wrapper itself reachable if JS-added properties must survive, or store persistent state on the Java object. A JS `WeakRef` follows the usual job rules. Call `realm.drainJobs()` at job boundaries to finish the checkpoint. Ordinary native instances require no explicit release.
 
 Function and method overloads use exact argument counts. A function registered without a count accepts any arity. Typed readers reject incompatible values, including fractional or out-of-range integers. Use `throw ctx.typeError(message)` for a public diagnostic. Other Java exceptions become a generic guest error. Exported values are read-only, and a property is writable only when its setter is registered. Callbacks determine which operations are available. No Java reflection bridge is installed.
 
@@ -180,6 +184,8 @@ The smoke tests run upstream assert.js and sta.js. They also verify that failed 
 ## Benchmark modes
 
 `./gradlew benchmarks` measures pricing, loops and object access. Each round checks the aggregate of 50,000 invocations. The dashboard compares the dynamic API (Scriptajav), typed bindings (Typed), general JVM code (Baseline), Rhino and handwritten Java. Pricing uses the same Java price function. Typed pricing uses `exportDouble` and `bindBinary`. The dynamic and baseline cases use `export` and `call`.
+
+`./gradlew verifyNativeLifetime` runs two million temporary native date constructions in one 32 MiB JVM heap. It runs as part of `check`. Run `./gradlew benchmarkNativeDate` for the [public NativeType comparison](LIBRARY_BENCHMARKS.md#public-native-date) alone. The tracked benchmarks include it on every commit. Choose a Date workload on the dashboard to compare construction, repeated methods and allocation with core `Date`.
 
 The `3x5-jvm` protocol adds the extra modes. Warm timings exclude compilation. The Git note also records one parse, run and typed bind sample per workload per fork under `bind_ns` in an already running JVM. Tiny workloads with alternating inputs are sensitive to inlining and constant folding. Retained memory and general application performance remain unmeasured.
 

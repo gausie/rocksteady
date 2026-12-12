@@ -1,5 +1,7 @@
 package scriptajav;
 
+import java.lang.ref.Reference;
+import java.lang.ref.WeakReference;
 import java.util.*;
 import scriptajav.Engine.*;
 import scriptajav.NativeModule.*;
@@ -46,6 +48,7 @@ public final class NativeType<T> {
       this.name = Objects.requireNonNull(name);
     }
 
+    /** Uses the same realm-local wrapper identity as {@link Context#wrap}. */
     public Builder<T> constructor(int arity, Factory<T> create) {
       if (factory != null || arity < 0) throw new IllegalArgumentException("Invalid constructor");
       Objects.requireNonNull(create);
@@ -103,27 +106,101 @@ public final class NativeType<T> {
   }
 
   private static final class Wrapper extends Obj {
-    final NativeType<?> type;
+    final Index index;
     final Object value;
 
-    Wrapper(Obj proto, NativeType<?> type, Object value) {
-      super(proto.owner, proto);
-      this.type = type;
+    Wrapper(Index index, Object value) {
+      super(index.prototype.owner, index.prototype);
+      this.index = index;
       this.value = value;
     }
   }
 
   @SuppressWarnings("unchecked")
   T unwrap(Context ctx, Object value) {
-    if (value instanceof Wrapper w && w.owner == ctx.realm && w.type == this) return (T) w.value;
+    if (value instanceof Wrapper w && w.owner == ctx.realm && w.index.type == this)
+      return (T) w.value;
     throw ctx.typeError("Expected " + name + " receiver");
   }
 
+  // The index must have no strong path to either the wrapper or its Java payload,
+  // including payloads which themselves reference JS objects.
+  private static final class Entry extends WeakReference<Wrapper> {
+    final int hash;
+
+    Entry(Wrapper wrapper, int hash) {
+      super(wrapper);
+      this.hash = hash;
+    }
+  }
+
+  // Each wrapper keeps its part of the identity index alive. Installed only has
+  // weak references to these partitions. A burst of temporaries can therefore
+  // lose its lookup storage even while a wrapper in another partition survives.
+  private static final class Index {
+    private static final int MIN_CAPACITY = 16;
+    final NativeType<?> type;
+    final Obj prototype;
+    private Entry[] wrappers = new Entry[MIN_CAPACITY];
+    private int entries;
+    private Entry recent;
+
+    Index(NativeType<?> type, Obj prototype) {
+      this.type = type;
+      this.prototype = prototype;
+    }
+
+    Object wrap(Object host, int hash) {
+      int mask = wrappers.length - 1;
+      int i = hash & mask;
+      // Keep probing past cleared entries. A colliding live key can follow one.
+      for (; wrappers[i] != null; i = (i + 1) & mask) {
+        Entry e = wrappers[i];
+        if (e.hash != hash) continue;
+        Wrapper live = e.get();
+        if (live != null && live.value == host) return live;
+      }
+      Wrapper wrapper = new Wrapper(this, host);
+      recent = new Entry(wrapper, hash);
+      wrappers[i] = recent;
+      if (++entries >= wrappers.length / 2) compact();
+      return wrapper;
+    }
+
+    // At a job checkpoint, only scan a partition if its last insertion has
+    // already been collected. Ordinary wrapping also compacts at half capacity.
+    void trim() {
+      if (recent != null && recent.refersTo(null)) {
+        recent = null;
+        compact();
+      }
+    }
+
+    private void compact() {
+      int live = 0;
+      for (Entry e : wrappers) if (e != null && !e.refersTo(null)) live++;
+      // Restore a power-of-two table with at least half its slots free.
+      int capacity = Math.max(MIN_CAPACITY, Integer.highestOneBit(live) * 4);
+      Entry[] next = new Entry[capacity];
+      entries = 0;
+      for (Entry e : wrappers) {
+        if (e != null && !e.refersTo(null)) {
+          int i = e.hash & (capacity - 1);
+          while (next[i] != null) i = (i + 1) & (capacity - 1);
+          next[i] = e;
+          entries++;
+        }
+      }
+      wrappers = next;
+    }
+  }
+
   static final class Installed<T> {
+    private static final int PARTITION_BITS = 8;
     final Builtin constructor;
     final Obj prototype;
     final NativeType<T> type;
-    final IdentityHashMap<T, Wrapper> wrappers = new IdentityHashMap<>();
+    private WeakReference<?>[] indexes;
 
     Installed(NativeType<T> type, Context ctx) {
       this.type = type;
@@ -144,8 +221,13 @@ public final class NativeType<T> {
                     throw ctx.typeError("Native type cannot be subclassed");
                   if (args.length != type.arity)
                     throw ctx.typeError("Invalid constructor arguments");
-                  return NativeModule.invoke(
-                      ctx, args, (context, actual) -> wrap(type.factory.create(context, actual)));
+                  try {
+                    return wrap(type.factory.create(ctx, new NativeModule.Arguments(ctx, args)));
+                  } catch (Exception ex) {
+                    throw NativeModule.translate(ex);
+                  } finally {
+                    Reference.reachabilityFence(args);
+                  }
                 };
       link(constructor, prototype, Attributes.FIXED);
       type.statics.forEach((name, member) -> fixed(constructor, name, member.create(ctx, name)));
@@ -185,12 +267,33 @@ public final class NativeType<T> {
 
     private Object call(Context ctx, Object self, Object[] args, Method<T> body) {
       T host = type.unwrap(ctx, self);
-      return NativeModule.invoke(ctx, args, (context, actual) -> body.call(host, context, actual));
+      try {
+        return ctx.realm.importValue(body.call(host, ctx, new NativeModule.Arguments(ctx, args)));
+      } catch (Exception ex) {
+        throw NativeModule.translate(ex);
+      } finally {
+        // The callback may re-enter JS and rewrap the receiver after unwrapping it.
+        Reference.reachabilityFence(self);
+        Reference.reachabilityFence(args);
+      }
     }
 
     Object wrap(T host) {
-      Objects.requireNonNull(host);
-      return wrappers.computeIfAbsent(host, v -> new Wrapper(prototype, type, v));
+      int hash = System.identityHashCode(Objects.requireNonNull(host));
+      if (indexes == null) indexes = new WeakReference<?>[1 << PARTITION_BITS];
+      int slot = hash & (indexes.length - 1);
+      WeakReference<?> ref = indexes[slot];
+      Index index = ref == null ? null : (Index) ref.get();
+      if (index == null) {
+        index = new Index(type, prototype);
+        indexes[slot] = new WeakReference<>(index);
+      }
+      return index.wrap(host, hash >>> PARTITION_BITS);
+    }
+
+    void trim() {
+      if (indexes == null) return;
+      for (var ref : indexes) if (ref != null && ref.get() instanceof Index index) index.trim();
     }
 
     private static void fixed(Obj obj, String name, Object value) {

@@ -1,5 +1,6 @@
 package scriptajav;
 
+import java.lang.ref.Reference;
 import java.util.*;
 import scriptajav.Engine.*;
 import scriptajav.Engine.Error;
@@ -27,6 +28,11 @@ public final class NativeModule {
       return (NativeType.Installed<T>) types.computeIfAbsent(type, t -> type.install(this));
     }
 
+    /**
+     * Reuses the live JS object for this registration and Java object identity in this realm. A
+     * wrapper holds its Java value strongly. Keeping only the Java value allows the wrapper and any
+     * JS properties added to it to be collected.
+     */
     public <T> Object wrap(NativeType<T> type, T value) {
       return type(type).wrap(value);
     }
@@ -41,7 +47,7 @@ public final class NativeModule {
     private final Context context;
     private final Object[] values;
 
-    private Arguments(Context context, Object[] values) {
+    Arguments(Context context, Object[] values) {
       this.context = context;
       this.values = values;
     }
@@ -234,15 +240,21 @@ public final class NativeModule {
     return new IllegalArgumentException("Duplicate member " + name);
   }
 
-  static Object invoke(Context ctx, Object[] args, Function body) {
+  private static Object invoke(Context ctx, Object[] args, Function body) {
     try {
       return ctx.realm.importValue(body.call(ctx, new Arguments(ctx, args)));
-    } catch (Error e) {
-      throw e;
     } catch (Exception ex) {
-      if (ex instanceof InterruptedException) Thread.currentThread().interrupt();
-      throw new Error("Error", "Native callback failed");
+      throw translate(ex);
+    } finally {
+      // Keep input wrappers alive if the callback unwraps them and later re-exports a payload.
+      Reference.reachabilityFence(args);
     }
+  }
+
+  static Error translate(Exception ex) {
+    if (ex instanceof Error e) return e;
+    if (ex instanceof InterruptedException) Thread.currentThread().interrupt();
+    return new Error("Error", "Native callback failed");
   }
 
   static final class Registry {
@@ -252,6 +264,10 @@ public final class NativeModule {
 
     Registry(Realm realm) {
       context = new Context(realm);
+    }
+
+    void trimWrappers() {
+      if (context.types != null) context.types.values().forEach(NativeType.Installed::trim);
     }
 
     Map<String, Object> exports(NativeModule module) {

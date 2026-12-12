@@ -118,3 +118,27 @@ tasks.register('shadowDiagnostic', JavaExec) {
     mainClass = 'scriptajav.Suite'
     args '--shadow-diagnostic'
 }
+
+// Excess retention must fail in a long-lived realm even on machines with a large default heap.
+tasks.register('verifyNativeLifetime', JavaExec) {
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'embedding.NativeLifetime'
+    maxHeapSize = '32m'
+}
+check.dependsOn verifyNativeLifetime
+
+// Alternate implementations in independent JVMs so one call profile cannot train the other.
+def priorDateFork = null
+['CoreDate', 'NativeType', 'NativeType', 'CoreDate', 'CoreDate', 'NativeType'].eachWithIndex { engine, i ->
+    def predecessor = priorDateFork
+    priorDateFork = tasks.register("nativeDateFork${i + 1}", JavaExec) {
+        if (predecessor != null) dependsOn predecessor
+        classpath = sourceSets.test.runtimeClasspath
+        mainClass = 'embedding.NativeDateBenchmark'
+        args engine
+        minHeapSize = '64m'
+        maxHeapSize = '64m'
+    }
+}
+tasks.register('benchmarkNativeDate') { dependsOn priorDateFork }
+tasks.named('benchmarks') { dependsOn benchmarkNativeDate }

@@ -51,6 +51,11 @@ for access in ('arrayRead','stringRead','typedRead','keyRead'):
     name='Scriptajav_'+access
     if len(timings[name])!=15 or len(allocations[name])!=15:
         raise SystemExit('Incomplete indexed read benchmark '+name)
+for workload in ('dateConstruct', 'dateGet', 'dateSet', 'dateRoundTrip'):
+    for implementation in ('CoreDate', 'NativeType'):
+        name = implementation + '_' + workload
+        if len(timings[name]) != 15 or len(allocations[name]) != 15:
+            raise SystemExit('Incomplete native Date comparison ' + name)
 bindings = collections.defaultdict(list)
 for workload,ns in re.findall(r'bind ns/(\w+) (\d+)',log):
     bindings[workload].append(int(ns))

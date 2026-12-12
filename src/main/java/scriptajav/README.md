@@ -49,4 +49,6 @@ even where Java requires `public` for calls across packages.
 The [data tables](../../resources/scriptajav/) live at `/scriptajav/` in the JAR.
 For regression tests, see [Checks](../../../test/java/scriptajav/Checks.java)
 and [NativeChecks](../../../test/java/scriptajav/NativeChecks.java).
+[MyNativeDate](../../../test/java/embedding/MyNativeDate.java) shows the public API
+used by the [native lifetime test](../../../test/java/embedding/NativeLifetime.java).
 [Suite](../../../test/java/scriptajav/Suite.java) runs Test262.

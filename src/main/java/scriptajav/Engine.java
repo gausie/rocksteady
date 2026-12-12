@@ -978,6 +978,7 @@ public final class Engine {
               }
             } while (binary != null && binary.pollWaiters());
             if (keptTargets != null) keptTargets.clear();
+            if (nativeBindings != null) nativeBindings.trimWrappers();
             return UNDEFINED;
           });
     }

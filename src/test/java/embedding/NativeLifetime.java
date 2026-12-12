@@ -1,0 +1,139 @@
+package embedding;
+
+import java.lang.ref.WeakReference;
+import java.util.*;
+import scriptajav.Engine;
+import scriptajav.NativeModule;
+
+/** Runs with a small heap. Only the documented embedding API is available in this package. */
+public final class NativeLifetime {
+  private static void check(boolean ok, String message) {
+    if (!ok) throw new AssertionError(message);
+  }
+
+  public static void main(String[] args) {
+    var type = MyNativeDate.TYPE;
+    var retained = new MyNativeDate(12);
+    var wrappers = new ArrayList<WeakReference<Object>>();
+    var payloads = new ArrayList<WeakReference<MyNativeDate>>();
+    var hosts = new MyNativeDate[256];
+    Arrays.setAll(hosts, MyNativeDate::new);
+    var realm = new Engine.Realm(100_000_000);
+    var api =
+        NativeModule.builder()
+            .type(type)
+            .function("retained", 0, (ctx, a) -> ctx.wrap(type, retained))
+            .function(
+                "rewrapAfter",
+                2,
+                (ctx, a) -> {
+                  var date = a.get(0, type);
+                  check(Double.valueOf(499999500000d).equals(realm.call(a.get(1))), "wrong sum");
+                  return ctx.wrap(type, date);
+                })
+            .function(
+                "sampleHeld",
+                1,
+                (ctx, a) -> {
+                  // The module retains this Java payload but must not keep its JS wrapper alive.
+                  Object wrapper = ctx.wrap(type, hosts[a.getInt(0)]);
+                  wrappers.add(new WeakReference<>(wrapper));
+                  return wrapper;
+                })
+            .function("temporary", 1, (ctx, a) -> ctx.wrap(type, new MyNativeDate(a.getInt(0))))
+            .function("again", 1, (ctx, a) -> ctx.wrap(type, a.get(0, type)))
+            .function(
+                "sample",
+                1,
+                (ctx, a) -> {
+                  wrappers.add(new WeakReference<>(a.get(0)));
+                  payloads.add(new WeakReference<>(a.get(0, type)));
+                  return Engine.UNDEFINED;
+                })
+            .build();
+    realm.nativeGlobal("api", api);
+    Object churn =
+        realm.run(
+            Engine.compile(
+                """
+                const MyNativeDate = api.MyNativeDate;
+                const live = new MyNativeDate(42);
+                live.label = "live";
+                const keep = [];
+                const weak = new WeakRef(api.retained());
+                const labels = new WeakMap([[weak.deref(), "original"]]);
+                weak.deref().label = "old";
+                weak.deref().setTime(1234);
+                function sample() {
+                  for (let i=0; i<256; i++) {
+                    const d = new MyNativeDate(i);
+                    d.self = d;
+                    api.sample(d);
+                    api.sample(api.temporary(i));
+                    api.sampleHeld(i);
+                  }
+                }
+                sample();
+                for (let i=0; i<4096; i++) keep.push(new MyNativeDate(i));
+                function churn() {
+                  let sum = 0;
+                  for (let i=0; i<1000000; i++) sum += new MyNativeDate(i).getTime();
+                  return sum;
+                }
+                (function () {
+                  return api.rewrapAfter(Object.assign(new MyNativeDate(1), {tag: "input"}), churn).tag;
+                });
+                """));
+    Object javaHandle = realm.run(Engine.compile("new MyNativeDate(7)"));
+    Object again = realm.run(Engine.compile("api.again"));
+    for (int round = 0; round < 2; round++) {
+      check("input".equals(realm.call(churn)), "lost native argument during callback");
+      check(realm.call(again, javaHandle) == javaHandle, "lost live Java handle");
+      check(
+          Boolean.TRUE.equals(
+              realm.run(
+                  Engine.compile(
+                      "api.again(live)===live && live.label==='live' && live.getTime()===42"))),
+          "lost live JS wrapper or state");
+      if (round == 0) {
+        check(
+            Boolean.TRUE.equals(
+                realm.run(
+                    Engine.compile(
+                        "weak.deref()===api.retained() && api.retained().label==='old'"))),
+            "WeakRef target changed before checkpoint");
+      }
+      realm.drainJobs();
+      check(
+          Boolean.TRUE.equals(
+              realm.run(
+                  Engine.compile("keep.every((d,i) => d === api.again(d) && d.getTime() === i)"))),
+          "lost wrapper through collision or compaction");
+    }
+    // The Java payload survives independently. Its old wrapper may have been collected.
+    check(
+        Boolean.TRUE.equals(
+            realm.run(
+                Engine.compile(
+                    """
+                    const old = weak.deref();
+                    const current = api.retained();
+                    current.getTime() === 1234 && current === api.retained() &&
+                      (old === undefined
+                        ? current.label === undefined && !labels.has(current)
+                        : old === current && current.label === "old" && labels.get(current) === "original");
+                    """))),
+        "re-export changed live identity or resurrected a dead wrapper");
+    long keptWrappers = wrappers.stream().filter(w -> !w.refersTo(null)).count();
+    long keptPayloads = payloads.stream().filter(w -> !w.refersTo(null)).count();
+    System.out.printf(
+        "Native lifetime: 2 x 1,000,000, retained %d/%d wrappers and %d/%d payloads%n",
+        keptWrappers, wrappers.size(), keptPayloads, payloads.size());
+    // Check cohorts well before the end of the run, allowing some survivors.
+    // The fixed heap separately guards against retaining every new instance.
+    check(
+        wrappers.size() == 768 && payloads.size() == 512 && keptWrappers < 64 && keptPayloads < 64,
+        "temporary wrappers or payloads survived sustained heap pressure");
+    check(realm.call(again, javaHandle) == javaHandle, "realm did not stay live");
+  }
+}

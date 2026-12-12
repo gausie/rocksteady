@@ -28,6 +28,7 @@ final class NativeChecks {
   }
 
   static void run() {
+    identity();
     var json = Engine.compile("JSON.parse;");
     var first = new Engine.Realm();
     if (first.run(json) == new Engine.Realm().run(json) || first.run(json) != first.run(json))
@@ -132,5 +133,63 @@ final class NativeChecks {
     var dynamic =
         realm.runModule("importer", id -> "export const v=(await import('counter')).version;");
     eq(1d, dynamic.get("v"));
+  }
+
+  private static void identity() {
+    Counter shared = new Counter(1);
+    var a =
+        NativeType.<Counter>builder("A")
+            .constructor(0, (ctx, args) -> shared)
+            .method("read", 0, (c, ctx, args) -> c.n)
+            .method("leak", 0, (c, ctx, args) -> c)
+            .build();
+    var b =
+        NativeType.<Counter>builder("B")
+            .constructor(
+                0,
+                (ctx, args) -> {
+                  throw new java.io.IOException("secret");
+                })
+            .build();
+    var api =
+        NativeModule.builder()
+            .type(a)
+            .type(b)
+            .function("shared", 0, (ctx, args) -> ctx.wrap(a, shared))
+            .function("alias", 0, (ctx, args) -> ctx.wrap(b, shared))
+            .function("other", 0, (ctx, args) -> ctx.wrap(a, new Counter(1)))
+            .function("again", 1, (ctx, args) -> ctx.wrap(a, args.get(0, a)))
+            .build();
+    var first = new Engine.Realm().nativeGlobal("api", api).nativeModule("native", api);
+    for (String expression : List.of("api.shared().leak()", "new api.B()")) {
+      eq(
+          "Native callback failed",
+          first.run(Engine.compile("try {" + expression + "} catch(e) {e.message}")));
+    }
+    var exports =
+        first.runModule(
+            "entry",
+            id ->
+                """
+                import {A, B, shared, alias, other, again} from 'native';
+                export const item = new A();
+                item.note = "first";
+                const equal = other();
+                const table = new WeakMap([[item, 42]]);
+                export const ok = item === new A() && item === shared() && item === api.shared()
+                    && again(item).note === "first" && table.get(api.shared()) === 42
+                    && equal !== item && again(equal) === equal
+                    && alias() !== item && alias() instanceof B && !(alias() instanceof A);
+                """);
+    eq(true, exports.get("ok"));
+    fails("TypeError", () -> first.run(Engine.compile("api.again(api.alias())")));
+    fails("TypeError", () -> first.run(Engine.compile("api.A.prototype.read.call(api.alias())")));
+    var second = new Engine.Realm().nativeGlobal("api", api);
+    eq(
+        true,
+        second.run(
+            Engine.compile("api.shared().note === undefined && api.shared() === new api.A()")));
+    if (second.run(Engine.compile("api.shared()")) == exports.get("item"))
+      throw new AssertionError("shared native identity across realms");
   }
 }
