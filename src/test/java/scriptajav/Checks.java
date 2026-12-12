@@ -35,6 +35,7 @@ public class Checks {
 
   static void verify() throws Exception {
     NativeChecks.run();
+    LibraryChecks.run();
     var inferred = new Engine.Realm();
     eq(
         26d,

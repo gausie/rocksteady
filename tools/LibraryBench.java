@@ -29,8 +29,43 @@ public final class LibraryBench {
     output.add("\"" + name + "_bytes\":" + bytes[4]);
   }
 
+  // A native object may never receive a guest property. Measure both lifetimes separately.
+  private static void instances(String family) {
+    String expression =
+        switch (family) {
+          case "Date" -> "new Date(x)";
+          case "Temporal" -> "new Temporal.PlainDate(2024, 3, x)";
+          case "Intl" -> "new Intl.NumberFormat('en-US')";
+          case "Map", "Set", "WeakMap", "WeakSet", "DisposableStack", "AsyncDisposableStack" ->
+              "new " + family + "()";
+          default -> throw new IllegalArgumentException("No construction probe for " + family);
+        };
+    var realm = new Engine.Realm();
+    Object input = 12d;
+    int iterations = family.equals("Intl") ? 5000 : 16384;
+    for (boolean write : new boolean[] {false, true}) {
+      var fn =
+          realm.run(
+              Engine.compile(
+                  "(function(x){const o = "
+                      + expression
+                      + (write ? "; o.label=x" : "")
+                      + "; return o;});"));
+      measure(write ? "firstWrite" : "construct", iterations, () -> realm.call(fn, input));
+      var verify = realm.run(Engine.compile("(function(o){return o.label;});"));
+      Object actual = realm.call(verify, sink);
+      if (write ? !input.equals(actual) : actual != Engine.UNDEFINED)
+        throw new AssertionError("Invalid instance result");
+    }
+  }
+
   public static void main(String[] args) {
     String family = args[0];
+    if (args.length > 1 && args[1].equals("--instances")) {
+      instances(family);
+      System.out.println(output);
+      return;
+    }
     String expr =
         switch (family) {
           case "Math" -> "Math.sqrt(x)+Math.abs(x)+Math.pow(x,2)";
