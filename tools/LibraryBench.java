@@ -37,6 +37,14 @@ public final class LibraryBench {
           case "JSON" -> "JSON.stringify(JSON.parse(x))";
           case "Temporal" -> "Temporal.PlainDate.from(x).add({days:2}).day";
           case "Intl" -> "formatter.format(x)";
+          case "Object" -> "Object.keys({a:x,b:2}).length";
+          case "Date" -> "new Date(x).getTime()";
+          case "Map" -> "new Map().set(x,x).get(x)";
+          case "RegExp" -> "new RegExp('a+').test('aba')";
+          case "Uint8Array" -> "new Uint8Array([x,2])[0]";
+          case "Array" -> "[x,2,3].slice(1).join(',')";
+          case "String" -> "String(x).slice(1)";
+          case "Number" -> "Number(x).toFixed(2)";
           default -> throw new IllegalArgumentException(family);
         };
     Object input =

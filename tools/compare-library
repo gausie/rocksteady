@@ -11,7 +11,7 @@ import tarfile
 import tempfile
 
 parser = argparse.ArgumentParser()
-parser.add_argument('family', choices=['Math','JSON','Temporal','Intl'])
+parser.add_argument('family', choices=['Math','JSON','Temporal','Intl','Object','Date','Map','RegExp','Uint8Array','Array','String','Number'])
 parser.add_argument('before')
 parser.add_argument('after', nargs='?', default='working')
 parser.add_argument('--forks', type=int, default=3)
