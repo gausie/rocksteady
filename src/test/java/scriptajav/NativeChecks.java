@@ -29,6 +29,7 @@ final class NativeChecks {
 
   static void run() {
     identity();
+    properties();
     var json = Engine.compile("JSON.parse;");
     var first = new Engine.Realm();
     if (first.run(json) == new Engine.Realm().run(json) || first.run(json) != first.run(json))
@@ -133,6 +134,40 @@ final class NativeChecks {
     var dynamic =
         realm.runModule("importer", id -> "export const v=(await import('counter')).version;");
     eq(1d, dynamic.get("v"));
+  }
+
+  private static void properties() {
+    var type =
+        NativeType.<Counter>builder("Item")
+            .constructor(0, (ctx, args) -> new Counter(1))
+            .method("read", 0, (c, ctx, args) -> c.n)
+            .build();
+    var realm = new Engine.Realm().nativeGlobal("api", NativeModule.builder().type(type).build());
+    eq(
+        true,
+        realm.run(
+            Engine.compile(
+                """
+                const Item = api.Item, empty = new Item(), first = new Item(), symbol = Symbol();
+                const descriptor = Object.defineProperty(new Item(), "value", {get() { return 42; }});
+                const key = new Item();
+                key[symbol] = 123;
+                first.label = "original";
+                first.other = 2;
+                delete first.label;
+                first.label = "updated";
+                class Base { constructor(o) { return o; } }
+                class Public extends Base { x = 11; }
+                class Private extends Base { #x = 22; static get(o) { return o.#x; } }
+                class Method extends Base { #f() { return 33; } static call(o) { return o.#f(); } }
+                Object.keys(first).join(",") === "other,label" && first.label === "updated"
+                  && descriptor.value === 42 && !Object.keys(descriptor).length
+                  && Reflect.ownKeys(key)[0] === symbol && key[symbol] === 123
+                  && new Public(new Item()).x === 11 && Private.get(new Private(new Item())) === 22
+                  && Method.call(new Method(new Item())) === 33
+                  && delete empty.absent && Reflect.ownKeys(empty).length === 0
+                  && Object.freeze(empty).read() === 1 && !Reflect.set(empty, "label", 0);
+                """)));
   }
 
   private static void identity() {

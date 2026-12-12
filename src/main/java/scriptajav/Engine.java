@@ -639,6 +639,13 @@ public final class Engine {
           if (i >= (double) properties.get("length")) properties.put("length", i + 1d);
         }
       }
+      putOwn(key, value);
+    }
+
+    // Native wrappers can start without an own property table. Class fields
+    // can also be installed on a wrapper returned by a base constructor.
+    void putOwn(Object key, Object value) {
+      if (properties == EMPTY_PROPERTIES) properties = new LinkedHashMap<>();
       properties.put(key, value);
     }
 
@@ -677,11 +684,17 @@ public final class Engine {
       properties.put("length", size + 0d);
     }
 
-    final Map<Object, Object> properties = new LinkedHashMap<>();
+    static final Map<Object, Object> EMPTY_PROPERTIES = Collections.emptyMap();
+    Map<Object, Object> properties;
 
     Obj(Realm owner, Obj prototype) {
+      this(owner, prototype, new LinkedHashMap<>());
+    }
+
+    Obj(Realm owner, Obj prototype, Map<Object, Object> properties) {
       this.owner = owner;
       this.prototype = prototype;
+      this.properties = properties;
     }
 
     List<String> ownNames() {
@@ -1157,11 +1170,11 @@ public final class Engine {
                         || member.kind == Op.SETTER && a.write == null)))
           throw new Error("TypeError", "Cannot install private member");
       }
-      if (member.kind == Op.DEFINE) target.properties.put(key, fn);
+      if (member.kind == Op.DEFINE) target.putOwn(key, fn);
       else {
         Accessor prior =
             target.properties.get(key) instanceof Accessor acc ? acc : new Accessor(null, null);
-        target.properties.put(
+        target.putOwn(
             key,
             member.kind == Op.GETTER
                 ? new Accessor(fn, prior.write)
@@ -1187,7 +1200,7 @@ public final class Engine {
           if (e.key instanceof Brand) {
             if (!target.extensible || target.properties.containsKey(e.key))
               throw new Error("TypeError", "Cannot install private field");
-            target.properties.put(e.key, v);
+            target.putOwn(e.key, v);
             target.setAttributes(e.key, new Attributes(true, false, false));
           } else if (target instanceof Reflection
               || target instanceof ModuleNamespace
@@ -1197,7 +1210,7 @@ public final class Engine {
             define(target, e.key, descriptor);
           } else {
             if (!target.extensible) throw new Error("TypeError", "Cannot add field");
-            target.properties.put(e.key, v);
+            target.putOwn(e.key, v);
           }
         }
       }

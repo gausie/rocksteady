@@ -110,7 +110,7 @@ public final class NativeType<T> {
     final Object value;
 
     Wrapper(Index index, Object value) {
-      super(index.prototype.owner, index.prototype);
+      super(index.prototype.owner, index.prototype, EMPTY_PROPERTIES);
       this.index = index;
       this.value = value;
     }
@@ -137,17 +137,30 @@ public final class NativeType<T> {
   // Each wrapper keeps its part of the identity index alive. Installed only has
   // weak references to these partitions. A burst of temporaries can therefore
   // lose its lookup storage even while a wrapper in another partition survives.
+  private static final class Partition extends WeakReference<Index> {
+    int entries;
+
+    Partition(Index index) {
+      super(index);
+    }
+  }
+
   private static final class Index {
     private static final int MIN_CAPACITY = 16;
+    private static final int MAX_INITIAL_CAPACITY = 2048;
     final NativeType<?> type;
     final Obj prototype;
-    private Entry[] wrappers = new Entry[MIN_CAPACITY];
-    private int entries;
+    final Partition partition = new Partition(this);
+    private Entry[] wrappers;
     private Entry recent;
 
-    Index(NativeType<?> type, Obj prototype) {
+    Index(NativeType<?> type, Obj prototype, Partition previous) {
       this.type = type;
       this.prototype = prototype;
+      // Only the count survives GC. Leave room for the next burst without
+      // repeatedly doubling and rehashing from the minimum on every collection.
+      int seen = previous == null ? 0 : Math.min(previous.entries, MAX_INITIAL_CAPACITY / 8);
+      wrappers = new Entry[Math.max(MIN_CAPACITY, Integer.highestOneBit(seen) * 8)];
     }
 
     Object wrap(Object host, int hash) {
@@ -163,7 +176,7 @@ public final class NativeType<T> {
       Wrapper wrapper = new Wrapper(this, host);
       recent = new Entry(wrapper, hash);
       wrappers[i] = recent;
-      if (++entries >= wrappers.length / 2) compact();
+      if (++partition.entries >= wrappers.length / 2) compact();
       return wrapper;
     }
 
@@ -182,13 +195,13 @@ public final class NativeType<T> {
       // Restore a power-of-two table with at least half its slots free.
       int capacity = Math.max(MIN_CAPACITY, Integer.highestOneBit(live) * 4);
       Entry[] next = new Entry[capacity];
-      entries = 0;
+      partition.entries = 0;
       for (Entry e : wrappers) {
         if (e != null && !e.refersTo(null)) {
           int i = e.hash & (capacity - 1);
           while (next[i] != null) i = (i + 1) & (capacity - 1);
           next[i] = e;
-          entries++;
+          partition.entries++;
         }
       }
       wrappers = next;
@@ -200,7 +213,7 @@ public final class NativeType<T> {
     final Builtin constructor;
     final Obj prototype;
     final NativeType<T> type;
-    private WeakReference<?>[] indexes;
+    private Partition[] indexes;
 
     Installed(NativeType<T> type, Context ctx) {
       this.type = type;
@@ -280,20 +293,23 @@ public final class NativeType<T> {
 
     Object wrap(T host) {
       int hash = System.identityHashCode(Objects.requireNonNull(host));
-      if (indexes == null) indexes = new WeakReference<?>[1 << PARTITION_BITS];
+      if (indexes == null) indexes = new Partition[1 << PARTITION_BITS];
       int slot = hash & (indexes.length - 1);
-      WeakReference<?> ref = indexes[slot];
-      Index index = ref == null ? null : (Index) ref.get();
+      Partition ref = indexes[slot];
+      Index index = ref == null ? null : ref.get();
       if (index == null) {
-        index = new Index(type, prototype);
-        indexes[slot] = new WeakReference<>(index);
+        index = new Index(type, prototype, ref);
+        indexes[slot] = index.partition;
       }
       return index.wrap(host, hash >>> PARTITION_BITS);
     }
 
     void trim() {
       if (indexes == null) return;
-      for (var ref : indexes) if (ref != null && ref.get() instanceof Index index) index.trim();
+      for (Partition ref : indexes) {
+        Index index = ref == null ? null : ref.get();
+        if (index != null) index.trim();
+      }
     }
 
     private static void fixed(Obj obj, String name, Object value) {
