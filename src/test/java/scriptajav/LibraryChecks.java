@@ -8,6 +8,7 @@ import java.util.Map;
 /** Behavior shared by the standalone engine and the complete component installation. */
 final class LibraryChecks {
   static void run() {
+    properties("Date", "0");
     var first = new Engine.Realm();
     var second = new Engine.Realm();
     var sources =
@@ -63,19 +64,80 @@ final class LibraryChecks {
               && money.format === money.format && money.format(1234) === '1,234'
               && new Date(123).toTemporalInstant().epochMilliseconds === 123;
             """));
+    var related = new Engine.Realm();
+    related.export("createRealm", args -> related.createRelatedRealm());
     eq(
-        "harness-pass",
-        Suite.run(
+        true,
+        related.run(
+            Engine.compile(
+                """
+                const other = createRealm().global;
+                const target = other.Function(''); target.prototype = null;
+                const fmt = Reflect.construct(Intl.NumberFormat, ['en-US'], target);
+                const x = new other.Temporal.PlainDate(2001, 1, 1);
+                Object.getPrototypeOf(fmt) === other.Intl.NumberFormat.prototype
+                  && fmt.format(42) === '42'
+                  && Intl.DateTimeFormat('en', {year:'numeric'}).format(x) === '2001';
+                """)));
+  }
+
+  // Empty instances support the same JS property operations as ordinary objects.
+  private static void properties(String name, String args) {
+    var realm = new Engine.Realm();
+    var script =
+        Engine.compile(
             """
-            const other = $262.createRealm().global;
-            const target = other.Function(''); target.prototype = null;
-            const fmt = Reflect.construct(Intl.NumberFormat, ['en-US'], target);
-            assert.sameValue(Object.getPrototypeOf(fmt), other.Intl.NumberFormat.prototype);
-            assert.sameValue(fmt.format(42), '42');
-            const x = new other.Temporal.PlainDate(2001, 1, 1);
-            assert.sameValue(Intl.DateTimeFormat('en', {year:'numeric'}).format(x), '2001');
-            """,
-            Map.of(),
-            List.of()));
+            const C = %s, args = [%s];
+            const make = () => new C(...args);
+            const a = make(), b = make(), key = Symbol();
+            if (Reflect.ownKeys(a).length || !delete a.absent) throw "initial shape";
+            const accessor = Object.defineProperty(make(), "answer", {get() { return 42; }});
+            if (accessor.answer !== 42) throw "first accessor";
+            const sealed = Object.seal(make());
+            if (!Object.isSealed(sealed) || Reflect.set(sealed, key, 1)) throw "seal empty";
+            const blocked = obj => {
+              try { obj.tag = 1; } catch (e) { return e instanceof TypeError; }
+              return false;
+            };
+            const locked = Object.defineProperty({}, "tag", {value: 0});
+            if (!blocked(sealed) || !blocked(Object.setPrototypeOf(make(), locked)))
+              throw "read-only";
+            const set = Object.setPrototypeOf(make(), {set tag(v) { this[key] = v; }});
+            set.tag = 9;
+            if (set[key] !== 9 || Object.hasOwn(set, "tag")) throw "inherited setter";
+            const trap = new Proxy({}, {set(t, k, v, receiver) {
+              Object.defineProperty(receiver, key, {value: v});
+              return true;
+            }});
+            const proxied = Object.setPrototypeOf(make(), trap);
+            proxied.tag = 8;
+            if (proxied[key] !== 8 || Object.hasOwn(proxied, "tag")) throw "proxy setter";
+            const first = Object.defineProperty(make(), key, {value: 10});
+            if (first[key] !== 10) throw "define property";
+            a.tag = 1;
+            a[key] = 2;
+            a.extra = 3;
+            delete a.tag;
+            Object.defineProperty(a, "tag", {get() { return 4; }, enumerable: true});
+            if (a.tag !== 4 || a[key] !== 2 || Object.keys(a).join() !== "extra,tag"
+                || Reflect.ownKeys(a)[2] !== key || b.tag !== undefined) throw "own properties";
+            Object.freeze(b);
+            if (!Object.isFrozen(b) || Reflect.set(b, "tag", 1)) throw "freeze";
+            Object.seal(a);
+            if (!Object.isSealed(a) || Reflect.deleteProperty(a, key)) throw "seal";
+            class Derived extends C {
+              x = 11;
+              #y = 22;
+              read() {return this.x + this.#y;}
+            }
+            class Stamp {constructor(o) {return o;}}
+            class Private extends Stamp {
+              #get() {return 42;}
+              static read(o) {return o.#get();}
+            }
+            new Derived(...args).read() === 33 && Private.read(new Private(make())) === 42;
+            """
+                .formatted(name, args));
+    if (!Boolean.TRUE.equals(realm.run(script))) throw new AssertionError(name);
   }
 }

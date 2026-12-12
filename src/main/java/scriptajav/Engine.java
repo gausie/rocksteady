@@ -643,8 +643,8 @@ public final class Engine {
       putOwn(key, value);
     }
 
-    // Native wrappers can start without an own property table. Class fields
-    // can also be installed on a wrapper returned by a base constructor.
+    // Built-ins and host wrappers can start without an own property table.
+    // A derived class field may be the first write to the returned object.
     void putOwn(Object key, Object value) {
       if (properties == EMPTY_PROPERTIES) properties = new LinkedHashMap<>();
       properties.put(key, value);
@@ -6389,14 +6389,20 @@ public final class Engine {
       }
       if (o instanceof ModuleNamespace) throw new Error("TypeError", "Read-only namespace");
       if (!(key instanceof Brand) && !o.properties.containsKey(key)) {
-        for (Obj proto = o.prototype; proto != null; proto = proto.prototype) {
+        Obj proto = o.prototype;
+        for (; proto != null; proto = proto.prototype) {
           if (proto instanceof Reflection
               || proto instanceof BinaryData.Typed typed && typed.indexed(key)) {
             if (!Reflection.put(this, proto, key, r[b], o))
               throw new Error("TypeError", "Property assignment rejected");
             return;
           }
-          if (proto.properties.containsKey(key)) break;
+          if (proto instanceof ModuleNamespace || proto.properties.containsKey(key)) break;
+        }
+        // A first expando with no inherited descriptor needs only one prototype walk.
+        if (proto == null && o.properties == Obj.EMPTY_PROPERTIES && o.extensible) {
+          o.putOwn(key, r[b]);
+          return;
         }
       }
       Object current = key instanceof Brand ? o.properties.get(key) : o.get(key);

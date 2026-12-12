@@ -18,7 +18,7 @@ final class DateValue extends Obj {
   private double time;
 
   private DateValue(Realm r, Obj proto, double time) {
-    super(r, proto);
+    super(r, proto, EMPTY_PROPERTIES);
     this.time = clip(time);
   }
 

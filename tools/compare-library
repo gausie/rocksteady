@@ -38,10 +38,12 @@ with tempfile.TemporaryDirectory() as root:
     for where,rev in zip(dirs,versions):
         build(where,rev)
     rows = [[],[]]
+    # First-touch costs can land in different samples when allocations change.
+    heap = ['-Xms64m', '-Xmx64m', '-XX:+AlwaysPreTouch'] if args.instances else ['-Xms256m', '-Xmx512m']
     for turn in range(args.forks):
         for i in ([0,1] if turn%2==0 else [1,0]):
             cp = str(dirs[i])+':'+str(dirs[i]/'src/main/resources')
-            out = subprocess.check_output(['java','-Xms256m','-Xmx512m','-cp',cp,
+            out = subprocess.check_output(['java',*heap,'-cp',cp,
                 'scriptajav.LibraryBench',args.family]+(['--instances'] if args.instances else []),text=True,timeout=120)
             rows[i].append(json.loads(out))
     for version,runs in zip(versions,rows):

@@ -42,7 +42,7 @@ public final class LibraryBench {
         };
     var realm = new Engine.Realm();
     Object input = 12d;
-    int iterations = family.equals("Intl") ? 5000 : 16384;
+    int iterations = family.equals("Intl") ? 5000 : 65536;
     for (boolean write : new boolean[] {false, true}) {
       var fn =
           realm.run(
