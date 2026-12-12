@@ -126,6 +126,15 @@ public final class NativeModule {
       namespace.properties.put(key, value);
       namespace.setAttributes(key, value instanceof Builtin ? Attributes.METHOD : Attributes.FIXED);
     }
+    return installNamespace(namespace, name);
+  }
+
+  static Obj namespace(Realm realm, String name) {
+    return installNamespace(new Obj(realm, realm.objectPrototype), name);
+  }
+
+  private static Obj installNamespace(Obj namespace, String name) {
+    Realm realm = namespace.owner;
     namespace.properties.put(realm.tagKey, name);
     namespace.setAttributes(realm.tagKey, Attributes.INFO);
     realm.install(name, namespace);

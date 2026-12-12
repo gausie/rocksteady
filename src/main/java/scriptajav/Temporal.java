@@ -1682,16 +1682,9 @@ final class Temporal {
     o.setAttributes(r.tagKey, Attributes.INFO);
   }
 
-  private void define(Obj o, String name, Object value) {
-    o.properties.put(name, value);
-    o.setAttributes(name, Attributes.METHOD);
-  }
-
   Temporal(Realm realm) {
     r = realm;
-    Obj namespace = new Obj(r, r.objectPrototype);
-    tag(namespace, "Temporal");
-    r.install("Temporal", namespace);
+    Obj namespace = NativeModule.namespace(r, "Temporal");
     for (String k : List.of(DATE, DT, YM, MD, TIME, INS, ZDT, DUR)) {
       Obj p = new Obj(r, r.objectPrototype);
       prototypes.put(k, p);
@@ -1712,9 +1705,7 @@ final class Temporal {
                 throw type();
               });
       ctor.construct = safe((s, a) -> construct(k, a));
-      define(namespace, k, ctor);
-      ctor.properties.put("prototype", p);
-      define(p, "constructor", ctor);
+      NativeType.intrinsic(namespace, k, ctor, p);
       r.method(ctor, "from", 1, safe((s, a) -> from(k, arg(a, 0), arg(a, 1))));
       if (!k.equals(MD)) r.method(ctor, "compare", 2, safe((s, a) -> compare(k, a)));
       if (k.equals(INS)) {
@@ -1757,11 +1748,7 @@ final class Temporal {
                         : "");
           };
       for (String name : getters.split(" ")) {
-        p.properties.put(
-            name,
-            new Accessor(
-                new Builtin(r, "get " + name, 0, safe((s, a) -> get(require(s, k), name))), null));
-        p.setAttributes(name, Attributes.INFO);
+        NativeType.getter(p, name, safe((s, a) -> get(require(s, k), name)));
       }
       String methods =
           "toString toJSON toLocaleString valueOf "
@@ -1811,7 +1798,7 @@ final class Temporal {
       }
     }
     Obj now = new Obj(r, r.objectPrototype);
-    define(namespace, "Now", now);
+    NativeType.define(namespace, "Now", now, Attributes.METHOD);
     tag(now, "Temporal.Now");
     r.method(now, "timeZoneId", 0, (s, a) -> ZoneId.systemDefault().getId());
     r.method(now, "instant", 0, (s, a) -> at(INS, Instant.now(), UTC));
