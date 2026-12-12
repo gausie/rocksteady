@@ -1,4 +1,4 @@
-package scriptajav;
+package scriptajav.internal.time;
 
 import java.io.*;
 import java.nio.charset.StandardCharsets;
@@ -22,7 +22,8 @@ final class Lunisolar {
     try (var reader =
         new BufferedReader(
             new InputStreamReader(
-                Lunisolar.class.getResourceAsStream("lunisolar.txt"), StandardCharsets.US_ASCII))) {
+                Lunisolar.class.getResourceAsStream("/scriptajav/lunisolar.txt"),
+                StandardCharsets.US_ASCII))) {
       String line;
       while ((line = reader.readLine()) != null) {
         String[] row = line.split(" ");

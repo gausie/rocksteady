@@ -1,4 +1,4 @@
-package scriptajav;
+package scriptajav.internal.locale;
 
 import java.io.*;
 import java.nio.charset.StandardCharsets;
@@ -7,7 +7,9 @@ import java.util.*;
 /**
  * Locale preferences from tools/locale-data.cpp. Loaded only for locale info and likely subtags.
  */
-final class LocaleData {
+public final class LocaleData {
+  private LocaleData() {}
+
   private static final Map<String, String> likely = new HashMap<>(), directions = new HashMap<>();
   private static final Map<String, List<String>> zones = new HashMap<>();
 
@@ -15,7 +17,8 @@ final class LocaleData {
     try (var in =
         new BufferedReader(
             new InputStreamReader(
-                LocaleData.class.getResourceAsStream("locale.txt"), StandardCharsets.UTF_8))) {
+                LocaleData.class.getResourceAsStream("/scriptajav/locale.txt"),
+                StandardCharsets.UTF_8))) {
       for (String line; (line = in.readLine()) != null; ) {
         var row = line.split(" ");
         switch (row[0]) {
@@ -34,15 +37,15 @@ final class LocaleData {
     }
   }
 
-  static String direction(Locale loc) {
+  public static String direction(Locale loc) {
     return directions.get(loc.getScript().isEmpty() ? maximize(loc).getScript() : loc.getScript());
   }
 
-  static Object[] zones(String region) {
+  public static Object[] zones(String region) {
     return zones.getOrDefault(region, List.of()).stream().sorted().toArray();
   }
 
-  static Locale replace(Locale base, String language, String script, String region) {
+  public static Locale replace(Locale base, String language, String script, String region) {
     return new Locale.Builder()
         .setLocale(base)
         .setLanguage(language)
@@ -51,7 +54,7 @@ final class LocaleData {
         .build();
   }
 
-  static Locale maximize(Locale source) {
+  public static Locale maximize(Locale source) {
     String lang = source.getLanguage(), script = source.getScript(), region = source.getCountry();
     String key = lang.isEmpty() ? "und" : lang;
     if (script.equals("Zzzz")) script = "";
@@ -69,7 +72,7 @@ final class LocaleData {
         region.isEmpty() ? full.getCountry() : region);
   }
 
-  static Locale minimize(Locale source) {
+  public static Locale minimize(Locale source) {
     Locale full = maximize(source);
     if (full.getScript().isEmpty() || full.getCountry().isEmpty()) return source;
     for (Locale l :
@@ -88,7 +91,7 @@ final class LocaleData {
     return value.substring(0, Character.isDigit(value.charAt(0)) ? 3 : 2).toUpperCase(Locale.ROOT);
   }
 
-  static String region(Locale source) {
+  public static String region(Locale source) {
     String rg = subdivision(source, "rg");
     if (!rg.isEmpty()) return rg;
     if (!source.getCountry().isEmpty()) return source.getCountry();

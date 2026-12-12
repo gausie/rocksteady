@@ -1,4 +1,4 @@
-package scriptajav;
+package scriptajav.internal.time;
 
 import java.io.*;
 import java.nio.charset.StandardCharsets;
@@ -7,37 +7,37 @@ import java.time.zone.ZoneRules;
 import java.util.*;
 
 // Keep a zone's observable name separate from its comparison key and JVM rules.
-record TimeZoneId(String id, String primary, ZoneId zone, int shift) {
-  TimeZoneId(String id, String primary, ZoneId zone) {
+public record TimeZoneId(String id, String primary, ZoneId zone, int shift) {
+  public TimeZoneId(String id, String primary, ZoneId zone) {
     this(id, primary, zone, 0);
   }
 
   // ZoneOffset stops at 18 hours. A fixed offset outside Java's range uses
   // UTC rules and an explicit displacement when converting to or from local time.
-  LocalDateTime local(Instant t) {
+  public LocalDateTime local(Instant t) {
     return LocalDateTime.ofInstant(t.plusSeconds(shift), zone);
   }
 
-  Instant instant(LocalDateTime t) {
+  public Instant instant(LocalDateTime t) {
     return t.atZone(zone).toInstant().minusSeconds(shift);
   }
 
-  Instant start(LocalDate date) {
+  public Instant start(LocalDate date) {
     return date.atStartOfDay(zone).toInstant().minusSeconds(shift);
   }
 
-  int seconds(Instant t) {
+  public int seconds(Instant t) {
     return zone.getRules().getOffset(t).getTotalSeconds() + shift;
   }
 
-  String offset(Instant t, boolean round) {
+  public String offset(Instant t, boolean round) {
     int n = seconds(t);
     if (round) n = Integer.signum(n) * ((Math.abs(n) + 30) / 60) * 60;
     if (shift != 0) return id;
     return n == 0 ? "+00:00" : ZoneOffset.ofTotalSeconds(n).getId();
   }
 
-  java.util.TimeZone javaZone() {
+  public java.util.TimeZone javaZone() {
     return shift == 0
         ? java.util.TimeZone.getTimeZone(zone)
         : new java.util.SimpleTimeZone(shift * 1000, id);
@@ -56,7 +56,8 @@ record TimeZoneId(String id, String primary, ZoneId zone, int shift) {
       try (var in =
           new BufferedReader(
               new InputStreamReader(
-                  TimeZoneId.class.getResourceAsStream("zones.txt"), StandardCharsets.US_ASCII))) {
+                  TimeZoneId.class.getResourceAsStream("/scriptajav/zones.txt"),
+                  StandardCharsets.US_ASCII))) {
         for (String line; (line = in.readLine()) != null; ) {
           if (line.startsWith("#")) continue;
           String[] pair = line.split(" ");
@@ -70,11 +71,11 @@ record TimeZoneId(String id, String primary, ZoneId zone, int shift) {
     }
   }
 
-  static Set<String> primaryNames() {
+  public static Set<String> primaryNames() {
     return Collections.unmodifiableSet(Names.primary);
   }
 
-  static TimeZoneId parse(String name) {
+  public static TimeZoneId parse(String name) {
     if (OFFSET.matcher(name).matches()) {
       String digits = name.substring(1).replace(":", "");
       int hour = Integer.parseInt(digits.substring(0, 2)),
@@ -96,11 +97,11 @@ record TimeZoneId(String id, String primary, ZoneId zone, int shift) {
     return new TimeZoneId(entry.id, entry.primary, zone);
   }
 
-  ZoneRules getRules() {
+  public ZoneRules getRules() {
     return zone.getRules();
   }
 
-  boolean equivalent(TimeZoneId other) {
+  public boolean equivalent(TimeZoneId other) {
     return primary.equals(other.primary);
   }
 }

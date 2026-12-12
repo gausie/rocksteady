@@ -1,11 +1,11 @@
-package scriptajav;
+package scriptajav.internal.time;
 
 import java.time.*;
 import java.time.chrono.HijrahDate;
 import java.util.*;
 
 /** Calendar arithmetic on a common proleptic ISO epoch-day axis. */
-enum CalendarMath {
+public enum CalendarMath {
   ISO8601,
   GREGORY,
   JAPANESE,
@@ -23,17 +23,17 @@ enum CalendarMath {
   DANGI,
   HEBREW;
 
-  boolean eastAsian() {
+  public boolean eastAsian() {
     return this == CHINESE || this == DANGI;
   }
 
-  boolean hasEra() {
+  public boolean hasEra() {
     return this != ISO8601 && !eastAsian();
   }
 
-  final String id = name().toLowerCase(Locale.ROOT).replace('_', '-');
+  public final String id = name().toLowerCase(Locale.ROOT).replace('_', '-');
 
-  static CalendarMath parse(String id) {
+  public static CalendarMath parse(String id) {
     for (int i = 0; i < id.length(); i++) if (id.charAt(i) > 127) throw invalid();
     if (id.equalsIgnoreCase("ethiopic-amete-alem")) return ETHIOAA;
     if (id.equalsIgnoreCase("islamicc")) return ISLAMIC_CIVIL;
@@ -45,7 +45,7 @@ enum CalendarMath {
     return new DateTimeException("Invalid calendar date");
   }
 
-  record Fields(int year, int month, int day) {}
+  public record Fields(int year, int month, int day) {}
 
   private static long hebrewMonths(int y) {
     return Math.floorDiv(235L * y - 234, 19);
@@ -65,7 +65,7 @@ enum CalendarMath {
     return 365L * (y - 1) + Math.floorDiv(8L * y + 21, 33);
   }
 
-  long start(int y) {
+  public long start(int y) {
     if (y < -400000 || y > 400000) throw invalid();
     return switch (this) {
       case ISO8601, GREGORY, JAPANESE, ROC, BUDDHIST ->
@@ -90,7 +90,7 @@ enum CalendarMath {
     };
   }
 
-  long serial(int y) {
+  public long serial(int y) {
     return switch (this) {
       case CHINESE, DANGI -> Lunisolar.of(this).serial(y);
       case HEBREW -> hebrewMonths(y);
@@ -99,15 +99,15 @@ enum CalendarMath {
     };
   }
 
-  int months(int y) {
+  public int months(int y) {
     return (int) (serial(y + 1) - serial(y));
   }
 
-  int days(int y) {
+  public int days(int y) {
     return (int) (start(y + 1) - start(y));
   }
 
-  int length(int y, int m) {
+  public int length(int y, int m) {
     return switch (this) {
       case ISLAMIC_UMALQURA, ISLAMIC_CIVIL, ISLAMIC_TBLA -> {
         if (this == ISLAMIC_UMALQURA && y >= 1300 && y <= 1600)
@@ -140,7 +140,7 @@ enum CalendarMath {
     return lo;
   }
 
-  Fields fields(LocalDate date) {
+  public Fields fields(LocalDate date) {
     if (this == GREGORY || this == BUDDHIST || this == ROC || this == JAPANESE || this == ISO8601)
       return new Fields(
           date.getYear() + (this == BUDDHIST ? 543 : this == ROC ? -1911 : 0),
@@ -153,7 +153,7 @@ enum CalendarMath {
     return new Fields(y, m, d);
   }
 
-  LocalDate date(int y, int m, int d, boolean constrain) {
+  public LocalDate date(int y, int m, int d, boolean constrain) {
     if (m < 1 || d < 1 || y < -399999 || y > 399999) throw invalid();
     if (constrain) m = Math.min(m, months(y));
     if (m > months(y)) throw invalid();
@@ -164,7 +164,7 @@ enum CalendarMath {
     return LocalDate.ofEpochDay(epoch);
   }
 
-  String code(int y, int m) {
+  public String code(int y, int m) {
     if (eastAsian()) {
       int leap = Lunisolar.of(this).leap(y);
       if (leap != 0 && m > leap) {
@@ -179,7 +179,7 @@ enum CalendarMath {
     return "M" + (m < 10 ? "0" : "") + m;
   }
 
-  int month(int y, String code, boolean constrain) {
+  public int month(int y, String code, boolean constrain) {
     if (eastAsian()) {
       if (!code.matches("M(0[1-9]|1[0-2])L?")) throw invalid();
       int m = Integer.parseInt(code.substring(1, 3));
@@ -200,7 +200,7 @@ enum CalendarMath {
 
   // TC39 Intl Era and MonthCode, NonISOMonthDayToISOReferenceDate, Table 6.
   // Search by ISO reference year, since the end of a lunar year can be in January.
-  LocalDate referenceDate(String code, int day, boolean constrain) {
+  public LocalDate referenceDate(String code, int day, boolean constrain) {
     if (!eastAsian()) {
       if (day < 1) throw invalid();
       LocalDate ceiling = LocalDate.of(1972, 12, 31);
@@ -254,7 +254,7 @@ enum CalendarMath {
     throw invalid();
   }
 
-  LocalDate shift(LocalDate date, long years, long months, boolean constrain) {
+  public LocalDate shift(LocalDate date, long years, long months, boolean constrain) {
     var f = fields(date);
     int y = Math.toIntExact(Math.addExact(f.year, years));
     if (y < -399999 || y > 399999) throw invalid();
@@ -273,7 +273,7 @@ enum CalendarMath {
   };
   private static final List<String> ERAS = List.of("meiji", "taisho", "showa", "heisei", "reiwa");
 
-  String era(LocalDate date, int y) {
+  public String era(LocalDate date, int y) {
     return switch (this) {
       case ISO8601, CHINESE, DANGI -> null;
       case JAPANESE, GREGORY -> {
@@ -294,14 +294,14 @@ enum CalendarMath {
     };
   }
 
-  int eraYear(String era, int y) {
+  public int eraYear(String era, int y) {
     if (this == JAPANESE && ERAS.contains(era))
       return y - TRANSITIONS[ERAS.indexOf(era)].getYear() + 1;
     if (this == ETHIOPIC && era.equals("aa")) return y + 5500;
     return era.equals("bce") || era.equals("broc") || era.equals("bh") ? 1 - y : y;
   }
 
-  int year(String era, int n) {
+  public int year(String era, int n) {
     if (this == JAPANESE || this == GREGORY)
       era =
           switch (era) {

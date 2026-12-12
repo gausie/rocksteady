@@ -1,7 +1,7 @@
 package scriptajav;
 
-import static scriptajav.CalendarMath.ISO8601;
 import static scriptajav.Engine.*;
+import static scriptajav.internal.time.CalendarMath.ISO8601;
 
 import java.math.*;
 import java.time.*;
@@ -9,6 +9,8 @@ import java.time.temporal.*;
 import java.util.*;
 import java.util.regex.*;
 import scriptajav.Engine.Error;
+import scriptajav.internal.time.CalendarMath;
+import scriptajav.internal.time.TimeZoneId;
 
 /** ISO calendar and nanosecond time values. Each realm owns its intrinsic prototypes. */
 final class Temporal {

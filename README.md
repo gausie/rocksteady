@@ -2,6 +2,8 @@
 
 An experimental JavaScript engine written in Java 25. All guest code runs through generated JVM bytecode. The runtime has no third-party dependencies. [PLAN.md](PLAN.md) covers the longer-term ECMAScript 2026 target.
 
+The [Java source guide](src/main/java/scriptajav/README.md) traces a script from parsing to execution and points to the built-in implementations.
+
 ## Execution policy
 
 All JavaScript and type-stripped TypeScript runs in strict mode, including scripts, modules, direct and indirect eval, and dynamically constructed functions. No directive or flag is required. This intentionally differs from browsers for dynamically compiled source without a strict directive. Plain function calls preserve undefined receivers, arguments never alias parameters, and eval declarations stay local to eval. Legacy syntax such as `with` is rejected.

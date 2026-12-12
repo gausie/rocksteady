@@ -1,4 +1,4 @@
-package scriptajav;
+package scriptajav.internal.locale;
 
 import java.io.*;
 import java.math.*;
@@ -7,7 +7,7 @@ import java.util.*;
 import java.util.function.Predicate;
 
 // CLDR conditions emitted by tools/plural.cpp. Parse a rule set only when first used.
-final class Plural {
+public final class Plural {
   private static final Map<String, Map<String, String>> ranges = new HashMap<>();
   private static final Map<String, String> languages = new HashMap<>();
   private static final Map<String, Plural> cache = new java.util.concurrent.ConcurrentHashMap<>();
@@ -16,7 +16,8 @@ final class Plural {
     try (var in =
         new BufferedReader(
             new InputStreamReader(
-                Plural.class.getResourceAsStream("plural-ranges.txt"), StandardCharsets.UTF_8))) {
+                Plural.class.getResourceAsStream("/scriptajav/plural-ranges.txt"),
+                StandardCharsets.UTF_8))) {
       for (String line; (line = in.readLine()) != null; ) {
         String[] sections = line.split("\t");
         var map = new HashMap<String, String>();
@@ -32,7 +33,8 @@ final class Plural {
     try (var in =
         new BufferedReader(
             new InputStreamReader(
-                Plural.class.getResourceAsStream("plural.txt"), StandardCharsets.UTF_8))) {
+                Plural.class.getResourceAsStream("/scriptajav/plural.txt"),
+                StandardCharsets.UTF_8))) {
       for (String line; (line = in.readLine()) != null; ) {
         int tab = line.indexOf('\t');
         String body = line.substring(tab + 1);
@@ -43,13 +45,13 @@ final class Plural {
     }
   }
 
-  static String range(Locale locale, String start, String end) {
+  public static String range(Locale locale, String start, String end) {
     return ranges
         .getOrDefault(locale.getLanguage(), Map.of())
         .getOrDefault(start + "-" + end, "other");
   }
 
-  static Plural forLocale(Locale locale, String type) {
+  public static Plural forLocale(Locale locale, String type) {
     String prefix = "ordinal".equals(type) ? "!" : "";
     String rules =
         languages.getOrDefault(
@@ -119,11 +121,11 @@ final class Plural {
       if (category.equals("other") || rules.containsKey(category)) categories.add(category);
   }
 
-  Object[] categories() {
+  public Object[] categories() {
     return categories.toArray();
   }
 
-  String select(BigDecimal input, int exponent) {
+  public String select(BigDecimal input, int exponent) {
     var operands = new Operands(input.abs(), exponent);
     for (var entry : rules.entrySet()) if (entry.getValue().test(operands)) return entry.getKey();
     return "other";

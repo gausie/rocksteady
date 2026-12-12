@@ -7,6 +7,10 @@ import java.text.*;
 import java.time.*;
 import java.util.*;
 import scriptajav.Engine.Error;
+import scriptajav.internal.locale.LocaleData;
+import scriptajav.internal.locale.Plural;
+import scriptajav.internal.time.CalendarMath;
+import scriptajav.internal.time.TimeZoneId;
 
 /** Locale services backed by the JDK locale data. */
 final class Intl {
