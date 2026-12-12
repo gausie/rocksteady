@@ -3,6 +3,8 @@ package scriptajav;
 import static scriptajav.Checks.*;
 
 import java.util.*;
+import java.util.concurrent.*;
+import java.util.function.Supplier;
 
 final class NativeChecks {
   private static final class Counter {
@@ -28,7 +30,9 @@ final class NativeChecks {
   }
 
   static void run() {
-    identity();
+    identity(() -> new Counter(1));
+    identity(Linked::new);
+    concurrentWrap();
     properties();
     var json = Engine.compile("JSON.parse;");
     var first = new Engine.Realm();
@@ -170,16 +174,16 @@ final class NativeChecks {
                 """)));
   }
 
-  private static void identity() {
-    Counter shared = new Counter(1);
+  private static <T> void identity(Supplier<T> create) {
+    T shared = create.get();
     var a =
-        NativeType.<Counter>builder("A")
+        NativeType.<T>builder("A")
             .constructor(0, (ctx, args) -> shared)
-            .method("read", 0, (c, ctx, args) -> c.n)
+            .method("isShared", 0, (c, ctx, args) -> c == shared)
             .method("leak", 0, (c, ctx, args) -> c)
             .build();
     var b =
-        NativeType.<Counter>builder("B")
+        NativeType.<T>builder("B")
             .constructor(
                 0,
                 (ctx, args) -> {
@@ -192,7 +196,7 @@ final class NativeChecks {
             .type(b)
             .function("shared", 0, (ctx, args) -> ctx.wrap(a, shared))
             .function("alias", 0, (ctx, args) -> ctx.wrap(b, shared))
-            .function("other", 0, (ctx, args) -> ctx.wrap(a, new Counter(1)))
+            .function("other", 0, (ctx, args) -> ctx.wrap(a, create.get()))
             .function("again", 1, (ctx, args) -> ctx.wrap(a, args.get(0, a)))
             .build();
     var first = new Engine.Realm().nativeGlobal("api", api).nativeModule("native", api);
@@ -213,12 +217,13 @@ final class NativeChecks {
                 const table = new WeakMap([[item, 42]]);
                 export const ok = item === new A() && item === shared() && item === api.shared()
                     && again(item).note === "first" && table.get(api.shared()) === 42
-                    && equal !== item && again(equal) === equal
+                    && equal !== item && again(equal) === equal && item.isShared() && !equal.isShared()
                     && alias() !== item && alias() instanceof B && !(alias() instanceof A);
                 """);
     eq(true, exports.get("ok"));
     fails("TypeError", () -> first.run(Engine.compile("api.again(api.alias())")));
-    fails("TypeError", () -> first.run(Engine.compile("api.A.prototype.read.call(api.alias())")));
+    fails(
+        "TypeError", () -> first.run(Engine.compile("api.A.prototype.isShared.call(api.alias())")));
     var second = new Engine.Realm().nativeGlobal("api", api);
     eq(
         true,
@@ -226,5 +231,56 @@ final class NativeChecks {
             Engine.compile("api.shared().note === undefined && api.shared() === new api.A()")));
     if (second.run(Engine.compile("api.shared()")) == exports.get("item"))
       throw new AssertionError("shared native identity across realms");
+  }
+
+  private static final class Linked extends NativeType.Payload implements Cloneable {
+    Linked copy() throws CloneNotSupportedException {
+      return (Linked) super.clone();
+    }
+  }
+
+  private static void concurrentWrap() {
+    var values = new Linked[32];
+    Arrays.setAll(values, i -> new Linked());
+    var type = NativeType.<Linked>builder("Value").build();
+    var api =
+        NativeModule.builder()
+            .type(type)
+            .function("get", 1, (ctx, args) -> ctx.wrap(type, values[args.getInt(0)]))
+            .function("copy", 1, (ctx, args) -> ctx.wrap(type, args.get(0, type).copy()))
+            .build();
+    // Each realm has a single owner. A Java payload can be shared by both.
+    var barrier = new CyclicBarrier(2);
+    Callable<Object[]> load =
+        () -> {
+          var realm = new Engine.Realm().nativeGlobal("api", api);
+          var get = realm.run(Engine.compile("api.get"));
+          var wrappers = new Object[values.length];
+          for (int i = 0; i < values.length; i++) {
+            barrier.await(10, TimeUnit.SECONDS);
+            wrappers[i] = realm.call(get, i);
+          }
+          barrier.await(10, TimeUnit.SECONDS);
+          for (int i = 0; i < values.length; i++) {
+            if (realm.call(get, i) != wrappers[i])
+              throw new AssertionError("lost concurrent wrapper");
+          }
+          eq(true, realm.run(Engine.compile("api.copy(api.get(0)) !== api.get(0)")));
+          return wrappers;
+        };
+    try (var executor = Executors.newFixedThreadPool(2)) {
+      var one = executor.submit(load);
+      var two = executor.submit(load);
+      var left = one.get();
+      var right = two.get();
+      for (int i = 0; i < values.length; i++) {
+        if (left[i] == right[i]) throw new AssertionError("shared concurrent wrapper");
+      }
+    } catch (InterruptedException ex) {
+      Thread.currentThread().interrupt();
+      throw new AssertionError(ex);
+    } catch (ExecutionException ex) {
+      throw new AssertionError(ex.getCause());
+    }
   }
 }

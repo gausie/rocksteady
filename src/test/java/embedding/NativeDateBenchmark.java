@@ -17,8 +17,9 @@ public final class NativeDateBenchmark {
     String constructor =
         switch (engine) {
           case "CoreDate" -> "Date";
-          case "NativeType" -> {
-            var module = NativeModule.builder().type(MyNativeDate.TYPE).build();
+          case "NativeType", "NativePayload" -> {
+            var type = engine.equals("NativeType") ? MyNativeDate.TYPE : LinkedDate.TYPE;
+            var module = NativeModule.builder().type(type).build();
             realm.nativeGlobal("api", module);
             yield "api.MyNativeDate";
           }

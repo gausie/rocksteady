@@ -52,7 +52,7 @@ for access in ('arrayRead','stringRead','typedRead','keyRead'):
     if len(timings[name])!=15 or len(allocations[name])!=15:
         raise SystemExit('Incomplete indexed read benchmark '+name)
 for workload in ('dateConstruct', 'dateGet', 'dateSet', 'dateRoundTrip'):
-    for implementation in ('CoreDate', 'NativeType'):
+    for implementation in ('CoreDate', 'NativeType', 'NativePayload'):
         name = implementation + '_' + workload
         if len(timings[name]) != 15 or len(allocations[name]) != 15:
             raise SystemExit('Incomplete native Date comparison ' + name)

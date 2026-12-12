@@ -2,8 +2,10 @@ package embedding;
 
 import java.lang.ref.WeakReference;
 import java.util.*;
+import java.util.function.IntFunction;
 import scriptajav.Engine;
 import scriptajav.NativeModule;
+import scriptajav.NativeType;
 
 /** Runs with a small heap. Only the documented embedding API is available in this package. */
 public final class NativeLifetime {
@@ -12,12 +14,16 @@ public final class NativeLifetime {
   }
 
   public static void main(String[] args) {
-    var type = MyNativeDate.TYPE;
-    var retained = new MyNativeDate(12);
+    verify("NativeType", MyNativeDate.TYPE, MyNativeDate::new);
+    verify("NativePayload", LinkedDate.TYPE, LinkedDate::new);
+  }
+
+  private static <T> void verify(String name, NativeType<T> type, IntFunction<T> create) {
+    var retained = create.apply(12);
     var wrappers = new ArrayList<WeakReference<Object>>();
-    var payloads = new ArrayList<WeakReference<MyNativeDate>>();
-    var hosts = new MyNativeDate[256];
-    Arrays.setAll(hosts, MyNativeDate::new);
+    var payloads = new ArrayList<WeakReference<T>>();
+    var hosts = new ArrayList<T>();
+    for (int i = 0; i < 256; i++) hosts.add(create.apply(i));
     var realm = new Engine.Realm(100_000_000);
     var api =
         NativeModule.builder()
@@ -36,11 +42,11 @@ public final class NativeLifetime {
                 1,
                 (ctx, a) -> {
                   // The module retains this Java payload but must not keep its JS wrapper alive.
-                  Object wrapper = ctx.wrap(type, hosts[a.getInt(0)]);
+                  Object wrapper = ctx.wrap(type, hosts.get(a.getInt(0)));
                   wrappers.add(new WeakReference<>(wrapper));
                   return wrapper;
                 })
-            .function("temporary", 1, (ctx, a) -> ctx.wrap(type, new MyNativeDate(a.getInt(0))))
+            .function("temporary", 1, (ctx, a) -> ctx.wrap(type, create.apply(a.getInt(0))))
             .function("again", 1, (ctx, a) -> ctx.wrap(type, a.get(0, type)))
             .function(
                 "sample",
@@ -86,6 +92,8 @@ public final class NativeLifetime {
                 """));
     Object javaHandle = realm.run(Engine.compile("new MyNativeDate(7)"));
     Object again = realm.run(Engine.compile("api.again"));
+    var other = new Engine.Realm().nativeGlobal("api", api);
+    other.run(Engine.compile("const shared = api.retained(); shared.label = 'other';"));
     for (int round = 0; round < 2; round++) {
       check("input".equals(realm.call(churn)), "lost native argument during callback");
       check(realm.call(again, javaHandle) == javaHandle, "lost live Java handle");
@@ -104,6 +112,14 @@ public final class NativeLifetime {
             "WeakRef target changed before checkpoint");
       }
       realm.drainJobs();
+      // The first realm's weak reference can clear while the secondary stays live.
+      check(
+          Boolean.TRUE.equals(
+              other.run(
+                  Engine.compile(
+                      "shared === api.retained() && shared.label === 'other' && shared.getTime()"
+                          + " === 1234"))),
+          "lost the live wrapper in another realm");
       check(
           Boolean.TRUE.equals(
               realm.run(
@@ -127,8 +143,8 @@ public final class NativeLifetime {
     long keptWrappers = wrappers.stream().filter(w -> !w.refersTo(null)).count();
     long keptPayloads = payloads.stream().filter(w -> !w.refersTo(null)).count();
     System.out.printf(
-        "Native lifetime: 2 x 1,000,000, retained %d/%d wrappers and %d/%d payloads%n",
-        keptWrappers, wrappers.size(), keptPayloads, payloads.size());
+        "%s lifetime: 2 x 1,000,000, retained %d/%d wrappers and %d/%d payloads%n",
+        name, keptWrappers, wrappers.size(), keptPayloads, payloads.size());
     // Check cohorts well before the end of the run, allowing some survivors.
     // The fixed heap separately guards against retaining every new instance.
     check(

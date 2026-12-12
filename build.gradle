@@ -127,9 +127,13 @@ tasks.register('verifyNativeLifetime', JavaExec) {
 }
 check.dependsOn verifyNativeLifetime
 
-// Alternate implementations in independent JVMs so one call profile cannot train the other.
+// Rotate all three implementations through each position in independent JVMs.
 def priorDateFork = null
-['CoreDate', 'NativeType', 'NativeType', 'CoreDate', 'CoreDate', 'NativeType'].eachWithIndex { engine, i ->
+def dateEngines = ['CoreDate', 'NativeType', 'NativePayload']
+def dateForks = (0..<dateEngines.size()).collectMany { i ->
+    dateEngines.drop(i) + dateEngines.take(i)
+}
+dateForks.eachWithIndex { engine, i ->
     def predecessor = priorDateFork
     priorDateFork = tasks.register("nativeDateFork${i + 1}", JavaExec) {
         if (predecessor != null) dependsOn predecessor

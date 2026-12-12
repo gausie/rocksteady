@@ -1,5 +1,7 @@
 package scriptajav;
 
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
 import java.lang.ref.Reference;
 import java.lang.ref.WeakReference;
 import java.util.*;
@@ -105,20 +107,52 @@ public final class NativeType<T> {
     T create(Context context, Arguments args) throws Exception;
   }
 
+  /**
+   * Optional base for frequently constructed Java values. Stores a weak link to a JS wrapper to
+   * avoid hashing the value on construction. Identity, realm isolation and reachability are the
+   * same as for any other Java value.
+   */
+  public abstract static class Payload {
+    private static final VarHandle PRIMARY;
+
+    static {
+      try {
+        PRIMARY =
+            MethodHandles.lookup().findVarHandle(Payload.class, "primary", WeakReference.class);
+      } catch (ReflectiveOperationException e) {
+        throw new ExceptionInInitializerError(e);
+      }
+    }
+
+    private transient volatile WeakReference<Wrapper> primary;
+
+    protected Payload() {}
+  }
+
+  private abstract static class Binding<T> {
+    final NativeType<T> type;
+    final Obj prototype;
+
+    Binding(NativeType<T> type, Obj prototype) {
+      this.type = type;
+      this.prototype = prototype;
+    }
+  }
+
   private static final class Wrapper extends Obj {
-    final Index index;
+    final Binding<?> binding;
     final Object value;
 
-    Wrapper(Index index, Object value) {
-      super(index.prototype.owner, index.prototype, EMPTY_PROPERTIES);
-      this.index = index;
+    Wrapper(Binding<?> binding, Object value) {
+      super(binding.prototype.owner, binding.prototype, EMPTY_PROPERTIES);
+      this.binding = binding;
       this.value = value;
     }
   }
 
   @SuppressWarnings("unchecked")
   T unwrap(Context ctx, Object value) {
-    if (value instanceof Wrapper w && w.owner == ctx.realm && w.index.type == this)
+    if (value instanceof Wrapper w && w.owner == ctx.realm && w.binding.type == this)
       return (T) w.value;
     throw ctx.typeError("Expected " + name + " receiver");
   }
@@ -137,26 +171,23 @@ public final class NativeType<T> {
   // Each wrapper keeps its part of the identity index alive. Installed only has
   // weak references to these partitions. A burst of temporaries can therefore
   // lose its lookup storage even while a wrapper in another partition survives.
-  private static final class Partition extends WeakReference<Index> {
+  private static final class Partition extends WeakReference<Index<?>> {
     int entries;
 
-    Partition(Index index) {
+    Partition(Index<?> index) {
       super(index);
     }
   }
 
-  private static final class Index {
+  private static final class Index<T> extends Binding<T> {
     private static final int MIN_CAPACITY = 16;
     private static final int MAX_INITIAL_CAPACITY = 2048;
-    final NativeType<?> type;
-    final Obj prototype;
     final Partition partition = new Partition(this);
     private Entry[] wrappers;
     private Entry recent;
 
-    Index(NativeType<?> type, Obj prototype, Partition previous) {
-      this.type = type;
-      this.prototype = prototype;
+    Index(NativeType<T> type, Obj prototype, Partition previous) {
+      super(type, prototype);
       // Only the count survives GC. Leave room for the next burst without
       // repeatedly doubling and rehashing from the minimum on every collection.
       int seen = previous == null ? 0 : Math.min(previous.entries, MAX_INITIAL_CAPACITY / 8);
@@ -208,16 +239,13 @@ public final class NativeType<T> {
     }
   }
 
-  static final class Installed<T> {
+  static final class Installed<T> extends Binding<T> {
     private static final int PARTITION_BITS = 8;
     final Builtin constructor;
-    final Obj prototype;
-    final NativeType<T> type;
     private Partition[] indexes;
 
     Installed(NativeType<T> type, Context ctx) {
-      this.type = type;
-      prototype = new Obj(ctx.realm, ctx.realm.objectPrototype);
+      super(type, new Obj(ctx.realm, ctx.realm.objectPrototype));
       constructor =
           new Builtin(
               ctx.realm,
@@ -292,13 +320,30 @@ public final class NativeType<T> {
     }
 
     Object wrap(T host) {
+      if (host instanceof Payload payload) {
+        WeakReference<Wrapper> ref = payload.primary;
+        Wrapper live = ref == null ? null : ref.get();
+        // A shallow Java clone may have copied the original's weak link.
+        if (live != null && live.binding == this && live.value == host) return live;
+        // Another realm can race to publish the first wrapper. Once we have an
+        // index, a cleared primary might still have a live secondary here.
+        if (ref == null || live == null && indexes == null) {
+          Wrapper wrapper = new Wrapper(this, host);
+          if (Payload.PRIMARY.compareAndSet(payload, ref, new WeakReference<>(wrapper)))
+            return wrapper;
+        }
+      }
+      return indexed(host);
+    }
+
+    private Object indexed(T host) {
       int hash = System.identityHashCode(Objects.requireNonNull(host));
       if (indexes == null) indexes = new Partition[1 << PARTITION_BITS];
       int slot = hash & (indexes.length - 1);
       Partition ref = indexes[slot];
-      Index index = ref == null ? null : ref.get();
+      Index<?> index = ref == null ? null : ref.get();
       if (index == null) {
-        index = new Index(type, prototype, ref);
+        index = new Index<>(type, prototype, ref);
         indexes[slot] = index.partition;
       }
       return index.wrap(host, hash >>> PARTITION_BITS);
@@ -307,7 +352,7 @@ public final class NativeType<T> {
     void trim() {
       if (indexes == null) return;
       for (Partition ref : indexes) {
-        Index index = ref == null ? null : ref.get();
+        Index<?> index = ref == null ? null : ref.get();
         if (index != null) index.trim();
       }
     }
