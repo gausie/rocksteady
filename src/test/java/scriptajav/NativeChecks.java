@@ -105,6 +105,27 @@ final class NativeChecks {
     if (realm.call(functions.get("shared")) != exports.get("c"))
       throw new AssertionError("Wrapper identity");
     eq("a", realm.call(functions.get("format"), "a"));
+    var calls = new ArrayList<Object[]>();
+    realm.export("capture", calls::add);
+    realm.run(Engine.compile("capture(); capture();"));
+    if (calls.size() != 2 || calls.get(0) == calls.get(1))
+      throw new AssertionError("Shared Host arguments");
+    eq(
+        true,
+        realm.run(
+            Engine.compile(
+                """
+                const C = host.Counter;
+                const Bound = C.bind(null);
+                const Intercepted = new Proxy(C, {
+                  construct(target, args) { return new target(args[0] + 1); }
+                });
+                const direct = new C(2);
+                direct.add() === 3 && direct.add(4) === 7
+                  && new C(...[11]).value === 11 && new Bound(12).value === 12
+                  && new Intercepted(13).value === 14
+                  && Reflect.construct(C, [15]).value === 15;
+                """)));
     for (String script :
         List.of(
             "host.shared().doubleValue=1",
@@ -114,6 +135,9 @@ final class NativeChecks {
             "host.format(2)",
             "host.format()",
             "host.same({})",
+            "new host.Counter(...[])",
+            "new host.Counter(...[1, 2])",
+            "Reflect.construct(host.Counter, [1], Array)",
             "new host.Counter(2.5)",
             "host.shared().add('1')")) {
       fails("TypeError", () -> realm.run(Engine.compile(script)));

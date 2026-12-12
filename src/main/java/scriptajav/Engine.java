@@ -22,6 +22,7 @@ public final class Engine {
 
   public static final Undefined UNDEFINED = Undefined.INSTANCE;
   private static final Object EMPTY = new Object();
+  private static final Object[] NO_ARGUMENTS = {};
 
   public static final class Error extends RuntimeException {
     public final String kind;
@@ -6632,7 +6633,22 @@ public final class Engine {
         r[d] = unary.operation().applyAsDouble(x);
         return;
       }
-      Object[] args = new Object[indices.size()];
+      // A fixed-size array here can be eliminated when the JVM inlines the constructor.
+      if (i.op() == Op.CONSTRUCT
+          && r[a] instanceof Builtin ctor
+          && ctor.owner == this
+          && ctor.construct != null
+          && ctor != promiseConstructor
+          && indices.size() == 1) {
+        Object x = r[indices.getFirst()];
+        if (!(x instanceof Spread)) {
+          r[d] = ctor.construct.apply(UNDEFINED, new Object[] {x});
+          return;
+        }
+      }
+      // Keep the varargs arrays passed to public Host callbacks independent.
+      Object[] args =
+          indices.isEmpty() && r[a] instanceof Builtin ? NO_ARGUMENTS : new Object[indices.size()];
       boolean spread = false;
       for (int k = 0; k < args.length; k++) {
         args[k] = r[indices.get(k)];
