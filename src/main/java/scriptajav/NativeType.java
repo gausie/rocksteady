@@ -246,7 +246,7 @@ public final class NativeType<T> {
                     Reference.reachabilityFence(args);
                   }
                 };
-      link(constructor, prototype, Attributes.FIXED);
+      Intrinsics.link(constructor, prototype, Attributes.FIXED);
       type.statics.forEach((name, member) -> fixed(constructor, name, member.create(ctx, name)));
       type.methods.forEach(
           (name, table) ->
@@ -333,34 +333,20 @@ public final class NativeType<T> {
     }
 
     private static void fixed(Obj obj, String name, Object value) {
-      define(obj, name, value, Attributes.FIXED);
+      Intrinsics.define(obj, name, value, Attributes.FIXED);
     }
   }
 
-  // Specialized engine objects already carry their payload. Register them
-  // directly without a second wrapper or a host identity map.
   static void intrinsic(Obj namespace, String name, Builtin constructor, Obj prototype) {
-    define(namespace, name, constructor, Attributes.METHOD);
-    link(constructor, prototype, Attributes.METHOD);
-  }
-
-  private static void link(Builtin constructor, Obj prototype, Attributes attributes) {
-    // Builtin already supplies the fixed prototype descriptor.
-    constructor.properties.put("prototype", prototype);
-    define(prototype, "constructor", constructor, attributes);
+    Intrinsics.constructor(namespace, name, constructor, prototype);
   }
 
   static void getter(Obj prototype, String name, NativeBody body) {
-    define(
-        prototype,
-        name,
-        new Accessor(new Builtin(prototype.owner, "get " + name, 0, body), null),
-        Attributes.INFO);
+    Intrinsics.getter(prototype, name, body);
   }
 
   static void define(Obj obj, Object key, Object value, Attributes attributes) {
-    obj.properties.put(key, value);
-    obj.setAttributes(key, attributes);
+    Intrinsics.define(obj, key, value, attributes);
   }
 
   Installed<T> install(Context ctx) {

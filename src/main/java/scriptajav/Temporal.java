@@ -1686,7 +1686,7 @@ final class Temporal {
 
   Temporal(Realm realm) {
     r = realm;
-    Obj namespace = NativeModule.namespace(r, "Temporal");
+    Obj namespace = Intrinsics.namespace(r, "Temporal");
     for (String k : List.of(DATE, DT, YM, MD, TIME, INS, ZDT, DUR)) {
       Obj p = new Obj(r, r.objectPrototype);
       prototypes.put(k, p);
@@ -1707,7 +1707,7 @@ final class Temporal {
                 throw type();
               });
       ctor.construct = safe((s, a) -> construct(k, a));
-      NativeType.intrinsic(namespace, k, ctor, p);
+      Intrinsics.constructor(namespace, k, ctor, p);
       r.method(ctor, "from", 1, safe((s, a) -> from(k, arg(a, 0), arg(a, 1))));
       if (!k.equals(MD)) r.method(ctor, "compare", 2, safe((s, a) -> compare(k, a)));
       if (k.equals(INS)) {
@@ -1750,7 +1750,7 @@ final class Temporal {
                         : "");
           };
       for (String name : getters.split(" ")) {
-        NativeType.getter(p, name, safe((s, a) -> get(require(s, k), name)));
+        Intrinsics.getter(p, name, safe((s, a) -> get(require(s, k), name)));
       }
       String methods =
           "toString toJSON toLocaleString valueOf "
@@ -1800,7 +1800,7 @@ final class Temporal {
       }
     }
     Obj now = new Obj(r, r.objectPrototype);
-    NativeType.define(namespace, "Now", now, Attributes.METHOD);
+    Intrinsics.define(namespace, "Now", now, Attributes.METHOD);
     tag(now, "Temporal.Now");
     r.method(now, "timeZoneId", 0, (s, a) -> ZoneId.systemDefault().getId());
     r.method(now, "instant", 0, (s, a) -> at(INS, Instant.now(), UTC));
