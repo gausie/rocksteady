@@ -128,7 +128,7 @@ final class Temporal {
         TimeZoneId zone,
         Instant epoch,
         double[] duration) {
-      super(r, proto);
+      super(r, proto, EMPTY_PROPERTIES);
       this.kind = k;
       this.dt = dt;
       this.zone = zone;

@@ -15,6 +15,8 @@ final class LibraryChecks {
     properties("WeakSet", "");
     properties("DisposableStack", "");
     properties("AsyncDisposableStack", "");
+    properties("Temporal.PlainDate", "2024,2,29");
+    properties("Temporal.Instant", "0n");
     var first = new Engine.Realm();
     var second = new Engine.Realm();
     var sources =
