@@ -14,7 +14,7 @@ public final class NativeModule {
   /** Values returned by wrap belong to this callback's realm. */
   public static final class Context {
     final Realm realm;
-    final IdentityHashMap<NativeType<?>, NativeType.Installed<?>> types = new IdentityHashMap<>();
+    private IdentityHashMap<NativeType<?>, NativeType.Installed<?>> types;
 
     private Context(Realm realm) {
       this.realm = realm;
@@ -23,6 +23,7 @@ public final class NativeModule {
     @SuppressWarnings("unchecked")
     <T> NativeType.Installed<T> type(NativeType<T> type) {
       realm.check();
+      if (types == null) types = new IdentityHashMap<>();
       return (NativeType.Installed<T>) types.computeIfAbsent(type, t -> type.install(this));
     }
 
@@ -94,6 +95,24 @@ public final class NativeModule {
     members = b.snapshot();
   }
 
+  // Intrinsics use the same export definitions as host modules. Bind their raw
+  // callbacks once so the JVM hot path keeps the original calling convention.
+  Obj install(Realm realm, String name) {
+    Context context = new Context(realm);
+    Obj namespace = new Obj(realm, realm.objectPrototype);
+    members.forEach(
+        (key, member) -> {
+          Object value = member.create(context, key);
+          namespace.properties.put(key, value);
+          namespace.setAttributes(
+              key, value instanceof Builtin ? Attributes.METHOD : Attributes.FIXED);
+        });
+    namespace.properties.put(realm.tagKey, name);
+    namespace.setAttributes(realm.tagKey, Attributes.INFO);
+    realm.install(name, namespace);
+    return namespace;
+  }
+
   public static Builder builder() {
     return new Builder();
   }
@@ -121,6 +140,16 @@ public final class NativeModule {
 
     public Builder type(NativeType<?> type) {
       add(type.name, (ctx, key) -> ctx.type(type).constructor);
+      return this;
+    }
+
+    Builder intrinsic(String name, int length, NativeBody body) {
+      return intrinsicFactory(name, length, r -> body);
+    }
+
+    Builder intrinsicFactory(
+        String name, int length, java.util.function.Function<Realm, NativeBody> factory) {
+      add(name, (ctx, key) -> new Builtin(ctx.realm, key, length, factory.apply(ctx.realm)));
       return this;
     }
 

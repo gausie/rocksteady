@@ -28,6 +28,13 @@ final class NativeChecks {
   }
 
   static void run() {
+    var mathRealm = new Engine.Realm();
+    eq(
+        true,
+        mathRealm.run(Engine.compile("Math.sqrt===Math.sqrt && Math.sqrt(16)===4 && Math.PI>3")));
+    var math = Engine.compile("Math.sqrt;");
+    if (mathRealm.run(math) == new Engine.Realm().run(math))
+      throw new AssertionError("Shared math function");
     Counter shared = new Counter(2);
     var type =
         NativeType.<Counter>builder("Counter")

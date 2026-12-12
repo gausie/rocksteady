@@ -1,0 +1,58 @@
+#!/usr/bin/env python3
+"""Compare two revisions in alternating, independent JVMs. Run from the checkout root."""
+import argparse
+import io
+import json
+from pathlib import Path
+import shutil
+import statistics
+import subprocess
+import tarfile
+import tempfile
+
+parser = argparse.ArgumentParser()
+parser.add_argument('family', choices=['Math','JSON','Temporal','Intl'])
+parser.add_argument('before')
+parser.add_argument('after', nargs='?', default='working')
+parser.add_argument('--forks', type=int, default=3)
+args = parser.parse_args()
+
+def build(where, rev):
+    if rev == 'working':
+        shutil.copytree('src/main', where / 'src/main')
+    else:
+        contents = subprocess.check_output(['git','archive',rev,'src/main'])
+        with tarfile.open(fileobj=io.BytesIO(contents)) as archive:
+            archive.extractall(where, filter='data')
+    subprocess.run(['javac','-d',where,*sorted((where/'src/main/java').rglob('*.java')),
+                    Path('tools/LibraryBench.java')],check=True)
+
+with tempfile.TemporaryDirectory() as root:
+    versions = [args.before, args.after]
+    dirs = [Path(root)/str(i) for i in range(2)]
+    for where,rev in zip(dirs,versions):
+        build(where,rev)
+    rows = [[],[]]
+    for turn in range(args.forks):
+        for i in ([0,1] if turn%2==0 else [1,0]):
+            cp = str(dirs[i])+':'+str(dirs[i]/'src/main/resources')
+            out = subprocess.check_output(['java','-Xms256m','-Xmx512m','-cp',cp,
+                'scriptajav.LibraryBench',args.family],text=True,timeout=120)
+            rows[i].append(json.loads(out))
+    for version,runs in zip(versions,rows):
+        print(version,args.family,json.dumps({k:statistics.median(r[k] for r in runs) for k in runs[0]}))
+        print('samples',json.dumps(runs))
+        if version == 'working':
+            continue
+        sha = subprocess.check_output(['git','rev-parse',version],text=True).strip()
+        metrics = Path(subprocess.check_output(['git','rev-parse','--absolute-git-dir'],text=True).strip())
+        summary = metrics/'metrics'/sha/'summary.json'
+        if summary.exists():
+            data = json.loads(summary.read_text())
+            print(sha[:10],json.dumps({
+                'jar_bytes': data['jar_bytes']['Scriptajav'],
+                'startup_ns': {k: statistics.median(v) for k,v in data['file_startup']['samples_ns'].items()},
+                'ns': data['median_ns'],
+                'bytes': data['median_bytes'],
+                'compatible': data['compatibility']['overall']['passes']
+            }))

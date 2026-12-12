@@ -124,6 +124,13 @@ public final class Engine {
     Object apply(Object receiver, Object[] args);
   }
 
+  record NumericUnary(java.util.function.DoubleUnaryOperator operation) implements NativeBody {
+    @Override
+    public Object apply(Object receiver, Object[] args) {
+      return operation.applyAsDouble(number(arg(args, 0)));
+    }
+  }
+
   static final class Bound extends Builtin {
     final Object target;
     final java.util.function.Function<Object[], Object[]> combine;
@@ -3883,176 +3890,6 @@ public final class Engine {
       var bool = new Builtin(this, "Boolean", 1, (self, a) -> truth(arg(a, 0)));
       install("Boolean", bool);
       wrapper(bool, booleanPrototype, false);
-      Obj math = new Obj(this, objectPrototype);
-      install("Math", math);
-      math.properties.put("E", Math.E);
-      math.properties.put("PI", Math.PI);
-      math.properties.put("LN2", Math.log(2));
-      math.properties.put("LN10", Math.log(10));
-      math.properties.put("LOG2E", 1 / Math.log(2));
-      math.properties.put("LOG10E", Math.log10(Math.E));
-      math.properties.put("SQRT1_2", Math.sqrt(.5));
-      math.properties.put("SQRT2", Math.sqrt(2));
-      for (Object key : math.properties.keySet()) math.setAttributes(key, Attributes.FIXED);
-      math.properties.put(tagKey, "Math");
-      math.setAttributes(tagKey, Attributes.INFO);
-      method(math, "random", 0, (self, args) -> Math.random());
-      for (String name :
-          List.of(
-              "abs",
-              "acos",
-              "asin",
-              "atan",
-              "cbrt",
-              "ceil",
-              "clz32",
-              "cos",
-              "cosh",
-              "exp",
-              "expm1",
-              "floor",
-              "fround",
-              "f16round",
-              "log",
-              "log10",
-              "log1p",
-              "log2",
-              "round",
-              "sign",
-              "sin",
-              "asinh",
-              "acosh",
-              "atanh",
-              "sinh",
-              "sqrt",
-              "tan",
-              "tanh",
-              "trunc")) {
-        method(
-            math,
-            name,
-            1,
-            (s, args) -> {
-              double x = number(arg(args, 0));
-              return switch (name) {
-                case "abs" -> Math.abs(x);
-                case "acos" -> Math.acos(x);
-                case "asin" -> Math.asin(x);
-                case "atan" -> Math.atan(x);
-                case "cbrt" -> Math.cbrt(x);
-                case "ceil" -> Math.ceil(x);
-                case "clz32" -> (double) Integer.numberOfLeadingZeros(int32(x));
-                case "cos" -> Math.cos(x);
-                case "cosh" -> Math.cosh(x);
-                case "exp" -> x == 1 ? Math.E : x == -1 ? 1 / Math.E : Math.exp(x);
-                case "expm1" -> Math.expm1(x);
-                case "floor" -> Math.floor(x);
-                case "fround" -> (double) (float) x;
-                case "f16round" -> half(x);
-                case "log" -> Math.log(x);
-                case "log10" -> Math.log10(x);
-                case "log1p" -> Math.log1p(x);
-                case "log2" -> Math.log(x) / Math.log(2);
-                case "round" -> {
-                  if (!Double.isFinite(x) || x == 0) yield x;
-                  if (x >= -.5 && x < 0) yield -0d;
-                  double floor = Math.floor(x);
-                  yield x - floor < .5 ? floor : floor + 1;
-                }
-                case "sign" -> Math.signum(x);
-                case "sin" -> Math.sin(x);
-                case "sinh" -> Math.sinh(x);
-                case "acosh" ->
-                    x < 1
-                        ? Double.NaN
-                        : x > 1e150
-                            ? Math.log(x) + Math.log(2)
-                            : Math.log1p(x - 1 + Math.sqrt((x - 1) * (x + 1)));
-                case "asinh" -> {
-                  double t = Math.abs(x);
-                  yield Math.copySign(
-                      t > 1e150
-                          ? Math.log(t) + Math.log(2)
-                          : Math.log1p(t + t * t / (1 + Math.hypot(t, 1))),
-                      x);
-                }
-                case "atanh" ->
-                    Math.copySign(0.5 * Math.log1p(2 * Math.abs(x) / (1 - Math.abs(x))), x);
-                case "sqrt" -> Math.sqrt(x);
-                case "tan" -> Math.tan(x);
-                case "tanh" -> Math.tanh(x);
-                case "trunc" -> x < 0 ? Math.ceil(x) : Math.floor(x);
-                default -> throw new AssertionError(name);
-              };
-            });
-      }
-      method(math, "pow", 2, (s, a) -> Math.pow(number(arg(a, 0)), number(arg(a, 1))));
-      method(math, "atan2", 2, (s, a) -> Math.atan2(number(arg(a, 0)), number(arg(a, 1))));
-      method(
-          math,
-          "imul",
-          2,
-          (s, a) -> (double) (int32(number(arg(a, 0))) * int32(number(arg(a, 1)))));
-      method(
-          math,
-          "sumPrecise",
-          1,
-          (s, args) -> {
-            Cursor it = new Cursor(arg(args, 0), false);
-            // Exact binary64 values accumulated without intermediate rounding or overflow.
-            java.math.BigDecimal total = null;
-            double partial = 0;
-            double special = 0;
-            boolean negativeZero = true;
-            while (true) {
-              Object value = it.step(false);
-              if (it.done) break;
-              if (!(value instanceof Double d)) {
-                Error error = new Error("TypeError", "Expected a Number");
-                it.closeAbrupt(error);
-                throw error;
-              }
-              if (Double.doubleToLongBits(d) != Long.MIN_VALUE) negativeZero = false;
-              if (!Double.isFinite(d)) special += d;
-              else if (special == 0 && d != 0) {
-                if (total == null) {
-                  // TwoSum gives the roundoff left by a finite addition.
-                  double sum = partial + d, delta = sum - partial;
-                  if (Double.isFinite(sum) && (partial - (sum - delta)) + (d - delta) == 0) {
-                    partial = sum;
-                    continue;
-                  }
-                  total = new java.math.BigDecimal(partial);
-                }
-                total = total.add(new java.math.BigDecimal(d));
-              }
-            }
-            return special != 0
-                ? special
-                : negativeZero ? -0d : total == null ? partial : total.doubleValue();
-          });
-      for (String name : List.of("max", "min", "hypot")) {
-        method(
-            math,
-            name,
-            2,
-            (s, args) -> {
-              double result =
-                  name.equals("hypot")
-                      ? 0d
-                      : name.equals("max") ? Double.NEGATIVE_INFINITY : Double.POSITIVE_INFINITY;
-              for (Object v : args) {
-                double n = number(v);
-                result =
-                    switch (name) {
-                      case "max" -> Math.max(result, n);
-                      case "min" -> Math.min(result, n);
-                      default -> Math.hypot(result, n);
-                    };
-              }
-              return result;
-            });
-      }
     }
 
     static int int32(double x) {
@@ -4289,7 +4126,8 @@ public final class Engine {
           this::errors);
       defer("DisposableStack AsyncDisposableStack", () -> Resources.install(this));
       objects();
-      defer("BigInt Number isNaN isFinite Boolean Math parseInt parseFloat", this::numbers);
+      defer("BigInt Number isNaN isFinite Boolean parseInt parseFloat", this::numbers);
+      defer("Math", () -> MathLibrary.MODULE.install(this, "Math"));
       defer(
           "escape unescape encodeURI decodeURI encodeURIComponent decodeURIComponent",
           () -> Globals.install(this));
@@ -4435,7 +4273,8 @@ public final class Engine {
 
     void defer(String names, Runnable init) {
       var group = new Deferred(init);
-      for (String name : names.split(" ")) bind(name, group);
+      if (names.indexOf(32) < 0) bind(names, group);
+      else for (String name : names.split(" ")) bind(name, group);
     }
 
     void install(String name, Object value) {
@@ -6769,6 +6608,15 @@ public final class Engine {
             return;
           }
         }
+      }
+      if (i.op() == Op.CALL
+          && r[a] instanceof Builtin builtin
+          && builtin.owner == this
+          && builtin.body instanceof NumericUnary unary
+          && indices.size() == 1
+          && r[indices.getFirst()] instanceof Double x) {
+        r[d] = unary.operation().applyAsDouble(x);
+        return;
       }
       Object[] args = new Object[indices.size()];
       boolean spread = false;

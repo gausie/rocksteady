@@ -1,0 +1,58 @@
+package scriptajav;
+
+import java.lang.management.ManagementFactory;
+import java.util.*;
+import java.util.function.Supplier;
+
+/** Standalone probe for tools/compare-library. Keep setup out of hot samples. */
+public final class LibraryBench {
+  static final com.sun.management.ThreadMXBean bean =
+      (com.sun.management.ThreadMXBean) ManagementFactory.getThreadMXBean();
+  static volatile Object sink;
+  static final StringJoiner output = new StringJoiner(",", "{", "}");
+
+  static void measure(String name, int count, Supplier<Object> work) {
+    long[] times = new long[9], bytes = new long[9];
+    for (int run = -8; run < 9; run++) {
+      long thread = Thread.currentThread().threadId();
+      long first = bean.getThreadAllocatedBytes(thread), start = System.nanoTime();
+      for (int i = 0; i < count; i++) sink = work.get();
+      long end = System.nanoTime(), last = bean.getThreadAllocatedBytes(thread);
+      if (run >= 0) {
+        times[run] = (end - start) / count;
+        bytes[run] = (last - first) / count;
+      }
+    }
+    Arrays.sort(times);
+    Arrays.sort(bytes);
+    output.add("\"" + name + "_ns\":" + times[4]);
+    output.add("\"" + name + "_bytes\":" + bytes[4]);
+  }
+
+  public static void main(String[] args) {
+    String family = args[0];
+    String expr =
+        switch (family) {
+          case "Math" -> "Math.sqrt(x)+Math.abs(x)+Math.pow(x,2)";
+          case "JSON" -> "JSON.stringify(JSON.parse(x))";
+          case "Temporal" -> "Temporal.PlainDate.from(x).add({days:2}).day";
+          case "Intl" -> "formatter.format(x)";
+          default -> throw new IllegalArgumentException(family);
+        };
+    Object input =
+        switch (family) {
+          case "JSON" -> "{\"a\":[1,2,3],\"b\":true}";
+          case "Temporal" -> "2020-03-04";
+          default -> 12.5d;
+        };
+    Engine.Script init = Engine.compile(family + ";");
+    String setup = family.equals("Intl") ? "const formatter=new Intl.NumberFormat('en-US');" : "";
+    var script = Engine.compile(setup + "function probe(x){return " + expr + ";}probe;");
+    measure("realm", 300, Engine.Realm::new);
+    measure("first", 90, () -> new Engine.Realm().run(init));
+    var realm = new Engine.Realm();
+    var fn = realm.run(script);
+    measure("call", family.equals("Math") ? 50000 : 5000, () -> realm.call(fn, input));
+    System.out.println(output);
+  }
+}

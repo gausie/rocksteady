@@ -221,3 +221,7 @@ Open [dashboard/index.html](dashboard/index.html) directly in a browser. With th
 The JAR chart compares compressed bytes for the main Gradle JAR and the resolved Rhino benchmark JAR. Run `./gradlew jarSizes` to inspect `build/jar-sizes.json`. To fill earlier gaps, run `tools/backfill-jars` then `tools/dashboard`. Rebuilds use the current packaging and Rhino dependency with each historical main source tree. Their sizes stay in the local metrics cache, separate from the original Git notes.
 
 For a differential check, run `./gradlew verifyGeneric verifyEager` with the pinned Test262 checkout. It compares every variant status from the default JVM backend with eager specialization and with generic arithmetic, property reads and environment lookup. Use `-Dscriptajav.generic=true` on the Java command line to disable numeric specialization.
+
+### Standard library performance checks
+
+Run `tools/compare-library Math HEAD^ HEAD --forks 7` from the checkout root with JDK 25 and Python 3.12+. Select Math, JSON, Temporal or Intl. Omit the second revision to compare against local sources. The tool alternates independent JVMs and reports median time and thread allocation for realm creation, a new realm plus namespace access, and repeated guest calls. First access uses a warmed JVM. For tracked commits the tool also reads cold file startup, compressed JAR size, benchmark and compatibility results from local tracking records.
