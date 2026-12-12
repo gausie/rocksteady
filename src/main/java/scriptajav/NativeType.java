@@ -1,7 +1,5 @@
 package scriptajav;
 
-import java.lang.invoke.MethodHandles;
-import java.lang.invoke.VarHandle;
 import java.lang.ref.Reference;
 import java.lang.ref.WeakReference;
 import java.util.*;
@@ -107,28 +105,6 @@ public final class NativeType<T> {
     T create(Context context, Arguments args) throws Exception;
   }
 
-  /**
-   * Optional base for frequently constructed Java values. Stores a weak link to a JS wrapper to
-   * avoid hashing the value on construction. Identity, realm isolation and reachability are the
-   * same as for any other Java value.
-   */
-  public abstract static class Payload {
-    private static final VarHandle PRIMARY;
-
-    static {
-      try {
-        PRIMARY =
-            MethodHandles.lookup().findVarHandle(Payload.class, "primary", WeakReference.class);
-      } catch (ReflectiveOperationException e) {
-        throw new ExceptionInInitializerError(e);
-      }
-    }
-
-    private transient volatile WeakReference<Wrapper> primary;
-
-    protected Payload() {}
-  }
-
   private abstract static class Binding<T> {
     final NativeType<T> type;
     final Obj prototype;
@@ -139,7 +115,7 @@ public final class NativeType<T> {
     }
   }
 
-  private static final class Wrapper extends Obj {
+  static final class Wrapper extends Obj {
     final Binding<?> binding;
     final Object value;
 
@@ -320,8 +296,8 @@ public final class NativeType<T> {
     }
 
     Object wrap(T host) {
-      if (host instanceof Payload payload) {
-        WeakReference<Wrapper> ref = payload.primary;
+      if (host instanceof NativeObject object) {
+        WeakReference<Wrapper> ref = object.primary();
         Wrapper live = ref == null ? null : ref.get();
         // A shallow Java clone may have copied the original's weak link.
         if (live != null && live.binding == this && live.value == host) return live;
@@ -329,8 +305,7 @@ public final class NativeType<T> {
         // index, a cleared primary might still have a live secondary here.
         if (ref == null || live == null && indexes == null) {
           Wrapper wrapper = new Wrapper(this, host);
-          if (Payload.PRIMARY.compareAndSet(payload, ref, new WeakReference<>(wrapper)))
-            return wrapper;
+          if (object.link(ref, wrapper)) return wrapper;
         }
       }
       return indexed(host);

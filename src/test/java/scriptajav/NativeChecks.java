@@ -257,7 +257,7 @@ final class NativeChecks {
       throw new AssertionError("shared native identity across realms");
   }
 
-  private static final class Linked extends NativeType.Payload implements Cloneable {
+  private static final class Linked extends NativeObject implements Cloneable {
     Linked copy() throws CloneNotSupportedException {
       return (Linked) super.clone();
     }
