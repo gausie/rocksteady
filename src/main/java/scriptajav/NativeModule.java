@@ -135,10 +135,6 @@ public final class NativeModule {
     return Intrinsics.installNamespace(namespace, name);
   }
 
-  static Obj namespace(Realm realm, String name) {
-    return Intrinsics.namespace(realm, name);
-  }
-
   public static Builder builder() {
     return new Builder();
   }

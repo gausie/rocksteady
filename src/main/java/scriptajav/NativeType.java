@@ -337,18 +337,6 @@ public final class NativeType<T> {
     }
   }
 
-  static void intrinsic(Obj namespace, String name, Builtin constructor, Obj prototype) {
-    Intrinsics.constructor(namespace, name, constructor, prototype);
-  }
-
-  static void getter(Obj prototype, String name, NativeBody body) {
-    Intrinsics.getter(prototype, name, body);
-  }
-
-  static void define(Obj obj, Object key, Object value, Attributes attributes) {
-    Intrinsics.define(obj, key, value, attributes);
-  }
-
   Installed<T> install(Context ctx) {
     return new Installed<>(this, ctx);
   }

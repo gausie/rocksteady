@@ -181,7 +181,7 @@ final class Intl {
             int slot = Collections.binarySearch(segments.offsets, index);
             return segments.piece(slot >= 0 ? slot : -slot - 2);
           });
-      prop(
+      Intrinsics.define(
           segmentsPrototype,
           r.iteratorKey,
           new Builtin(
@@ -251,17 +251,9 @@ final class Intl {
     return new Obj(r, r.objectPrototype);
   }
 
-  void prop(Obj o, Object k, Object v, Attributes a) {
-    NativeType.define(o, k, v, a);
-  }
-
-  void getter(Obj p, String n, NativeBody b) {
-    NativeType.getter(p, n, b);
-  }
-
   Intl(Realm realm) {
     r = realm;
-    intl = NativeModule.namespace(r, "Intl");
+    intl = Intrinsics.namespace(r, "Intl");
     r.method(intl, "getCanonicalLocales", 1, (s, a) -> r.elements(tags(arg(a, 0)).toArray()));
     r.method(
         intl,
@@ -632,8 +624,8 @@ final class Intl {
               }
               return new Value(proto, k, arg(args, 0), arg(args, 1));
             };
-    NativeType.intrinsic(intl, k, c, p);
-    prop(p, r.tagKey, "Intl." + k, Attributes.INFO);
+    Intrinsics.constructor(intl, k, c, p);
+    Intrinsics.define(p, r.tagKey, "Intl." + k, Attributes.INFO);
     if (loc) {
       for (String name :
           "getCalendars getCollations getHourCycles getNumberingSystems getTextInfo getWeekInfo getTimeZones"
@@ -654,7 +646,7 @@ final class Intl {
       r.method(p, "toString", 0, (s, a) -> check(s, k).locale.toLanguageTag());
       for (String n :
           "language script region variants baseName calendar collation firstDayOfWeek hourCycle caseFirst numeric numberingSystem"
-              .split(" ")) getter(p, n, (s, a) -> check(s, k).field(n));
+              .split(" ")) Intrinsics.getter(p, n, (s, a) -> check(s, k).field(n));
       return;
     }
     r.method(
@@ -696,7 +688,7 @@ final class Intl {
         });
     if (List.of("NumberFormat", "Collator", "DateTimeFormat").contains(k)) {
       String n = k.equals("Collator") ? "compare" : "format";
-      getter(
+      Intrinsics.getter(
           p,
           n,
           (s, a) -> {
