@@ -19,7 +19,7 @@ final class Keyed extends Obj {
   private Entry last = first;
 
   private Keyed(Realm r, Obj proto, boolean map, boolean weak) {
-    super(r, proto);
+    super(r, proto, EMPTY_PROPERTIES);
     this.map = map;
     this.weak = weak;
     lookup = weak ? new WeakHashMap<>() : new HashMap<>();

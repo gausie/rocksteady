@@ -9,6 +9,10 @@ import java.util.Map;
 final class LibraryChecks {
   static void run() {
     properties("Date", "0");
+    properties("Map", "");
+    properties("Set", "");
+    properties("WeakMap", "");
+    properties("WeakSet", "");
     var first = new Engine.Realm();
     var second = new Engine.Realm();
     var sources =
