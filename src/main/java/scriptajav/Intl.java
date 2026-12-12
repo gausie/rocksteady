@@ -248,19 +248,16 @@ final class Intl {
   }
 
   void prop(Obj o, Object k, Object v, Attributes a) {
-    o.properties.put(k, v);
-    o.setAttributes(k, a);
+    NativeType.define(o, k, v, a);
   }
 
   void getter(Obj p, String n, NativeBody b) {
-    prop(p, n, new Accessor(new Builtin(r, "get " + n, 0, b), null), Attributes.INFO);
+    NativeType.getter(p, n, b);
   }
 
   Intl(Realm realm) {
     r = realm;
-    intl = obj();
-    r.install("Intl", intl);
-    prop(intl, r.tagKey, "Intl", Attributes.INFO);
+    intl = NativeModule.namespace(r, "Intl");
     r.method(intl, "getCanonicalLocales", 1, (s, a) -> r.elements(tags(arg(a, 0)).toArray()));
     r.method(
         intl,
@@ -631,9 +628,7 @@ final class Intl {
               }
               return new Value(proto, k, arg(args, 0), arg(args, 1));
             };
-    prop(intl, k, c, Attributes.METHOD);
-    prop(c, "prototype", p, Attributes.FIXED);
-    prop(p, "constructor", c, Attributes.METHOD);
+    NativeType.intrinsic(intl, k, c, p);
     prop(p, r.tagKey, "Intl." + k, Attributes.INFO);
     if (loc) {
       for (String name :
