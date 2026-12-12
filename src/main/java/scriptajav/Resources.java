@@ -13,7 +13,7 @@ final class Resources extends Obj {
   private Deque<Task> tasks = new ArrayDeque<>();
 
   private Resources(Realm realm, Obj prototype, boolean async) {
-    super(realm, prototype);
+    super(realm, prototype, EMPTY_PROPERTIES);
     this.async = async;
   }
 

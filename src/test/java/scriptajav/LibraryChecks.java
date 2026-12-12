@@ -13,6 +13,8 @@ final class LibraryChecks {
     properties("Set", "");
     properties("WeakMap", "");
     properties("WeakSet", "");
+    properties("DisposableStack", "");
+    properties("AsyncDisposableStack", "");
     var first = new Engine.Realm();
     var second = new Engine.Realm();
     var sources =
