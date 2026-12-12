@@ -28,6 +28,15 @@ final class NativeChecks {
   }
 
   static void run() {
+    var json = Engine.compile("JSON.parse;");
+    var first = new Engine.Realm();
+    if (first.run(json) == new Engine.Realm().run(json) || first.run(json) != first.run(json))
+      throw new AssertionError("JSON identity");
+    eq(
+        true,
+        first.run(
+            Engine.compile(
+                "JSON.parse.length===2&&JSON.stringify.length===3&&!Object.keys(JSON).length;")));
     var mathRealm = new Engine.Realm();
     eq(
         true,

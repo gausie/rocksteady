@@ -89,24 +89,43 @@ public final class NativeModule {
     Object create(Context context, String name);
   }
 
-  private final Map<String, Member> members;
+  private record Intrinsic(int length, java.util.function.Function<Realm, NativeBody> factory)
+      implements Member {
+    Builtin bind(Realm realm, String key) {
+      return new Builtin(realm, key, length, factory.apply(realm));
+    }
 
-  private NativeModule(Builder b) {
-    members = b.snapshot();
+    public Object create(Context context, String name) {
+      return bind(context.realm, name);
+    }
   }
 
-  // Intrinsics use the same export definitions as host modules. Bind their raw
-  // callbacks once so the JVM hot path keeps the original calling convention.
+  private record Export(String key, Member member) {}
+
+  private final Export[] exports;
+
+  private NativeModule(Builder b) {
+    exports =
+        b.snapshot().entrySet().stream()
+            .map(e -> new Export(e.getKey(), e.getValue()))
+            .toArray(Export[]::new);
+  }
+
+  // Intrinsics bind directly without allocating a host context or iterator.
   Obj install(Realm realm, String name) {
-    Context context = new Context(realm);
+    Context context = null;
     Obj namespace = new Obj(realm, realm.objectPrototype);
-    members.forEach(
-        (key, member) -> {
-          Object value = member.create(context, key);
-          namespace.properties.put(key, value);
-          namespace.setAttributes(
-              key, value instanceof Builtin ? Attributes.METHOD : Attributes.FIXED);
-        });
+    for (Export export : exports) {
+      String key = export.key;
+      Object value;
+      if (export.member instanceof Intrinsic fn) value = fn.bind(realm, key);
+      else {
+        if (context == null) context = new Context(realm);
+        value = export.member.create(context, key);
+      }
+      namespace.properties.put(key, value);
+      namespace.setAttributes(key, value instanceof Builtin ? Attributes.METHOD : Attributes.FIXED);
+    }
     namespace.properties.put(realm.tagKey, name);
     namespace.setAttributes(realm.tagKey, Attributes.INFO);
     realm.install(name, namespace);
@@ -149,7 +168,7 @@ public final class NativeModule {
 
     Builder intrinsicFactory(
         String name, int length, java.util.function.Function<Realm, NativeBody> factory) {
-      add(name, (ctx, key) -> new Builtin(ctx.realm, key, length, factory.apply(ctx.realm)));
+      add(name, new Intrinsic(length, factory));
       return this;
     }
 
@@ -231,7 +250,7 @@ public final class NativeModule {
           module,
           m -> {
             Map<String, Object> exports = new LinkedHashMap<>();
-            m.members.forEach((name, member) -> exports.put(name, member.create(context, name)));
+            for (Export e : m.exports) exports.put(e.key, e.member.create(context, e.key));
             return exports;
           });
     }

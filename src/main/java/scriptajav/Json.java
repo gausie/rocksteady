@@ -282,14 +282,20 @@ final class Json {
     return out.append(array ? ']' : '}').toString();
   }
 
+  // JSON modules can be parsed before the global namespace is requested.
+  private static final class Registration {
+    static final NativeModule MODULE =
+        NativeModule.builder()
+            .intrinsicFactory(
+                "parse", 2, r -> (s, a) -> new Json(r, string(arg(a, 0))).parse(arg(a, 1), false))
+            .intrinsicFactory(
+                "rawJSON", 1, r -> (s, a) -> new Json(r, string(arg(a, 0))).parse(UNDEFINED, true))
+            .intrinsic("isRawJSON", 1, (s, a) -> arg(a, 0) instanceof Raw)
+            .intrinsicFactory("stringify", 3, r -> (s, a) -> new Json(r, null).stringify(a))
+            .build();
+  }
+
   static void install(Realm r) {
-    Obj json = new Obj(r, r.objectPrototype);
-    r.install("JSON", json);
-    json.properties.put(r.tagKey, "JSON");
-    json.setAttributes(r.tagKey, Attributes.INFO);
-    r.method(json, "parse", 2, (s, a) -> new Json(r, string(arg(a, 0))).parse(arg(a, 1), false));
-    r.method(json, "rawJSON", 1, (s, a) -> new Json(r, string(arg(a, 0))).parse(UNDEFINED, true));
-    r.method(json, "isRawJSON", 1, (s, a) -> arg(a, 0) instanceof Raw);
-    r.method(json, "stringify", 3, (s, a) -> new Json(r, null).stringify(a));
+    Registration.MODULE.install(r, "JSON");
   }
 }
