@@ -1,8 +1,88 @@
-plugins { id 'application' }
-java { toolchain { languageVersion = JavaLanguageVersion.of(25) } }
+import java.nio.file.Files
+
+plugins {
+    id 'application'
+    id 'maven-publish'
+}
+
+allprojects {
+    apply plugin: 'java-library'
+    apply plugin: 'maven-publish'
+    group = 'org.scriptajav'
+    version = '0.1.0-preview'
+    java { toolchain { languageVersion = JavaLanguageVersion.of(25) } }
+
+    def part = project == rootProject ? 'standalone' : project.name.substring('scriptajav-'.length())
+    def release = project.version
+    tasks.jar {
+        inputs.property('component', part)
+        inputs.property('release', release)
+        from(rootProject.file('gradle/components')) {
+            into 'META-INF/scriptajav'
+            expand(part: part, release: release)
+        }
+        manifest.attributes('Implementation-Title': project.name, 'Implementation-Version': release)
+        if (part in ['standalone', 'core']) manifest.attributes('Main-Class': 'scriptajav.Main')
+        if (part in ['time', 'intl']) from(rootProject.file('src/main/resources/UNICODE-LICENSE.txt'))
+    }
+    publishing {
+        publications {
+            mavenJava(MavenPublication) { from components.java }
+        }
+        repositories {
+            maven {
+                name = 'preview'
+                url = rootProject.layout.buildDirectory.dir('repository')
+            }
+        }
+    }
+}
+
+subprojects {
+    sourceSets.main {
+        java.srcDirs = ['java']
+        resources.srcDirs = ['resources']
+    }
+}
+configure([project(':scriptajav-intl'), project(':scriptajav-temporal')]) {
+    dependencies {
+        api project(':scriptajav-core')
+        implementation project(':scriptajav-time')
+    }
+}
+
+// Assemble the complete distribution from the very same classes and resources.
+// Component descriptors and extra notices are added only to their own JARs.
+sourceSets.main {
+    java.srcDirs = []
+    resources.srcDirs = []
+}
+def parts = subprojects.collect { it.sourceSets.main.output }
+tasks.jar {
+    from parts
+    duplicatesStrategy = DuplicatesStrategy.FAIL
+}
 application { mainClass = 'scriptajav.Main' }
 repositories { mavenCentral() }
-dependencies { testImplementation 'org.mozilla:rhino:1.9.3' }
+dependencies {
+    testImplementation files(tasks.jar)
+    testImplementation 'org.mozilla:rhino:1.9.3'
+}
+tasks.run { classpath = files(tasks.jar) }
+
+// Retain the exploded classpath used by the historical cold-start benchmark.
+tasks.register('benchmarkClasses', Sync) {
+    from parts.collect { it.classesDirs }
+    into layout.buildDirectory.dir('benchmark-classes')
+}
+tasks.classes { dependsOn benchmarkClasses }
+
+tasks.register('stageAotJar', Copy) {
+    from tasks.jar
+    into layout.buildDirectory.dir('aot')
+    rename { 'scriptajav.jar' }
+}
+
 ['verifyEngine','benchmark','conformance'].each { taskName ->
     tasks.register(taskName, JavaExec) {
         classpath = sourceSets.test.runtimeClasspath
@@ -47,25 +127,48 @@ def previousFork = tasks.named('benchmark')
 tasks.named('benchmark') { maxHeapSize = '512m' }
 tasks.register('benchmarks') { dependsOn previousFork }
 
+def artifacts = allprojects.collectEntries { [(it.name): it.tasks.named('jar')] }
+def installations = [
+    standalone: ['scriptajav'],
+    core: ['scriptajav-core'],
+    intl: ['scriptajav-core', 'scriptajav-time', 'scriptajav-intl'],
+    temporal: ['scriptajav-core', 'scriptajav-time', 'scriptajav-temporal'],
+    both: ['scriptajav-core', 'scriptajav-time', 'scriptajav-intl', 'scriptajav-temporal']
+]
+
+// Each fork sees just the test fixtures and the JARs in this installation.
+def checks = installations.collect { name, jars ->
+    tasks.register("verify${name.capitalize()}Installation", JavaExec) {
+        classpath = files(sourceSets.test.output, jars.collect { artifacts[it] })
+        mainClass = 'scriptajav.InstallationChecks'
+        args name == 'standalone' || jars.contains('scriptajav-intl'),
+             name == 'standalone' || jars.contains('scriptajav-temporal')
+    }
+}
+tasks.register('verifyInstallations') { dependsOn checks }
+check.dependsOn verifyInstallations
+
 tasks.register('jarSizes') {
-    dependsOn tasks.jar
-    def jarFile = tasks.jar.archiveFile
-    def artifacts = configurations.testRuntimeClasspath.incoming.artifacts.resolvedArtifacts
+    dependsOn artifacts.values()
+    def jarFiles = artifacts.collectEntries { key, task -> [(key): task.flatMap { it.archiveFile }] }
+    def dependencies = configurations.testRuntimeClasspath.incoming.artifacts.resolvedArtifacts
     def report = layout.buildDirectory.file('jar-sizes.json')
     doLast {
-        def rhino = artifacts.get().find {
+        def rhino = dependencies.get().find {
             def id = it.id.componentIdentifier
             id instanceof ModuleComponentIdentifier && id.group == 'org.mozilla' && id.module == 'rhino'
         }
         if (!rhino) throw new GradleException('Missing Rhino benchmark JAR')
+        def sizes = jarFiles.collectEntries { key, jar -> [(key): jar.get().asFile.length()] }
+        def totals = installations.collectEntries { key, jars -> [(key): jars.toSet().sum { sizes[it] }] }
         report.get().asFile.text = groovy.json.JsonOutput.toJson([
-            Scriptajav: jarFile.get().asFile.length(), Rhino: rhino.file.length(),
-            rhino_version: rhino.id.componentIdentifier.version
+            Scriptajav: sizes.scriptajav, Rhino: rhino.file.length(),
+            rhino_version: rhino.id.componentIdentifier.version,
+            artifacts: sizes, installations: totals
         ])
     }
 }
 
-version = '0.1.0-preview'
 distributions {
     main {
         contents {
@@ -75,34 +178,29 @@ distributions {
     }
 }
 
-tasks.register('verifyGeneric', JavaExec) {
-    dependsOn suite
-    classpath = sourceSets.test.runtimeClasspath
-    mainClass = 'scriptajav.Suite'
-    maxHeapSize = '768m'
-    systemProperty 'scriptajav.generic', 'true'
-    args 'generic.tsv'
-    doLast {
-        if (file('build/suite.tsv').bytes != file('build/generic.tsv').bytes ||
-            file('build/suite.tsv.profile.tsv').bytes != file('build/generic.tsv.profile.tsv').bytes ||
-            file('build/suite.tsv.negative.tsv').bytes != file('build/generic.tsv.negative.tsv').bytes) {
-            throw new GradleException('Optimized and generic variant results differ')
+// Compare the exact outcomes, profile decisions and error evidence under each configuration.
+['Generic', 'Eager', 'Components'].each { mode ->
+    def label = mode.toLowerCase(Locale.ROOT)
+    tasks.register("verify${mode}", JavaExec) {
+        dependsOn suite
+        mainClass = 'scriptajav.Suite'
+        maxHeapSize = '768m'
+        if (mode == 'Components') {
+            classpath = sourceSets.test.runtimeClasspath.minus(files(tasks.jar)) +
+                files(installations.both.collect { artifacts[it] })
+        } else {
+            classpath = sourceSets.test.runtimeClasspath
+            systemProperty "scriptajav.${label}", 'true'
         }
-    }
-}
-
-tasks.register('verifyEager', JavaExec) {
-    dependsOn suite
-    classpath = sourceSets.test.runtimeClasspath
-    mainClass = 'scriptajav.Suite'
-    maxHeapSize = '768m'
-    systemProperty 'scriptajav.eager', 'true'
-    args 'eager.tsv'
-    doLast {
-        if (file('build/suite.tsv').bytes != file('build/eager.tsv').bytes ||
-            file('build/suite.tsv.profile.tsv').bytes != file('build/eager.tsv.profile.tsv').bytes ||
-            file('build/suite.tsv.negative.tsv').bytes != file('build/eager.tsv.negative.tsv').bytes) {
-            throw new GradleException('Tiered and eager variant results differ')
+        args "${label}.tsv"
+        doLast {
+            ['', '.profile.tsv', '.negative.tsv'].each { suffix ->
+                def expected = file("build/suite.tsv${suffix}").toPath()
+                def actual = file("build/${label}.tsv${suffix}").toPath()
+                if (Files.mismatch(expected, actual) != -1L) {
+                    throw new GradleException("${actual} differs from the tiered standalone results")
+                }
+            }
         }
     }
 }

@@ -17,7 +17,8 @@ notes = {sha: blob for blob, sha in
 sizes = {}
 with tempfile.TemporaryDirectory() as tmp:
     project = Path(tmp)
-    for filename in ['settings.gradle', 'build.gradle']:
+    (project / 'gradle').mkdir()
+    for filename in ['settings.gradle', 'build.gradle', 'gradle/components']:
         (project / filename).write_bytes((root / filename).read_bytes())
     for sha in git('rev-list', '--first-parent', 'HEAD').splitlines():
         if sha not in notes or 'jar_bytes' in json.loads(git('cat-file','blob',notes[sha])):
@@ -25,15 +26,25 @@ with tempfile.TemporaryDirectory() as tmp:
         target = metrics / sha / 'jar-sizes.json'
         if target.exists():
             continue
-        tree = git('rev-parse', sha + ':src/main')
+        roots = ['src/main', 'src/time', 'src/intl', 'src/temporal']
+        tree = git('ls-tree', '-d', sha, *roots)
         if tree not in sizes:
-            source = project / 'src' / 'main'
+            source = project / 'src'
             if source.exists():
                 shutil.rmtree(source)
-            archive = subprocess.check_output(['git', 'archive', sha, 'src/main'], cwd=root)
+            paths = [entry.split('\t')[1] for entry in tree.splitlines()]
+            if 'src/main' not in paths:
+                raise SystemExit('Missing main source tree at ' + sha)
+            for directory in roots:
+                (project / directory).mkdir(parents=True)
+            archive = subprocess.check_output(['git', 'archive', sha, *paths], cwd=root)
             subprocess.run(['tar','-xf','-'], input=archive, cwd=project, check=True)
             subprocess.run([root / 'gradlew', '-q', 'clean', 'jarSizes'], cwd=project, check=True)
             sizes[tree] = json.loads((project / 'build/jar-sizes.json').read_text())
+            if set(paths) != set(roots):
+                # Earlier releases only ever shipped a standalone engine.
+                sizes[tree].pop('artifacts')
+                sizes[tree].pop('installations')
         target.parent.mkdir(parents=True,exist_ok=True)
         with tempfile.NamedTemporaryFile('w', dir=target.parent, delete=False) as f:
             json.dump(dict(sizes[tree], rebuilt=True),f)

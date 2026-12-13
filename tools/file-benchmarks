@@ -10,9 +10,9 @@ import tempfile
 import time
 
 root = Path(__file__).resolve().parents[1]
-classes = root / 'build/classes/java/main'
+classes = root / 'build/benchmark-classes'
 if not (classes / 'scriptajav/Main.class').exists():
-    subprocess.run(['./gradlew','-q','classes'],cwd=root,check=True)
+    subprocess.run(['./gradlew','-q','benchmarkClasses'],cwd=root,check=True)
 
 samples = collections.defaultdict(list)
 def measure(language, mode, directory):

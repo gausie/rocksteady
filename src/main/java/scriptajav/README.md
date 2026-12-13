@@ -33,7 +33,8 @@ when the lookup needs the full JavaScript property rules.
 | Access buffers, typed arrays or Atomics | [BinaryData](BinaryData.java) |
 | Handle Proxy and Reflect | [Reflection](Reflection.java) |
 | Dispose of resources or run finalizers | [Resources](Resources.java) and [Finalizers](Finalizers.java) |
-| Work with dates, time and formatting | [DateValue](DateValue.java), [Temporal](Temporal.java) and [Intl](Intl.java) |
+| Work with dates, time and formatting | [DateValue](DateValue.java), [Temporal](../../../temporal/java/scriptajav/Temporal.java) and [Intl](../../../intl/java/scriptajav/Intl.java) |
+| Change how the engine discovers and loads optional libraries | [Libraries](Libraries.java) and the [Gradle build](../../../../build.gradle) |
 
 ## Package boundaries
 
@@ -44,12 +45,25 @@ Helpers under `internal` work with ordinary Java values
 and can be used without a realm. Treat these helpers as implementation details
 even where Java requires `public` for calls across packages.
 
-* **Time** · [CalendarMath](internal/time/CalendarMath.java), [Lunisolar](internal/time/Lunisolar.java)
-  and [TimeZoneId](internal/time/TimeZoneId.java) support both Temporal and Intl.
-* **Locale** · [LocaleData](internal/locale/LocaleData.java) and [Plural](internal/locale/Plural.java)
-  supply locale preferences and plural rules to Intl.
+The [core sources](.) and [Unicode tables](../../resources/scriptajav/)
+compile independently of all three component directories. The following
+helpers and their data belong to the optional libraries.
 
-The [data tables](../../resources/scriptajav/) live at `/scriptajav/` in the JAR.
+* [CalendarMath](../../../time/java/scriptajav/internal/time/CalendarMath.java),
+  [Lunisolar](../../../time/java/scriptajav/internal/time/Lunisolar.java),
+  [TimeZoneId](../../../time/java/scriptajav/internal/time/TimeZoneId.java) and
+  [DurationMath](../../../time/java/scriptajav/internal/time/DurationMath.java)
+  support Temporal and Intl. [TimeValue](../../../time/java/scriptajav/TimeValue.java)
+  lets them exchange temporal fields without calling JS getters.
+  [Calendar and zone data](../../../time/resources/scriptajav/) live in the same component.
+* [LocaleData](../../../intl/java/scriptajav/internal/locale/LocaleData.java)
+  and [Plural](../../../intl/java/scriptajav/internal/locale/Plural.java) provide
+  locale preferences and plural rules. [Locale data](../../../intl/resources/scriptajav/)
+  belongs to Intl.
+
+All three sets of resources live at `/scriptajav/` in the standalone JAR.
+The [installation checks](../../../test/java/scriptajav/InstallationChecks.java)
+exercise each set of JARs in a separate JVM.
 For regression tests, see [Checks](../../../test/java/scriptajav/Checks.java),
 [LibraryChecks](../../../test/java/scriptajav/LibraryChecks.java)
 and [NativeChecks](../../../test/java/scriptajav/NativeChecks.java).

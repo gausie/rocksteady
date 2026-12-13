@@ -12,7 +12,7 @@ Default and raw Test262 variants are still exercised under this policy. Their ou
 
 ## Run
 
-With JDK 25 installed, run the following from the project root.
+With JDK 25 installed, run the following from the project root. The default build includes Intl and Temporal. For smaller installations, [choose the components you need](#choose-a-distribution).
 
 ```sh
 ./gradlew check installDist
@@ -51,6 +51,81 @@ File runs reuse generated class bytes under `~/.scriptajav-cache` when a private
 For repeated short CLI runs from a trusted checkout, run `tools/train-aot` with JDK 25, then `tools/run-aot examples/invoice.ts`. Training runs the counter example once and creates a local JAR snapshot and JVM cache in `build/aot`. Retrain after changing the engine or the JDK, moving the checkout or cleaning the build. Keep the directory private. See the [JDK 25 launcher reference](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html) for AOT cache options.
 
 `tools/file-benchmarks --aot` measures the trained JAR in addition to the existing classes-directory series. It excludes training and warms the generated class cache before timing six new JVMs for each input language. The dashboard shows both sets of medians.
+
+## Choose a distribution
+
+For the complete engine use `org.scriptajav:scriptajav:0.1.0-preview`.
+This is the same standalone JAR used by the CLI, ZIP and startup cache.
+Run `./gradlew jar` and then
+`java -jar build/libs/scriptajav-0.1.0-preview.jar examples/invoice.ts`
+to try it. It prints 108.
+
+For a smaller installation, declare the components in one row below.
+Use matching versions on the Java 25 classpath with a single class loader.
+The optional libraries share package-private engine types. Separate JPMS
+modules and mixing the standalone JAR with components are unsupported.
+
+| Features | Declare | Additional runtime dependencies | Installed bytes |
+| --- | --- | --- | ---: |
+| Standalone | `scriptajav` | None | 794,687 |
+| Core | `scriptajav-core` | None | 562,985 |
+| Core and Intl | `scriptajav-intl` | Core, time | 762,639 |
+| Core and Temporal | `scriptajav-temporal` | Core, time | 634,631 |
+| All components | `scriptajav-intl`, `scriptajav-temporal` | Core, time | 799,199 |
+
+These are compressed JAR sizes from the preview build. Gradle and Maven
+resolve `scriptajav-core` and the internal `scriptajav-time` once, even when
+both optional libraries are present. Run `./gradlew jarSizes` to refresh
+`build/jar-sizes.json` for the current sources.
+
+### Local Gradle and Maven consumers
+
+Run `./gradlew publish` in this checkout to create a local Maven repository
+under `build/repository`. The examples use that directory and do not require
+a public release. Replace the absolute path with your checkout's location.
+
+A Gradle application can add Intl to core with one dependency.
+
+```groovy
+repositories {
+    maven { url = uri('/absolute/path/to/scriptajav/build/repository') }
+}
+dependencies {
+    implementation 'org.scriptajav:scriptajav-intl:0.1.0-preview'
+}
+```
+
+The equivalent Maven project uses the generated POM.
+
+```xml
+<repositories>
+  <repository>
+    <id>scriptajav-preview</id>
+    <url>file:///absolute/path/to/scriptajav/build/repository</url>
+  </repository>
+</repositories>
+<dependencies>
+  <dependency>
+    <groupId>org.scriptajav</groupId>
+    <artifactId>scriptajav-intl</artifactId>
+    <version>0.1.0-preview</version>
+  </dependency>
+</dependencies>
+```
+
+### Behavior with optional libraries omitted
+
+Every installation supports strict JS, erasable TS, the Java embedding API,
+host bindings, Math, JSON, Date and Unicode regular expressions. Each realm
+creates its own built-ins on first access.
+
+* Without Temporal, `Temporal` and `Date.prototype.toTemporalInstant` are absent.
+  Intl still handles duration strings.
+* Without Intl, `Intl` is absent. Locale methods use ordinary number and date
+  representations, locale-independent case conversion and UTF-16 code unit
+  order for `localeCompare`. Temporal locale methods return the ordinary string
+  representation. These fallbacks ignore locale and formatting options.
+* With both libraries, Intl can format Temporal values and ranges.
 
 ## Embed
 
@@ -162,7 +237,7 @@ dir=$(brew --prefix icu4c@79)
 for table in eor emoji-order plural plural-ranges locale-aliases calendar-names
 do
   clang++ -std=c++20 -I"$dir/include" -L"$dir/lib" "tools/$table.cpp" -licui18n -licuuc -o "/tmp/$table" &&
-    "/tmp/$table" > "src/main/resources/scriptajav/$table.txt"
+    "/tmp/$table" > "src/intl/resources/scriptajav/$table.txt"
 done
 ```
 

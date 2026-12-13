@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Compare two revisions in alternating, independent JVMs. Run from the checkout root."""
+"""Compare revisions or standalone JARs in alternating, independent JVMs."""
 import argparse
 import io
 import json
+import os
 from pathlib import Path
 import shutil
 import statistics
@@ -10,46 +11,62 @@ import subprocess
 import tarfile
 import tempfile
 
-parser = argparse.ArgumentParser()
+parser = argparse.ArgumentParser(description=__doc__)
 calls = ['Math','JSON','Temporal','Intl','Object','Date','Map','RegExp','Uint8Array','Array','String','Number']
 instances = ['Date','Temporal','Intl','Map','Set','WeakMap','WeakSet','DisposableStack','AsyncDisposableStack']
 parser.add_argument('family', choices=sorted(set(calls + instances)))
 parser.add_argument('before')
 parser.add_argument('after', nargs='?', default='working')
 parser.add_argument('--forks', type=int, default=3)
+parser.add_argument('--warmup', type=int, default=8, help='warm-up rounds before each measurement')
 parser.add_argument('--instances', action='store_true', help='measure construction with and without a first property write')
 args = parser.parse_args()
+if args.forks < 1 or args.warmup < 0:
+    parser.error('Use at least one fork and a nonnegative warm-up count')
 if args.family not in (instances if args.instances else calls):
     parser.error('Unsupported workload for '+args.family)
 
+def is_jar(rev):
+    return rev.endswith('.jar') and Path(rev).is_file()
+
 def build(where, rev):
+    if is_jar(rev):
+        subprocess.run(['javac','-cp',rev,'-d',where,'tools/LibraryBench.java'], check=True)
+        return os.pathsep.join([str(where), rev])
+    roots = ['src/' + part for part in ('main', 'time', 'intl', 'temporal')]
     if rev == 'working':
-        shutil.copytree('src/main', where / 'src/main')
+        for root in roots:
+            for name in ('java', 'resources'):
+                source = Path(root, name)
+                if source.exists():
+                    shutil.copytree(source, where / source)
     else:
-        contents = subprocess.check_output(['git','archive',rev,'src/main'])
+        # Earlier revisions contain the complete library in src/main.
+        sources = subprocess.check_output(['git','ls-tree','-d','--name-only',rev,*roots],text=True).splitlines()
+        contents = subprocess.check_output(['git','archive',rev,*sources])
         with tarfile.open(fileobj=io.BytesIO(contents)) as archive:
             archive.extractall(where, filter='data')
-    subprocess.run(['javac','-d',where,*sorted((where/'src/main/java').rglob('*.java')),
+    src = where / 'src'
+    subprocess.run(['javac','-d',where,*sorted(src.glob('*/java/**/*.java')),
                     Path('tools/LibraryBench.java')],check=True)
+    return os.pathsep.join(map(str, [where, *sorted(src.glob('*/resources'))]))
 
 with tempfile.TemporaryDirectory() as root:
     versions = [args.before, args.after]
     dirs = [Path(root)/str(i) for i in range(2)]
-    for where,rev in zip(dirs,versions):
-        build(where,rev)
+    paths = [build(where,rev) for where,rev in zip(dirs,versions)]
     rows = [[],[]]
     # First-touch costs can land in different samples when allocations change.
     heap = ['-Xms64m', '-Xmx64m', '-XX:+AlwaysPreTouch'] if args.instances else ['-Xms256m', '-Xmx512m']
     for turn in range(args.forks):
         for i in ([0,1] if turn%2==0 else [1,0]):
-            cp = str(dirs[i])+':'+str(dirs[i]/'src/main/resources')
-            out = subprocess.check_output(['java',*heap,'-cp',cp,
+            out = subprocess.check_output(['java',*heap,f'-Dscriptajav.benchWarmup={args.warmup}','-cp',paths[i],
                 'scriptajav.LibraryBench',args.family]+(['--instances'] if args.instances else []),text=True,timeout=120)
             rows[i].append(json.loads(out))
     for version,runs in zip(versions,rows):
         print(version,args.family,json.dumps({k:statistics.median(r[k] for r in runs) for k in runs[0]}))
         print('samples',json.dumps(runs))
-        if version == 'working':
+        if version == 'working' or is_jar(version):
             continue
         sha = subprocess.check_output(['git','rev-parse',version],text=True).strip()
         metrics = Path(subprocess.check_output(['git','rev-parse','--absolute-git-dir'],text=True).strip())

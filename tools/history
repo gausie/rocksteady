@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Display measurements attached to the first-parent history."""
+import argparse
 import json
 from pathlib import Path
 import subprocess
@@ -7,10 +8,17 @@ import subprocess
 def git(*args):
     return subprocess.check_output(['git', *args], text=True).strip()
 
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--jars', action='store_true', help='show artifact and installed sizes in compressed bytes')
+args = parser.parse_args()
 metrics = Path(git("rev-parse","--absolute-git-dir")) / "metrics"
 notes = {commit: blob for blob, commit in
          (line.split() for line in git('notes','--ref=metrics','list').splitlines())}
-print('Commit     Suite      Runner    Pass / Total  +Gain -Lost    Forks  Order ns     Loop ns    Object ns   Language      Strict+module  Compatible     JAR KiB JS/Rhino   Subject')
+if args.jars:
+    print('Compressed bytes · component totals include each dependency once')
+    print('Commit    Standalone      Core      Time      Intl  Temporal  Core+Intl Core+Temp       Both     Rhino   Subject')
+else:
+    print('Commit     Suite      Runner    Pass / Total  +Gain -Lost    Forks  Order ns     Loop ns    Object ns   Language      Strict+module  Compatible     JAR KiB JS/Rhino   Subject')
 for line in git('log','--first-parent','--reverse','--format=%H %s').splitlines():
     sha, title = line.split(' ',1)
     if sha not in notes:
@@ -29,6 +37,14 @@ for line in git('log','--first-parent','--reverse','--format=%H %s').splitlines(
     cache=metrics/sha/'jar-sizes.json'
     if not jars and cache.exists():
         jars=json.loads(cache.read_text())
+    if args.jars:
+        jars = jars or {}
+        artifacts, installs = jars.get('artifacts', {}), jars.get('installations', {})
+        values = [jars.get('Scriptajav'), *(artifacts.get('scriptajav-' + part)
+                  for part in ('core','time','intl','temporal')),
+                  *(installs.get(part) for part in ('intl','temporal','both')), jars.get('Rhino')]
+        print(sha[:8], ''.join(f"{n if n is not None else '-':>10}" for n in values), ' ', title)
+        continue
     sizes=f"{jars['Scriptajav']/1024:.1f}/{jars['Rhino']/1024:.1f}" if jars else '-'
     timing = data.get('median_ns') or data['median_after_first']
     cells = []

@@ -6,6 +6,7 @@ import java.util.function.Supplier;
 
 /** Standalone probe for tools/compare-library. Keep setup out of hot samples. */
 public final class LibraryBench {
+  private static final int WARMUP = Integer.getInteger("scriptajav.benchWarmup", 8);
   static final com.sun.management.ThreadMXBean bean =
       (com.sun.management.ThreadMXBean) ManagementFactory.getThreadMXBean();
   static volatile Object sink;
@@ -13,7 +14,7 @@ public final class LibraryBench {
 
   static void measure(String name, int count, Supplier<Object> work) {
     long[] times = new long[9], bytes = new long[9];
-    for (int run = -8; run < 9; run++) {
+    for (int run = -WARMUP; run < 9; run++) {
       long thread = Thread.currentThread().threadId();
       long first = bean.getThreadAllocatedBytes(thread), start = System.nanoTime();
       for (int i = 0; i < count; i++) sink = work.get();
