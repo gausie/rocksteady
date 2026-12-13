@@ -17,6 +17,8 @@ final class LibraryChecks {
     properties("AsyncDisposableStack", "");
     properties("Temporal.PlainDate", "2024,2,29");
     properties("Temporal.Instant", "0n");
+    properties("Intl.NumberFormat", "'en-US'");
+    properties("Intl.Locale", "'tr'");
     var first = new Engine.Realm();
     var second = new Engine.Realm();
     var sources =

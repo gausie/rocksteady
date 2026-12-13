@@ -879,7 +879,7 @@ final class Intl {
     }
 
     Value(Obj p, String k, Object input, Object options) {
-      super(r, p);
+      super(r, p, EMPTY_PROPERTIES);
       kind = k;
       if (k.equals("Locale")) {
         if (!(input instanceof String || input instanceof Obj)) throw type();
