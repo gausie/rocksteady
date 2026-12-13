@@ -12,7 +12,7 @@ import zipfile
 parser = argparse.ArgumentParser()
 parser.add_argument('--preview', action='store_true', help='package and test the limited preview')
 parser.add_argument('--verify-modes', action='store_true',
-                    help='repeat the Test262 gate with tiered, generic, eager and component runtimes')
+                    help='run Test262 with all three standalone modes and all four component installations')
 args = parser.parse_args()
 if args.verify_modes and not args.preview:
     parser.error('--verify-modes requires --preview')
@@ -89,7 +89,7 @@ if 'artifacts' in jars:
     lines.extend(f'| `{name}` | {size:,} |' for name, size in jars['artifacts'].items())
     lines.extend(['', '| Installation | Bytes |', '| --- | ---: |'])
     lines.extend(f'| {name} | {size:,} |' for name, size in jars['installations'].items())
-    lines.extend(['', 'Results above cover the standalone engine. Reduced installations have separate smoke checks.'])
+    lines.extend(['', 'Results above cover the standalone engine. Reduced installations are checked separately.'])
 lines.extend(['','## Inventory by directory','','| Area | Passed | Total |','| --- | ---: | ---: |'])
 for key, results in sorted(by_area.items()):
     lines.append(f"| {key} | {results['harness-pass']} | {sum(results.values())} |")
@@ -111,7 +111,7 @@ with tempfile.TemporaryDirectory() as tmp:
         (project/'test262').symlink_to(Path('test262').resolve())
     tasks = ['check','installDist','distZip','publish','jarSizes']
     if args.verify_modes:
-        tasks.extend(['conformance','verifyGeneric','verifyEager','verifyComponents'])
+        tasks.extend(['conformance','verifyGeneric','verifyEager','verifyComponents','verifyReduced'])
     subprocess.run(['./gradlew','-q',*tasks],cwd=tmp,check=True)
     build = project/'build'
     if json.loads((build/'jar-sizes.json').read_text()) != jars:
@@ -123,8 +123,19 @@ with tempfile.TemporaryDirectory() as tmp:
                 if f.read() != (build/file).read_bytes():
                     raise SystemExit(file+' differs from the tracked run')
         lines.extend(['','Tiered, generic, eager and complete component results match the recorded suite, compatibility and negative evidence.'])
-        report.write_text('\n'.join(lines)+'\n')
         print(lines[-1], flush=True)
+        reduced = (build/'reduced.md').read_text()
+        lines.extend(['', reduced.rstrip()])
+        evidence = out / (sha[:10] + '-installations')
+        evidence.mkdir(exist_ok=True)
+        (evidence/'README.md').write_text(reduced)
+        for name in ('core', 'intl', 'temporal'):
+            for suffix in ('', '.profile.tsv', '.negative.tsv', '.optional.tsv'):
+                source = build / (name + '.tsv' + suffix)
+                with gzip.open(evidence/(source.name+'.gz'), 'wb') as dest:
+                    dest.write(source.read_bytes())
+        report.write_text('\n'.join(lines)+'\n')
+        print('Reduced installation evidence', evidence, flush=True)
     subprocess.run(['tools/verify-distributions'],cwd=tmp,check=True)
     subprocess.run(['tools/train-aot'],cwd=tmp,check=True)
     archive, = (build/'distributions').glob('*.zip')

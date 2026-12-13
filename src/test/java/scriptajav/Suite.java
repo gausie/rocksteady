@@ -401,6 +401,10 @@ public class Suite {
             Files.newBufferedWriter(output.resolveSibling(output.getFileName() + ".profile.tsv"));
         var verified =
             Files.newBufferedWriter(output.resolveSibling(output.getFileName() + ".negative.tsv"));
+        var optional =
+            args.length == 2 && args[1].equals("--reduced")
+                ? Files.newBufferedWriter(output.resolveSibling(output.getFileName() + ".optional.tsv"))
+                : null;
         var files = Files.walk(shadowDiagnostic ? root.resolve("built-ins/ShadowRealm") : root)) {
       for (var file :
           files
@@ -412,6 +416,15 @@ public class Suite {
         if (start < 0 || end < 0) throw new IllegalArgumentException(file.toString());
         Map<String, Object> meta = yaml.load(source.substring(start + 5, end));
         List<?> flags = (List<?>) meta.getOrDefault("flags", List.of());
+        String path = root.relativize(file).toString().replace(java.io.File.separatorChar, '/');
+        // Record the reasons a result may differ. Always execute every variant.
+        if (optional != null) {
+          if (Libraries.INTL == null && path.startsWith("intl402/"))
+            optional.write(path + "\tIntl\n");
+          if (Libraries.TEMPORAL == null
+              && meta.get("features") instanceof List<?> features
+              && features.contains("Temporal")) optional.write(path + "\tTemporal\n");
+        }
         var modes =
             flags.contains("module")
                 ? List.of("module")
@@ -423,9 +436,7 @@ public class Suite {
                             ? List.of("default")
                             : List.of("default", "strict");
         for (String mode : modes) {
-          var variant =
-              new StrictProfile.Variant(
-                  root.relativize(file).toString().replace(java.io.File.separatorChar, '/'), mode);
+          var variant = new StrictProfile.Variant(path, mode);
           var task =
               new FutureTask<Rows>(
                   () -> {

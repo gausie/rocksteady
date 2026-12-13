@@ -1,0 +1,80 @@
+#!/usr/bin/env python3
+"""Compare complete Test262 inventories, allowing only differences due to omitted libraries."""
+from pathlib import Path
+
+build = Path('build')
+profiles = {'core': ('Core', {'Intl', 'Temporal'}),
+            'intl': ('Core and Intl', {'Temporal'}),
+            'temporal': ('Core and Temporal', {'Intl'})}
+
+
+def read(name, suffix=''):
+    report = build / (name + '.tsv' + suffix)
+    rows = {}
+    with report.open() as f:
+        for line in f:
+            path, mode, result = line.rstrip('\n').split('\t', 2)
+            key = path, mode
+            if key in rows or result.startswith('runner-'):
+                raise SystemExit(f'Invalid row in {report}: {line}')
+            rows[key] = result
+    return rows
+
+
+def scores(raw, decisions):
+    strict = {key: status for key, status in raw.items() if key[1] in ('strict', 'module')}
+    for key, decision in decisions.items():
+        original, result, reason = decision.split('\t', 2)
+        if strict.get(key) != original or not reason:
+            raise SystemExit(f'Invalid compatibility evidence for {key}')
+        if result == 'excluded':
+            del strict[key]
+        else:
+            strict[key] = result
+    language = {key: status for key, status in strict.items() if key[0].startswith('language/')}
+    return [f"{sum(v == 'harness-pass' for v in group.values()):,} / {len(group):,}"
+            for group in (language, strict, raw)]
+
+
+def compare(name, suffix, expected, actual, optional):
+    if not suffix and actual.keys() != expected.keys():
+        raise SystemExit(f'{name} has a different Test262 inventory')
+    unexpected = [key for key in expected.keys() | actual.keys()
+                  if expected.get(key) != actual.get(key) and key[0] not in optional]
+    if unexpected:
+        first = '\n'.join(f"{key[0]} {key[1]}: {expected.get(key, 'absent')} → {actual.get(key, 'absent')}"
+                          for key in sorted(unexpected)[:10])
+        raise SystemExit(f'{name}.tsv{suffix} has {len(unexpected)} unexpected differences\n{first}')
+
+
+suffixes = ['', '.profile.tsv', '.negative.tsv']
+full = [read('suite', suffix) for suffix in suffixes]
+if not full[0]:
+    raise SystemExit('Empty standalone results')
+lines = ['## Test262 by installation', '',
+         'All installations run the same inventory. Tests of missing libraries remain in the totals.',
+         'Omitting Intl allows differences under `intl402/`. Omitting Temporal allows differences',
+         'in tests tagged `Temporal`. All other results must match the standalone engine.',
+         'These rules cover outcomes, strict compatibility decisions and verified negative evidence.', '',
+         '| Installation | Strict language | Strict overall | Upstream | Verified negatives |',
+         '| --- | ---: | ---: | ---: | ---: |']
+for name, (label, missing) in {'suite': ('Standalone', set()), **profiles}.items():
+    if name == 'suite':
+        raw, decisions, negatives = full
+    else:
+        optional, reasons = set(), set()
+        with (build / (name + '.tsv.optional.tsv')).open() as f:
+            for line in f:
+                path, reason = line.rstrip('\n').split('\t')
+                optional.add(path)
+                reasons.add(reason)
+        if reasons != missing:
+            raise SystemExit(f'Expected {missing} to be absent from {name}, got {reasons}')
+        raw, decisions, negatives = [read(name, suffix) for suffix in suffixes]
+        for suffix, expected, actual in zip(suffixes, full, [raw, decisions, negatives]):
+            compare(name, suffix, expected, actual, optional)
+    lines.append('| ' + ' | '.join([label, *scores(raw, decisions), f'{len(negatives):,}']) + ' |')
+
+report = '\n'.join(lines) + '\n'
+(build / 'reduced.md').write_text(report)
+print(report, end='')

@@ -263,9 +263,12 @@ To run just the publication checks on local changes, use
 `./gradlew publish jarSizes && tools/verify-distributions`.
 
 Use `tools/qualify --preview --verify-modes` with the pinned Test262 checkout
-to compare four full runs with the recorded evidence. Run `tools/qualify`
-without options to audit the upstream release gate. It writes a report and
-exits unsuccessfully while variants or review items remain unresolved.
+for seven full runs. It compares four complete runtimes with the tracked
+evidence, checks each [reduced installation](#reduced-installations) and
+keeps their compressed results in `build/qualification/<commit>-installations`.
+Both preview ZIPs include the comparison table in `QUALIFICATION.md`.
+Run `tools/qualify` without options to audit the upstream release gate. It
+writes a report and exits unsuccessfully while variants or review items remain unresolved.
 A successful preview does not imply a passing release gate.
 
 ## Verification
@@ -345,6 +348,22 @@ generic execution, eager specialization and the complete component classpath.
 Checks include every variant status, strict compatibility decision and
 verified negative. Use `-Dscriptajav.generic=true` on the Java command line
 to disable numeric specialization.
+
+### Reduced installations
+
+Run `./gradlew verifyReduced` to compare core, core with Intl and core with
+Temporal against the tiered standalone engine. It writes `build/reduced.md`.
+All four runs use the same tests and compatibility rules. Tests for absent
+libraries stay in the totals. A difference is allowed only for a test under
+`intl402/` without Intl or a test whose metadata lists `Temporal` without
+Temporal. For example, a missing Date bridge is expected in core.
+An incorrect `String.prototype.localeCompare` result fails the check.
+
+Inspect `build/core.tsv`, `build/intl.tsv` or `build/temporal.tsv` for
+individual results. Each has `.profile.tsv` and `.negative.tsv` evidence
+and an `.optional.tsv` list of tests that depend on a missing library.
+Run `tools/verify-reduced` to repeat just the comparison of these files.
+The dashboard and commit measurements keep the complete runtime as their baseline.
 
 ### Standard library performance checks
 

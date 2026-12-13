@@ -110,6 +110,7 @@ tasks.register('suite', JavaExec) {
     classpath = sourceSets.test.runtimeClasspath
     mainClass = 'scriptajav.Suite'
     maxHeapSize = '768m'
+    doFirst { logger.quiet('Test262 · standalone (tiered)') }
 }
 
 // Keep forks sequential so the engines never compete for the same cores.
@@ -178,6 +179,12 @@ distributions {
     }
 }
 
+// Keep test dependencies, replacing the standalone engine with exactly the requested JARs.
+def suiteClasspath = { name ->
+    sourceSets.test.runtimeClasspath.minus(files(tasks.jar)) +
+        files(installations[name].collect { artifacts[it] })
+}
+
 // Compare the exact outcomes, profile decisions and error evidence under each configuration.
 ['Generic', 'Eager', 'Components'].each { mode ->
     def label = mode.toLowerCase(Locale.ROOT)
@@ -186,13 +193,13 @@ distributions {
         mainClass = 'scriptajav.Suite'
         maxHeapSize = '768m'
         if (mode == 'Components') {
-            classpath = sourceSets.test.runtimeClasspath.minus(files(tasks.jar)) +
-                files(installations.both.collect { artifacts[it] })
+            classpath = suiteClasspath('both')
         } else {
             classpath = sourceSets.test.runtimeClasspath
             systemProperty "scriptajav.${label}", 'true'
         }
         args "${label}.tsv"
+        doFirst { logger.quiet("Test262 · ${label}") }
         doLast {
             ['', '.profile.tsv', '.negative.tsv'].each { suffix ->
                 def expected = file("build/suite.tsv${suffix}").toPath()
@@ -203,6 +210,21 @@ distributions {
             }
         }
     }
+}
+
+def reducedSuites = ['core', 'intl', 'temporal'].collect { name ->
+    tasks.register("suite${name.capitalize()}", JavaExec) {
+        dependsOn suite
+        mainClass = 'scriptajav.Suite'
+        maxHeapSize = '768m'
+        classpath = suiteClasspath(name)
+        args "${name}.tsv", '--reduced'
+        doFirst { logger.quiet("Test262 · ${name == 'core' ? 'core only' : 'core + ' + name}") }
+    }
+}
+tasks.register('verifyReduced', Exec) {
+    dependsOn reducedSuites
+    commandLine 'tools/verify-reduced'
 }
 
 tasks.register('compatibility', JavaExec) {
