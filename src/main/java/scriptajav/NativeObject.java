@@ -6,9 +6,9 @@ import java.lang.ref.WeakReference;
 import scriptajav.NativeType.Wrapper;
 
 /**
- * Optional base class for Java objects exposed to JavaScript through {@link NativeType}.
- * A weak link to the first wrapper avoids an identity lookup on construction. Plain Java
- * classes have the same identity, realm isolation and lifetime semantics.
+ * Optional base class for Java objects exposed to JavaScript through {@link NativeType}. A weak
+ * link to the first wrapper avoids an identity lookup on construction. Plain Java classes have the
+ * same identity, realm isolation and lifetime semantics.
  */
 public abstract class NativeObject {
   private static final VarHandle PRIMARY;

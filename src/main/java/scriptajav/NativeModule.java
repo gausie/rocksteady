@@ -2,97 +2,17 @@ package scriptajav;
 
 import java.lang.ref.Reference;
 import java.util.*;
-import scriptajav.Engine.*;
-import scriptajav.Engine.Error;
+import scriptajav.Functions.Builtin;
 
 /** An immutable allow-list of exports. No Java member discovery is performed. */
 public final class NativeModule {
   @FunctionalInterface
   public interface Function {
-    Object call(Context context, Arguments arguments) throws Exception;
-  }
-
-  /** Values returned by wrap belong to this callback's realm. */
-  public static final class Context {
-    final Realm realm;
-    private IdentityHashMap<NativeType<?>, NativeType.Installed<?>> types;
-
-    private Context(Realm realm) {
-      this.realm = realm;
-    }
-
-    @SuppressWarnings("unchecked")
-    <T> NativeType.Installed<T> type(NativeType<T> type) {
-      realm.check();
-      if (types == null) types = new IdentityHashMap<>();
-      return (NativeType.Installed<T>) types.computeIfAbsent(type, t -> type.install(this));
-    }
-
-    /**
-     * Reuses the live JS object for this registration and Java object identity in this realm. A
-     * wrapper holds its Java value strongly. Keeping only the Java value allows the wrapper and any
-     * JS properties added to it to be collected.
-     */
-    public <T> Object wrap(NativeType<T> type, T value) {
-      return type(type).wrap(value);
-    }
-
-    public Error typeError(String detail) {
-      return new Error("TypeError", detail);
-    }
-  }
-
-  /** Strict conversions. Missing values are undefined. Numbers are never silently truncated. */
-  public static final class Arguments {
-    private final Context context;
-    private final Object[] values;
-
-    Arguments(Context context, Object[] values) {
-      this.context = context;
-      this.values = values;
-    }
-
-    public int size() {
-      return values.length;
-    }
-
-    public Object get(int index) {
-      if (index < 0) throw new IndexOutOfBoundsException(index);
-      return Engine.arg(values, index);
-    }
-
-    public String getString(int i) {
-      if (get(i) instanceof String v) return v;
-      throw expected(i, "string");
-    }
-
-    public double getDouble(int i) {
-      if (get(i) instanceof Double v) return v;
-      throw expected(i, "number");
-    }
-
-    public boolean getBoolean(int i) {
-      if (get(i) instanceof Boolean v) return v;
-      throw expected(i, "boolean");
-    }
-
-    public int getInt(int i) {
-      double n = getDouble(i);
-      if (n == (int) n) return (int) n;
-      throw expected(i, "integer");
-    }
-
-    public <T> T get(int i, NativeType<T> type) {
-      return type.unwrap(context, get(i));
-    }
-
-    private Error expected(int i, String name) {
-      return context.typeError("Expected " + name + " at argument " + i);
-    }
+    Object call(NativeContext context, NativeArguments arguments) throws Exception;
   }
 
   interface Member {
-    Object create(Context context, String name);
+    Object create(NativeContext context, String name);
   }
 
   private record Export(String key, Member member) {}
@@ -189,9 +109,9 @@ public final class NativeModule {
     return new IllegalArgumentException("Duplicate member " + name);
   }
 
-  private static Object invoke(Context ctx, Object[] args, Function body) {
+  private static Object invoke(NativeContext ctx, Object[] args, Function body) {
     try {
-      return ctx.realm.importValue(body.call(ctx, new Arguments(ctx, args)));
+      return ctx.realm.importValue(body.call(ctx, new NativeArguments(ctx, args)));
     } catch (Exception ex) {
       throw translate(ex);
     } finally {
@@ -200,23 +120,23 @@ public final class NativeModule {
     }
   }
 
-  static Error translate(Exception ex) {
-    if (ex instanceof Error e) return e;
+  static JsException translate(Exception ex) {
+    if (ex instanceof JsException e) return e;
     if (ex instanceof InterruptedException) Thread.currentThread().interrupt();
-    return new Error("Error", "Native callback failed");
+    return new JsException("Error", "Native callback failed");
   }
 
   static final class Registry {
-    final Context context;
+    final NativeContext context;
     final Map<String, NativeModule> modules = new HashMap<>();
     final IdentityHashMap<NativeModule, Map<String, Object>> cache = new IdentityHashMap<>();
 
     Registry(Realm realm) {
-      context = new Context(realm);
+      context = new NativeContext(realm);
     }
 
     void trimWrappers() {
-      if (context.types != null) context.types.values().forEach(NativeType.Installed::trim);
+      context.trim();
     }
 
     Map<String, Object> exports(NativeModule module) {
@@ -229,13 +149,13 @@ public final class NativeModule {
           });
     }
 
-    Obj global(NativeModule module) {
-      Obj obj = new Obj(context.realm, null);
+    JsObject global(NativeModule module) {
+      JsObject obj = new JsObject(context.realm, null);
       exports(module)
           .forEach(
               (name, value) -> {
                 obj.properties.put(name, value);
-                obj.setAttributes(name, new Attributes(false, true, false));
+                obj.setAttributes(name, new PropertyAttributes(false, true, false));
               });
       obj.extensible = false;
       return obj;

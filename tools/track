@@ -30,6 +30,11 @@ with tempfile.TemporaryDirectory() as tmp:
     log = subprocess.check_output(['./gradlew','-q','check','conformance','suite','benchmarks','jarSizes'],cwd=tmp,text=True,timeout=600)
     jars=json.loads((project/'build/jar-sizes.json').read_text())
     startup=json.loads(subprocess.check_output(['tools/file-benchmarks','--aot'],cwd=tmp,text=True,timeout=120))
+    # Measure the same clean source snapshot after all other JVM timing windows.
+    runner = Path(__file__).resolve().parent/'compilation/run'
+    output = project/'build/compilation.json'
+    subprocess.run([runner,'--snapshot',project,'--revision',sha,'--output',output],check=True,timeout=600)
+    compilation = json.loads(output.read_text())
     rows = (project/'build/suite.tsv').read_text()
     differences = (project/'build/suite.tsv.profile.tsv').read_text()
     negatives = (project/'build/suite.tsv.negative.tsv').read_text()
@@ -127,6 +132,8 @@ with gzip.open(dest/'suite.tsv.gz','wt') as f:
     f.write(rows)
 with gzip.open(dest/'verified-negative.tsv.gz','wt') as f:
     f.write(negatives)
+summary['compilation'] = compilation.pop('dashboard')
+(dest/'compilation.json').write_text(json.dumps(compilation,indent=2)+'\n')
 report=dest/'summary.json'
 report.write_text(json.dumps(summary,indent=2)+'\n')
 git('notes','--ref=metrics','add','-f','-F',str(report),sha)

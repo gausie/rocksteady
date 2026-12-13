@@ -8,7 +8,7 @@ public final class Compatibility {
   private static final Path ROOT = Path.of("src/test/compat");
 
   static void common(String folder, String test, String expected) throws Exception {
-    var realm = new Engine.Realm();
+    var realm = new Realm();
     // The package receives a private CommonJS module, with its source unchanged.
     String code =
         "var module={exports:{}};(function(module){\n"
@@ -21,7 +21,7 @@ public final class Compatibility {
 
   static void file(String path, String... expected) throws Exception {
     var lines = new ArrayList<String>();
-    var realm = new Engine.Realm();
+    var realm = new Realm();
     realm.export(
         "print",
         a -> {

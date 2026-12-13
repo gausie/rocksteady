@@ -1,6 +1,7 @@
 package scriptajav;
 
-import static scriptajav.Checks.*;
+import static scriptajav.Checks.eq;
+import static scriptajav.Checks.fails;
 
 import java.util.*;
 import java.util.concurrent.*;
@@ -32,24 +33,23 @@ final class NativeChecks {
   static void run() {
     identity(() -> new Counter(1));
     identity(Linked::new);
-    identity(Legacy::new);
     concurrentWrap();
     properties();
     var json = Engine.compile("JSON.parse;");
-    var first = new Engine.Realm();
-    if (first.run(json) == new Engine.Realm().run(json) || first.run(json) != first.run(json))
+    var first = new Realm();
+    if (first.run(json) == new Realm().run(json) || first.run(json) != first.run(json))
       throw new AssertionError("JSON identity");
     eq(
         true,
         first.run(
             Engine.compile(
                 "JSON.parse.length===2&&JSON.stringify.length===3&&!Object.keys(JSON).length;")));
-    var mathRealm = new Engine.Realm();
+    var mathRealm = new Realm();
     eq(
         true,
         mathRealm.run(Engine.compile("Math.sqrt===Math.sqrt && Math.sqrt(16)===4 && Math.PI>3")));
     var math = Engine.compile("Math.sqrt;");
-    if (mathRealm.run(math) == new Engine.Realm().run(math))
+    if (mathRealm.run(math) == new Realm().run(math))
       throw new AssertionError("Shared math function");
     Counter shared = new Counter(2);
     var type =
@@ -77,8 +77,8 @@ final class NativeChecks {
                 })
             .function("leak", (ctx, args) -> shared)
             .build();
-    var realm = new Engine.Realm().nativeModule("counter", module).nativeGlobal("host", module);
-    Engine.ModuleResolver resolver =
+    var realm = new Realm().nativeModule("counter", module).nativeGlobal("host", module);
+    ModuleResolver resolver =
         id -> {
           if (id.equals("counter")) throw new AssertionError("Native module requested as source");
           if (id.equals("bridge")) return "export * from 'counter';";
@@ -147,7 +147,7 @@ final class NativeChecks {
         "Native callback failed",
         realm.run(Engine.compile("try{host.broken()}catch(e){e.message}")));
     fails("Error", () -> realm.run(Engine.compile("host.leak()")));
-    var second = new Engine.Realm().nativeGlobal("host", module);
+    var second = new Realm().nativeGlobal("host", module);
     if (second.run(Engine.compile("host.shared()")) == exports.get("c"))
       throw new AssertionError("Cross-realm wrapper");
     try {
@@ -171,7 +171,7 @@ final class NativeChecks {
             .constructor(0, (ctx, args) -> new Counter(1))
             .method("read", 0, (c, ctx, args) -> c.n)
             .build();
-    var realm = new Engine.Realm().nativeGlobal("api", NativeModule.builder().type(type).build());
+    var realm = new Realm().nativeGlobal("api", NativeModule.builder().type(type).build());
     eq(
         true,
         realm.run(
@@ -224,7 +224,7 @@ final class NativeChecks {
             .function("other", 0, (ctx, args) -> ctx.wrap(a, create.get()))
             .function("again", 1, (ctx, args) -> ctx.wrap(a, args.get(0, a)))
             .build();
-    var first = new Engine.Realm().nativeGlobal("api", api).nativeModule("native", api);
+    var first = new Realm().nativeGlobal("api", api).nativeModule("native", api);
     for (String expression : List.of("api.shared().leak()", "new api.B()")) {
       eq(
           "Native callback failed",
@@ -249,7 +249,7 @@ final class NativeChecks {
     fails("TypeError", () -> first.run(Engine.compile("api.again(api.alias())")));
     fails(
         "TypeError", () -> first.run(Engine.compile("api.A.prototype.isShared.call(api.alias())")));
-    var second = new Engine.Realm().nativeGlobal("api", api);
+    var second = new Realm().nativeGlobal("api", api);
     eq(
         true,
         second.run(
@@ -257,9 +257,6 @@ final class NativeChecks {
     if (second.run(Engine.compile("api.shared()")) == exports.get("item"))
       throw new AssertionError("shared native identity across realms");
   }
-
-  @SuppressWarnings("deprecation")
-  private static final class Legacy extends NativeType.Payload {}
 
   private static final class Linked extends NativeObject implements Cloneable {
     Linked copy() throws CloneNotSupportedException {
@@ -281,7 +278,7 @@ final class NativeChecks {
     var barrier = new CyclicBarrier(2);
     Callable<Object[]> load =
         () -> {
-          var realm = new Engine.Realm().nativeGlobal("api", api);
+          var realm = new Realm().nativeGlobal("api", api);
           var get = realm.run(Engine.compile("api.get"));
           var wrappers = new Object[values.length];
           for (int i = 0; i < values.length; i++) {

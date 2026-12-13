@@ -1,39 +1,41 @@
 package scriptajav;
 
-import static scriptajav.Engine.*;
+import scriptajav.Functions.Builtin;
+import scriptajav.Functions.NativeBody;
 
 /** Realm-local built-in registration. Instance state stays on the engine object. */
 final class Intrinsics {
   private Intrinsics() {}
 
-  static Obj namespace(Realm realm, String name) {
-    Obj namespace = new Obj(realm, realm.objectPrototype);
+  static JsObject namespace(Realm realm, String name) {
+    JsObject namespace = new JsObject(realm, realm.objectPrototype);
     namespace.properties.put(realm.tagKey, name);
-    namespace.setAttributes(realm.tagKey, Attributes.INFO);
+    namespace.setAttributes(realm.tagKey, PropertyAttributes.INFO);
     realm.install(name, namespace);
     return namespace;
   }
 
-  static void constructor(Obj namespace, String name, Builtin constructor, Obj prototype) {
-    define(namespace, name, constructor, Attributes.METHOD);
-    link(constructor, prototype, Attributes.METHOD);
+  static void constructor(
+      JsObject namespace, String name, Builtin constructor, JsObject prototype) {
+    define(namespace, name, constructor, PropertyAttributes.METHOD);
+    link(constructor, prototype, PropertyAttributes.METHOD);
   }
 
-  static void link(Builtin constructor, Obj prototype, Attributes attributes) {
+  static void link(Builtin constructor, JsObject prototype, PropertyAttributes attributes) {
     // Builtin already supplies the fixed prototype descriptor.
     constructor.properties.put("prototype", prototype);
     define(prototype, "constructor", constructor, attributes);
   }
 
-  static void getter(Obj prototype, String name, NativeBody body) {
+  static void getter(JsObject prototype, String name, NativeBody body) {
     define(
         prototype,
         name,
-        new Accessor(new Builtin(prototype.owner, "get " + name, 0, body), null),
-        Attributes.INFO);
+        new PropertyAccessor(new Builtin(prototype.owner, "get " + name, 0, body), null),
+        PropertyAttributes.INFO);
   }
 
-  static void define(Obj obj, Object key, Object value, Attributes attributes) {
+  static void define(JsObject obj, Object key, Object value, PropertyAttributes attributes) {
     obj.properties.put(key, value);
     obj.setAttributes(key, attributes);
   }

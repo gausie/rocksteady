@@ -4,12 +4,13 @@ import com.sun.management.ThreadMXBean;
 import java.lang.management.ManagementFactory;
 import scriptajav.Engine;
 import scriptajav.NativeModule;
+import scriptajav.Realm;
 
 /** Compare the same JS call sites in separate JVMs using only public embedding interfaces. */
 public final class NativeDateBenchmark {
   private static final ThreadMXBean BEAN = (ThreadMXBean) ManagementFactory.getThreadMXBean();
   private static volatile Object sink;
-  private final Engine.Realm realm = new Engine.Realm();
+  private final Realm realm = new Realm();
   private final String engine;
 
   private NativeDateBenchmark(String engine) {

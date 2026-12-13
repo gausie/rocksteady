@@ -89,11 +89,11 @@ def inspect():
             merged[path] = contents
             if path.startswith(('scriptajav/Intl', 'scriptajav/internal/locale/')):
                 owner = 'intl'
-            elif path.startswith('scriptajav/Temporal'):
-                owner = 'temporal'
-            elif path.startswith(('scriptajav/TimeValue', 'scriptajav/internal/time/')) or path in (
+            elif path.startswith(('scriptajav/TemporalFields', 'scriptajav/internal/time/')) or path in (
                     'scriptajav/zones.txt', 'scriptajav/lunisolar.txt'):
                 owner = 'time'
+            elif path.startswith('scriptajav/Temporal'):
+                owner = 'temporal'
             elif path.endswith('.txt'):
                 owner = 'intl'
             else:

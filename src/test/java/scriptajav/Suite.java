@@ -1,10 +1,13 @@
 package scriptajav;
 
+import static scriptajav.Values.string;
+
 import java.nio.file.*;
 import java.util.*;
 import java.util.concurrent.*;
 import org.yaml.snakeyaml.*;
 import org.yaml.snakeyaml.constructor.SafeConstructor;
+import scriptajav.StrictProfile.Run;
 
 public class Suite {
   // Intentional unbound reads in the pinned suite. Require the reviewed source,
@@ -27,7 +30,7 @@ public class Suite {
           // eval-export-dflt-expr-err-get-value
           "6a769f4a6507a092bc2f898a3555567796e66e93d4ddc0a7fe9d3240a5df492d", "unresolvable");
 
-  private static boolean reviewedRead(String source, Engine.Error error) {
+  private static boolean reviewedRead(String source, JsException error) {
     String raw = source.startsWith("'use strict';\n") ? source.substring(14) : source;
     try {
       String digest =
@@ -48,9 +51,9 @@ public class Suite {
   static final Path root = Path.of("test262/test");
   static final Yaml yaml = new Yaml(new SafeConstructor(new LoaderOptions()));
 
-  private static final Map<String, Optional<Engine.Script>> harness = new ConcurrentHashMap<>();
+  private static final Map<String, Optional<CompiledScript>> harness = new ConcurrentHashMap<>();
 
-  static Engine.Script include(String name) {
+  static CompiledScript include(String name) {
     return harness
         .computeIfAbsent(
             name,
@@ -58,16 +61,16 @@ public class Suite {
               try {
                 String source = Files.readString(Path.of("test262/harness", key));
                 return Optional.of(Engine.compile(source));
-              } catch (Engine.Error e) {
+              } catch (JsException e) {
                 return Optional.empty();
               } catch (java.io.IOException e) {
                 throw new java.io.UncheckedIOException(e);
               }
             })
-        .orElseThrow(() -> new Engine.Error("SyntaxError", "Unsupported include " + name));
+        .orElseThrow(() -> new JsException("SyntaxError", "Unsupported include " + name));
   }
 
-  static void setup(Engine.Realm realm) {
+  static void setup(Realm realm) {
     realm.run(include("assert.js"));
     realm.run(include("sta.js"));
   }
@@ -76,7 +79,7 @@ public class Suite {
     return run(source, meta, flags, root.resolve("entry.js"), null);
   }
 
-  private static String verified(Engine.Error error, StringBuilder evidence) {
+  private static String verified(JsException error, StringBuilder evidence) {
     if (evidence != null)
       evidence
           .append(error.origin)
@@ -100,25 +103,23 @@ public class Suite {
     Map<?, ?> negative = (Map<?, ?>) meta.getOrDefault("negative", Map.of());
     Object phase = negative.get("phase");
     boolean module = flags.contains("module");
-    Engine.Script script;
+    CompiledScript script;
     try {
       if (module) {
-        new Compiler(source).module();
+        new ScriptCompiler(source).module();
         script = null;
       } else script = Engine.compile(source);
-    } catch (Engine.Error e) {
+    } catch (JsException e) {
       if ("parse".equals(phase) && e.kind.equals(negative.get("type")))
-        return e.origin == Engine.Error.Origin.EARLY
-            ? verified(e, evidence)
-            : "unverified-negative";
+        return e.origin == JsException.Origin.EARLY ? verified(e, evidence) : "unverified-negative";
       return "compile-error";
     }
     if ("parse".equals(phase)) return "fail";
     boolean async = flags.contains("async");
     var signals = new ArrayList<String>();
     var execution =
-        Boolean.getBoolean("scriptajav.eager") ? Engine.Execution.EAGER : Engine.Execution.TIERED;
-    var realm = new Engine.Realm(stepBudget(file, meta), execution);
+        Boolean.getBoolean("scriptajav.eager") ? ExecutionMode.EAGER : ExecutionMode.TIERED;
+    var realm = new Realm(stepBudget(file, meta), execution);
     if (file.startsWith(root.resolve("staging/sm/extensions")))
       realm.bufferLimit = 32 * 1024 * 1024;
     if (shadowDiagnostic) realm.globalEvalForTests = Suite::globalFunctionScript;
@@ -155,8 +156,7 @@ public class Suite {
           "$262",
           Map.of(
               "evalScript",
-              a ->
-                  realm.run(Engine.compile(Engine.string(a.length == 0 ? Engine.UNDEFINED : a[0]))),
+              a -> realm.run(Engine.compile(string(a.length == 0 ? Engine.UNDEFINED : a[0]))),
               "gc",
               a -> {
                 System.gc();
@@ -166,7 +166,7 @@ public class Suite {
               a -> realm.createRelatedRealm(),
               "detachArrayBuffer",
               a -> {
-                if (a.length == 0) throw new Engine.Error("TypeError", "Missing buffer");
+                if (a.length == 0) throw new JsException("TypeError", "Missing buffer");
                 return BinaryData.detach(a[0]);
               }),
           agents == null ? null : agents.install(realm));
@@ -198,13 +198,13 @@ public class Suite {
             } else realm.run(include(name.toString()));
             realm.legacyDynamicForTests = null;
           }
-        } catch (Engine.Error e) {
+        } catch (JsException e) {
           return "unsupported-harness";
         }
       }
       try {
-        Engine.ModuleResolver resolver =
-            new Engine.ModuleResolver() {
+        ModuleResolver resolver =
+            new ModuleResolver() {
               public boolean hasSourceObject(String id) {
                 return id.equals("<module source>");
               }
@@ -262,19 +262,19 @@ public class Suite {
         }
         if (agents != null) agents.check();
         return phase == null ? "harness-pass" : "fail";
-      } catch (Engine.Error e) {
-        if (e.origin == Engine.Error.Origin.LINKAGE
+      } catch (JsException e) {
+        if (e.origin == JsException.Origin.LINKAGE
             && "resolution".equals(phase)
             && e.kind.equals(negative.get("type"))) return verified(e, evidence);
         if (e.kind.equals("ResolutionError")) return "resolution-error";
         if ("runtime".equals(phase)
             && harnessErrorPrototype != null
             && e.kind.equals("Throw")
-            && e.thrown instanceof Engine.Obj obj
+            && e.thrown instanceof JsObject obj
             && obj.prototype == harnessErrorPrototype)
           return verified(
-              new Engine.Error(
-                  "Test262Error", "Harness error instance", Engine.Error.Origin.GUEST_ERROR),
+              new JsException(
+                  "Test262Error", "Harness error instance", JsException.Origin.GUEST_ERROR),
               evidence);
         if (e.kind.equals("Throw")) return "fail";
         if (e.kind.equals("Cancelled")) return "limit";
@@ -378,12 +378,12 @@ public class Suite {
   private static boolean shadowDiagnostic;
 
   // A leading function declaration precludes a directive prologue. Never persist lexicals.
-  static boolean globalFunctionScript(String text, Compiler.Code code) {
+  static boolean globalFunctionScript(String text, Instructions.Code code) {
     if (!text.stripLeading().startsWith("function ") || !code.vars().isEmpty()) return false;
     var declarations = (Map<?, ?>) code.instructions().getFirst().data();
     return !declarations.isEmpty()
         && declarations.values().stream()
-            .allMatch(binding -> ((Compiler.Binding) binding).function() != null);
+            .allMatch(binding -> ((Instructions.Binding) binding).function() != null);
   }
 
   public static void main(String[] args) throws Exception {
@@ -403,7 +403,8 @@ public class Suite {
             Files.newBufferedWriter(output.resolveSibling(output.getFileName() + ".negative.tsv"));
         var optional =
             args.length == 2 && args[1].equals("--reduced")
-                ? Files.newBufferedWriter(output.resolveSibling(output.getFileName() + ".optional.tsv"))
+                ? Files.newBufferedWriter(
+                    output.resolveSibling(output.getFileName() + ".optional.tsv"))
                 : null;
         var files = Files.walk(shadowDiagnostic ? root.resolve("built-ins/ShadowRealm") : root)) {
       for (var file :
@@ -419,9 +420,9 @@ public class Suite {
         String path = root.relativize(file).toString().replace(java.io.File.separatorChar, '/');
         // Record the reasons a result may differ. Always execute every variant.
         if (optional != null) {
-          if (Libraries.INTL == null && path.startsWith("intl402/"))
+          if (OptionalLibraries.INTL == null && path.startsWith("intl402/"))
             optional.write(path + "\tIntl\n");
-          if (Libraries.TEMPORAL == null
+          if (OptionalLibraries.TEMPORAL == null
               && meta.get("features") instanceof List<?> features
               && features.contains("Temporal")) optional.write(path + "\tTemporal\n");
         }

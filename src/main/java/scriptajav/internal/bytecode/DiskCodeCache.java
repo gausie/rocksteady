@@ -1,0 +1,113 @@
+package scriptajav.internal.bytecode;
+
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.*;
+import java.nio.file.attribute.*;
+import java.util.*;
+import java.util.function.Supplier;
+import java.util.zip.CRC32C;
+
+/**
+ * File-run cache of generated classes. Only use a private, trusted code directory. The checksum
+ * detects stale entries and accidental corruption, not malicious writers.
+ */
+public final class DiskCodeCache {
+  public static final ScopedValue<DiskCodeCache> ACTIVE = ScopedValue.newInstance();
+  private static final int LIMIT = 65536;
+  private static final Set<PosixFilePermission> PRIVATE =
+      PosixFilePermissions.fromString("rwx------");
+  private final Path dir;
+  private int hits, misses;
+
+  public int hits() {
+    return hits;
+  }
+
+  public int misses() {
+    return misses;
+  }
+
+  private DiskCodeCache(Path dir) {
+    this.dir = dir;
+  }
+
+  public static DiskCodeCache open() {
+    String location =
+        System.getProperty(
+            "scriptajav.cacheDir", System.getProperty("user.home") + "/.scriptajav-cache");
+    if (!location.isBlank()) {
+      try {
+        Path dir = Path.of(location).toAbsolutePath();
+        if (!Files.exists(dir))
+          Files.createDirectories(dir, PosixFilePermissions.asFileAttribute(PRIVATE));
+        var attr = Files.readAttributes(dir, PosixFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+        if (attr.isDirectory()
+            && attr.permissions().equals(PRIVATE)
+            && attr.owner().getName().equals(System.getProperty("user.name")))
+          return new DiskCodeCache(dir);
+      } catch (IOException | UnsupportedOperationException | InvalidPathException ignored) {
+      }
+    }
+    return new DiskCodeCache(null);
+  }
+
+  public static byte[] load(Supplier<String> key, Supplier<byte[]> generate) {
+    var cache = ACTIVE.isBound() ? ACTIVE.get() : null;
+    if (cache == null || cache.dir == null) return generate.get();
+    return cache.read(key.get(), generate);
+  }
+
+  private byte[] read(String key, Supplier<byte[]> generate) {
+    // Compare the entire compilation key, even when two keys map to the
+    // same slot. Bump the ABI whenever generated runtime contracts change.
+    byte[] id = ("sj4/" + Runtime.version().feature() + "/" + key).getBytes(StandardCharsets.UTF_8);
+    if (id.length > LIMIT) return generate.get();
+    CRC32C crc = new CRC32C();
+    crc.update(id);
+    Path file = dir.resolve((crc.getValue() & 1023) + ".bin");
+    int header = 8 + id.length;
+    try {
+      if (Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)
+          && Files.size(file) <= LIMIT + header) {
+        byte[] data = Files.readAllBytes(file);
+        if (data.length > header
+            && ByteBuffer.wrap(data).getInt() == id.length
+            && Arrays.equals(data, 8, header, id, 0, id.length)) {
+          crc.reset();
+          crc.update(data, header, data.length - header);
+          if ((int) crc.getValue() == ByteBuffer.wrap(data).getInt(4)) {
+            hits++;
+            return Arrays.copyOfRange(data, header, data.length);
+          }
+        }
+      }
+    } catch (IOException ignored) {
+    }
+    misses++;
+    byte[] bytes = generate.get();
+    if (bytes.length > LIMIT) return bytes;
+    try {
+      // Exclusive creation makes a concurrent name collision a skipped cache write.
+      Path tmp =
+          Files.createFile(
+              dir.resolve("write-" + System.nanoTime() + ".tmp"),
+              PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")));
+      try {
+        crc.reset();
+        crc.update(bytes);
+        try (var out = Files.newOutputStream(tmp)) {
+          out.write(ByteBuffer.allocate(8).putInt(id.length).putInt((int) crc.getValue()).array());
+          out.write(id);
+          out.write(bytes);
+        }
+        Files.move(tmp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+      } finally {
+        Files.deleteIfExists(tmp);
+      }
+    } catch (IOException ignored) {
+    }
+    return bytes;
+  }
+}

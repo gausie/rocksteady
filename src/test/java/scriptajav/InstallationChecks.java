@@ -9,8 +9,8 @@ public final class InstallationChecks {
     Installation.main(args);
     String globals =
         Installation.globals(Boolean.parseBoolean(args[0]), Boolean.parseBoolean(args[1]));
-    try (var agents = new Agents(Engine.Execution.TIERED)) {
-      var realm = new Engine.Realm();
+    try (var agents = new Agents(ExecutionMode.TIERED)) {
+      var realm = new Realm();
       realm.namespaceWithAgent("$262", Map.of(), agents.install(realm));
       var result =
           realm.run(

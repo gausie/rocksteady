@@ -1,0 +1,222 @@
+#!/usr/bin/env python3
+"""Run standalone compilation and class lifetime benchmarks on a committed source snapshot."""
+import argparse
+import io
+import json
+import os
+from pathlib import Path
+import platform
+import statistics
+import subprocess
+import tarfile
+import tempfile
+import time
+import zipfile
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+RHINO = "1.9.3"
+JVM = ["-Xms64m", "-Xmx256m"]
+STRESS = ["-XX:+UseSerialGC", "-XX:MaxMetaspaceSize=128m",
+          "-Xlog:class+load=info,class+unload=info:file=classes.log:none:filecount=0"]
+COUNTS = {
+    # Full run, smoke run. Both exceed the 2,048-entry baseline cache.
+    "same": (100_000, 3000),
+    "unique": (100_000, 3000),
+    "realms": (10_000, 500),
+    "closures": (2_000_000, 5000),
+    "specialized": (10_000, 500),
+}
+
+
+def git(*args):
+    return subprocess.check_output(["git", *args], cwd=ROOT)
+
+
+def build(tmp, revision, rhino, snapshot):
+    if snapshot:
+        # tools/track already made an isolated git archive.
+        source = snapshot / "src"
+    else:
+        roots = ("src/main", "src/time", "src/intl", "src/temporal")
+        paths = git("ls-tree", "-d", "--name-only", revision, *roots).decode().splitlines()
+        with tarfile.open(fileobj=io.BytesIO(git("archive", revision, *paths))) as archive:
+            archive.extractall(tmp, filter="data")
+        source = tmp / "src"
+    classes = tmp / "classes"
+    roots = [source / part for part in ("main", "time", "intl", "temporal")]
+    files = sorted(file for root in roots for file in (root / "java").rglob("*.java"))
+    bench = HERE / "CompilationBench.java"
+    # Compile the same workload against the original nested API on older revisions.
+    if not (source / "main/java/scriptajav/Realm.java").exists():
+        legacy = tmp / bench.name
+        legacy.write_text(bench.read_text().replace("import scriptajav.Realm;", "import scriptajav.Engine.Realm;")
+                          .replace("import scriptajav.CompiledScript;", "import scriptajav.Engine.Script;")
+                          .replace("final CompiledScript ", "final Script "))
+        bench = legacy
+    subprocess.run(["javac", "-cp", rhino, "-d", classes, *files, bench], cwd=tmp, check=True)
+    resources = [root / "resources" for root in roots if (root / "resources").exists()]
+    return os.pathsep.join(map(str, [classes, *resources, rhino]))
+
+
+def fixture(path, size):
+    head = '"use strict";\nvar total = 0;\n'
+    tail = 'total;\n'
+    width = len('total = total +      1;\n')
+    count = (size - len(head) - len(tail)) // width
+    body = ''.join(f'total = total + {i:6d};\n' for i in range(1, count + 1))
+    path.write_bytes((head + body + tail.rjust(size - len(head) - len(body))).encode("ascii"))
+    return count * (count + 1) // 2
+
+
+def class_counts(log):
+    result = {kind: {"loaded": 0, "unloaded": 0} for kind in ("Body", "Leaf")}
+    with log.open() as lines:
+        for line in lines:
+            name = line.removeprefix("unloading class ")
+            if name.startswith(("scriptajav.Body/", "scriptajav.Leaf/")):
+                kind = name.split("/", 1)[0].split(".")[1]
+                result[kind]["loaded" if name == line else "unloaded"] += 1
+    return result
+
+
+def benchmark(tmp, cp, args, output, report):
+    def invoke(mode, *params, cache="", extra=()):
+        cmd = ["java", *JVM, *extra, f"-Dscriptajav.cacheDir={cache}",
+               "-cp", cp, "CompilationBench", mode, *map(str, params)]
+        start = time.perf_counter_ns()
+        text = subprocess.check_output(cmd, text=True, cwd=tmp, timeout=600)
+        wall = time.perf_counter_ns() - start
+        return [json.loads(line) for line in text.splitlines()], wall
+
+    def save():
+        output.write_text(json.dumps(report, indent=2) + "\n")
+
+    for name, counts in COUNTS.items():
+        if name not in args.only:
+            continue
+        count = counts[int(args.quick)]
+        rows, wall = invoke(name, count, extra=STRESS)
+        generated = class_counts(tmp / "classes.log")
+        end = rows[-1]
+        if len(rows) != 11 or end["operations"] != count or not generated["Body"]["loaded"]:
+            raise RuntimeError(f"Incomplete JVM diagnostics for {name}")
+        if name == "specialized" and not generated["Leaf"]["loaded"]:
+            raise RuntimeError("No specialization classes found in the JVM log")
+        if name == "unique" and generated["Body"]["loaded"] <= 2048:
+            raise RuntimeError("The workload did not exercise baseline cache eviction")
+        report["stress"][name] = dict(samples=rows, generated=generated, wall_ns=wall)
+        save()
+        print(f"{name:12} {count:9,d} ops  {end['work_ns']/count:9,.0f} ns/op  "
+              f"heap {end['heap_bytes']/2**20:5.1f} MiB  meta {end['metaspace_bytes']/2**20:5.1f} MiB  "
+              f"retained {end['retained']}/{end['sampled']}  " +
+              "  ".join(f"{k} {v['loaded']:,} loaded/{v['unloaded']:,} unloaded"
+                        for k, v in generated.items() if v["loaded"]), flush=True)
+
+    for size in (1024, 1024**2):
+        path = tmp / f"sample-{size}.js"
+        expected = fixture(path, size)
+        for group in ("cold", "replay", "file"):
+            if group not in args.only:
+                continue
+            modes = ["off", "empty", "reuse"] if group == "file" else ["scriptajav", "rhino"]
+            samples = {m: [] for m in modes}
+            report[group][size] = samples
+            for fork in range(args.forks):
+                cache = tmp / f"cache-{size}-{fork}"
+                if group == "file":
+                    cache.mkdir(mode=0o700)
+                    # Reuse always follows population, each in a new process.
+                    order = modes if fork % 2 == 0 else ["empty", "reuse", "off"]
+                else:
+                    order = modes if fork % 2 == 0 else modes[::-1]
+                for mode in order:
+                    if group == "file":
+                        (row,), wall = invoke("file", path, expected, cache="" if mode == "off" else cache)
+                        if ((mode == "off" and (row["hits"] or row["misses"])) or
+                                (mode == "empty" and not row["misses"]) or
+                                (mode == "reuse" and not row["hits"])):
+                            raise RuntimeError(f"Unexpected disk cache behaviour for {mode}: {row}")
+                    else:
+                        (row,), wall = invoke(mode, path, expected, 10 if group == "replay" else 0)
+                        row["compile_and_run_ns"] = row["compile_ns"] + row["first_ns"]
+                    samples[mode].append(dict(row, wall_ns=wall))
+            save()
+            for mode, runs in samples.items():
+                keys = {"cold": ["wall_ns", "setup_ns", "compile_ns", "first_ns", "compile_and_run_ns", "total_ns"],
+                        "replay": ["repeat_ns"], "file": ["wall_ns", "run_ns"]}[group]
+                values = "  ".join(f"{k[:-3]} {statistics.median(x[k] for x in runs)/1e6:.3f} ms"
+                                   for k in keys)
+                print(f"{group:7} {size//1024:4} KiB {mode:11} {values}", flush=True)
+
+
+def dashboard(report):
+    """Only full, standard runs can enter the commit history."""
+    result = {"stress": {}, "rhino": report["rhino"], "forks": report["forks"]}
+    for group in ("cold", "replay", "file"):
+        result[group] = {}
+        for size, modes in report[group].items():
+            result[group][size] = {
+                mode: {key: statistics.median(row[key] for row in runs) for key in runs[0]}
+                for mode, runs in modes.items()
+            }
+    for name, run in report["stress"].items():
+        samples = run["samples"]
+        end = samples[-1]
+        result["stress"][name] = dict(
+            operations=end["operations"], ns=end["work_ns"] / end["operations"],
+            generated=run["generated"], retained=end["retained"], sampled=end["sampled"],
+            heap=[s["heap_bytes"] for s in samples],
+            meta=[s["metaspace_bytes"] for s in samples])
+    return result
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    options = [*COUNTS, "cold", "replay", "file"]
+    parser.add_argument("--only", nargs="+", choices=options, default=options)
+    parser.add_argument("--quick", action="store_true", help="short stress tests and one timing fork")
+    parser.add_argument("--forks", type=int, help="fresh JVM samples per timing case (default 5)")
+    parser.add_argument("--revision", default="HEAD")
+    parser.add_argument("--snapshot", type=Path, help=argparse.SUPPRESS)
+    parser.add_argument("--rhino", type=Path, help="path to rhino-1.9.3.jar")
+    parser.add_argument("--output", type=Path, help="new JSON file (default build/compilation/...)")
+    args = parser.parse_args()
+    if args.forks is None:
+        args.forks = 1 if args.quick else 5
+    if args.forks < 1:
+        parser.error("forks must be positive")
+    if args.rhino is None:
+        gradle = Path(os.getenv("GRADLE_USER_HOME", Path.home() / ".gradle"))
+        args.rhino = next(gradle.glob(f"caches/modules-2/files-2.1/org.mozilla/rhino/{RHINO}/*/rhino-{RHINO}.jar"), None)
+    if not args.rhino or not args.rhino.is_file():
+        parser.error("provide --rhino /path/to/rhino-1.9.3.jar or populate the Gradle test cache")
+    with zipfile.ZipFile(args.rhino) as jar:
+        manifest = jar.read("META-INF/MANIFEST.MF").decode().splitlines()
+        if f"Bundle-Version: {RHINO}" not in manifest or "Bundle-SymbolicName: org.mozilla.rhino" not in manifest:
+            parser.error(f"expected the Rhino {RHINO} runtime JAR")
+    revision = git("rev-parse", "--verify", "--end-of-options", args.revision + "^{commit}").decode().strip()
+    output = args.output or ROOT / "build/compilation" / f"{revision[:10]}-{time.time_ns()}.json"
+    output.parent.mkdir(parents=True, exist_ok=True)
+    if output.exists():
+        parser.error(f"{output} already exists")
+    report = dict(revision=revision, platform=platform.platform(), quick=args.quick, forks=args.forks,
+                  java=subprocess.check_output(["java", "-version"], stderr=subprocess.STDOUT, text=True).strip(),
+                  rhino=RHINO, jvm=JVM, stress_flags=STRESS, stress={}, cold={}, replay={}, file={})
+    print(f"Snapshot {revision}  Report {output}", flush=True)
+    with tempfile.TemporaryDirectory() as work:
+        tmp = Path(work)
+        benchmark(tmp, build(tmp, revision, args.rhino.resolve(), args.snapshot), args, output, report)
+    if not args.quick and args.forks == 5 and set(args.only) == set(options):
+        report["dashboard"] = dashboard(report)
+        if not args.snapshot:
+            directory = ROOT / "build/compilation"
+            directory.mkdir(parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile("w", dir=directory, delete=False) as f:
+                json.dump(report["dashboard"], f)
+            Path(f.name).replace(directory / (revision + ".dashboard.json"))
+        output.write_text(json.dumps(report, indent=2) + "\n")
+
+
+if __name__ == "__main__":
+    main()

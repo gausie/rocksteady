@@ -1,10 +1,12 @@
 package scriptajav;
 
-import static scriptajav.Engine.*;
+import static scriptajav.Engine.UNDEFINED;
+import static scriptajav.Values.arg;
+import static scriptajav.Values.number;
+import static scriptajav.Values.string;
 
 import java.util.*;
 import java.util.concurrent.*;
-import scriptajav.Engine.Error;
 
 /** A Test262 agent cluster. Only messages, shared storage and text cross realm boundaries. */
 final class Agents implements AutoCloseable {
@@ -13,9 +15,9 @@ final class Agents implements AutoCloseable {
   private record Timer(long due, Object callback) {}
 
   private final Queue<String> reports = new ConcurrentLinkedQueue<>();
-  private final Engine.Execution execution;
+  private final ExecutionMode execution;
 
-  Agents(Engine.Execution execution) {
+  Agents(ExecutionMode execution) {
     this.execution = execution;
   }
 
@@ -26,19 +28,19 @@ final class Agents implements AutoCloseable {
   private volatile Throwable failure;
   private volatile boolean closed;
 
-  private static Error cancelled() {
-    return new Error("Cancelled", "Agent deadline or interruption");
+  private static JsException cancelled() {
+    return new JsException("Cancelled", "Agent deadline or interruption");
   }
 
   void check() {
-    if (failure != null) throw new Error("HostError", failure.toString());
+    if (failure != null) throw new JsException("HostError", failure.toString());
     if (closed || Thread.currentThread().isInterrupted() || System.nanoTime() - deadline >= 0)
       throw cancelled();
   }
 
-  private Obj base(Realm r) {
+  private JsObject base(Realm r) {
     r.blockDeadline = deadline;
-    var agent = new Obj(r, r.objectPrototype);
+    var agent = new JsObject(r, r.objectPrototype);
     r.method(agent, "monotonicNow", 0, (s, a) -> System.nanoTime() / 1e6);
     r.method(
         agent,
@@ -58,8 +60,8 @@ final class Agents implements AutoCloseable {
     return agent;
   }
 
-  Obj install(Realm r) {
-    Obj agent = base(r);
+  JsObject install(Realm r) {
+    JsObject agent = base(r);
     r.method(
         agent,
         "start",
@@ -77,8 +79,8 @@ final class Agents implements AutoCloseable {
         "broadcast",
         2,
         (s, a) -> {
-          if (!(arg(a, 0) instanceof BinaryData.Buffer buffer) || !buffer.shared)
-            throw new Error("TypeError", "Expected shared buffer");
+          if (!(arg(a, 0) instanceof ArrayBuffer buffer) || !buffer.shared)
+            throw new JsException("TypeError", "Expected shared buffer");
           var msg = new Message(buffer.memory, (int) number(arg(a, 1)));
           for (var w : workers) w.queue.add(msg);
           return UNDEFINED;
@@ -131,7 +133,7 @@ final class Agents implements AutoCloseable {
     public void run() {
       try {
         Realm realm = new Realm(100_000_000, execution);
-        Obj agent = base(realm);
+        JsObject agent = base(realm);
         realm.method(
             agent,
             "receiveBroadcast",

@@ -1,9 +1,10 @@
 import java.util.Map;
 import scriptajav.Engine;
+import scriptajav.Realm;
 
 class Embed {
   public static void main(String[] args) {
-    var realm = new Engine.Realm();
+    var realm = new Realm();
     realm.export(
         "record",
         values -> {

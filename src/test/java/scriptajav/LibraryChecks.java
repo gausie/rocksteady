@@ -1,6 +1,7 @@
 package scriptajav;
 
-import static scriptajav.Checks.*;
+import static scriptajav.Checks.eq;
+import static scriptajav.Checks.eval;
 
 import java.util.List;
 import java.util.Map;
@@ -19,8 +20,8 @@ final class LibraryChecks {
     properties("Temporal.Instant", "0n");
     properties("Intl.NumberFormat", "'en-US'");
     properties("Intl.Locale", "'tr'");
-    var first = new Engine.Realm();
-    var second = new Engine.Realm();
+    var first = new Realm();
+    var second = new Realm();
     var sources =
         Map.of(
             "main", "import cfg from 'config' with { type: 'json' }; export default cfg.n;",
@@ -110,7 +111,7 @@ final class LibraryChecks {
               && fails(TypeError, () => fmt.formatRange(d, Temporal.PlainTime.from("01:00")))
               && fails(RangeError, () => fmt.formatRange(d, y.withCalendar("gregory")));
             """));
-    var related = new Engine.Realm();
+    var related = new Realm();
     related.export("createRealm", args -> related.createRelatedRealm());
     eq(
         true,
@@ -129,7 +130,7 @@ final class LibraryChecks {
 
   // Empty instances support the same JS property operations as ordinary objects.
   private static void properties(String name, String args) {
-    var realm = new Engine.Realm();
+    var realm = new Realm();
     var script =
         Engine.compile(
             """

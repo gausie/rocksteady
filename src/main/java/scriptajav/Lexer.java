@@ -1,0 +1,347 @@
+package scriptajav;
+
+import java.util.regex.*;
+
+/** Token cursor shared by JavaScript parsing and speculative TypeScript parsing. */
+abstract class Lexer {
+  abstract boolean legacySyntax();
+
+  abstract boolean moduleGoal();
+
+  int lastEnd;
+  private static final Pattern TOKEN =
+      Pattern.compile(
+          "[.][.][.]|[a-zA-Z_$][a-zA-Z_$0-9]*|(?:0[xX][0-9a-fA-F](?:_?[0-9a-fA-F])*+|0[bB][01](?:_?[01])*+|0[oO][0-7](?:_?[0-7])*+|0|[1-9](?:_?[0-9])*+)n|0[xX][0-9a-fA-F](?:_?[0-9a-fA-F])*+|0[bB][01](?:_?[01])*+|0[oO][0-7](?:_?[0-7])*+|(?:[0-9](?:_?[0-9])*+(?:\\.(?:[0-9](?:_?[0-9])*+)?)?|\\.[0-9](?:_?[0-9])*+)(?:[Ee][+-]?[0-9](?:_?[0-9])*+)?|[+][+]|--|>>>=?|>>=?|<<=?|[*][*]=?|[+*/%&|^-]=|&&=?|[|][|]=?|[?][?]=?|[~&|^]|[?][.](?![0-9])|[?]|=>|===?|!==?|<=|>=|\\[|\\]|[@:(){}.,;=+*/%<>!-]");
+  private final Matcher lexer;
+  final String source;
+  int end, pos, depth;
+  String token;
+
+  Lexer(String source) {
+    this.source = source;
+    lexer = TOKEN.matcher(source);
+  }
+
+  JsException syntax(String message) {
+    return new JsException("SyntaxError", message + " at offset " + pos);
+  }
+
+  // Use only for a recognized production with a definite lexical or early error.
+  // General token expectations and implementation limits stay unattributed.
+  JsException early(String rule) {
+    return new JsException("SyntaxError", rule + " at offset " + pos, JsException.Origin.EARLY);
+  }
+
+  boolean lineBefore, leadingHtmlComment;
+  String decoded;
+
+  static boolean terminator(char c) {
+    return c == '\r' || c == '\n' || c == 0x2028 || c == 0x2029;
+  }
+
+  private int hex(int count) {
+    int value = 0;
+    for (int i = 0; i < count; i++) {
+      if (end >= source.length()) throw syntax("Incomplete escape");
+      char digit = source.charAt(end++);
+      int n = Character.digit(digit, 16);
+      if (n < 0 || digit > 127) throw early("Invalid hexadecimal digit");
+      value = value * 16 + n;
+    }
+    return value;
+  }
+
+  String scanString(char quote) {
+    return scanString(quote, false);
+  }
+
+  String scanString(char quote, boolean tagged) {
+    boolean invalid = false;
+    var out = new StringBuilder();
+    end++;
+    while (end < source.length()) {
+      char c = source.charAt(end++);
+      if (c == quote) return invalid ? null : out.toString();
+      if (quote == 96) {
+        if (c == '$' && source.startsWith("{", end)) {
+          end++;
+          return invalid ? null : out.toString();
+        }
+        if (c == 13) {
+          if (end < source.length() && source.charAt(end) == 10) end++;
+          out.append((char) 10);
+          continue;
+        }
+        if (c == 10) {
+          out.append(c);
+          continue;
+        }
+      }
+      if (c == '\r' || c == '\n') break;
+      if (c != '\\') {
+        out.append(c);
+        continue;
+      }
+      if (end == source.length()) break;
+      char escape = source.charAt(end++);
+      if (terminator(escape)) {
+        if (escape == '\r' && end < source.length() && source.charAt(end) == '\n') end++;
+        continue;
+      }
+      int resume = end;
+      try {
+        switch (escape) {
+          case 'b' -> out.append('\b');
+          case 't' -> out.append('\t');
+          case 'n' -> out.append('\n');
+          case 'v' -> out.append((char) 11);
+          case 'f' -> out.append('\f');
+          case 'r' -> out.append('\r');
+          case 'x' -> out.append((char) hex(2));
+          case 'u' -> {
+            if (!source.startsWith("{", end)) {
+              out.append((char) hex(4));
+              break;
+            }
+            end++;
+            int start = end, cp = 0;
+            while (end < source.length() && source.charAt(end) != '}') {
+              cp = cp * 16 + hex(1);
+              if (cp > Character.MAX_CODE_POINT) throw early("Invalid Unicode code point");
+            }
+            if (end == start || end == source.length()) throw early("Incomplete Unicode escape");
+            end++;
+            out.appendCodePoint(cp);
+          }
+          default -> {
+            if (escape >= '0' && escape <= '9') {
+              boolean decimal = end < source.length() && Character.isDigit(source.charAt(end));
+              if (!legacySyntax() && (escape != '0' || decimal))
+                throw early("Legacy numeric escape");
+              if (escape < '8') {
+                int octal = escape - '0';
+                for (int i = 1; i < 3 && octal < 32 && end < source.length(); i++) {
+                  char next = source.charAt(end);
+                  if (next < '0' || next > '7') break;
+                  octal = octal * 8 + next - '0';
+                  end++;
+                }
+                out.append((char) octal);
+                break;
+              }
+            }
+            out.append(escape);
+          }
+        }
+      } catch (JsException error) {
+        if (!tagged) throw error;
+        invalid = true;
+        end = resume;
+      }
+    }
+    throw early("Unterminated string");
+  }
+
+  static boolean idStart(int c) {
+    // Unicode 17 DerivedCoreProperties.txt ID_Start delta from Java 25.
+    return c == '$'
+        || c == '_'
+        || c != 0x2e2f
+            && (Character.isUnicodeIdentifierStart(c)
+                || c >= 0x88f
+                    && (c == 0x88f
+                        || c == 0xc5c
+                        || c == 0xcdc
+                        || c >= 0xa7ce && c <= 0xa7cf
+                        || c == 0xa7d2
+                        || c == 0xa7d4
+                        || c == 0xa7f1
+                        || c >= 0x10940 && c <= 0x10959
+                        || c >= 0x10ec5 && c <= 0x10ec7
+                        || c >= 0x11db0 && c <= 0x11ddb
+                        || c >= 0x16ea0 && c <= 0x16eb8
+                        || c >= 0x16ebb && c <= 0x16ed3
+                        || c >= 0x16ff2 && c <= 0x16ff6
+                        || c >= 0x187f8 && c <= 0x187ff
+                        || c >= 0x18d09 && c <= 0x18d1e
+                        || c >= 0x18d80 && c <= 0x18df2
+                        || c >= 0x1e6c0 && c <= 0x1e6de
+                        || c >= 0x1e6e0 && c <= 0x1e6e2
+                        || c >= 0x1e6e4 && c <= 0x1e6e5
+                        || c >= 0x1e6e7 && c <= 0x1e6ed
+                        || c >= 0x1e6f0 && c <= 0x1e6f4
+                        || c >= 0x1e6fe && c <= 0x1e6ff
+                        || c >= 0x2b73a && c <= 0x2b73f
+                        || c >= 0x2cea2 && c <= 0x2cead
+                        || c >= 0x323b0 && c <= 0x33479));
+  }
+
+  static boolean idPart(int c) {
+    return idStart(c)
+        || c != 0x2e2f
+            && Character.isUnicodeIdentifierPart(c)
+            && !Character.isIdentifierIgnorable(c)
+        || c >= 0x1acf
+            && (c >= 0x1acf && c <= 0x1add
+                || c >= 0x1ae0 && c <= 0x1aeb
+                || c >= 0x200c && c <= 0x200d
+                || c >= 0x10efa && c <= 0x10efb
+                || c >= 0x11b60 && c <= 0x11b67
+                || c >= 0x11de0 && c <= 0x11de9
+                || c == 0x1e6e3
+                || c == 0x1e6e6
+                || c >= 0x1e6ee && c <= 0x1e6ef
+                || c == 0x1e6f5);
+  }
+
+  static boolean identifier(String text) {
+    return !text.isEmpty() && idStart(text.codePointAt(0));
+  }
+
+  private String scanId() {
+    boolean first = true;
+    var result = new StringBuilder();
+    if (source.charAt(end) == '#') {
+      result.append('#');
+      end++;
+    }
+    while (end < source.length()) {
+      int cp = source.codePointAt(end);
+      if (cp == '\\') {
+        end++;
+        if (end >= source.length() || source.charAt(end++) != 'u')
+          throw early("Invalid identifier escape");
+        if (end < source.length() && source.charAt(end) == '{') {
+          end++;
+          cp = 0;
+          int start = end;
+          while (end < source.length() && source.charAt(end) != '}') {
+            cp = cp * 16 + hex(1);
+            if (cp > 0x10ffff) throw early("Invalid identifier escape");
+          }
+          if (start == end || end >= source.length()) throw early("Invalid identifier escape");
+          end++;
+        } else cp = hex(4);
+        if (first ? !idStart(cp) : !idPart(cp)) throw early("Invalid escaped identifier");
+      } else {
+        if (first ? !idStart(cp) : !idPart(cp)) break;
+        end += Character.charCount(cp);
+      }
+      first = false;
+      result.appendCodePoint(cp);
+    }
+    if (first) throw early("Missing private identifier after #");
+    return result.toString();
+  }
+
+  String advance() {
+    lastEnd = end;
+    String old = token;
+    lineBefore = false;
+    decoded = null;
+    while (true) {
+      pos = end;
+      if (end == source.length()) {
+        token = "";
+        return old;
+      }
+      char c = source.charAt(end);
+      if (c == 96) {
+        token = "`";
+        end++;
+        return old;
+      }
+      if (c == '\'' || c == '"') {
+        decoded = scanString(c);
+        token = source.substring(pos, end);
+        return old;
+      }
+      if (c == 0xfeff
+          || Character.isSpaceChar(c)
+          || c == '\n'
+          || c == '\r'
+          || c == '\t'
+          || c == 11
+          || c == '\f') {
+        lineBefore |= terminator(c);
+        end++;
+        continue;
+      }
+      boolean html =
+          c == '<' && source.startsWith("<!--", end)
+              || c == '-' && (lineBefore || lastEnd == 0) && source.startsWith("-->", end);
+      if (html) {
+        if (moduleGoal()) throw early("HTML comment in module");
+        if (lastEnd == 0) leadingHtmlComment = true;
+      }
+      if (html || source.startsWith("//", end) || end == 0 && source.startsWith("#!")) {
+        end += 2;
+        while (end < source.length() && !terminator(source.charAt(end))) end++;
+        continue;
+      }
+      if (source.startsWith("/*", end)) {
+        int stop = source.indexOf("*/", end + 2);
+        if (stop < 0) throw early("Unterminated comment");
+        while (end < stop) lineBefore |= terminator(source.charAt(end++));
+        end += 2;
+        continue;
+      }
+      if (c == '#' || c == '\\' || c > 127 && idStart(source.codePointAt(end))) {
+        token = scanId();
+        return old;
+      }
+      if (c == 0x2e2f || c == 0x180e) throw early("Invalid source character");
+      if (!lexer.region(pos, source.length()).lookingAt()) throw syntax("Unexpected character");
+      token = lexer.group();
+      if (token.indexOf('_') >= 0 && !identifier(token)) {
+        if (token.startsWith("0_")) throw early("Invalid numeric separator");
+        token = token.replace("_", "");
+      }
+      end = lexer.end();
+      if (!token.isEmpty()
+          && (Character.isDigit(token.charAt(0))
+              || token.charAt(0) == '.'
+                  && token.length() > 1
+                  && Character.isDigit(token.charAt(1)))) {
+        if (end < source.length()
+            && (idStart(source.codePointAt(end))
+                || source.charAt(end) == 92
+                || Character.isDigit(source.charAt(end))))
+          throw early("Identifier or digit immediately after number");
+        if (!legacySyntax()
+            && token.length() > 1
+            && token.charAt(0) == '0'
+            && Character.isDigit(token.charAt(1))) throw early("Invalid leading zero");
+      }
+      if (end < source.length()
+          && identifier(token)
+          && (source.charAt(end) == 92
+              || source.charAt(end) > 127 && idPart(source.codePointAt(end)))) {
+        end = pos;
+        token = scanId();
+      }
+      return old;
+    }
+  }
+
+  // Type-only syntax consumes original tokens and never emits instructions.
+  // Speculation must restore positions, decoded strings and line breaks.
+  boolean probe(java.util.function.BooleanSupplier test) {
+    int start = pos, stop = end, nesting = depth, priorEnd = lastEnd;
+    String t = token, value = decoded;
+    boolean line = lineBefore;
+    try {
+      return test.getAsBoolean();
+    } catch (JsException ignored) {
+      return false;
+    } finally {
+      pos = start;
+      end = stop;
+      lastEnd = priorEnd;
+      token = t;
+      decoded = value;
+      lineBefore = line;
+      depth = nesting;
+    }
+  }
+}

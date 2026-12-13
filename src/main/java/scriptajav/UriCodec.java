@@ -1,0 +1,104 @@
+package scriptajav;
+
+import java.nio.charset.StandardCharsets;
+
+final class UriCodec {
+  private static final String RESERVED = ";/?:@&=+$,#";
+  private static final String HEX = "0123456789ABCDEF";
+
+  private static JsException malformed() {
+    return new JsException("URIError", "Malformed URI");
+  }
+
+  private static void hex(StringBuilder out, int value, int digits) {
+    for (int j = digits - 1; j >= 0; j--) out.append(HEX.charAt((value >> 4 * j) & 15));
+  }
+
+  private static int read(String text, int i, int n) {
+    if (i + n > text.length()) return -1;
+    int value = 0;
+    for (int j = 0; j < n; j++) {
+      char c = text.charAt(i + j);
+      int d = Character.digit(c, 16);
+      if (d < 0 || c > 127) return -1;
+      value = value * 16 + d;
+    }
+    return value;
+  }
+
+  private static int octet(String s, int i) {
+    if (i >= s.length() || s.charAt(i) != '%') throw malformed();
+    int b = read(s, i + 1, 2);
+    if (b < 0) throw malformed();
+    return b;
+  }
+
+  static String uri(Realm r, String op, String text) {
+    boolean escape = op.equals("escape"),
+        unescape = op.equals("unescape"),
+        component = op.endsWith("Component");
+    boolean decode = op.startsWith("decode");
+    StringBuilder out = new StringBuilder();
+    for (int i = 0; i < text.length(); i++) {
+      if ((i & 255) == 0) r.tick();
+      if (out.length() > 16777216) throw new JsException("RangeError", "URI length limit");
+      char c = text.charAt(i);
+      if (unescape) {
+        if (c == '%') {
+          boolean u = text.startsWith("u", i + 1);
+          int n = read(text, i + (u ? 2 : 1), u ? 4 : 2);
+          if (n >= 0) {
+            out.append((char) n);
+            i += u ? 5 : 2;
+            continue;
+          }
+        }
+        out.append(c);
+      } else if (decode) {
+        if (c != '%') {
+          out.append(c);
+          continue;
+        }
+        int first = octet(text, i);
+        if (first < 128) {
+          if (!component && RESERVED.indexOf(first) >= 0) out.append(text, i, i + 3);
+          else out.append((char) first);
+          i += 2;
+          continue;
+        }
+        if (first < 194 || first > 244) throw malformed();
+        int count = first < 224 ? 2 : first < 240 ? 3 : 4, cp = first & (127 >> count);
+        for (int j = 1; j < count; j++) {
+          int b = octet(text, i + j * 3);
+          if ((b & 192) != 128) throw malformed();
+          cp = cp * 64 + (b & 63);
+        }
+        if (cp < (count == 2 ? 128 : count == 3 ? 2048 : 65536)
+            || cp > 0x10ffff
+            || cp >= 0xd800 && cp <= 0xdfff) throw malformed();
+        out.appendCodePoint(cp);
+        i += count * 3 - 1;
+      } else if (c < 128 && Character.isLetterOrDigit(c)
+          || (escape ? "@*_+-./" : "-_.!~*'()").indexOf(c) >= 0
+          || !escape && !component && RESERVED.indexOf(c) >= 0) out.append(c);
+      else if (escape) {
+        out.append(c < 256 ? "%" : "%u");
+        hex(out, c, c < 256 ? 2 : 4);
+      } else {
+        int cp = text.codePointAt(i);
+        if (cp >= 0xd800 && cp <= 0xdfff) throw malformed();
+        if (cp < 128) {
+          out.append('%');
+          hex(out, cp, 2);
+          continue;
+        }
+        if (cp > 65535) i++;
+        for (byte b : Character.toString(cp).getBytes(StandardCharsets.UTF_8)) {
+          out.append('%');
+          hex(out, b, 2);
+        }
+      }
+    }
+    return out.toString();
+  }
+}

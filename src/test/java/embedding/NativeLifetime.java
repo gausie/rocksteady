@@ -6,6 +6,7 @@ import java.util.function.IntFunction;
 import scriptajav.Engine;
 import scriptajav.NativeModule;
 import scriptajav.NativeType;
+import scriptajav.Realm;
 
 /** Runs with a small heap. Only the documented embedding API is available in this package. */
 public final class NativeLifetime {
@@ -24,7 +25,7 @@ public final class NativeLifetime {
     var payloads = new ArrayList<WeakReference<T>>();
     var hosts = new ArrayList<T>();
     for (int i = 0; i < 256; i++) hosts.add(create.apply(i));
-    var realm = new Engine.Realm(100_000_000);
+    var realm = new Realm(100_000_000);
     var api =
         NativeModule.builder()
             .type(type)
@@ -92,7 +93,7 @@ public final class NativeLifetime {
                 """));
     Object javaHandle = realm.run(Engine.compile("new MyNativeDate(7)"));
     Object again = realm.run(Engine.compile("api.again"));
-    var other = new Engine.Realm().nativeGlobal("api", api);
+    var other = new Realm().nativeGlobal("api", api);
     other.run(Engine.compile("const shared = api.retained(); shared.label = 'other';"));
     for (int round = 0; round < 2; round++) {
       check("input".equals(realm.call(churn)), "lost native argument during callback");

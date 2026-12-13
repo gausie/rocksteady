@@ -6,6 +6,7 @@ import scriptajav.Engine;
 import scriptajav.NativeModule;
 import scriptajav.NativeObject;
 import scriptajav.NativeType;
+import scriptajav.Realm;
 
 /** Also compiled in separate consumer builds against only the resolved public artifacts. */
 public final class Installation {
@@ -38,7 +39,7 @@ public final class Installation {
             .method("next", 0, (c, ctx, values) -> ++c.count)
             .build();
     var api = NativeModule.builder().type(type).build();
-    var realm = new Engine.Realm().nativeGlobal("api", api).nativeModule("host", api);
+    var realm = new Realm().nativeGlobal("api", api).nativeModule("host", api);
     var modules =
         Map.of(
             "main",
@@ -55,7 +56,7 @@ public final class Installation {
     check(
         realm.run(Engine.compile("new ShadowRealm().evaluate(`" + globals + "`)")), "shadow realm");
     check(
-        new Engine.Realm()
+        new Realm()
             .run(
                 Engine.compile(
                     """

@@ -4,14 +4,15 @@ import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.regex.Pattern;
+import scriptajav.internal.unicode.UnicodeProperties;
 
 /** Lower UnicodeSets classes to sets of scalar values and finite strings. */
 final class UnicodeSets {
   private static final int LIMIT = Character.MAX_CODE_POINT + 1;
 
-  private static Engine.Error syntax() {
-    return new Engine.Error(
-        "SyntaxError", "Invalid Unicode set expression", Engine.Error.Origin.EARLY);
+  private static JsException syntax() {
+    return new JsException(
+        "SyntaxError", "Invalid Unicode set expression", JsException.Origin.EARLY);
   }
 
   private static final class Sequences {
@@ -209,7 +210,7 @@ final class UnicodeSets {
 
   static Values property(String name, boolean negative, boolean ignoreCase) {
     Values result = new Values();
-    RegexSyntax.property(name, true, negative);
+    RegExpSyntax.property(name, true, negative);
     UnicodeProperties prop = UnicodeProperties.lookup(name);
     if (prop != null) result.points.or(prop.characters());
     else {
@@ -229,7 +230,7 @@ final class UnicodeSets {
   }
 
   private Values group(int depth) {
-    if (depth > 128) throw new Engine.Error("RangeError", "Unicode set nesting limit");
+    if (depth > 128) throw new JsException("RangeError", "Unicode set nesting limit");
     if (!take("[")) throw syntax();
     boolean negative = take("^");
     Values result = new Values();

@@ -27,7 +27,7 @@ The counter prints 41, 42 and 43. The CLI prints the final script value unless i
 Both invoice examples print 108. No TypeScript toolchain, Node installation or generated bindings are required. File execution is also available in Java.
 
 ```java
-var realm = new scriptajav.Engine.Realm();
+var realm = new scriptajav.Realm();
 realm.export("print", values -> {
     System.out.println(scriptajav.Engine.display(values[0]));
     return scriptajav.Engine.UNDEFINED;
@@ -131,8 +131,14 @@ creates its own built-ins on first access.
 
 ## Embed
 
+The pre-release API now uses top-level types in `scriptajav`. Recompile callers
+with `Realm`, `CompiledScript`, `JsException`, `ExecutionMode`, `HostFunction`,
+`ModuleResolver` and `Undefined`. Native callbacks receive `NativeContext` and
+`NativeArguments`. For the optional weak link, extend `NativeObject`.
+
 ```java
 import scriptajav.Engine;
+import scriptajav.Realm;
 
 var compiled = Engine.compile("""
     function counter(n) {
@@ -143,7 +149,7 @@ var compiled = Engine.compile("""
     record(next());
     next;
     """);
-var realm = new Engine.Realm();
+var realm = new Realm();
 realm.export("record", args -> {
     System.out.println(Engine.display(args[0]));
     return Engine.UNDEFINED;
@@ -152,7 +158,7 @@ Object next = realm.run(compiled);
 Object result = realm.call(next); // Double 43.0
 ```
 
-Reuse compiled scripts across realms. A realm retains global bindings between runs and belongs to its creating thread. Invoke returned JS functions in the originating realm. Java callbacks receive boxed values. Numeric inputs become doubles. Java null and Engine.UNDEFINED are distinct. Engine.Error exposes the error kind.
+Reuse compiled scripts across realms. A realm retains global bindings between runs and belongs to its creating thread. Invoke returned JS functions in the originating realm. Java callbacks receive boxed values. Numeric inputs become doubles. Java null and Engine.UNDEFINED are distinct. JsException exposes the error kind.
 
 `ShadowRealm.evaluate` runs strict code in a separate realm and shares the caller's execution budget. Only primitives and wrapped callables cross between realms. Use explicit `globalThis` properties to persist values between evaluations. Declarations stay local to each evaluation. `importValue` uses the host module resolver available at construction. Treat this experimental feature as a language API and keep untrusted code in a separate process.
 
@@ -167,7 +173,7 @@ Each outer run or call defaults to one million instruction steps. Pass a positiv
 For repeated numeric work you can export a Java `DoubleUnaryOperator` and bind a JavaScript function as a `DoubleUnaryOperator` or `DoubleBinaryOperator`.
 
 ```java
-var realm = new Engine.Realm();
+var realm = new Realm();
 realm.exportDouble("price", id -> id == 0 ? 25 : 40);
 var script = Engine.compile(java.nio.file.Files.readString(java.nio.file.Path.of("examples/order.js")));
 var order = realm.bindBinary(realm.run(script));
@@ -180,7 +186,7 @@ Bindings retain their realm and its execution limits. The typed export converts 
 
 `Engine.compile` parses source and builds register instructions. At execution time the baseline compiler emits hidden JVM classes in chunks of up to 128 operations. They call shared runtime methods and resume through a jump table after control transfers. A bounded cache shares generated code by opcode sequence. Property reads use `invokedynamic` with a guarded slot cache for small object literals. Missing keys, accessors and inherited properties use the general lookup rules.
 
-The default `Engine.Execution.TIERED` mode attempts specialization on call 64 or earlier for JS calls with inferred numeric arguments. The compiler tracks numeric literals, locals and arithmetic expressions. A specialized caller can directly invoke one numeric leaf function with up to two primitive arguments. A binding identity guard handles reassignment. Typed bindings request it immediately. Use `new Engine.Realm(1_000_000, Engine.Execution.BASELINE)` to keep general JVM code or `EAGER` to attempt specialization on the first call. `realm.compiledCalls()` counts specialized invocations only. `realm.propertyCacheHits()` counts matching property cache guards.
+The default `ExecutionMode.TIERED` mode attempts specialization on call 64 or earlier for JS calls with inferred numeric arguments. The compiler tracks numeric literals, locals and arithmetic expressions. A specialized caller can directly invoke one numeric leaf function with up to two primitive arguments. A binding identity guard handles reassignment. Typed bindings request it immediately. Use `new Realm(1_000_000, ExecutionMode.BASELINE)` to keep general JVM code or `EAGER` to attempt specialization on the first call. `realm.compiledCalls()` counts specialized invocations only. `realm.propertyCacheHits()` counts matching property cache guards.
 
 Specialization supports numeric locals, arithmetic, comparisons, branches, loops, some nonescaping literals and a single unary callback from an immutable global binding. Dynamic callback results can stay boxed until a numeric operation consumes them. Argument guards run before guest effects. The compiler declines functions with unsupported control flow, unresolved initialization, more than 256 input registers or more than 512 instructions. The general path handles other inputs and functions.
 
@@ -197,7 +203,7 @@ var api = NativeModule.builder()
     .constant("version", 1)
     .function("uppercase", 1, (ctx, args) -> args.getString(0).toUpperCase(java.util.Locale.ROOT))
     .build();
-var realm = new Engine.Realm().nativeModule("counter", api);
+var realm = new Realm().nativeModule("counter", api);
 var exports = realm.runModule("main", id -> """
     import {Count, uppercase} from 'counter';
     const count = new Count(41);
@@ -214,7 +220,6 @@ The identity cache holds weak references. Keeping only the Java payload allows t
 
 **Frequent construction.** If you control the Java class, it can extend [`NativeObject`](src/main/java/scriptajav/NativeObject.java). This adds one field for a weak link to the first wrapper, avoiding the identity hash and table lookup when constructing new instances. Additional realms and registrations can use the ordinary identity index. The constructor, methods, `ctx.wrap` and lifetime rules stay the same. Classes with another superclass and Java records can use the regular API unchanged. Compare [LinkedDate](src/test/java/embedding/LinkedDate.java) and [MyNativeDate](src/test/java/embedding/MyNativeDate.java).
 
-Existing bindings compiled against `NativeType.Payload` continue to load. That name is deprecated and now extends `NativeObject`. Use `NativeObject` for new bindings.
 
 Function and method overloads use exact argument counts. A function registered without a count accepts any arity. Typed readers reject incompatible values, including fractional or out-of-range integers. Use `throw ctx.typeError(message)` for a public diagnostic. Other Java exceptions become a generic guest error. Exported values are read-only, and a property is writable only when its setter is registered. Callbacks determine which operations are available. No Java reflection bridge is installed.
 

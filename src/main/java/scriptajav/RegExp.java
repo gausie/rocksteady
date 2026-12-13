@@ -1,0 +1,407 @@
+package scriptajav;
+
+import static scriptajav.Engine.UNDEFINED;
+import static scriptajav.Values.arg;
+import static scriptajav.Values.integer;
+import static scriptajav.Values.string;
+import static scriptajav.Values.truth;
+
+import java.util.*;
+import java.util.regex.*;
+import scriptajav.Functions.Builtin;
+import scriptajav.internal.unicode.UnicodeProperties;
+
+final class RegExp extends JsObject {
+  static final String FLAGS = "dgimsuvy";
+  static final List<String> NAMES =
+      List.of(
+          "hasIndices",
+          "global",
+          "ignoreCase",
+          "multiline",
+          "dotAll",
+          "unicode",
+          "unicodeSets",
+          "sticky");
+
+  static JsException invalid() {
+    return new JsException("TypeError", "Expected a regular expression");
+  }
+
+  static JsException syntax() {
+    return new JsException("SyntaxError", "Invalid regular expression");
+  }
+
+  record Literal(String source, String flags) {
+    Literal {
+      StringBuilder sorted = new StringBuilder();
+      for (char c : FLAGS.toCharArray()) if (flags.indexOf(c) >= 0) sorted.append(c);
+      if (sorted.length() != flags.length() || flags.contains("u") && flags.contains("v"))
+        throw new JsException(
+            "SyntaxError", "Invalid regular expression flags", JsException.Origin.EARLY);
+      flags = sorted.toString();
+      if (source.length() > 65536 && compact(source, flags).length() > 65536)
+        throw new JsException("RangeError", "Pattern too large");
+      RegExpSyntax.validate(source, flags);
+    }
+  }
+
+  // Bound the compiled expression, allowing redundant zeroes in braced Unicode escapes.
+  private static String compact(String source, String flags) {
+    if (source.length() <= 65536 || !flags.contains("u") && !flags.contains("v")) return source;
+    StringBuilder out = new StringBuilder();
+    for (int i = 0; i < source.length(); i++) {
+      char c = source.charAt(i);
+      out.append(c);
+      if (out.length() > 65536) return source;
+      if (c != '\\' || i + 1 == source.length()) continue;
+      if (!source.startsWith("u{0", i + 1)) {
+        out.append(source.charAt(++i));
+        continue;
+      }
+      out.append("u{");
+      i += 2;
+      while (source.startsWith("00", i + 1)) i++;
+    }
+    return out.toString();
+  }
+
+  Literal literal;
+  boolean legacyEnabled = true;
+  Pattern pattern;
+  RegExpBacktracker captures;
+  boolean checkPairs;
+  int compileFlags;
+  private static final Pattern CAPTURE_FEATURES =
+      Pattern.compile("\\\\[1-9]|\\)[+*?{]|\\(\\?<([=!])|\\\\k<");
+  private static final Pattern BIG_COUNT = Pattern.compile("[{][0-9]{10}");
+  private static final Pattern SURROGATE = Pattern.compile("\\\\[uU][dD][89a-fA-F]");
+
+  Map<String, String> groupNames;
+
+  RegExp(Realm r, Literal literal) {
+    super(r, r.regexPrototype);
+    this.literal = literal;
+    groupNames = literal.source().contains("(?<") ? new LinkedHashMap<>() : Map.of();
+    int flags =
+        (flag('i')
+                ? Pattern.CASE_INSENSITIVE | (flag('u') || flag('v') ? Pattern.UNICODE_CASE : 0)
+                : 0)
+            | (flag('s') ? Pattern.DOTALL : 0)
+            | (flag('m') ? Pattern.MULTILINE : 0);
+    try {
+      String text = compact(literal.source(), literal.flags());
+      boolean unicode = flag('v') || flag('u');
+      compileFlags = flags;
+      checkPairs = !unicode && (text.indexOf('.') >= 0 || text.indexOf('[') >= 0);
+      boolean splitUnits =
+          !unicode
+              && (text.indexOf('\\') >= 0 && SURROGATE.matcher(text).find()
+                  || text.codePointCount(0, text.length()) != text.length());
+      if (!flag('v')
+          && (splitUnits
+              || text.indexOf('{') >= 0 && BIG_COUNT.matcher(text).find()
+              || text.indexOf('(') >= 0 && CAPTURE_FEATURES.matcher(text).find())) {
+        try {
+          captures = new RegExpBacktracker(this, text, flags, flag('u'));
+          captures.names(groupNames);
+        } catch (IllegalArgumentException unsupported) {
+          captures = null;
+        }
+      }
+      if (captures == null)
+        pattern =
+            Pattern.compile(
+                RegExpCompiler.translate(this, text, flag('u') || flag('v'), flag('i')), flags);
+    } catch (IllegalArgumentException e) {
+      throw syntax();
+    } catch (StackOverflowError e) {
+      throw new JsException("RangeError", "Pattern too deep");
+    }
+    properties.put("lastIndex", 0d);
+    setAttributes("lastIndex", PropertyAttributes.LENGTH);
+  }
+
+  boolean flag(char c) {
+    return literal.flags().indexOf(c) >= 0;
+  }
+
+  String source() {
+    if (literal.source().isEmpty()) return "(?:)";
+    StringBuilder s = new StringBuilder();
+    boolean escaped = false, cls = false;
+    for (char c : literal.source().toCharArray()) {
+      if (!escaped) {
+        if (c == '[') cls = true;
+        if (c == ']') cls = false;
+        if (c == '/' && !cls) s.append((char) 92);
+      }
+      if (escaped && "\r\n\u2028\u2029".indexOf(c) >= 0) s.setLength(s.length() - 1);
+      switch (c) {
+        case 10 -> s.append("\\n");
+        case 13 -> s.append("\\r");
+        case 0x2028 -> s.append("\\u2028");
+        case 0x2029 -> s.append("\\u2029");
+        default -> s.append(c);
+      }
+      escaped = !escaped && c == 92;
+    }
+    return s.toString();
+  }
+
+  static RegExp require(Object o) {
+    if (o instanceof RegExp re) return re;
+    throw invalid();
+  }
+
+  static boolean isRegExp(Realm r, Object source) {
+    if (!(source instanceof JsObject obj)) return false;
+    Object match = r.read(obj, r.matchKey);
+    return match == UNDEFINED ? obj instanceof RegExp : truth(match);
+  }
+
+  static Object construct(Realm r, Object source, Object flags, boolean asFunction) {
+    return construct(r, source, flags, asFunction, UNDEFINED);
+  }
+
+  static Object construct(
+      Realm r, Object source, Object flags, boolean asFunction, Object newTarget) {
+    boolean regex = isRegExp(r, source);
+    if (regex) {
+      JsObject obj = (JsObject) source;
+      if (asFunction && flags == UNDEFINED && r.read(obj, "constructor") == r.regexpConstructor)
+        return obj;
+      if (!(source instanceof RegExp)) {
+        source = r.read(obj, "source");
+        if (flags == UNDEFINED) flags = r.read(obj, "flags");
+      }
+    }
+    if (source instanceof RegExp original) {
+      if (flags == UNDEFINED) flags = original.literal.flags();
+      source = original.literal.source();
+    }
+
+    Builtin c = r.regexpConstructor;
+    JsObject proto = r.regexPrototype;
+    if (newTarget instanceof JsObject target && target != c) {
+      if (r.read(target, "prototype") instanceof JsObject o) proto = o;
+      else {
+        Realm fallback = Realm.functionRealm(target);
+        fallback.regexes();
+        proto = fallback.regexPrototype;
+      }
+    }
+    RegExp out = create(r, source, flags);
+    out.prototype = proto;
+    out.legacyEnabled = newTarget == UNDEFINED || newTarget == c;
+    return out;
+  }
+
+  static RegExp create(Realm r, Object source, Object flags) {
+    r.regexes();
+    String text =
+        source == UNDEFINED
+            ? ""
+            : source instanceof RegExp re ? re.literal.source() : string(source);
+    String options =
+        flags != UNDEFINED ? string(flags) : source instanceof RegExp re ? re.literal.flags() : "";
+    return new RegExp(r, new Literal(text, options));
+  }
+
+  // Meter matcher reads, including backtracking, against the guest execution budget.
+  private record Input(Realm realm, String text) implements CharSequence {
+    public int length() {
+      return text.length();
+    }
+
+    public char charAt(int i) {
+      realm.tick();
+      return text.charAt(i);
+    }
+
+    public CharSequence subSequence(int a, int b) {
+      return text.substring(a, b);
+    }
+
+    public String toString() {
+      return text;
+    }
+  }
+
+  void index(double n) {
+    if (!writable("lastIndex")) throw invalid();
+    write("lastIndex", n);
+  }
+
+  private MatchResult find(String text, int start, boolean sticky) {
+    if (start > text.length()) return null;
+    try {
+      if (captures == null && checkPairs && owner.regexLegacy.hasPairs(text)) {
+        checkPairs = false;
+        try {
+          captures = new RegExpBacktracker(this, literal.source(), compileFlags, false);
+          if (!groupNames.isEmpty()) groupNames.clear();
+          captures.names(groupNames);
+        } catch (IllegalArgumentException unsupported) {
+          captures = null;
+        }
+      }
+      if (captures != null) return captures.find(text, start, sticky);
+      Matcher m = pattern.matcher(new Input(owner, text));
+      if (!sticky) return m.find(start) ? m : null;
+      return m.region(start, text.length())
+              .useTransparentBounds(true)
+              .useAnchoringBounds(false)
+              .lookingAt()
+          ? m
+          : null;
+    } catch (IndexOutOfBoundsException | StackOverflowError e) {
+      throw new JsException("RangeError", "Regular expression matching limit");
+    }
+  }
+
+  // Avoid walking a chain of range predicates per character for whole-string
+  // membership tests. Consume the same budget as a linear UTF-16 scan.
+  private static final Pattern MEMBERSHIP =
+      Pattern.compile("\\^" + "[\\\\]([pP])[{]([A-Za-z_0-9=]+)[}][+]\\$");
+
+  Object exec(String text, boolean test) {
+    int start = Math.max(0, integer(get("lastIndex")));
+    // ToLength may have called compile() through user code.
+    boolean update = flag('g') || flag('y');
+    if (update
+        && (flag('u') || flag('v'))
+        && start > 0
+        && start < text.length()
+        && Character.isSurrogatePair(text.charAt(start - 1), text.charAt(start))) start--;
+    if (test
+        && !update
+        && !flag('m')
+        && !flag('i')
+        && (flag('u') || flag('v'))
+        && literal.source().startsWith("^")) {
+      var check = MEMBERSHIP.matcher(literal.source());
+      if (check.matches() && UnicodeProperties.lookup(check.group(2)) != null) {
+        BitSet set = UnicodeProperties.lookup(check.group(2)).characters();
+        boolean negative = check.group(1).equals("P");
+        for (int i = 0; i < text.length(); ) {
+          int cp = text.codePointAt(i);
+          owner.charge(Character.charCount(cp));
+          if (set.get(cp) == negative) return false;
+          i += Character.charCount(cp);
+        }
+        if (!text.isEmpty()) owner.regexLegacy.update(text, null, legacyEnabled);
+        return !text.isEmpty();
+      }
+    }
+    MatchResult m = find(text, update ? start : 0, flag('y'));
+    if (update) index(m == null ? 0 : m.end());
+    if (m != null) owner.regexLegacy.update(text, m, legacyEnabled);
+    if (test) return m != null;
+    if (m == null) return null;
+    return result(m, text);
+  }
+
+  private JsObject result(MatchResult m, String text) {
+    JsObject out = owner.array(0), indices = flag('d') ? owner.array(0) : null;
+    for (int i = 0; i <= m.groupCount(); i++) {
+      owner.tick();
+      String k = Integer.toString(i);
+      out.write(k, m.start(i) < 0 ? UNDEFINED : m.group(i));
+      if (indices != null)
+        indices.write(
+            k,
+            m.start(i) < 0
+                ? UNDEFINED
+                : owner.elements(new Object[] {(double) m.start(i), (double) m.end(i)}));
+    }
+    out.write("index", (double) m.start());
+    out.write("input", text);
+    JsObject groups = null, spans = null;
+    if (!groupNames.isEmpty()) {
+      groups = new JsObject(owner, null);
+      spans = new JsObject(owner, null);
+      for (var entry : groupNames.entrySet()) {
+        String index =
+            captures != null
+                ? entry.getKey()
+                : pattern.namedGroups().get(entry.getKey()).toString();
+        if (groups.owns(entry.getValue()) && out.get(index) == UNDEFINED) continue;
+        groups.write(entry.getValue(), out.get(index));
+        if (indices != null) spans.write(entry.getValue(), indices.get(index));
+      }
+    }
+    out.write("groups", groups == null ? UNDEFINED : groups);
+    if (indices != null) {
+      indices.write("groups", spans == null ? UNDEFINED : spans);
+      out.write("indices", indices);
+    }
+    return out;
+  }
+
+  static final class Legacy {
+    private String checked;
+    private boolean paired;
+
+    boolean hasPairs(String text) {
+      if (text != checked) {
+        checked = text;
+        paired = text.codePointCount(0, text.length()) != text.length();
+      }
+      return paired;
+    }
+
+    private String input = "", text = "";
+    private MatchResult match;
+    private boolean valid = true;
+
+    void update(String value, MatchResult result, boolean enabled) {
+      valid = enabled;
+      input = text = enabled ? value : "";
+      match = enabled ? result : null;
+    }
+
+    String get(String name) {
+      if (name.equals("input")) return input;
+      if (!valid) throw invalid();
+      if (match == null) return name.equals("lastMatch") ? text : "";
+      return switch (name) {
+        case "leftContext" -> text.substring(0, match.start());
+        case "rightContext" -> text.substring(match.end());
+        case "lastMatch" -> text.substring(match.start(), match.end());
+        default -> {
+          int i = name.equals("lastParen") ? match.groupCount() : name.charAt(1) - '0';
+          yield i == 0 || i > match.groupCount() || match.start(i) < 0
+              ? ""
+              : text.substring(match.start(i), match.end(i));
+        }
+      };
+    }
+
+    void property(Realm r, Builtin c, String slot, String key) {
+      Builtin getter =
+          new Builtin(
+              r,
+              "get " + key,
+              0,
+              (self, args) -> {
+                if (self != c) throw invalid();
+                return get(slot);
+              });
+      Builtin setter =
+          slot.equals("input")
+              ? new Builtin(
+                  r,
+                  "set " + key,
+                  1,
+                  (self, args) -> {
+                    if (self != c) throw invalid();
+                    input = string(arg(args, 0));
+                    return UNDEFINED;
+                  })
+              : null;
+      c.properties.put(key, new PropertyAccessor(getter, setter));
+      c.setAttributes(key, PropertyAttributes.INFO);
+    }
+  }
+}

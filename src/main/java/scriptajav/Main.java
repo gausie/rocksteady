@@ -5,7 +5,7 @@ import java.nio.file.*;
 public class Main {
   public static void main(String[] args) throws Exception {
     try {
-      var realm = new Engine.Realm();
+      var realm = new Realm();
       realm.export(
           "print",
           values -> {
@@ -21,7 +21,7 @@ public class Main {
               : realm.run(Path.of(args[0]));
       realm.drainJobs();
       if (value != Engine.UNDEFINED) System.out.println(Engine.display(value));
-    } catch (Engine.Error e) {
+    } catch (JsException e) {
       System.err.println(e.getMessage());
       System.exit(1);
     }

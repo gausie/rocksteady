@@ -1,8 +1,10 @@
 package scriptajav;
 
+// Also compile against revisions with a nested Realm.
 import java.lang.management.ManagementFactory;
 import java.util.*;
 import java.util.function.Supplier;
+import scriptajav.Engine.*;
 
 /** Standalone probe for tools/compare-library. Keep setup out of hot samples. */
 public final class LibraryBench {
@@ -41,7 +43,7 @@ public final class LibraryBench {
               "new " + family + "()";
           default -> throw new IllegalArgumentException("No construction probe for " + family);
         };
-    var realm = new Engine.Realm();
+    var realm = new Realm();
     Object input = 12d;
     int iterations = family.equals("Intl") ? 5000 : 65536;
     for (boolean write : new boolean[] {false, true}) {
@@ -62,7 +64,7 @@ public final class LibraryBench {
 
   // Runs on either the standalone JAR or core, including releases before the fallback fixes.
   private static void localeMethods() {
-    var realm = new Engine.Realm();
+    var realm = new Realm();
     realm.run(
         Engine.compile(
             """
@@ -118,12 +120,12 @@ public final class LibraryBench {
           case "Temporal" -> "2020-03-04";
           default -> 12.5d;
         };
-    Engine.Script init = Engine.compile(family + ";");
+    var init = Engine.compile(family + ";");
     String setup = family.equals("Intl") ? "const formatter=new Intl.NumberFormat('en-US');" : "";
     var script = Engine.compile(setup + "function probe(x){return " + expr + ";}probe;");
-    measure("realm", 300, Engine.Realm::new);
-    measure("first", 90, () -> new Engine.Realm().run(init));
-    var realm = new Engine.Realm();
+    measure("realm", 300, Realm::new);
+    measure("first", 90, () -> new Realm().run(init));
+    var realm = new Realm();
     var fn = realm.run(script);
     measure("call", family.equals("Math") ? 50000 : 5000, () -> realm.call(fn, input));
     System.out.println(output);
