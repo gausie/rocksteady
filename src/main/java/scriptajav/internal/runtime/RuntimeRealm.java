@@ -1570,11 +1570,50 @@ public final class RuntimeRealm {
   }
 
   private Object callOne(Object fn, Object x) {
+    if (fn instanceof Closure c
+        && c.owner == this
+        && c.idleCall != null
+        && c.code.params().size() == 1) return reuseCall(c, x, null);
     return call(fn, new Object[] {x});
   }
 
   private Object callTwo(Object fn, Object x, Object y) {
+    if (fn instanceof Closure c
+        && c.owner == this
+        && c.idleCall != null
+        && c.code.params().size() == 2) return reuseCall(c, x, y);
     return call(fn, new Object[] {x, y});
+  }
+
+  // Detach before importing arguments. Even a Java Number conversion can reenter the realm.
+  // Failed calls discard their activation, as do calls with suspended or captured locals.
+  private Object reuseCall(Closure c, Object x, Object y) {
+    begin();
+    try {
+      Frame f = c.idleCall;
+      c.idleCall = null;
+      int base = f.code.instructions().getFirst().left();
+      f.regs[base] = importValue(x);
+      if (f.code.params().size() == 2) f.regs[base + 1] = importValue(y);
+      Object result = execute(f);
+      check();
+      clearCall(f, base);
+      return result;
+    } finally {
+      nesting--;
+    }
+  }
+
+  // Only a completed synchronous host entry can reach here. Clear every temporary,
+  // argument and result so that keeping the function cannot pin a previous call.
+  private static void clearCall(Frame f, int base) {
+    int locals = base + f.code.params().size();
+    Arrays.fill(f.regs, 0, locals, null);
+    Arrays.fill(f.regs, locals, f.regs.length, EMPTY);
+    f.pc = 0;
+    f.result = UNDEFINED;
+    f.env = f.callee.outer;
+    f.callee.idleCall = f;
   }
 
   private NumericCompiler linkedNumeric(Object function, int arity, Object x, Object y) {
@@ -1599,8 +1638,25 @@ public final class RuntimeRealm {
             for (int i = 0; i < args.length; i++) converted[i] = importValue(args[i]);
             return invokeCallback(b, UNDEFINED, converted);
           }
-          Frame start = frame(function, args, Frame.HOST_CALL);
-          return start(start);
+          Frame f = frame(function, args, Frame.HOST_CALL);
+          Object result = start(f);
+          Closure c = f.callee;
+          if ((c.attempted || execution == ExecutionMode.BASELINE)
+              // The fixed-arity entry already checked a primitive method's argument guards.
+              && (c.compiled == null || c.compiled.primitive)
+              && c.idleCall == null
+              && !c.code.usesArguments()
+              && !c.code.async()
+              && !c.code.generator()
+              && !c.classConstructor
+              && !c.code.legacyForTests()
+              && f.regs.length <= 128
+              && c.code.params().size() >= 1
+              && c.code.params().size() <= 2) {
+            Instruction first = c.code.instructions().getFirst();
+            if (first.op() == Op.LOCALS) clearCall(f, first.left());
+          }
+          return result;
         });
   }
 

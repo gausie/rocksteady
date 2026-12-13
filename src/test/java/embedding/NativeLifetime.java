@@ -19,6 +19,21 @@ public final class NativeLifetime {
     verify("NativePayload", LinkedDate.TYPE, LinkedDate::new);
   }
 
+  private static List<Object> warmReaders(Realm realm, List<WeakReference<Object>> discarded) {
+    var readers = new ArrayList<Object>();
+    var factory = Engine.compile("(function(obj){let v=obj.payload;return v;});");
+    var input = Engine.compile("({payload:api.temporary(17)});");
+    for (int i = 0; i < 128; i++) {
+      Object fn = realm.run(factory);
+      Object obj = realm.run(input);
+      readers.add(fn);
+      for (int j = 0; j < 80; j++) realm.call(fn, obj);
+      discarded.add(new WeakReference<>(obj));
+      discarded.add(new WeakReference<>(realm.call(fn, obj)));
+    }
+    return readers;
+  }
+
   private static <T> void verify(String name, NativeType<T> type, IntFunction<T> create) {
     var retained = create.apply(12);
     var wrappers = new ArrayList<WeakReference<Object>>();
@@ -59,6 +74,8 @@ public final class NativeLifetime {
                 })
             .build();
     realm.nativeGlobal("api", api);
+    var discarded = new ArrayList<WeakReference<Object>>();
+    var readers = warmReaders(realm, discarded);
     Object churn =
         realm.run(
             Engine.compile(
@@ -152,5 +169,9 @@ public final class NativeLifetime {
         wrappers.size() == 768 && payloads.size() == 512 && keptWrappers < 64 && keptPayloads < 64,
         "temporary wrappers or payloads survived sustained heap pressure");
     check(realm.call(again, javaHandle) == javaHandle, "realm did not stay live");
+    check(
+        discarded.stream().filter(w -> !w.refersTo(null)).count() < 16,
+        "a live function retained its previous arguments or results");
+    java.lang.ref.Reference.reachabilityFence(readers);
   }
 }

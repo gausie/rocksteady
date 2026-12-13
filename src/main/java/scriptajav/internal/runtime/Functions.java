@@ -107,6 +107,7 @@ public final class Functions {
     public final Code code;
     final Environment outer;
     NumericCompiler compiled;
+    Frame idleCall;
     boolean attempted;
     int calls;
 

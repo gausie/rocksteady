@@ -49,6 +49,7 @@ public class Checks {
     BytecodeLinkageChecks.run();
     LexerChecks.run();
     sharedCodeChecks();
+    CallChecks.run();
     NativeChecks.run();
     LibraryChecks.run();
     var inferred = new Realm();
