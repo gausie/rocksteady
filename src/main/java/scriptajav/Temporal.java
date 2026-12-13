@@ -14,7 +14,14 @@ import scriptajav.internal.time.CalendarMath;
 import scriptajav.internal.time.TimeZoneId;
 
 /** ISO calendar and nanosecond time values. Each realm owns its intrinsic prototypes. */
-final class Temporal {
+final class Temporal implements Libraries.Dates {
+  static final class Factory implements Libraries.DateFactory {
+    @Override
+    public Temporal create(Realm realm) {
+      return new Temporal(realm);
+    }
+  }
+
   private static final String DATE = "PlainDate",
       DT = "PlainDateTime",
       TIME = "PlainTime",
@@ -222,7 +229,8 @@ final class Temporal {
     return CalendarMath.parse(s);
   }
 
-  Value fromDate(long millis) {
+  @Override
+  public Value fromDate(long millis) {
     return at(INS, Instant.ofEpochMilli(millis), UTC);
   }
 
@@ -1489,7 +1497,8 @@ final class Temporal {
       case "toJSON":
         return format(t, name.equals("toString") ? x : UNDEFINED);
       case "toLocaleString":
-        return r.international().localTemporal(t, a);
+        if (Libraries.INTL == null) return format(t, UNDEFINED);
+        return ((TimeValue.Formatter) r.international()).localTemporal(t, a);
       case "equals":
         {
           Value b = from(k, x, UNDEFINED);

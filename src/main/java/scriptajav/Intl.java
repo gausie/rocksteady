@@ -14,10 +14,23 @@ import scriptajav.internal.time.DurationMath;
 import scriptajav.internal.time.TimeZoneId;
 
 /** Locale services backed by the JDK locale data. */
-final class Intl {
+final class Intl implements Libraries.Locales, TimeValue.Formatter {
+  static final class Factory implements Libraries.LocaleFactory {
+    @Override
+    public Intl create(Realm realm) {
+      return new Intl(realm);
+    }
+  }
+
   final Realm r;
   final Obj intl;
-  final Map<String, Obj> prototypes = new HashMap<>();
+  private final Map<String, Obj> prototypes = new HashMap<>();
+
+  @Override
+  public Obj prototype(String kind) {
+    return prototypes.get(kind);
+  }
+
   private final Symbol legacy = new Symbol("IntlLegacyConstructedSymbol");
   private static final String[] NUMBER_KEYS =
       "locale numberingSystem style currency currencyDisplay currencySign unit unitDisplay minimumIntegerDigits minimumFractionDigits maximumFractionDigits minimumSignificantDigits maximumSignificantDigits useGrouping notation compactDisplay signDisplay roundingIncrement roundingMode roundingPriority trailingZeroDisplay"
@@ -472,7 +485,8 @@ final class Intl {
     return v instanceof Value t && t.kind.equals("Locale") ? t.locale : parse(string(v));
   }
 
-  List<String> tags(Object v) {
+  @Override
+  public List<String> tags(Object v) {
     if (v == UNDEFINED) return List.of();
     if (v instanceof String || v instanceof Value t && t.kind.equals("Locale"))
       return List.of(asLocale(v).toLanguageTag());
@@ -521,7 +535,8 @@ final class Intl {
     throw type();
   }
 
-  Object localTemporal(TimeValue t, Object[] args) {
+  @Override
+  public Object localTemporal(TimeValue t, Object[] args) {
     if (t.duration() != null)
       return new Value(r.objectPrototype, "DurationFormat", arg(args, 0), arg(args, 1))
           .duration(t, null);
@@ -536,7 +551,8 @@ final class Intl {
     return formatter.temporalDate(t, null);
   }
 
-  Object localDate(double t, String method, Object[] args) {
+  @Override
+  public Object localDate(double t, String method, Object[] args) {
     Obj defaults = arg(args, 1) == UNDEFINED ? new Obj(r, null) : new Obj(r, r.box(args[1]));
     boolean date = !method.equals("toLocaleTimeString"),
         time = !method.equals("toLocaleDateString");
@@ -559,12 +575,14 @@ final class Intl {
     return new Value(r.objectPrototype, "DateTimeFormat", arg(args, 0), defaults).date(t, null);
   }
 
-  Object compare(String left, String right, Object[] args) {
+  @Override
+  public Object compare(String left, String right, Object[] args) {
     return new Value(r.objectPrototype, "Collator", arg(args, 1), arg(args, 2))
         .run("compare", new Object[] {left, right});
   }
 
-  Object format(Object v, Object[] args) {
+  @Override
+  public Object format(Object v, Object[] args) {
     return new Value(r.objectPrototype, "NumberFormat", arg(args, 0), arg(args, 1))
         .numeric(v, null);
   }
@@ -621,7 +639,7 @@ final class Intl {
                 proto =
                     r.read(t, "prototype") instanceof Obj o
                         ? o
-                        : Realm.functionRealm(t).international().prototypes.get(k);
+                        : Realm.functionRealm(t).international().prototype(k);
               }
               return new Value(proto, k, arg(args, 0), arg(args, 1));
             };
@@ -720,7 +738,12 @@ final class Intl {
             (s, a) -> check(s, k).run(n, a));
   }
 
-  final class Value extends Obj {
+  final class Value extends Obj implements Libraries.Localized {
+    @Override
+    public String kind() {
+      return kind;
+    }
+
     final String kind;
     Locale locale;
     Obj opts;

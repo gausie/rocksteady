@@ -7,6 +7,10 @@ import scriptajav.internal.time.TimeZoneId;
 
 /** Temporal fields used by Intl without invoking any observable JS getters. */
 interface TimeValue {
+  interface Formatter {
+    Object localTemporal(TimeValue value, Object[] args);
+  }
+
   String kind();
 
   CalendarMath calendar();

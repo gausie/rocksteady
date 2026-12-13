@@ -201,7 +201,10 @@ final class StringMethods {
             String s = self == p ? "" : string(self);
             int n = s.length();
             return switch (name) {
-              case "localeCompare" -> r.international().compare(s, string(first), args);
+              case "localeCompare" ->
+                  Libraries.INTL != null
+                      ? r.international().compare(s, string(first), args)
+                      : (double) s.compareTo(string(first));
               case "trim", "trimStart", "trimEnd" ->
                   trim(s, !name.equals("trimEnd"), !name.equals("trimStart"));
               case "concat" -> {
@@ -244,6 +247,10 @@ final class StringMethods {
                 }
               }
               case "toLocaleLowerCase", "toLocaleUpperCase" -> {
+                if (Libraries.INTL == null)
+                  yield name.equals("toLocaleLowerCase")
+                      ? lower(s, Locale.ROOT)
+                      : upper(s, Locale.ROOT);
                 List<String> tags = r.international().tags(first);
                 Locale locale =
                     tags.isEmpty() ? Locale.getDefault() : Locale.forLanguageTag(tags.getFirst());

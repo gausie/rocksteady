@@ -1615,8 +1615,8 @@ public final class Engine {
         } else if (value instanceof Promise promise) {
           fallback.promises();
           promise.prototype = fallback.promisePrototype;
-        } else if (value instanceof Intl.Value formatted) {
-          formatted.prototype = fallback.international().prototypes.get(formatted.kind);
+        } else if (value instanceof Libraries.Localized formatted) {
+          o.prototype = fallback.international().prototype(formatted.kind());
         } else if (value instanceof Shadow shadow) {
           shadow.prototype = fallback.shadowRealms();
         }
@@ -3868,7 +3868,7 @@ public final class Engine {
               Object v = s == numberPrototype ? 0d : s instanceof Box b ? b.value : s;
               if (!(proto == numberPrototype ? v instanceof Double : v instanceof BigInteger))
                 throw new Error("TypeError", "Invalid number receiver");
-              return international().format(v, a);
+              return Libraries.INTL != null ? international().format(v, a) : string(v);
             });
       num.properties.put("POSITIVE_INFINITY", Double.POSITIVE_INFINITY);
       num.properties.put("NEGATIVE_INFINITY", Double.NEGATIVE_INFINITY);
@@ -4167,8 +4167,8 @@ public final class Engine {
       defer("FinalizationRegistry", this::finalizers);
       defer("Proxy Reflect", () -> Reflection.install(this));
       defer("JSON", () -> Json.install(this));
-      defer("Intl", this::international);
-      defer("Temporal", this::temporal);
+      if (Libraries.INTL != null) defer("Intl", this::international);
+      if (Libraries.TEMPORAL != null) defer("Temporal", this::temporal);
       defer("RegExp", this::regexes);
       defer("Date", () -> DateValue.install(this));
       bind("Infinity", Double.POSITIVE_INFINITY);
@@ -4272,17 +4272,17 @@ public final class Engine {
       }
     }
 
-    private Temporal temporal;
+    private Libraries.Dates temporal;
 
-    Temporal temporal() {
-      if (temporal == null) temporal = new Temporal(this);
+    Libraries.Dates temporal() {
+      if (temporal == null) temporal = Libraries.TEMPORAL.create(this);
       return temporal;
     }
 
-    private Intl international;
+    private Libraries.Locales international;
 
-    Intl international() {
-      if (international == null) international = new Intl(this);
+    Libraries.Locales international() {
+      if (international == null) international = Libraries.INTL.create(this);
       return international;
     }
 

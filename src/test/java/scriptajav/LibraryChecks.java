@@ -62,6 +62,18 @@ final class LibraryChecks {
                 """)));
     eq(true, first.run(Engine.compile("Math.sqrt = () => 1; delete JSON.parse; true;")));
     eq(true, second.run(Engine.compile("Math.sqrt(81) === 9 && JSON.parse('42') === 42")));
+    // Locale and Date methods use the realm's intrinsics even if a guest replaced the globals.
+    eq(
+        true,
+        eval(
+            """
+            delete globalThis.Intl;
+            globalThis.Temporal = 41;
+            const initial = (1234).toLocaleString('en-US');
+            const instant = new Date(42).toTemporalInstant();
+            initial === "1,234" && instant.epochMilliseconds === 42
+              && Temporal === 41 && typeof Intl === "undefined";
+            """));
     eq(
         true,
         eval(
