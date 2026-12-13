@@ -5,6 +5,18 @@ import static scriptajav.internal.compiler.Lexer.identifier;
 import java.util.*;
 
 final class TypeScriptSyntax {
+  private static final Set<String> PREFIXES =
+      Set.of("keyof", "typeof", "readonly", "unique", "infer");
+
+  private static boolean typeAtom(String token) {
+    if (token.isEmpty()) return false;
+    for (int i = 0; i < token.length(); i++) {
+      char c = token.charAt(i);
+      if (!Lexer.asciiStart(c) && !Lexer.digit(c) && !(i > 0 && c == '.')) return false;
+    }
+    return true;
+  }
+
   static void group(ScriptCompiler parser) {
     parser.enter();
     String close =
@@ -35,8 +47,7 @@ final class TypeScriptSyntax {
     parser.enter();
     if (parser.token.equals("|") || parser.token.equals("&")) parser.advance();
     do {
-      while (Set.of("keyof", "typeof", "readonly", "unique", "infer").contains(parser.token))
-        parser.advance();
+      while (PREFIXES.contains(parser.token)) parser.advance();
       if (parser.token.equals("<")) group(parser);
       if (parser.token.equals("(")) {
         group(parser);
@@ -44,8 +55,7 @@ final class TypeScriptSyntax {
       } else if (parser.token.equals("[") || parser.token.equals("{")) group(parser);
       else {
         parser.take("-");
-        if (parser.decoded == null && !parser.token.matches("[a-zA-Z_$0-9][a-zA-Z_$0-9.]*"))
-          throw parser.syntax("Expected type");
+        if (parser.decoded == null && !typeAtom(parser.token)) throw parser.syntax("Expected type");
         parser.advance();
         while (parser.take(".")) parser.name();
         if (parser.token.equals("<")
@@ -101,12 +111,13 @@ final class TypeScriptSyntax {
     return true;
   }
 
-  static boolean typedArrow(ScriptCompiler parser) {
-    if (!Set.of("(", "async").contains(parser.token) && !(parser.ts && parser.token.equals("<"))) {
+  static boolean arrowAhead(ScriptCompiler parser) {
+    if (!parser.token.equals("(")
+        && !parser.token.equals("async")
+        && !(parser.ts && parser.token.equals("<"))) {
       if (!identifier(parser.token)) return false;
-      int i = parser.end;
-      while (i < parser.source.length()
-          && (parser.source.charAt(i) == ' ' || parser.source.charAt(i) == '\t')) i++;
+      int i = parser.afterSpaces();
+      if (parser.source.startsWith("=>", i)) return true;
       if (!parser.source.startsWith("/*", i)) return false;
       return parser.probe(
           () -> {
@@ -116,10 +127,13 @@ final class TypeScriptSyntax {
     }
     return parser.probe(
         () -> {
-          if (parser.take("async") && identifier(parser.token)) {
-            if (parser.lineBefore) return false;
-            parser.advance();
-            return !parser.lineBefore && parser.token.equals("=>");
+          if (parser.take("async")) {
+            if (parser.token.equals("=>")) return !parser.lineBefore;
+            if (identifier(parser.token)) {
+              if (parser.lineBefore) return false;
+              parser.advance();
+              return !parser.lineBefore && parser.token.equals("=>");
+            }
           }
           if (parser.token.equals("<")) group(parser);
           if (!parser.token.equals("(")) return false;

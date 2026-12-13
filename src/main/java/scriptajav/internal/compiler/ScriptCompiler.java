@@ -457,6 +457,9 @@ public final class ScriptCompiler extends Lexer {
 
   private Code finish(List<String> params) {
     LocalLowering.lowerLocals(this, params);
+    // Transfer the completed instruction buffer. No builder can patch it after this point.
+    List<Instruction> body = Collections.unmodifiableList(builder.instructions);
+    builder.instructions = List.of();
     return new Code(
         List.copyOf(params),
         builder.generator,
@@ -467,7 +470,7 @@ public final class ScriptCompiler extends Lexer {
         builder == legacyBody,
         Set.copyOf(builder.vars),
         builder.registers,
-        List.copyOf(builder.instructions),
+        body,
         null);
   }
 
@@ -930,11 +933,12 @@ public final class ScriptCompiler extends Lexer {
           default -> ")";
         };
     while (!take(close)) {
-      if (token.isEmpty() || Set.of(")", "]", "}").contains(token))
-        throw syntax("Missing " + close);
-      if (token.equals("`")) skipTemplate();
-      else if (Set.of("(", "[", "{").contains(token)) bindingGroup();
-      else advance();
+      switch (token) {
+        case "", ")", "]", "}" -> throw syntax("Missing " + close);
+        case "`" -> skipTemplate();
+        case "(", "[", "{" -> bindingGroup();
+        default -> advance();
+      }
     }
     depth--;
   }
@@ -1410,17 +1414,28 @@ public final class ScriptCompiler extends Lexer {
     if (!keys) finishIterator(guard, it);
   }
 
+  private static final Set<String> CONTROL = Set.of("while", "do", "for", "if", "switch");
+
+  private boolean labelAhead() {
+    int i = afterSpaces();
+    if (i == source.length()) return false;
+    char c = source.charAt(i);
+    if (c == ':') return true;
+    if (c != '/' && c > ' ' && c < 127) return false;
+    return probe(
+        () -> {
+          advance();
+          return token.equals(":");
+        });
+  }
+
   private void statementBody(boolean declarations, boolean forInitializer) {
     if (token.isEmpty()) throw early("Missing statement body");
     if (dependencies != null && (source.startsWith("<!--", pos) || source.startsWith("-->", pos)))
       throw early("HTML comment in module");
     if (identifier(token)
         && (!reserved(token) || token.equals("yield") || token.equals("await"))
-        && probe(
-            () -> {
-              advance();
-              return token.equals(":");
-            })) {
+        && labelAhead()) {
       String label = name();
       need(":");
       if (builder.labels == null) builder.labels = new HashMap<>();
@@ -1440,7 +1455,7 @@ public final class ScriptCompiler extends Lexer {
     }
     List<String> labels = builder.pendingLabels;
     builder.pendingLabels = null;
-    if (builder == scriptBuilder && Set.of("while", "do", "for", "if", "switch").contains(token))
+    if (builder == scriptBuilder && CONTROL.contains(token))
       emit(Op.RESULT, 0, value(Engine.UNDEFINED), 0, null);
     if (resourceStart(false)) throw early("Resource declaration outside a block or module");
     if (token.equals("with")) {
@@ -1905,9 +1920,7 @@ public final class ScriptCompiler extends Lexer {
 
   private int expression(int min) {
     enter();
-    if (min == 1
-        && (ARROW.matcher(source).region(pos, source.length()).lookingAt()
-            || TypeScriptSyntax.typedArrow(this))) {
+    if (min == 1 && TypeScriptSyntax.arrowAhead(this)) {
       int fn = arrow();
       if (token.equals("=") || COMPOUND.contains(token))
         throw early("Assignment to arrow function");
@@ -2225,6 +2238,18 @@ public final class ScriptCompiler extends Lexer {
     }
   }
 
+  // At most nine decimal digits always fit in an int and convert exactly to double.
+  private static double decimal(String text) {
+    if (text.length() > 9) return Double.parseDouble(text);
+    int value = 0;
+    for (int i = 0; i < text.length(); i++) {
+      char c = text.charAt(i);
+      if (!digit(c)) return Double.parseDouble(text);
+      value = value * 10 + (c - '0');
+    }
+    return value;
+  }
+
   private int primary(int min) {
     if (token.equals(".")) throw early("Member access requires a base expression");
     if (token.equals("++") || token.equals("--")) {
@@ -2532,7 +2557,7 @@ public final class ScriptCompiler extends Lexer {
         r =
             value(
                 radix == 10
-                    ? Double.parseDouble(literal)
+                    ? decimal(literal)
                     : new java.math.BigInteger(literal.substring(2), radix).doubleValue());
       }
     } else {

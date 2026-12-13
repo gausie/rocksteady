@@ -10,17 +10,22 @@ abstract class Lexer {
   abstract boolean moduleGoal();
 
   int lastEnd;
-  private static final Pattern TOKEN =
-      Pattern.compile(
-          "[.][.][.]|[a-zA-Z_$][a-zA-Z_$0-9]*|(?:0[xX][0-9a-fA-F](?:_?[0-9a-fA-F])*+|0[bB][01](?:_?[01])*+|0[oO][0-7](?:_?[0-7])*+|0|[1-9](?:_?[0-9])*+)n|0[xX][0-9a-fA-F](?:_?[0-9a-fA-F])*+|0[bB][01](?:_?[01])*+|0[oO][0-7](?:_?[0-7])*+|(?:[0-9](?:_?[0-9])*+(?:\\.(?:[0-9](?:_?[0-9])*+)?)?|\\.[0-9](?:_?[0-9])*+)(?:[Ee][+-]?[0-9](?:_?[0-9])*+)?|[+][+]|--|>>>=?|>>=?|<<=?|[*][*]=?|[+*/%&|^-]=|&&=?|[|][|]=?|[?][?]=?|[~&|^]|[?][.](?![0-9])|[?]|=>|===?|!==?|<=|>=|\\[|\\]|[@:(){}.,;=+*/%<>!-]");
-  private final Matcher lexer;
+
+  private static final class Numbers {
+    static final Pattern LITERAL =
+        Pattern.compile(
+            "(?:0[xX][0-9a-fA-F](?:_?[0-9a-fA-F])*+|0[bB][01](?:_?[01])*+|0[oO][0-7](?:_?[0-7])*+|0|[1-9](?:_?[0-9])*+)n|0[xX][0-9a-fA-F](?:_?[0-9a-fA-F])*+|0[bB][01](?:_?[01])*+|0[oO][0-7](?:_?[0-7])*+|(?:[0-9](?:_?[0-9])*+(?:\\.(?:[0-9](?:_?[0-9])*+)?)?|\\.[0-9](?:_?[0-9])*+)(?:[Ee][+-]?[0-9](?:_?[0-9])*+)?");
+  }
+
+  private Matcher numeric;
+  private final String[] names;
   final String source;
   int end, pos, depth;
   String token;
 
   Lexer(String source) {
     this.source = source;
-    lexer = TOKEN.matcher(source);
+    names = source.length() >= 1024 ? new String[64] : null;
   }
 
   GuestException syntax(String message) {
@@ -236,6 +241,115 @@ abstract class Lexer {
     return result.toString();
   }
 
+  static boolean digit(char c) {
+    return c >= '0' && c <= '9';
+  }
+
+  static boolean asciiStart(char c) {
+    return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '_' || c == '$';
+  }
+
+  // Reuse common identifiers locally. A collision just replaces a spelling.
+  private String asciiName() {
+    end++;
+    while (end < source.length()) {
+      char c = source.charAt(end);
+      if (!asciiStart(c) && !digit(c)) {
+        if (c == '\\' || c > 127 && idPart(source.codePointAt(end))) {
+          end = pos;
+          return scanId();
+        }
+        break;
+      }
+      end++;
+    }
+    int length = end - pos;
+    if (names == null || length > 64) return source.substring(pos, end);
+    int slot = (source.charAt(pos) * 31 + length) & (names.length - 1);
+    String prior = names[slot];
+    if (prior != null && prior.length() == length && source.startsWith(prior, pos)) return prior;
+    return names[slot] = source.substring(pos, end);
+  }
+
+  private String numberLiteral() {
+    while (end < source.length() && digit(source.charAt(end))) end++;
+    if (end < source.length()) {
+      char c = source.charAt(end);
+      if (c == '.' || c == '_' || asciiStart(c)) {
+        if (numeric == null) numeric = Numbers.LITERAL.matcher(source);
+        if (!numeric.region(pos, source.length()).lookingAt()) throw syntax("Invalid number");
+        end = numeric.end();
+      }
+    }
+    String literal = source.substring(pos, end);
+    if (literal.indexOf('_') >= 0) {
+      if (literal.startsWith("0_")) throw early("Invalid numeric separator");
+      literal = literal.replace("_", "");
+    }
+    if (end < source.length()
+        && (idStart(source.codePointAt(end))
+            || source.charAt(end) == '\\'
+            || Character.isDigit(source.charAt(end))))
+      throw early("Identifier or digit immediately after number");
+    if (literal.length() > 1
+        && literal.charAt(0) == '0'
+        && digit(literal.charAt(1))
+        && !legacySyntax()) throw early("Invalid leading zero");
+    return literal;
+  }
+
+  private String punctuator(char c) {
+    char next = pos + 1 < source.length() ? source.charAt(pos + 1) : 0;
+    return switch (c) {
+      case '(' -> "(";
+      case ')' -> ")";
+      case '[' -> "[";
+      case ']' -> "]";
+      case '{' -> "{";
+      case '}' -> "}";
+      case ';' -> ";";
+      case ':' -> ":";
+      case ',' -> ",";
+      case '@' -> "@";
+      case '~' -> "~";
+      case '.' -> next == '.' && source.startsWith("...", pos) ? "..." : ".";
+      case '+' -> next == '+' ? "++" : next == '=' ? "+=" : "+";
+      case '-' -> next == '-' ? "--" : next == '=' ? "-=" : "-";
+      case '*' ->
+          next == '*' ? (source.startsWith("**=", pos) ? "**=" : "**") : next == '=' ? "*=" : "*";
+      case '/' -> next == '=' ? "/=" : "/";
+      case '%' -> next == '=' ? "%=" : "%";
+      case '^' -> next == '=' ? "^=" : "^";
+      case '!' -> next == '=' ? (source.startsWith("!==", pos) ? "!==" : "!=") : "!";
+      case '=' ->
+          next == '=' ? (source.startsWith("===", pos) ? "===" : "==") : next == '>' ? "=>" : "=";
+      case '<' ->
+          next == '<' ? (source.startsWith("<<=", pos) ? "<<=" : "<<") : next == '=' ? "<=" : "<";
+      case '>' -> {
+        if (next != '>') yield next == '=' ? ">=" : ">";
+        if (source.startsWith(">>>", pos)) yield source.startsWith(">>>=", pos) ? ">>>=" : ">>>";
+        yield source.startsWith(">>=", pos) ? ">>=" : ">>";
+      }
+      case '&' ->
+          next == '&' ? (source.startsWith("&&=", pos) ? "&&=" : "&&") : next == '=' ? "&=" : "&";
+      case '|' ->
+          next == '|' ? (source.startsWith("||=", pos) ? "||=" : "||") : next == '=' ? "|=" : "|";
+      case '?' -> {
+        if (next == '?') yield source.startsWith("??=", pos) ? "??=" : "??";
+        if (next == '.' && (pos + 2 == source.length() || !digit(source.charAt(pos + 2))))
+          yield "?.";
+        yield "?";
+      }
+      default -> throw syntax("Unexpected character");
+    };
+  }
+
+  int afterSpaces() {
+    int i = end;
+    while (i < source.length() && (source.charAt(i) == ' ' || source.charAt(i) == '\t')) i++;
+    return i;
+  }
+
   String advance() {
     lastEnd = end;
     String old = token;
@@ -248,6 +362,14 @@ abstract class Lexer {
         return old;
       }
       char c = source.charAt(end);
+      if (asciiStart(c)) {
+        token = asciiName();
+        return old;
+      }
+      if (digit(c) || c == '.' && pos + 1 < source.length() && digit(source.charAt(pos + 1))) {
+        token = numberLiteral();
+        return old;
+      }
       if (c == 96) {
         token = "`";
         end++;
@@ -258,8 +380,9 @@ abstract class Lexer {
         token = source.substring(pos, end);
         return old;
       }
-      if (c == 0xfeff
-          || Character.isSpaceChar(c)
+      if (c == ' '
+          || c == 0xfeff
+          || c > 127 && Character.isSpaceChar(c)
           || c == '\n'
           || c == '\r'
           || c == '\t'
@@ -276,12 +399,12 @@ abstract class Lexer {
         if (moduleGoal()) throw early("HTML comment in module");
         if (lastEnd == 0) leadingHtmlComment = true;
       }
-      if (html || source.startsWith("//", end) || end == 0 && source.startsWith("#!")) {
+      if (html || c == '/' && source.startsWith("//", end) || end == 0 && source.startsWith("#!")) {
         end += 2;
         while (end < source.length() && !terminator(source.charAt(end))) end++;
         continue;
       }
-      if (source.startsWith("/*", end)) {
+      if (c == '/' && source.startsWith("/*", end)) {
         int stop = source.indexOf("*/", end + 2);
         if (stop < 0) throw early("Unterminated comment");
         while (end < stop) lineBefore |= terminator(source.charAt(end++));
@@ -293,35 +416,8 @@ abstract class Lexer {
         return old;
       }
       if (c == 0x2e2f || c == 0x180e) throw early("Invalid source character");
-      if (!lexer.region(pos, source.length()).lookingAt()) throw syntax("Unexpected character");
-      token = lexer.group();
-      if (token.indexOf('_') >= 0 && !identifier(token)) {
-        if (token.startsWith("0_")) throw early("Invalid numeric separator");
-        token = token.replace("_", "");
-      }
-      end = lexer.end();
-      if (!token.isEmpty()
-          && (Character.isDigit(token.charAt(0))
-              || token.charAt(0) == '.'
-                  && token.length() > 1
-                  && Character.isDigit(token.charAt(1)))) {
-        if (end < source.length()
-            && (idStart(source.codePointAt(end))
-                || source.charAt(end) == 92
-                || Character.isDigit(source.charAt(end))))
-          throw early("Identifier or digit immediately after number");
-        if (!legacySyntax()
-            && token.length() > 1
-            && token.charAt(0) == '0'
-            && Character.isDigit(token.charAt(1))) throw early("Invalid leading zero");
-      }
-      if (end < source.length()
-          && identifier(token)
-          && (source.charAt(end) == 92
-              || source.charAt(end) > 127 && idPart(source.codePointAt(end)))) {
-        end = pos;
-        token = scanId();
-      }
+      token = punctuator(c);
+      end += token.length();
       return old;
     }
   }

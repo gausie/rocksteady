@@ -6,6 +6,7 @@ import java.util.function.IntToDoubleFunction;
 import org.mozilla.javascript.*;
 import scriptajav.StrictProfile.Run;
 import scriptajav.internal.bytecode.BytecodeLinkageChecks;
+import scriptajav.internal.compiler.LexerChecks;
 import scriptajav.internal.compiler.ScriptCompiler;
 import scriptajav.internal.runtime.GuestException;
 
@@ -46,6 +47,7 @@ public class Checks {
 
   static void verify() throws Exception {
     BytecodeLinkageChecks.run();
+    LexerChecks.run();
     sharedCodeChecks();
     NativeChecks.run();
     LibraryChecks.run();
