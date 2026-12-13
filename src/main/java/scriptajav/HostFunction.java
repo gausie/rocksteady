@@ -1,6 +1,5 @@
 package scriptajav;
 
-
 /** A Java callback invoked with JavaScript arguments. */
 @FunctionalInterface
 public interface HostFunction {

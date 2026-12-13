@@ -1,0 +1,51 @@
+package scriptajav.internal.runtime;
+
+import static scriptajav.Engine.display;
+
+import scriptajav.internal.objects.JsObject;
+import scriptajav.internal.runtime.Errors.ErrorValue;
+
+/** An exception from compilation or guest execution. The kind identifies the JavaScript error. */
+public final class GuestException extends scriptajav.JsException {
+
+  // A specific language violation, distinct from unsupported syntax and host failures.
+  public enum Origin {
+    UNSPECIFIED,
+    EARLY,
+    LINKAGE,
+    UNINITIALIZED,
+    UNBOUND_READ,
+    UNBOUND_WRITE,
+    GLOBAL_DECLARATION,
+    GUEST_ERROR
+  }
+
+  public final Origin origin;
+  public Object thrown = this;
+  JsObject failedConstructor;
+
+  GuestException completionOf(JsObject constructor) {
+    failedConstructor = constructor;
+    return this;
+  }
+
+  public static GuestException guest(Object value) {
+    if (value instanceof GuestException e) return e;
+    GuestException error =
+        new GuestException(
+            value instanceof ErrorValue v ? v.kind : "Throw",
+            display(value),
+            value instanceof ErrorValue ? Origin.GUEST_ERROR : Origin.UNSPECIFIED);
+    error.thrown = value;
+    return error;
+  }
+
+  public GuestException(String kind, String message) {
+    this(kind, message, Origin.UNSPECIFIED);
+  }
+
+  public GuestException(String kind, String message, Origin origin) {
+    super(kind, message);
+    this.origin = origin;
+  }
+}

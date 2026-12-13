@@ -45,7 +45,7 @@ def build(tmp, revision, rhino, snapshot):
         source = tmp / "src"
     classes = tmp / "classes"
     roots = [source / part for part in ("main", "time", "intl", "temporal")]
-    files = sorted(file for root in roots for file in (root / "java").rglob("*.java"))
+    files = sorted(file for root in roots for file in (root / "java").rglob("*.java") if file.name != "module-info.java")
     bench = HERE / "CompilationBench.java"
     # Compile the same workload against the original nested API on older revisions.
     if not (source / "main/java/scriptajav/Realm.java").exists():
@@ -74,8 +74,8 @@ def class_counts(log):
     with log.open() as lines:
         for line in lines:
             name = line.removeprefix("unloading class ")
-            if name.startswith(("scriptajav.Body/", "scriptajav.Leaf/")):
-                kind = name.split("/", 1)[0].split(".")[1]
+            if name.startswith(("scriptajav.Body/", "scriptajav.Leaf/", "scriptajav.internal.bytecode.Body/", "scriptajav.internal.bytecode.Leaf/")):
+                kind = name.split("/", 1)[0].rsplit(".", 1)[-1]
                 result[kind]["loaded" if name == line else "unloaded"] += 1
     return result
 

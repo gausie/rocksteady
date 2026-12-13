@@ -1,6 +1,6 @@
 package embedding;
 
-import scriptajav.NativeType;
+import scriptajav.nativeapi.NativeType;
 
 /** Public API fixture covering the numeric millisecond operations used in the Date probes. */
 final class MyNativeDate {

@@ -1,6 +1,5 @@
 package scriptajav;
 
-
 /** The singleton value used for JavaScript undefined, distinct from Java null. */
 public enum Undefined {
   INSTANCE;

@@ -74,25 +74,28 @@ def inspect():
             require('Implementation-Title: ' + name in manifest and
                     'Implementation-Version: ' + release in manifest, 'Mismatched manifest in ' + name)
             if part in ('standalone', 'core'):
-                require('Main-Class: scriptajav.Main' in manifest, 'Missing CLI entry point in ' + name)
+                require('Main-Class: scriptajav.cli.Main' in manifest, 'Missing CLI entry point in ' + name)
             require(z.read('META-INF/scriptajav/components').decode().strip() == f'{part} {release}',
                     'Mismatched descriptor in ' + name)
             if part != 'temporal':
                 require(z.read('UNICODE-LICENSE.txt') == (root / 'src/main/resources/UNICODE-LICENSE.txt').read_bytes(),
                         'Missing or stale notice in ' + name)
+            require('module-info.class' in z.namelist(), 'Missing JPMS descriptor in ' + name)
             entries[part] = {k: z.read(k) for k in z.namelist() if not k.endswith('/')
-                             and k not in {'META-INF/MANIFEST.MF', 'META-INF/scriptajav/components', 'UNICODE-LICENSE.txt'}}
+                             and k not in {'module-info.class', 'META-INF/MANIFEST.MF', 'META-INF/scriptajav/components', 'UNICODE-LICENSE.txt'}}
     merged = {}
     for part in ('core', 'intl', 'temporal', 'time'):
         for path, contents in entries[part].items():
             require(path not in merged, 'Repeated component entry ' + path)
             merged[path] = contents
-            if path.startswith(('scriptajav/Intl', 'scriptajav/internal/locale/')):
+            if path.startswith(('scriptajav/internal/intl/', 'scriptajav/internal/locale/',
+                                'META-INF/services/scriptajav.internal.runtime.OptionalLibraries$LocaleFactory')):
                 owner = 'intl'
-            elif path.startswith(('scriptajav/TemporalFields', 'scriptajav/internal/time/')) or path in (
+            elif path.startswith('scriptajav/internal/time/') or path in (
                     'scriptajav/zones.txt', 'scriptajav/lunisolar.txt'):
                 owner = 'time'
-            elif path.startswith('scriptajav/Temporal'):
+            elif path.startswith(('scriptajav/internal/temporal/',
+                                  'META-INF/services/scriptajav.internal.runtime.OptionalLibraries$DateFactory')):
                 owner = 'temporal'
             elif path.endswith('.txt'):
                 owner = 'intl'
@@ -108,7 +111,7 @@ def inspect():
                         'Missing or stale resource ' + str(source))
     for name, members in {**profiles, 'time': ['scriptajav-time']}.items():
         files = [str(jars[n]) for n in members]
-        result = subprocess.check_output(['jdeps', '--missing-deps', '--class-path', os.pathsep.join(files),
+        result = subprocess.check_output(['jdeps', '--missing-deps', '--module-path', os.pathsep.join(files),
                                           *files], text=True)
         require(not result.strip(), name + ' has unresolved dependencies\n' + result)
     print('JAR contents, notices, dependencies and installed sizes verified', flush=True)
@@ -119,7 +122,7 @@ def broken_installs():
 
     def reject(files, message):
         cp = os.pathsep.join(map(str, files))
-        result = subprocess.run(['java', '-cp', cp, 'scriptajav.Main'], input='42;', text=True,
+        result = subprocess.run(['java', '-cp', cp, 'scriptajav.cli.Main'], input='42;', text=True,
                                 capture_output=True, timeout=15)
         require(result.returncode and message in result.stderr, f'Expected {message} from {cp}\n{result.stderr}')
 

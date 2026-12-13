@@ -22,7 +22,7 @@ allprojects {
             expand(part: part, release: release)
         }
         manifest.attributes('Implementation-Title': project.name, 'Implementation-Version': release)
-        if (part in ['standalone', 'core']) manifest.attributes('Main-Class': 'scriptajav.Main')
+        if (part in ['standalone', 'core']) manifest.attributes('Main-Class': 'scriptajav.cli.Main')
         if (part in ['time', 'intl']) from(rootProject.file('src/main/resources/UNICODE-LICENSE.txt'))
     }
     publishing {
@@ -39,6 +39,11 @@ allprojects {
 }
 
 subprojects {
+    // Optional providers depend on core and time, so their names cannot be resolved
+    // when javac compiles the upstream qualified exports.
+    if (name in ['scriptajav-core', 'scriptajav-time']) {
+        tasks.compileJava.options.compilerArgs += ['-Xlint:exports,-module', '-Werror']
+    }
     sourceSets.main {
         java.srcDirs = ['java']
         resources.srcDirs = ['resources']
@@ -58,11 +63,27 @@ sourceSets.main {
     resources.srcDirs = []
 }
 def parts = subprojects.collect { it.sourceSets.main.output }
+// The combined JAR has one descriptor and reuses the exact component bytecode.
+def mergedClasses = tasks.register('mergedClasses', Sync) {
+    from parts.collect { it.classesDirs }
+    exclude 'module-info.class'
+    duplicatesStrategy = DuplicatesStrategy.FAIL
+    into layout.buildDirectory.dir('merged-classes')
+}
+tasks.register('compileStandaloneDescriptor', JavaCompile) {
+    dependsOn mergedClasses
+    source 'src/standalone/module-info.java'
+    classpath = files()
+    inputs.files(mergedClasses)
+    destinationDirectory = layout.buildDirectory.dir('standalone-module')
+    options.compilerArgs += ['--patch-module', "org.scriptajav=${mergedClasses.get().destinationDir}".toString()]
+}
 tasks.jar {
-    from parts
+    from(parts) { exclude 'module-info.class' }
+    from(tasks.named('compileStandaloneDescriptor')) { include 'module-info.class' }
     duplicatesStrategy = DuplicatesStrategy.FAIL
 }
-application { mainClass = 'scriptajav.Main' }
+application { mainClass = 'scriptajav.cli.Main' }
 repositories { mavenCentral() }
 dependencies {
     testImplementation files(tasks.jar)
@@ -72,7 +93,9 @@ tasks.run { classpath = files(tasks.jar) }
 
 // Retain the exploded classpath used by the historical cold-start benchmark.
 tasks.register('benchmarkClasses', Sync) {
-    from parts.collect { it.classesDirs }
+    from mergedClasses
+    from parts.collect { it.resourcesDir }
+    dependsOn subprojects.collect { it.tasks.named('processResources') }
     into layout.buildDirectory.dir('benchmark-classes')
 }
 tasks.classes { dependsOn benchmarkClasses }
@@ -146,7 +169,18 @@ def checks = installations.collect { name, jars ->
              name == 'standalone' || jars.contains('scriptajav-temporal')
     }
 }
-tasks.register('verifyInstallations') { dependsOn checks }
+def moduleChecks = installations.collect { name, jars ->
+    tasks.register("verify${name.capitalize()}ModulePath", Exec) {
+        def libraries = files(jars.collect { artifacts[it] })
+        dependsOn libraries
+        def jdk = javaToolchains.compilerFor(java.toolchain)
+        doFirst {
+            environment 'PATH', jdk.get().executablePath.asFile.parent + File.pathSeparator + System.getenv('PATH')
+            commandLine 'tools/verify-module-path', name, *libraries.files.toList()
+        }
+    }
+}
+tasks.register('verifyInstallations') { dependsOn checks, moduleChecks }
 check.dependsOn verifyInstallations
 
 tasks.register('jarSizes') {

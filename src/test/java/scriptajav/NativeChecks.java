@@ -6,6 +6,9 @@ import static scriptajav.Checks.fails;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.function.Supplier;
+import scriptajav.nativeapi.NativeModule;
+import scriptajav.nativeapi.NativeObject;
+import scriptajav.nativeapi.NativeType;
 
 final class NativeChecks {
   private static final class Counter {

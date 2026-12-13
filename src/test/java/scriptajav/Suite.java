@@ -1,6 +1,6 @@
 package scriptajav;
 
-import static scriptajav.Values.string;
+import static scriptajav.internal.runtime.Values.string;
 
 import java.nio.file.*;
 import java.util.*;
@@ -8,6 +8,12 @@ import java.util.concurrent.*;
 import org.yaml.snakeyaml.*;
 import org.yaml.snakeyaml.constructor.SafeConstructor;
 import scriptajav.StrictProfile.Run;
+import scriptajav.internal.binary.BinaryData;
+import scriptajav.internal.compiler.Instructions;
+import scriptajav.internal.compiler.ScriptCompiler;
+import scriptajav.internal.objects.JsObject;
+import scriptajav.internal.runtime.GuestException;
+import scriptajav.internal.runtime.OptionalLibraries;
 
 public class Suite {
   // Intentional unbound reads in the pinned suite. Require the reviewed source,
@@ -30,7 +36,7 @@ public class Suite {
           // eval-export-dflt-expr-err-get-value
           "6a769f4a6507a092bc2f898a3555567796e66e93d4ddc0a7fe9d3240a5df492d", "unresolvable");
 
-  private static boolean reviewedRead(String source, JsException error) {
+  private static boolean reviewedRead(String source, GuestException error) {
     String raw = source.startsWith("'use strict';\n") ? source.substring(14) : source;
     try {
       String digest =
@@ -61,13 +67,13 @@ public class Suite {
               try {
                 String source = Files.readString(Path.of("test262/harness", key));
                 return Optional.of(Engine.compile(source));
-              } catch (JsException e) {
+              } catch (GuestException e) {
                 return Optional.empty();
               } catch (java.io.IOException e) {
                 throw new java.io.UncheckedIOException(e);
               }
             })
-        .orElseThrow(() -> new JsException("SyntaxError", "Unsupported include " + name));
+        .orElseThrow(() -> new GuestException("SyntaxError", "Unsupported include " + name));
   }
 
   static void setup(Realm realm) {
@@ -79,7 +85,7 @@ public class Suite {
     return run(source, meta, flags, root.resolve("entry.js"), null);
   }
 
-  private static String verified(JsException error, StringBuilder evidence) {
+  private static String verified(GuestException error, StringBuilder evidence) {
     if (evidence != null)
       evidence
           .append(error.origin)
@@ -109,9 +115,11 @@ public class Suite {
         new ScriptCompiler(source).module();
         script = null;
       } else script = Engine.compile(source);
-    } catch (JsException e) {
+    } catch (GuestException e) {
       if ("parse".equals(phase) && e.kind.equals(negative.get("type")))
-        return e.origin == JsException.Origin.EARLY ? verified(e, evidence) : "unverified-negative";
+        return e.origin == GuestException.Origin.EARLY
+            ? verified(e, evidence)
+            : "unverified-negative";
       return "compile-error";
     }
     if ("parse".equals(phase)) return "fail";
@@ -121,10 +129,10 @@ public class Suite {
         Boolean.getBoolean("scriptajav.eager") ? ExecutionMode.EAGER : ExecutionMode.TIERED;
     var realm = new Realm(stepBudget(file, meta), execution);
     if (file.startsWith(root.resolve("staging/sm/extensions")))
-      realm.bufferLimit = 32 * 1024 * 1024;
-    if (shadowDiagnostic) realm.globalEvalForTests = Suite::globalFunctionScript;
+      realm.runtime.bufferLimit = 32 * 1024 * 1024;
+    if (shadowDiagnostic) realm.runtime.globalEvalForTests = Suite::globalFunctionScript;
     else if (profile != null)
-      realm.globalEvalForTests =
+      realm.runtime.globalEvalForTests =
           (text, code) -> {
             if (!globalFunctionScript(text, code)
                 && !(text.stripLeading().startsWith("var ")
@@ -135,14 +143,14 @@ public class Suite {
             return profile.adapted;
           };
     if (profile != null)
-      realm.legacyShadowForTests =
+      realm.runtime.legacyShadowForTests =
           () -> {
             profile.invokedGlobal = true;
             if (profile.adapted) profile.used.add("ShadowRealm evaluate");
             return profile.adapted;
           };
     if (profile != null)
-      realm.indirectEvalForTests =
+      realm.runtime.indirectEvalForTests =
           () -> {
             profile.invokedGlobal = true;
             if (profile.adapted) profile.used.add("indirect eval");
@@ -152,7 +160,7 @@ public class Suite {
         meta.get("includes") instanceof List<?> deps && deps.contains("atomicsHelper.js")
             || source.contains("$262.agent");
     try (Agents agents = agentTest ? new Agents(execution) : null) {
-      realm.namespaceWithAgent(
+      realm.runtime.namespaceWithAgent(
           "$262",
           Map.of(
               "evalScript",
@@ -163,10 +171,10 @@ public class Suite {
                 return Engine.UNDEFINED;
               },
               "createRealm",
-              a -> realm.createRelatedRealm(),
+              a -> realm.runtime.createRelatedRealm(),
               "detachArrayBuffer",
               a -> {
-                if (a.length == 0) throw new JsException("TypeError", "Missing buffer");
+                if (a.length == 0) throw new GuestException("TypeError", "Missing buffer");
                 return BinaryData.detach(a[0]);
               }),
           agents == null ? null : agents.install(realm));
@@ -177,9 +185,9 @@ public class Suite {
               signals.add(msg);
             return Engine.UNDEFINED;
           });
-      if (flags.contains("CanBlockIsFalse")) realm.blockDeadline = 0;
+      if (flags.contains("CanBlockIsFalse")) realm.runtime.blockDeadline = 0;
       else if (agents == null && flags.contains("CanBlockIsTrue"))
-        realm.blockDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
+        realm.runtime.blockDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
       Object harnessErrorPrototype = null;
       if (!flags.contains("raw")) {
         setup(realm);
@@ -191,14 +199,14 @@ public class Suite {
             String path = "harness/" + name;
             if (profile != null) profile.observe(path);
             if (profile != null && profile.adapted && path.equals(StrictProfile.HELPER))
-              realm.legacyDynamicForTests = () -> true;
+              realm.runtime.legacyDynamicForTests = () -> true;
             if (profile != null && profile.adapted && path.equals(StrictProfile.STRICT_SHELL)) {
-              realm.legacyHarnessForTests = profile.shell();
-              realm.run(Engine.compile(realm.legacyHarnessForTests));
+              realm.runtime.legacyHarnessForTests = profile.shell();
+              realm.run(Engine.compile(realm.runtime.legacyHarnessForTests));
             } else realm.run(include(name.toString()));
-            realm.legacyDynamicForTests = null;
+            realm.runtime.legacyDynamicForTests = null;
           }
-        } catch (JsException e) {
+        } catch (GuestException e) {
           return "unsupported-harness";
         }
       }
@@ -250,7 +258,7 @@ public class Suite {
                 }
               }
             };
-        if (profile != null) realm.legacyDynamicForTests = profile::dynamicFunction;
+        if (profile != null) realm.runtime.legacyDynamicForTests = profile::dynamicFunction;
         if (module) realm.runModule(file.toString(), resolver);
         else realm.run(script, file.toString(), resolver);
 
@@ -262,8 +270,8 @@ public class Suite {
         }
         if (agents != null) agents.check();
         return phase == null ? "harness-pass" : "fail";
-      } catch (JsException e) {
-        if (e.origin == JsException.Origin.LINKAGE
+      } catch (GuestException e) {
+        if (e.origin == GuestException.Origin.LINKAGE
             && "resolution".equals(phase)
             && e.kind.equals(negative.get("type"))) return verified(e, evidence);
         if (e.kind.equals("ResolutionError")) return "resolution-error";
@@ -273,8 +281,8 @@ public class Suite {
             && e.thrown instanceof JsObject obj
             && obj.prototype == harnessErrorPrototype)
           return verified(
-              new JsException(
-                  "Test262Error", "Harness error instance", JsException.Origin.GUEST_ERROR),
+              new GuestException(
+                  "Test262Error", "Harness error instance", GuestException.Origin.GUEST_ERROR),
               evidence);
         if (e.kind.equals("Throw")) return "fail";
         if (e.kind.equals("Cancelled")) return "limit";

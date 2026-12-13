@@ -5,6 +5,9 @@ import java.util.*;
 import java.util.function.IntToDoubleFunction;
 import org.mozilla.javascript.*;
 import scriptajav.StrictProfile.Run;
+import scriptajav.internal.bytecode.BytecodeLinkageChecks;
+import scriptajav.internal.compiler.ScriptCompiler;
+import scriptajav.internal.runtime.GuestException;
 
 public class Checks {
   static void eq(Object expected, Object actual) {
@@ -15,7 +18,7 @@ public class Checks {
   static void fails(String kind, Runnable action) {
     try {
       action.run();
-    } catch (JsException e) {
+    } catch (GuestException e) {
       eq(kind, e.kind);
       return;
     }
@@ -1598,7 +1601,7 @@ public class Checks {
     eq("harness-pass", Suite.run("throw new Test262Error();", harnessNegative, List.of()));
     eq("fail", Suite.run("throw {name:'Test262Error'};", harnessNegative, List.of()));
     var diagnostic = new Realm();
-    diagnostic.legacyDynamicForTests = () -> true;
+    diagnostic.runtime.legacyDynamicForTests = () -> true;
     eq(
         true,
         diagnostic.run(
@@ -1622,7 +1625,7 @@ public class Checks {
     fails(
         "SyntaxError",
         () -> diagnostic.run(Engine.compile("Function(\"function eval(){'use strict';}\");")));
-    diagnostic.legacyDynamicForTests = null;
+    diagnostic.runtime.legacyDynamicForTests = null;
     fails("SyntaxError", () -> diagnostic.run(Engine.compile("Function('with({}){}');")));
     fails("RangeError", () -> diagnostic.run(Engine.compile("new ArrayBuffer(20*1024*1024);")));
     fails("SyntaxError", () -> diagnostic.run(Engine.compile("Function('a','a','return a');")));

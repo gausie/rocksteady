@@ -1,6 +1,7 @@
 package scriptajav;
 
-import scriptajav.Functions.Closure;
+import scriptajav.internal.compiler.ScriptCompiler;
+import scriptajav.internal.runtime.Functions.Closure;
 
 /** Compile JavaScript or erasable TypeScript for use in one or more realms. */
 public final class Engine {

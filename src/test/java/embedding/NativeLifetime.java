@@ -4,9 +4,9 @@ import java.lang.ref.WeakReference;
 import java.util.*;
 import java.util.function.IntFunction;
 import scriptajav.Engine;
-import scriptajav.NativeModule;
-import scriptajav.NativeType;
 import scriptajav.Realm;
+import scriptajav.nativeapi.NativeModule;
+import scriptajav.nativeapi.NativeType;
 
 /** Runs with a small heap. Only the documented embedding API is available in this package. */
 public final class NativeLifetime {

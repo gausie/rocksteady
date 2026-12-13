@@ -47,7 +47,7 @@ def build(where, rev):
         with tarfile.open(fileobj=io.BytesIO(contents)) as archive:
             archive.extractall(where, filter='data')
     src = where / 'src'
-    subprocess.run(['javac','-d',where,*sorted(src.glob('*/java/**/*.java')),
+    subprocess.run(['javac','-d',where,*sorted(f for f in src.glob('*/java/**/*.java') if f.name != 'module-info.java'),
                     Path('tools/LibraryBench.java')],check=True)
     return os.pathsep.join(map(str, [where, *sorted(src.glob('*/resources'))]))
 

@@ -1,6 +1,5 @@
 package scriptajav;
 
-
 /** Supplies module source and resolves specifiers relative to the importing module. */
 @FunctionalInterface
 public interface ModuleResolver {

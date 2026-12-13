@@ -1,7 +1,7 @@
 package embedding;
 
-import scriptajav.NativeObject;
-import scriptajav.NativeType;
+import scriptajav.nativeapi.NativeObject;
+import scriptajav.nativeapi.NativeType;
 
 /** Same JS surface and numeric operations as MyNativeDate, with the optional weak link. */
 final class LinkedDate extends NativeObject {

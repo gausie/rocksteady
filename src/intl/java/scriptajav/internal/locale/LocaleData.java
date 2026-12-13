@@ -17,7 +17,7 @@ public final class LocaleData {
     try (var in =
         new BufferedReader(
             new InputStreamReader(
-                LocaleData.class.getResourceAsStream("/scriptajav/locale.txt"),
+                LocaleData.class.getResourceAsStream("/scriptajav/internal/locale/locale.txt"),
                 StandardCharsets.UTF_8))) {
       for (String line; (line = in.readLine()) != null; ) {
         var row = line.split(" ");

@@ -62,7 +62,7 @@ public final class DiskCodeCache {
   private byte[] read(String key, Supplier<byte[]> generate) {
     // Compare the entire compilation key, even when two keys map to the
     // same slot. Bump the ABI whenever generated runtime contracts change.
-    byte[] id = ("sj4/" + Runtime.version().feature() + "/" + key).getBytes(StandardCharsets.UTF_8);
+    byte[] id = ("sj5/" + Runtime.version().feature() + "/" + key).getBytes(StandardCharsets.UTF_8);
     if (id.length > LIMIT) return generate.get();
     CRC32C crc = new CRC32C();
     crc.update(id);

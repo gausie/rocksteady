@@ -17,7 +17,8 @@ public final class PluralRules {
     try (var in =
         new BufferedReader(
             new InputStreamReader(
-                PluralRules.class.getResourceAsStream("/scriptajav/plural-ranges.txt"),
+                PluralRules.class.getResourceAsStream(
+                    "/scriptajav/internal/locale/plural-ranges.txt"),
                 StandardCharsets.UTF_8))) {
       for (String line; (line = in.readLine()) != null; ) {
         String[] sections = line.split("\t");
@@ -34,7 +35,7 @@ public final class PluralRules {
     try (var in =
         new BufferedReader(
             new InputStreamReader(
-                PluralRules.class.getResourceAsStream("/scriptajav/plural.txt"),
+                PluralRules.class.getResourceAsStream("/scriptajav/internal/locale/plural.txt"),
                 StandardCharsets.UTF_8))) {
       for (String line; (line = in.readLine()) != null; ) {
         int tab = line.indexOf('\t');

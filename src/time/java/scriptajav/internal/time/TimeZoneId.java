@@ -56,7 +56,7 @@ public record TimeZoneId(String id, String primary, ZoneId zone, int shift) {
       try (var in =
           new BufferedReader(
               new InputStreamReader(
-                  TimeZoneId.class.getResourceAsStream("/scriptajav/zones.txt"),
+                  TimeZoneId.class.getResourceAsStream("/scriptajav/internal/time/zones.txt"),
                   StandardCharsets.US_ASCII))) {
         for (String line; (line = in.readLine()) != null; ) {
           if (line.startsWith("#")) continue;

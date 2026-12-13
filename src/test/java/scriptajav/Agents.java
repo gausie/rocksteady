@@ -1,12 +1,16 @@
 package scriptajav;
 
 import static scriptajav.Engine.UNDEFINED;
-import static scriptajav.Values.arg;
-import static scriptajav.Values.number;
-import static scriptajav.Values.string;
+import static scriptajav.internal.runtime.Values.arg;
+import static scriptajav.internal.runtime.Values.number;
+import static scriptajav.internal.runtime.Values.string;
 
 import java.util.*;
 import java.util.concurrent.*;
+import scriptajav.internal.binary.ArrayBuffer;
+import scriptajav.internal.binary.BinaryData;
+import scriptajav.internal.objects.JsObject;
+import scriptajav.internal.runtime.GuestException;
 
 /** A Test262 agent cluster. Only messages, shared storage and text cross realm boundaries. */
 final class Agents implements AutoCloseable {
@@ -28,21 +32,21 @@ final class Agents implements AutoCloseable {
   private volatile Throwable failure;
   private volatile boolean closed;
 
-  private static JsException cancelled() {
-    return new JsException("Cancelled", "Agent deadline or interruption");
+  private static GuestException cancelled() {
+    return new GuestException("Cancelled", "Agent deadline or interruption");
   }
 
   void check() {
-    if (failure != null) throw new JsException("HostError", failure.toString());
+    if (failure != null) throw new GuestException("HostError", failure.toString());
     if (closed || Thread.currentThread().isInterrupted() || System.nanoTime() - deadline >= 0)
       throw cancelled();
   }
 
   private JsObject base(Realm r) {
-    r.blockDeadline = deadline;
-    var agent = new JsObject(r, r.objectPrototype);
-    r.method(agent, "monotonicNow", 0, (s, a) -> System.nanoTime() / 1e6);
-    r.method(
+    r.runtime.blockDeadline = deadline;
+    var agent = new JsObject(r.runtime, r.runtime.objectPrototype);
+    r.runtime.method(agent, "monotonicNow", 0, (s, a) -> System.nanoTime() / 1e6);
+    r.runtime.method(
         agent,
         "sleep",
         1,
@@ -62,7 +66,7 @@ final class Agents implements AutoCloseable {
 
   JsObject install(Realm r) {
     JsObject agent = base(r);
-    r.method(
+    r.runtime.method(
         agent,
         "start",
         1,
@@ -74,18 +78,18 @@ final class Agents implements AutoCloseable {
           worker.thread.start();
           return UNDEFINED;
         });
-    r.method(
+    r.runtime.method(
         agent,
         "broadcast",
         2,
         (s, a) -> {
           if (!(arg(a, 0) instanceof ArrayBuffer buffer) || !buffer.shared)
-            throw new JsException("TypeError", "Expected shared buffer");
+            throw new GuestException("TypeError", "Expected shared buffer");
           var msg = new Message(buffer.memory, (int) number(arg(a, 1)));
           for (var w : workers) w.queue.add(msg);
           return UNDEFINED;
         });
-    r.method(
+    r.runtime.method(
         agent,
         "getReport",
         0,
@@ -134,7 +138,7 @@ final class Agents implements AutoCloseable {
       try {
         Realm realm = new Realm(100_000_000, execution);
         JsObject agent = base(realm);
-        realm.method(
+        realm.runtime.method(
             agent,
             "receiveBroadcast",
             1,
@@ -142,7 +146,7 @@ final class Agents implements AutoCloseable {
               receive = arg(a, 0);
               return UNDEFINED;
             });
-        realm.method(
+        realm.runtime.method(
             agent,
             "report",
             1,
@@ -150,7 +154,7 @@ final class Agents implements AutoCloseable {
               reports.add(string(arg(a, 0)));
               return UNDEFINED;
             });
-        realm.method(
+        realm.runtime.method(
             agent,
             "leaving",
             0,
@@ -158,14 +162,14 @@ final class Agents implements AutoCloseable {
               leaving = true;
               return UNDEFINED;
             });
-        realm.namespaceWithAgent("$262", Map.of(), agent);
+        realm.runtime.namespaceWithAgent("$262", Map.of(), agent);
         realm.run(Engine.compile(source));
         while (!leaving && !closed) {
           check();
           realm.drainJobs();
           if (leaving) break;
           Message msg = queue.poll(1, TimeUnit.MILLISECONDS);
-          if (msg != null) realm.call(receive, realm.sharedBuffer(msg.memory), msg.id);
+          if (msg != null) realm.call(receive, realm.runtime.sharedBuffer(msg.memory), msg.id);
         }
       } catch (InterruptedException e) {
         Thread.currentThread().interrupt();

@@ -3,10 +3,11 @@ package embedding;
 import java.util.ArrayList;
 import java.util.Map;
 import scriptajav.Engine;
-import scriptajav.NativeModule;
-import scriptajav.NativeObject;
-import scriptajav.NativeType;
+import scriptajav.ExecutionMode;
 import scriptajav.Realm;
+import scriptajav.nativeapi.NativeModule;
+import scriptajav.nativeapi.NativeObject;
+import scriptajav.nativeapi.NativeType;
 
 /** Also compiled in separate consumer builds against only the resolved public artifacts. */
 public final class Installation {
@@ -40,6 +41,15 @@ public final class Installation {
             .build();
     var api = NativeModule.builder().type(type).build();
     var realm = new Realm().nativeGlobal("api", api).nativeModule("host", api);
+    // Exercise hidden classes and invokedynamic from a named consumer as well as the classpath.
+    var eager = new Realm(1_000_000, ExecutionMode.EAGER);
+    eager.exportDouble("doubleIt", x -> 2 * x);
+    var fn = eager.run(Engine.compile("function price(x) {return doubleIt(x) + 2;} price;"));
+    if (eager.bindUnary(fn).applyAsDouble(20) != 42 || eager.compiledCalls() == 0)
+      throw new AssertionError("numeric bytecode linkage");
+    check(
+        eager.run(Engine.compile("const item = {value: 42}; item.value === 42;")),
+        "property linkage");
     var modules =
         Map.of(
             "main",

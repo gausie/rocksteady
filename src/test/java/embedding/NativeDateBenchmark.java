@@ -3,8 +3,8 @@ package embedding;
 import com.sun.management.ThreadMXBean;
 import java.lang.management.ManagementFactory;
 import scriptajav.Engine;
-import scriptajav.NativeModule;
 import scriptajav.Realm;
+import scriptajav.nativeapi.NativeModule;
 
 /** Compare the same JS call sites in separate JVMs using only public embedding interfaces. */
 public final class NativeDateBenchmark {

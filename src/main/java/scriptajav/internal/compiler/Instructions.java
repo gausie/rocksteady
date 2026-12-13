@@ -1,0 +1,123 @@
+package scriptajav.internal.compiler;
+
+import java.util.*;
+
+/** Register instructions and immutable code metadata shared by both bytecode compilers. */
+public final class Instructions {
+  public enum Op {
+    TEMPLATE,
+    IMPORT,
+    SUPER,
+    NEW_TARGET,
+    REGEXP,
+    REBIND,
+    PULL,
+    APPEND,
+    SPREAD,
+    ITER,
+    STEP,
+    REST,
+    ITER_READY,
+    CLOSE,
+    PROPERTY_KEY,
+    COERCE,
+    COPY,
+    VALUE,
+    GET,
+    RESOLVE,
+    SET,
+    INIT,
+    LOCALS,
+    READ_LOCAL,
+    WRITE_LOCAL,
+    ENTER,
+    LEAVE,
+    CLASS,
+    FUNCTION,
+    NAME,
+    CALL,
+    EVAL,
+    CONSTRUCT,
+    TRY,
+    THROW,
+    RESOURCE,
+    DISPOSE,
+    COMPLETE,
+    RESUME,
+    YIELD,
+    RETURN,
+    RESULT,
+    SAVE_ENV,
+    EXIT_LOOP,
+    KEYS,
+    NEXT_KEY,
+    DELETE,
+    JUMP,
+    OPTIONAL,
+    PRESENT,
+    TRUE,
+    MOVE,
+    TYPE_NAME,
+    FALSE,
+    ADD,
+    LESS,
+    PRIVATE_IN,
+    BINARY,
+    UPDATE,
+    UNARY,
+    ARRAY,
+    OBJECT,
+    GETTER,
+    SETTER,
+    DEFINE,
+    PUT,
+    THIS,
+    PROTO,
+    PROPERTY
+  }
+
+  public record Handler(int catcher, String name, int cleanup, int end) {}
+
+  public record Instruction(Op op, int dest, int left, int right, Object data, int offset) {}
+
+  public record Binding(boolean constant, Code function) {}
+
+  public record Code(
+      List<String> params,
+      boolean generator,
+      boolean async,
+      boolean usesArguments,
+      boolean arrow,
+      boolean classInitializer,
+      boolean legacyForTests,
+      Set<String> vars,
+      int registers,
+      List<Instruction> instructions,
+      SourceSpan span) {
+    Code withSpan(SourceSpan span) {
+      return new Code(
+          params,
+          generator,
+          async,
+          usesArguments,
+          arrow,
+          classInitializer,
+          legacyForTests,
+          vars,
+          registers,
+          instructions,
+          span);
+    }
+  }
+
+  public record SourceSpan(String source, int start, int end) {
+    public String text() {
+      return source.substring(start, end);
+    }
+
+    @Override
+    public String toString() {
+      return start + ".." + end;
+    }
+  }
+}

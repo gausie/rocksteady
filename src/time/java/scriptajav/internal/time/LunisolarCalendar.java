@@ -22,7 +22,8 @@ final class LunisolarCalendar {
     try (var reader =
         new BufferedReader(
             new InputStreamReader(
-                LunisolarCalendar.class.getResourceAsStream("/scriptajav/lunisolar.txt"),
+                LunisolarCalendar.class.getResourceAsStream(
+                    "/scriptajav/internal/time/lunisolar.txt"),
                 StandardCharsets.US_ASCII))) {
       String line;
       while ((line = reader.readLine()) != null) {
