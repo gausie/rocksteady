@@ -10,6 +10,7 @@ import scriptajav.Engine.Error;
 import scriptajav.internal.locale.LocaleData;
 import scriptajav.internal.locale.Plural;
 import scriptajav.internal.time.CalendarMath;
+import scriptajav.internal.time.DurationMath;
 import scriptajav.internal.time.TimeZoneId;
 
 /** Locale services backed by the JDK locale data. */
@@ -520,17 +521,17 @@ final class Intl {
     throw type();
   }
 
-  Object localTemporal(Temporal.Value t, Object[] args) {
-    if (t.duration != null)
+  Object localTemporal(TimeValue t, Object[] args) {
+    if (t.duration() != null)
       return new Value(r.objectPrototype, "DurationFormat", arg(args, 0), arg(args, 1))
           .duration(t, null);
     Value formatter = new Value(r.objectPrototype, "DateTimeFormat", arg(args, 0), arg(args, 1));
-    if (t.kind.equals("PlainTime") && formatter.settings.containsKey("dateStyle")
-        || Set.of("PlainDate", "PlainYearMonth", "PlainMonthDay").contains(t.kind)
+    if (t.kind().equals("PlainTime") && formatter.settings.containsKey("dateStyle")
+        || Set.of("PlainDate", "PlainYearMonth", "PlainMonthDay").contains(t.kind())
             && formatter.settings.containsKey("timeStyle")) throw type();
-    if (t.kind.equals("ZonedDateTime")) {
+    if (t.kind().equals("ZonedDateTime")) {
       if (formatter.explicitZone) throw type();
-      formatter.settings.put("timeZone", t.zone.id());
+      formatter.settings.put("timeZone", t.zone().id());
     }
     return formatter.temporalDate(t, null);
   }
@@ -1352,24 +1353,24 @@ final class Intl {
       }
     }
 
-    String temporalDate(Temporal.Value t, List<Obj> parts) {
-      String kind = t.kind;
-      boolean instant = t.epoch != null,
+    String temporalDate(TimeValue t, List<Obj> parts) {
+      String kind = t.kind();
+      boolean instant = t.epoch() != null,
           time = kind.equals("PlainTime"),
           ym = kind.equals("PlainYearMonth"),
           md = kind.equals("PlainMonthDay");
       if ((!instant || kind.equals("ZonedDateTime"))
           && !time
-          && (ym || md || t.cal != CalendarMath.ISO8601)
-          && !t.cal.id.equals(getOption("calendar"))) throw bad();
+          && (ym || md || t.calendar() != CalendarMath.ISO8601)
+          && !t.calendar().id.equals(getOption("calendar"))) throw bad();
       boolean clock = instant || time || kind.equals("PlainDateTime");
 
       Instant point =
           instant
-              ? t.epoch
+              ? t.epoch()
               : (time
-                      ? LocalDate.of(1970, 1, 1).atTime(t.dt.toLocalTime())
-                      : clock ? t.dt : t.dt.toLocalDate().atTime(12, 0))
+                      ? LocalDate.of(1970, 1, 1).atTime(t.dateTime().toLocalTime())
+                      : clock ? t.dateTime() : t.dateTime().toLocalDate().atTime(12, 0))
                   .toInstant(ZoneOffset.UTC);
       Map<String, Object> fields = new LinkedHashMap<>(settings);
       if (!instant) {
@@ -1448,8 +1449,8 @@ final class Intl {
     }
 
     String date(Object x, List<Obj> parts) {
-      if (x instanceof Temporal.Value t) {
-        if (t.kind.equals("Duration") || t.kind.equals("ZonedDateTime")) throw type();
+      if (x instanceof TimeValue t) {
+        if (t.kind().equals("Duration") || t.kind().equals("ZonedDateTime")) throw type();
         return temporalDate(t, parts);
       }
       double d = x == UNDEFINED ? System.currentTimeMillis() : number(x);
@@ -2150,9 +2151,16 @@ final class Intl {
       if (n.contains("Range")) {
         if (x == UNDEFINED || y == UNDEFINED) throw type();
         if (kind.equals("DateTimeFormat")) {
-          if (!(x instanceof Temporal.Value)) x = number(x);
-          if (!(y instanceof Temporal.Value)) y = number(y);
-          Temporal.checkRange(x, y);
+          if (!(x instanceof TimeValue)) x = number(x);
+          if (!(y instanceof TimeValue)) y = number(y);
+          if (x instanceof TimeValue || y instanceof TimeValue) {
+            if (!(x instanceof TimeValue a
+                && y instanceof TimeValue b
+                && a.kind().equals(b.kind())))
+              throw new Error("TypeError", "Invalid Temporal value or receiver");
+            if (a.calendar() != b.calendar())
+              throw new Error("RangeError", "Temporal value out of range");
+          }
         }
         if (kind.equals("NumberFormat")) {
           x = numericPrimitive(x);
@@ -2316,12 +2324,17 @@ final class Intl {
 
     BigInteger[] durationFields(Object input) {
       BigInteger[] fields = new BigInteger[10];
-      double[] raw =
-          input instanceof Temporal.Value t
-              ? t.duration
-              : input instanceof String text ? Temporal.parseDuration(text) : null;
+      double[] raw;
+      try {
+        raw =
+            input instanceof TimeValue t
+                ? t.duration()
+                : input instanceof String text ? DurationMath.parseDuration(text) : null;
+      } catch (DateTimeException ex) {
+        throw new Error("RangeError", "Temporal value out of range");
+      }
       if (raw != null) {
-        for (int i = 0; i < 10; i++) fields[i] = Temporal.exactInteger(raw[i]);
+        for (int i = 0; i < 10; i++) fields[i] = DurationMath.exactInteger(raw[i]);
       } else {
         Obj record = r.requireObject(input);
         boolean any = false;

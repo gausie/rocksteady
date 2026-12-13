@@ -2,6 +2,7 @@ package scriptajav;
 
 import static scriptajav.Engine.*;
 import static scriptajav.internal.time.CalendarMath.ISO8601;
+import static scriptajav.internal.time.DurationMath.*;
 
 import java.math.*;
 import java.time.*;
@@ -26,18 +27,6 @@ final class Temporal {
       "year month week day hour minute second millisecond microsecond nanosecond".split(" ");
   private static final String[] FIELDS =
       "year month day hour minute second millisecond microsecond nanosecond".split(" ");
-  private static final long[] SCALE = {
-    0,
-    0,
-    604800000000000L,
-    86400000000000L,
-    3600000000000L,
-    60000000000L,
-    1000000000L,
-    1000000L,
-    1000L,
-    1
-  };
   private static final BigInteger BILLION = BigInteger.valueOf(1000000000),
       MAX = new BigInteger("8640000000000000000000");
   private static final LocalDate EPOCH = LocalDate.ofEpochDay(0);
@@ -106,7 +95,7 @@ final class Temporal {
     return z.id();
   }
 
-  static final class Value extends Obj {
+  static final class Value extends Obj implements TimeValue {
     final String kind;
     final LocalDateTime dt;
     final TimeZoneId zone;
@@ -114,6 +103,36 @@ final class Temporal {
     final double[] duration;
     CalendarMath cal = ISO8601;
     CalendarMath.Fields cachedFields;
+
+    @Override
+    public String kind() {
+      return kind;
+    }
+
+    @Override
+    public CalendarMath calendar() {
+      return cal;
+    }
+
+    @Override
+    public LocalDateTime dateTime() {
+      return dt;
+    }
+
+    @Override
+    public Instant epoch() {
+      return epoch;
+    }
+
+    @Override
+    public TimeZoneId zone() {
+      return zone;
+    }
+
+    @Override
+    public double[] duration() {
+      return duration;
+    }
 
     Value calendarIs(CalendarMath calendar) {
       if (!kind.equals(TIME) && !kind.equals(INS) && !kind.equals(DUR)) cal = calendar;
@@ -134,14 +153,6 @@ final class Temporal {
       this.zone = zone;
       this.epoch = epoch;
       this.duration = duration;
-    }
-  }
-
-  static void checkRange(Object first, Object second) {
-    if (first instanceof Value || second instanceof Value) {
-      if (!(first instanceof Value a && second instanceof Value b && a.kind.equals(b.kind)))
-        throw type();
-      if (a.cal != b.cal) throw range();
     }
   }
 
@@ -789,11 +800,6 @@ final class Temporal {
     return n == 0 ? 0 : n;
   }
 
-  static BigInteger exactInteger(double n) {
-    if (n >= -0x1p63 && n < 0x1p63) return BigInteger.valueOf((long) n);
-    return new BigDecimal(n).toBigIntegerExact();
-  }
-
   private static int sign(double[] v) {
     for (double x : v) if (x != 0) return (int) Math.signum(x);
     return 0;
@@ -802,7 +808,7 @@ final class Temporal {
   private static BigInteger nanos(double[] v, int start) {
     BigInteger sum = BigInteger.ZERO;
     for (int i = start; i < 10; i++)
-      sum = sum.add(exactInteger(v[i]).multiply(BigInteger.valueOf(SCALE[i])));
+      sum = sum.add(exactInteger(v[i]).multiply(BigInteger.valueOf(nanosPerUnit(i))));
     return sum;
   }
 
@@ -813,44 +819,6 @@ final class Temporal {
         throw range();
     if (nanos(v, 3).abs().compareTo(BILLION.shiftLeft(53)) >= 0) throw range();
     return new Value(r, prototypes.get(DUR), DUR, null, null, null, v);
-  }
-
-  private static final Pattern DURATION =
-      Pattern.compile(
-          "([+-]?)P(?:([0-9]+)Y)?(?:([0-9]+)M)?(?:([0-9]+)W)?(?:([0-9]+)D)?(?:T(?:([0-9]+(?:[.,][0-9]{1,9})?)H)?(?:([0-9]+(?:[.,][0-9]{1,9})?)M)?(?:([0-9]+(?:[.,][0-9]{1,9})?)S)?)?",
-          Pattern.CASE_INSENSITIVE);
-
-  static double[] parseDuration(String text) {
-    double[] v = new double[10];
-    boolean any = false;
-    try {
-      Matcher m = DURATION.matcher(text);
-      if (text.length() > 256 || !m.matches() || text.endsWith("T") || text.endsWith("t"))
-        throw range();
-      int sign = m.group(1).equals("-") ? -1 : 1;
-      boolean fractional = false;
-      for (int i = 0; i < 7; i++) {
-        String raw = m.group(i + 2);
-        if (raw == null) continue;
-        if (fractional) throw range();
-        any = true;
-        BigDecimal n = new BigDecimal(raw.replace(',', '.')).multiply(BigDecimal.valueOf(sign));
-        v[i] = n.toBigInteger().longValueExact();
-        if (n.scale() > 0) {
-          fractional = true;
-          long rest =
-              n.remainder(BigDecimal.ONE).multiply(BigDecimal.valueOf(SCALE[i])).longValueExact();
-          for (int j = i + 1; j < 10; j++) {
-            v[j] = rest / SCALE[j];
-            rest %= SCALE[j];
-          }
-        }
-      }
-      if (!any) throw range();
-    } catch (ArithmeticException e) {
-      throw range();
-    }
-    return v;
   }
 
   private Value durationFrom(Object source, Value prior) {
@@ -952,7 +920,7 @@ final class Temporal {
     }
     Instant displayEpoch = t.epoch;
     if (precision >= 0) {
-      long step = minute ? SCALE[5] : (long) Math.pow(10, 9 - precision);
+      long step = minute ? nanosPerUnit(5) : (long) Math.pow(10, 9 - precision);
       if (k.equals(ZDT)) {
         BigInteger elapsed = BigInteger.valueOf(d.toLocalTime().toNanoOfDay());
         displayEpoch = instant(ns(t.epoch).add(round(elapsed, step, mode).subtract(elapsed)));
@@ -1064,7 +1032,7 @@ final class Temporal {
 
   private static void validateIncrement(int small, long n, boolean instant) {
     if (small > 3) {
-      long max = (instant ? SCALE[3] : SCALE[small - 1]) / SCALE[small];
+      long max = (instant ? nanosPerUnit(3) : nanosPerUnit(small - 1)) / nanosPerUnit(small);
       if (n > max || !instant && n == max || max % n != 0) throw range();
     }
   }
@@ -1072,7 +1040,7 @@ final class Temporal {
   private static double[] balance(BigInteger n, int start) {
     double[] v = new double[10];
     for (int i = start; i < 10; i++) {
-      BigInteger[] pair = n.divideAndRemainder(BigInteger.valueOf(SCALE[i]));
+      BigInteger[] pair = n.divideAndRemainder(BigInteger.valueOf(nanosPerUnit(i)));
       v[i] = pair[0].doubleValue();
       n = pair[1];
     }
@@ -1123,7 +1091,7 @@ final class Temporal {
       Instant epoch = largest(v) > 3 ? t.epoch : t.zone.instant(d);
       return at(k, instant(ns(epoch).add(count)), t.zone).calendarIs(t.cal);
     }
-    BigInteger[] split = count.divideAndRemainder(BigInteger.valueOf(SCALE[3]));
+    BigInteger[] split = count.divideAndRemainder(BigInteger.valueOf(nanosPerUnit(3)));
     if (!k.equals(TIME)) d = d.plusDays(split[0].longValueExact());
     if (!k.equals(DATE) && !k.equals(YM)) d = d.plusNanos(split[1].longValue());
     if (k.equals(YM)) {
@@ -1263,7 +1231,7 @@ final class Temporal {
         balance(
             round(
                 delta.multiply(BigInteger.valueOf(dir)),
-                BigInteger.valueOf(inc).multiply(BigInteger.valueOf(SCALE[small])),
+                BigInteger.valueOf(inc).multiply(BigInteger.valueOf(nanosPerUnit(small))),
                 mode),
             start);
     v[0] = years * dir;
@@ -1330,7 +1298,7 @@ final class Temporal {
                 * stride;
         rest = BigInteger.ZERO;
       } else {
-        BigInteger step = BigInteger.valueOf(SCALE[small]).multiply(BigInteger.valueOf(inc));
+        BigInteger step = BigInteger.valueOf(nanosPerUnit(small)).multiply(BigInteger.valueOf(inc));
         rest = round(rest, step, mode);
         if (rest.abs().compareTo(width) >= 0) {
           days += sign;
@@ -1395,7 +1363,7 @@ final class Temporal {
     if (unit < 0) throw range();
     if (start == null) {
       if (unit < 3 || largest(t.duration) < 3) throw range();
-      return quotient(nanos(t.duration, 3), BigInteger.valueOf(SCALE[unit]));
+      return quotient(nanos(t.duration, 3), BigInteger.valueOf(nanosPerUnit(unit)));
     }
     if (sign(t.duration) == 0) {
       if (unit <= 3 && start.kind.equals(ZDT)) unitPoint(start, unit, 1);
@@ -1404,7 +1372,7 @@ final class Temporal {
     start = midnight(start);
     Value end = shift(start, t.duration, 1, UNDEFINED);
     BigInteger delta = stamp(end).subtract(stamp(start));
-    if (unit >= 4) return quotient(delta, BigInteger.valueOf(SCALE[unit]));
+    if (unit >= 4) return quotient(delta, BigInteger.valueOf(nanosPerUnit(unit)));
     if (delta.signum() == 0) return 0;
     long whole;
     if (unit <= 1) {
@@ -1458,7 +1426,7 @@ final class Temporal {
         balance(
             round(
                 nanos(t.duration, 3),
-                BigInteger.valueOf(SCALE[small]).multiply(BigInteger.valueOf(inc)),
+                BigInteger.valueOf(nanosPerUnit(small)).multiply(BigInteger.valueOf(inc)),
                 mode),
             large));
   }
@@ -1482,7 +1450,7 @@ final class Temporal {
       BigInteger delta = round(sinceStart, span, mode);
       return at(ZDT, instant(start.add(delta)), t.zone).calendarIs(t.cal);
     }
-    long step = Math.multiplyExact(inc, SCALE[small]);
+    long step = Math.multiplyExact(inc, nanosPerUnit(small));
     if (t.kind.equals(INS)) {
       // Instants round on a positive time line, including for dates before 1970.
       String positive =

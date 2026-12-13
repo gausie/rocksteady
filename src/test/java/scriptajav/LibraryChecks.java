@@ -74,6 +74,30 @@ final class LibraryChecks {
               && money.format === money.format && money.format(1234) === '1,234'
               && new Date(123).toTemporalInstant().epochMilliseconds === 123;
             """));
+    eq(
+        true,
+        eval(
+            """
+            const df = new Intl.DurationFormat("en");
+            const fmt = new Intl.DateTimeFormat("en", {year: "numeric"});
+            const d = Temporal.PlainDate.from('2020-01-01');
+            const y = Temporal.PlainDate.from('2021-01-01');
+            function fails(kind, fn) {
+              try { fn(); } catch(e) { return e instanceof kind; }
+              return false;
+            }
+            Object.defineProperty(d, "year", {get(){ throw "observed year"; }});
+            const span = Temporal.Duration.from("PT1.5H");
+            const range = fmt.formatRange(d, y);
+            df.format("PT1.5H") === df.format(span)
+              && df.format(span) === df.format({hours:1, minutes:30})
+              && fails(RangeError, () => df.format("PT1.5H1M"))
+              && fails(RangeError, () => Temporal.Duration.from("PT1.5H1M"))
+              && fmt.format(d) === "2020" && range.includes("2020") && range.includes("2021")
+              && fails(TypeError, () => fmt.formatRange(d, 0))
+              && fails(TypeError, () => fmt.formatRange(d, Temporal.PlainTime.from("01:00")))
+              && fails(RangeError, () => fmt.formatRange(d, y.withCalendar("gregory")));
+            """));
     var related = new Engine.Realm();
     related.export("createRealm", args -> related.createRelatedRealm());
     eq(
