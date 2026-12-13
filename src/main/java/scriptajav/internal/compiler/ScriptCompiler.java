@@ -37,8 +37,8 @@ public final class ScriptCompiler extends Lexer {
   private static final Set<String> RESERVED =
       Set.of(
           ("break case catch class const continue debugger default delete do else enum export"
-               + " extends false finally for function if import in instanceof let new null return"
-               + " super switch this throw true try typeof var void while with yield await")
+                  + " extends false finally for function if import in instanceof let new null return"
+                  + " super switch this throw true try typeof var void while with yield await")
               .split(" "));
   private final InstructionBuilder scriptBuilder = new InstructionBuilder();
   InstructionBuilder builder = scriptBuilder;

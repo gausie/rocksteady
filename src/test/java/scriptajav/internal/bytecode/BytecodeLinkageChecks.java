@@ -1,6 +1,5 @@
 package scriptajav.internal.bytecode;
 
-
 import java.lang.invoke.MethodHandles;
 import scriptajav.internal.compiler.Instructions.Op;
 

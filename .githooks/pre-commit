@@ -1,0 +1,23 @@
+#!/usr/bin/env python3
+"""Check the index without changing staged or unstaged Java edits."""
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+paths = subprocess.check_output([
+    'git', 'diff', '--cached', '--name-only', '--diff-filter=ACMRT', '-z',
+    '--', ':(glob)src/*/java/**/*.java', 'src/standalone/module-info.java',
+    ':(glob)examples/**/*.java', ':(glob)tools/**/*.java',
+])
+if not paths:
+    sys.exit(0)
+
+Path('build/tmp').mkdir(parents=True, exist_ok=True)
+with tempfile.TemporaryDirectory(dir='build/tmp', prefix='staged-java-') as staged:
+    subprocess.run(['git', 'checkout-index', '-z', '--stdin', f'--prefix={staged}/'],
+                   input=paths, check=True)
+    result = subprocess.run(['./gradlew', '-q', 'preCommit', f'-PstagedJavaDir={staged}'])
+    if result.returncode:
+        sys.exit('Java check failed. For formatting issues, run ./gradlew spotlessApply '
+                 'and stage the intended changes again.')

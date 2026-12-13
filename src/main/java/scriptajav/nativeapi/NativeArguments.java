@@ -1,6 +1,5 @@
 package scriptajav.nativeapi;
 
-
 import static scriptajav.internal.runtime.Values.arg;
 
 /** Strict conversions. Missing values are undefined. Numbers are never silently truncated. */

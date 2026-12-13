@@ -2,7 +2,27 @@ import java.nio.file.Files
 
 plugins {
     id 'application'
+    id 'com.diffplug.spotless' version '8.10.3'
     id 'maven-publish'
+}
+
+spotless {
+    java {
+        def staged = providers.gradleProperty('stagedJavaDir')
+        if (staged.present) {
+            target fileTree(staged.get()) { include '**/*.java' }
+        } else {
+            target 'src/*/java/**/*.java', 'src/standalone/module-info.java',
+                   'examples/**/*.java', 'tools/**/*.java'
+        }
+        googleJavaFormat('1.36.1')
+    }
+}
+
+tasks.register('preCommit') {
+    group = 'verification'
+    description = 'Check Java formatting before committing.'
+    dependsOn 'spotlessJavaCheck'
 }
 
 allprojects {

@@ -332,10 +332,19 @@ The `3x5-jvm` protocol adds the extra modes. Warm timings exclude compilation. T
 
 Run `./gradlew classes && tools/file-benchmarks` to measure the two invoice files. Each commit measures six fresh Java processes per language and cache state, including process startup, file I/O, parsing, compilation, execution, output validation and exit. The dashboard shows the medians in milliseconds. The cache can cost more than regeneration on small scripts. The benchmark uses the Java executable on PATH and the compiled class directory.
 
-## Commit measurements
+## Commit hooks
 
-After checking out Test262 as above, enable the local hook with
+After checking out Test262 as above, enable both hooks with
 `git config --local core.hooksPath .githooks`. Requires Python 3, Git, tar and JDK 25.
+
+Before each commit, Spotless checks the staged versions of changed Java files.
+The hook leaves the index and working tree untouched and skips commits without
+Java changes. Run `./gradlew preCommit` to check all Java sources or
+`./gradlew spotlessApply` to format the working tree. Review the diff and
+stage the intended edits again before committing.
+
+### Commit measurements
+
 Each commit runs checks, the full suite inventory and all benchmarks on a clean archive of HEAD. Run `tools/track` to retry or replace the current measurement.
 Read summaries with `git log --show-notes=metrics` and inspect per-variant results with
 `gzip -dc "$(git rev-parse --git-dir)/metrics/$(git rev-parse HEAD)/suite.tsv.gz"`.
