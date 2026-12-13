@@ -11,7 +11,11 @@ import zipfile
 
 parser = argparse.ArgumentParser()
 parser.add_argument('--preview', action='store_true', help='package and test the limited preview')
+parser.add_argument('--verify-modes', action='store_true',
+                    help='repeat the Test262 gate with tiered, generic, eager and component runtimes')
 args = parser.parse_args()
+if args.verify_modes and not args.preview:
+    parser.error('--verify-modes requires --preview')
 
 def git(*args):
     return subprocess.check_output(['git', *args], text=True).strip()
@@ -67,7 +71,7 @@ if profile:=summary.get('compatibility'):
     lines.extend(['','Strict compatibility is reported separately from the upstream release gate.'])
     for name,metric in profile.items():
         lines.append(f"- {name.title()} passed {metric['passes']:,} of {metric['variants']:,} ({metric['percent']:.2f}%), including {metric['adapted']} additional passes with test-only compatibility support and {metric['excluded']} exclusions from the denominator.")
-if summary.get('global_helper'):
+if summary.get('compatibility') or summary.get('global_helper'):
     lines.extend(['','Compatibility reruns enable limited non-strict behavior for dynamic code and reviewed dependencies. Normal execution stays strict.'])
 if negative_counts:
     lines.extend(['',f"Successful variants include {negative_counts['parse']:,} parse, {negative_counts['resolution']:,} resolution and {negative_counts['runtime']:,} runtime negatives. The preview includes the individual cases in `verified-negative.tsv.gz`."])
@@ -79,6 +83,13 @@ lines.extend(['','## Fresh process startup','','| Language | Cache off | Empty |
 for lang in ('js','ts'):
     values = summary['file_startup']['median_ms']
     lines.append('| '+lang.upper()+' | '+' | '.join(str(values.get(lang+'_'+mode,'—'))+' ms' for mode in ('off','empty','reuse','aot'))+' |')
+jars = summary['jar_bytes']
+if 'artifacts' in jars:
+    lines.extend(['', '## Compressed JAR sizes', '', '| Artifact | Bytes |', '| --- | ---: |'])
+    lines.extend(f'| `{name}` | {size:,} |' for name, size in jars['artifacts'].items())
+    lines.extend(['', '| Installation | Bytes |', '| --- | ---: |'])
+    lines.extend(f'| {name} | {size:,} |' for name, size in jars['installations'].items())
+    lines.extend(['', 'Results above cover the standalone engine. Reduced installations have separate smoke checks.'])
 lines.extend(['','## Inventory by directory','','| Area | Passed | Total |','| --- | ---: | ---: |'])
 for key, results in sorted(by_area.items()):
     lines.append(f"| {key} | {results['harness-pass']} | {sum(results.values())} |")
@@ -93,10 +104,34 @@ if any(key.startswith('runner-') for key in counts):
     raise SystemExit('Investigate runner errors before packaging')
 with tempfile.TemporaryDirectory() as tmp:
     subprocess.run(['tar','-xf','-','-C',tmp],input=subprocess.check_output(['git','archive',sha]),check=True)
-    subprocess.run(['./gradlew','-q','check','distZip'],cwd=tmp,check=True)
-    archive, = (Path(tmp)/'build/distributions').glob('*.zip')
+    project = Path(tmp)
+    if args.verify_modes:
+        if git('-C','test262','rev-parse','HEAD') != summary['test262'] or git('-C','test262','status','--porcelain'):
+            raise SystemExit('Expected a clean Test262 checkout at ' + summary['test262'])
+        (project/'test262').symlink_to(Path('test262').resolve())
+    tasks = ['check','installDist','distZip','publish','jarSizes']
+    if args.verify_modes:
+        tasks.extend(['conformance','verifyGeneric','verifyEager','verifyComponents'])
+    subprocess.run(['./gradlew','-q',*tasks],cwd=tmp,check=True)
+    build = project/'build'
+    if json.loads((build/'jar-sizes.json').read_text()) != jars:
+        raise SystemExit('Rebuilt JAR sizes differ from the tracked sizes')
+    if args.verify_modes:
+        for file, evidence in [('suite.tsv','suite.tsv.gz'),('suite.tsv.negative.tsv','verified-negative.tsv.gz'),
+                               ('suite.tsv.profile.tsv','strict-profile.tsv.gz')]:
+            with gzip.open(metrics/evidence) as f:
+                if f.read() != (build/file).read_bytes():
+                    raise SystemExit(file+' differs from the tracked run')
+        lines.extend(['','Tiered, generic, eager and complete component results match the recorded suite, compatibility and negative evidence.'])
+        report.write_text('\n'.join(lines)+'\n')
+        print(lines[-1], flush=True)
+    subprocess.run(['tools/verify-distributions'],cwd=tmp,check=True)
+    subprocess.run(['tools/train-aot'],cwd=tmp,check=True)
+    archive, = (build/'distributions').glob('*.zip')
     with zipfile.ZipFile(archive,'a') as bundle:
-        bundle.write(report,archive.stem+'/QUALIFICATION.md')
+        mode = bundle.getinfo(archive.stem+'/bin/scriptajav').external_attr >> 16
+        if not mode & 0o100:
+            raise SystemExit('The ZIP launcher is missing its executable bit')
         bundle.write(metrics/'summary.json',archive.stem+'/metrics.json')
         bundle.write(metrics/'suite.tsv.gz',archive.stem+'/suite.tsv.gz')
         if 'compatibility' in summary:
@@ -109,11 +144,36 @@ with tempfile.TemporaryDirectory() as tmp:
         result=subprocess.run(command,cwd=dist,input=source,text=True,capture_output=True,timeout=30,check=True)
         if result.stdout.strip()!=expected:
             raise SystemExit(f'{command} produced {result.stdout!r}')
+    jar, = (build/'libs').glob('*.jar')
+    installed = build/'install/scriptajav'
+    for folder in (installed, dist):
+        bundled, = (folder/'lib').glob('*.jar')
+        if jar.read_bytes() != bundled.read_bytes():
+            raise SystemExit('The CLI must contain the standalone JAR')
+    if (build/'aot/scriptajav.jar').read_bytes() != jar.read_bytes():
+        raise SystemExit('The startup cache must use the standalone JAR')
     for ext in ['js','ts']:
-        verify(['sh','bin/scriptajav','examples/invoice.'+ext],'108')
+        example = 'examples/invoice.'+ext
+        verify(['sh','bin/scriptajav',example],'108')
+        verify([installed/'bin/scriptajav',example],'108')
+        verify(['java','-jar',jar,example],'108')
+        verify([project/'tools/run-aot',example],'108')
     verify(['sh','bin/scriptajav','examples/counter.js'],'41\n42\n43')
     verify(['sh','bin/scriptajav'],'42','Promise.resolve(42).then(print); undefined;')
     verify(['java','--class-path','lib/*','examples/Embed.java'],'42')
+    lines.extend(['', '## Local preview checks', '',
+                  'All five installations passed in fresh JVMs with Gradle module metadata and again with Maven POMs.',
+                  'The standalone JAR, installed CLI, ZIP and JDK startup cache ran the JS and TS invoices.',
+                  'The ZIP also passed the Java embedding, counter and standard input examples.'])
+    report.write_text('\n'.join(lines)+'\n')
+    with zipfile.ZipFile(archive,'a') as bundle:
+        bundle.write(report,archive.stem+'/QUALIFICATION.md')
     target = out / (archive.stem+'-'+sha[:10]+'.zip')
     target.write_bytes(archive.read_bytes())
-    print('Verified local preview',target)
+    repo = out / (archive.stem+'-'+sha[:10]+'-repository.zip')
+    with zipfile.ZipFile(repo,'w',zipfile.ZIP_DEFLATED) as bundle:
+        for file in sorted((build/'repository').rglob('*')):
+            if file.is_file():
+                bundle.write(file,file.relative_to(build))
+        bundle.write(report,'QUALIFICATION.md')
+    print('Verified local preview',target,repo)

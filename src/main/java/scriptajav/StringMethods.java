@@ -66,6 +66,19 @@ final class StringMethods {
 
   private static final int LIMIT = 16_777_216;
 
+  // Even without Intl, canonically equivalent strings must compare equal.
+  private static int compareCanonical(String left, String right) {
+    if (left.equals(right)) return 0;
+    if (asciiOnly(left) && asciiOnly(right)) return left.compareTo(right);
+    return Normalizer.normalize(left, Normalizer.Form.NFC)
+        .compareTo(Normalizer.normalize(right, Normalizer.Form.NFC));
+  }
+
+  private static boolean asciiOnly(String value) {
+    for (int i = 0; i < value.length(); i++) if (value.charAt(i) >= 128) return false;
+    return true;
+  }
+
   // Lithuanian uppercasing removes dot above after a soft-dotted starter.
   private static String withoutLithuanianDots(String s) {
     BitSet soft = UnicodeProperties.lookup("Soft_Dotted").characters();
@@ -204,7 +217,7 @@ final class StringMethods {
               case "localeCompare" ->
                   Libraries.INTL != null
                       ? r.international().compare(s, string(first), args)
-                      : (double) s.compareTo(string(first));
+                      : (double) compareCanonical(s, string(first));
               case "trim", "trimStart", "trimEnd" ->
                   trim(s, !name.equals("trimEnd"), !name.equals("trimStart"));
               case "concat" -> {

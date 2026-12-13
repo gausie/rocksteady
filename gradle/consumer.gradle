@@ -1,0 +1,48 @@
+// Copied into a fresh build by tools/verify-distributions. Each project resolves
+// just the dependency an embedder would declare for its installation.
+def profiles = [
+    standalone: ['scriptajav'],
+    core: ['scriptajav-core'],
+    intl: ['scriptajav-intl'],
+    temporal: ['scriptajav-temporal'],
+    both: ['scriptajav-intl', 'scriptajav-temporal']
+]
+
+subprojects {
+    apply plugin: 'java'
+    java { toolchain { languageVersion = JavaLanguageVersion.of(25) } }
+    sourceSets.main.java.srcDirs = [rootProject.file('src')]
+
+    def requested = profiles[project.name]
+    def release = providers.gradleProperty('release').get()
+    def metadata = providers.gradleProperty('metadata').get()
+    repositories {
+        maven {
+            url = rootProject.file('repository')
+            metadataSources {
+                if (metadata == 'pom') {
+                    mavenPom()
+                    ignoreGradleMetadataRedirection()
+                } else gradleMetadata()
+            }
+        }
+    }
+    dependencies {
+        requested.each { implementation "org.scriptajav:${it}:${release}" }
+    }
+
+    def full = name == 'standalone'
+    def intl = full || requested.contains('scriptajav-intl')
+    def temporal = full || requested.contains('scriptajav-temporal')
+    def expected = requested + (!full && (intl || temporal) ? ['scriptajav-core', 'scriptajav-time'] : [])
+    tasks.register('verify', JavaExec) {
+        mainClass = 'embedding.Installation'
+        classpath = sourceSets.main.runtimeClasspath
+        args intl, temporal
+        doFirst {
+            def actual = configurations.runtimeClasspath.files*.name.sort()
+            def required = expected.collect { "${it}-${release}.jar".toString() }.sort()
+            if (actual != required) throw new GradleException("${path} resolved ${actual}, expected ${required}")
+        }
+    }
+}

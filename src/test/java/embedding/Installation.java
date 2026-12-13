@@ -1,5 +1,6 @@
 package embedding;
 
+import java.util.ArrayList;
 import java.util.Map;
 import scriptajav.Engine;
 import scriptajav.NativeModule;
@@ -53,6 +54,43 @@ public final class Installation {
     check(realm.run(Engine.compile(globals)), "globals");
     check(
         realm.run(Engine.compile("new ShadowRealm().evaluate(`" + globals + "`)")), "shadow realm");
+    check(
+        new Engine.Realm()
+            .run(
+                Engine.compile(
+                    """
+                    const hasIntl = %b;
+                    // Replacing the global does not change the installed locale algorithms.
+                    if (hasIntl) delete globalThis.Intl;
+                    else globalThis.Intl = {};
+                    const locales = {}, options = {};
+                    function inspect(...args) {
+                      if (!hasIntl) return args.length === 0;
+                      return args.length === 2 && args[0] === locales && args[1] === options;
+                    }
+                    Number.prototype.toLocaleString = inspect;
+                    const object = {toLocaleString: inspect};
+                    [object, null, object].toLocaleString(locales, options, 1) === 'true,,true'
+                      && new Uint8Array(2).toLocaleString(locales, options, 1) === 'true,true'
+                      && [{toLocaleString(...args) {return args.length;}}].toLocaleString()
+                           === (hasIntl ? '2' : '0');
+                    """
+                        .formatted(intl))),
+        "array and typed array locale arguments");
+    var calls = new ArrayList<Object[]>();
+    realm.export("inspectLocale", values -> calls.add(values));
+    check(
+        realm.run(
+            Engine.compile(
+                """
+                const item = {toLocaleString: inspectLocale};
+                [item, item].toLocaleString('en', {}) === 'true,true';
+                """)),
+        "host locale calls");
+    if (calls.size() != 2
+        || calls.get(0) == calls.get(1)
+        || calls.stream().anyMatch(values -> values.length != (intl ? 2 : 0)))
+      throw new AssertionError("host locale arguments");
     check(realm.run(Engine.compile("/\\p{Script=Greek}/u.test('α')")), "core Unicode data");
     check(
         realm.run(
@@ -76,6 +114,9 @@ public final class Installation {
                       && (1234n).toLocaleString('de') === '1234'
                       && 'i'.toLocaleUpperCase('tr') === 'I' && 'I'.toLocaleLowerCase('tr') === 'i'
                       && 'Z'.localeCompare('a') < 0 && 'a'.localeCompare('a') === 0
+                      && 'o\\u0308'.localeCompare('ö') === 0
+                      && 'A\\u030a'.localeCompare('B') === 'Å'.localeCompare('B')
+                      && '①'.localeCompare('1') !== 0
                       && d.toLocaleString() === d.toString()
                       && d.toLocaleDateString() === d.toDateString()
                       && d.toLocaleTimeString() === d.toTimeString()

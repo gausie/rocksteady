@@ -60,8 +60,37 @@ public final class LibraryBench {
     }
   }
 
+  // Runs on either the standalone JAR or core, including releases before the fallback fixes.
+  private static void localeMethods() {
+    var realm = new Engine.Realm();
+    realm.run(
+        Engine.compile(
+            """
+            const obj = {toLocaleString() { return 'x'; }};
+            const arr = [obj, obj, obj];
+            function join(x) { return arr.toLocaleString('en-US', x); }
+            function ascii(s) { return s.localeCompare('beta'); }
+            function unicode(s) { return s.localeCompare('ö'); }
+            """));
+    for (String name : List.of("join", "ascii", "unicode")) {
+      var fn = realm.run(Engine.compile(name + ";"));
+      Object input =
+          switch (name) {
+            case "join" -> Engine.UNDEFINED;
+            case "ascii" -> "alpha";
+            default -> "o\u0308";
+          };
+      measure(name, 13000, () -> realm.call(fn, input));
+    }
+  }
+
   public static void main(String[] args) {
     String family = args[0];
+    if (family.equals("Locale")) {
+      localeMethods();
+      System.out.println(output);
+      return;
+    }
     if (args.length > 1 && args[1].equals("--instances")) {
       instances(family);
       System.out.println(output);

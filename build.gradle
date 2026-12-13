@@ -172,7 +172,7 @@ tasks.register('jarSizes') {
 distributions {
     main {
         contents {
-            from('README.md', 'PLAN.md', 'COVERAGE.md')
+            from('README.md', 'PLAN.md', 'COVERAGE.md', 'LIBRARY_BENCHMARKS.md')
             from('examples') { into 'examples' }
         }
     }

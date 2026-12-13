@@ -1,0 +1,146 @@
+#!/usr/bin/env python3
+"""Check the local publications, then build clean consumers using each metadata format."""
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import zipfile
+
+root = Path(__file__).resolve().parents[1]
+repository = root / 'build/repository'
+group = repository / 'org/scriptajav'
+size_file = root / 'build/jar-sizes.json'
+if not size_file.exists() or not (group / 'scriptajav').is_dir():
+    raise SystemExit('Run ./gradlew publish jarSizes before checking the local repository.')
+sizes = json.loads(size_file.read_text())
+profiles = {
+    'standalone': ['scriptajav'],
+    'core': ['scriptajav-core'],
+    'intl': ['scriptajav-core', 'scriptajav-intl', 'scriptajav-time'],
+    'temporal': ['scriptajav-core', 'scriptajav-temporal', 'scriptajav-time'],
+    'both': ['scriptajav-core', 'scriptajav-intl', 'scriptajav-temporal', 'scriptajav-time'],
+}
+names = ['scriptajav', *profiles['both']]
+versions = [p.name for p in (group / 'scriptajav').iterdir() if p.is_dir()]
+if len(versions) != 1:
+    raise SystemExit('Expected one clean preview repository. Run ./gradlew clean publish jarSizes.')
+release = versions[0]
+jars = {name: group / name / release / f'{name}-{release}.jar' for name in names}
+
+
+def require(condition, problem):
+    if not condition:
+        raise SystemExit(problem)
+
+
+def consumer(metadata):
+    with tempfile.TemporaryDirectory() as tmp:
+        project = Path(tmp)
+        (project / 'src').mkdir()
+        shutil.copy(root / 'src/test/java/embedding/Installation.java', project / 'src')
+        shutil.copy(root / 'gradle/consumer.gradle', project / 'build.gradle')
+        for name in profiles:
+            (project / name).mkdir()
+        (project / 'settings.gradle').write_text("rootProject.name = 'consumer'\n" +
+            ''.join(f"include '{name}'\n" for name in profiles))
+        for jar in jars.values():
+            folder = project / 'repository' / jar.parent.relative_to(repository)
+            folder.mkdir(parents=True)
+            shutil.copy(jar, folder)
+            shutil.copy(jar.with_suffix('.' + metadata), folder)
+        subprocess.run([root / 'gradlew', '--offline', '-q', '-p', project, 'verify',
+                        '-Prelease=' + release, '-Pmetadata=' + metadata], check=True)
+    print(f'Passed {len(profiles)} consumer projects using .{metadata} metadata', flush=True)
+
+
+def inspect():
+    require(set(repository.rglob('*.jar')) == set(jars.values()), 'Unexpected or missing published JARs')
+    require((root / 'build/libs' / jars['scriptajav'].name).read_bytes() == jars['scriptajav'].read_bytes(),
+            'Published standalone JAR differs from the CLI build')
+    actual = {name: jar.stat().st_size for name, jar in jars.items()}
+    require(actual == sizes['artifacts'] and actual['scriptajav'] == sizes['Scriptajav'],
+            'Published JARs do not match jarSizes')
+    for profile, members in profiles.items():
+        require(sum(actual[n] for n in members) == sizes['installations'][profile],
+                'Incorrect JAR total for ' + profile)
+    entries = {}
+    for name, jar in jars.items():
+        part = name.removeprefix('scriptajav-') if name != 'scriptajav' else 'standalone'
+        with zipfile.ZipFile(jar) as z:
+            require(len(z.namelist()) == len(set(z.namelist())), 'Duplicate entry in ' + name)
+            manifest = z.read('META-INF/MANIFEST.MF').decode().splitlines()
+            require('Implementation-Title: ' + name in manifest and
+                    'Implementation-Version: ' + release in manifest, 'Mismatched manifest in ' + name)
+            if part in ('standalone', 'core'):
+                require('Main-Class: scriptajav.Main' in manifest, 'Missing CLI entry point in ' + name)
+            require(z.read('META-INF/scriptajav/components').decode().strip() == f'{part} {release}',
+                    'Mismatched descriptor in ' + name)
+            if part != 'temporal':
+                require(z.read('UNICODE-LICENSE.txt') == (root / 'src/main/resources/UNICODE-LICENSE.txt').read_bytes(),
+                        'Missing or stale notice in ' + name)
+            entries[part] = {k: z.read(k) for k in z.namelist() if not k.endswith('/')
+                             and k not in {'META-INF/MANIFEST.MF', 'META-INF/scriptajav/components', 'UNICODE-LICENSE.txt'}}
+    merged = {}
+    for part in ('core', 'intl', 'temporal', 'time'):
+        for path, contents in entries[part].items():
+            require(path not in merged, 'Repeated component entry ' + path)
+            merged[path] = contents
+            if path.startswith(('scriptajav/Intl', 'scriptajav/internal/locale/')):
+                owner = 'intl'
+            elif path.startswith('scriptajav/Temporal'):
+                owner = 'temporal'
+            elif path.startswith(('scriptajav/TimeValue', 'scriptajav/internal/time/')) or path in (
+                    'scriptajav/zones.txt', 'scriptajav/lunisolar.txt'):
+                owner = 'time'
+            elif path.endswith('.txt'):
+                owner = 'intl'
+            else:
+                owner = 'core'
+            require(part == owner, f'{path} packaged in {part} instead of {owner}')
+    require(entries['standalone'] == merged, 'Standalone contents differ from the components')
+    for folder in ('main', 'intl', 'time'):
+        resources = root / 'src' / folder / 'resources'
+        for source in (resources / 'scriptajav').rglob('*'):
+            if source.is_file():
+                require(merged.get(source.relative_to(resources).as_posix()) == source.read_bytes(),
+                        'Missing or stale resource ' + str(source))
+    for name, members in {**profiles, 'time': ['scriptajav-time']}.items():
+        files = [str(jars[n]) for n in members]
+        result = subprocess.check_output(['jdeps', '--missing-deps', '--class-path', os.pathsep.join(files),
+                                          *files], text=True)
+        require(not result.strip(), name + ' has unresolved dependencies\n' + result)
+    print('JAR contents, notices, dependencies and installed sizes verified', flush=True)
+
+
+def broken_installs():
+    core, intl, time, temporal = (jars['scriptajav-' + part] for part in ('core', 'intl', 'time', 'temporal'))
+
+    def reject(files, message):
+        cp = os.pathsep.join(map(str, files))
+        result = subprocess.run(['java', '-cp', cp, 'scriptajav.Main'], input='42;', text=True,
+                                capture_output=True, timeout=15)
+        require(result.returncode and message in result.stderr, f'Expected {message} from {cp}\n{result.stderr}')
+
+    reject([jars['scriptajav'], core], 'standalone JAR or component JARs')
+    reject([core, jars['scriptajav']], 'standalone JAR or component JARs')
+    reject([core, intl], 'missing scriptajav-time')
+    reject([core, temporal], 'missing scriptajav-time')
+    with tempfile.TemporaryDirectory() as tmp:
+        extra = Path(tmp) / 'extra.jar'
+        shutil.copy(core, extra)
+        reject([extra, core], 'duplicate core')
+        descriptor = 'META-INF/scriptajav/components'
+        for content, message in [('time wrong-version', 'mixed versions'), ('broken', 'bad descriptor'),
+                                 (f'intl {release}', 'missing factory for scriptajav-intl')]:
+            with zipfile.ZipFile(extra, 'w') as jar:
+                jar.writestr(descriptor, content)
+            reject([core, time, extra], message)
+    print('Broken installations rejected', flush=True)
+
+
+inspect()
+broken_installs()
+for metadata in ('module', 'pom'):
+    consumer(metadata)

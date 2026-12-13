@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare revisions or standalone JARs in alternating, independent JVMs."""
+"""Compare revisions or JARs in alternating, independent JVMs."""
 import argparse
 import io
 import json
@@ -12,7 +12,7 @@ import tarfile
 import tempfile
 
 parser = argparse.ArgumentParser(description=__doc__)
-calls = ['Math','JSON','Temporal','Intl','Object','Date','Map','RegExp','Uint8Array','Array','String','Number']
+calls = ['Math','JSON','Temporal','Intl','Locale','Object','Date','Map','RegExp','Uint8Array','Array','String','Number']
 instances = ['Date','Temporal','Intl','Map','Set','WeakMap','WeakSet','DisposableStack','AsyncDisposableStack']
 parser.add_argument('family', choices=sorted(set(calls + instances)))
 parser.add_argument('before')
@@ -57,7 +57,8 @@ with tempfile.TemporaryDirectory() as root:
     paths = [build(where,rev) for where,rev in zip(dirs,versions)]
     rows = [[],[]]
     # First-touch costs can land in different samples when allocations change.
-    heap = ['-Xms64m', '-Xmx64m', '-XX:+AlwaysPreTouch'] if args.instances else ['-Xms256m', '-Xmx512m']
+    compact = args.instances or args.family == 'Locale'
+    heap = ['-Xms64m', '-Xmx64m', '-XX:+AlwaysPreTouch'] if compact else ['-Xms256m', '-Xmx512m']
     for turn in range(args.forks):
         for i in ([0,1] if turn%2==0 else [1,0]):
             out = subprocess.check_output(['java',*heap,f'-Dscriptajav.benchWarmup={args.warmup}','-cp',paths[i],

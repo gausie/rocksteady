@@ -3633,7 +3633,12 @@ public final class Engine {
         Object value = read(source, Long.toString(i));
         if (value == UNDEFINED || value == null) continue;
         Object fn = read(box(value), "toLocaleString", value);
-        out.append(string(invokeCallback(fn, value, arg(args, 0), arg(args, 1))));
+        // Only ECMA-402 forwards locales and options. Host callbacks own their varargs.
+        Object[] params;
+        if (Libraries.INTL != null) params = new Object[] {arg(args, 0), arg(args, 1)};
+        else if (fn instanceof Host) params = new Object[0];
+        else params = NO_ARGUMENTS;
+        out.append(string(invokeCallback(fn, value, params)));
         if (out.length() > 16777216) throw new Error("RangeError", "String length limit");
       }
       return out.toString();
