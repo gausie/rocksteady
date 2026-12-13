@@ -137,6 +137,8 @@ The identity cache holds weak references. Keeping only the Java payload allows t
 
 **Frequent construction.** If you control the Java class, it can extend [`NativeObject`](src/main/java/scriptajav/NativeObject.java). This adds one field for a weak link to the first wrapper, avoiding the identity hash and table lookup when constructing new instances. Additional realms and registrations can use the ordinary identity index. The constructor, methods, `ctx.wrap` and lifetime rules stay the same. Classes with another superclass and Java records can use the regular API unchanged. Compare [LinkedDate](src/test/java/embedding/LinkedDate.java) and [MyNativeDate](src/test/java/embedding/MyNativeDate.java).
 
+Existing bindings compiled against `NativeType.Payload` continue to load. That name is deprecated and now extends `NativeObject`. Use `NativeObject` for new bindings.
+
 Function and method overloads use exact argument counts. A function registered without a count accepts any arity. Typed readers reject incompatible values, including fractional or out-of-range integers. Use `throw ctx.typeError(message)` for a public diagnostic. Other Java exceptions become a generic guest error. Exported values are read-only, and a property is writable only when its setter is registered. Callbacks determine which operations are available. No Java reflection bridge is installed.
 
 ## Application compatibility

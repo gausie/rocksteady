@@ -32,6 +32,7 @@ final class NativeChecks {
   static void run() {
     identity(() -> new Counter(1));
     identity(Linked::new);
+    identity(Legacy::new);
     concurrentWrap();
     properties();
     var json = Engine.compile("JSON.parse;");
@@ -256,6 +257,9 @@ final class NativeChecks {
     if (second.run(Engine.compile("api.shared()")) == exports.get("item"))
       throw new AssertionError("shared native identity across realms");
   }
+
+  @SuppressWarnings("deprecation")
+  private static final class Legacy extends NativeType.Payload {}
 
   private static final class Linked extends NativeObject implements Cloneable {
     Linked copy() throws CloneNotSupportedException {

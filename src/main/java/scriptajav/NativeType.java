@@ -8,6 +8,15 @@ import scriptajav.NativeModule.*;
 
 /** A host type is identified by this registration, independently of the Java class. */
 public final class NativeType<T> {
+  /**
+   * @deprecated Extend {@link NativeObject} in new bindings. Kept for clients compiled against the
+   *     original nested class.
+   */
+  @Deprecated
+  public abstract static class Payload extends NativeObject {
+    protected Payload() {}
+  }
+
   @FunctionalInterface
   public interface Method<T> {
     Object call(T receiver, Context context, Arguments arguments) throws Exception;
