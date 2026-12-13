@@ -52,7 +52,7 @@ for engine,unit,workload,ns in re.findall(r'(\w+) round \d+ (bytes|ns)/(\w+) (\d
     if workload != 'order':
         engine += '_' + workload
     (timings if unit=="ns" else allocations)[engine].append(int(ns))
-for access in ('arrayRead','stringRead','typedRead','keyRead'):
+for access in ('arrayRead','stringRead','typedRead','keyRead','callOnly','loopRead'):
     name='Scriptajav_'+access
     if len(timings[name])!=15 or len(allocations[name])!=15:
         raise SystemExit('Incomplete indexed read benchmark '+name)

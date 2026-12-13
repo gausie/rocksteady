@@ -8,6 +8,7 @@ Run from the repository root with HotSpot JDK 25, Python 3.12+ and the Rhino
 tools/compilation/run --quick
 tools/compilation/run
 tools/compilation/run --revision HEAD~1 --only cold replay file --forks 7
+tools/compilation/run --only programs
 tools/compilation/run --only same unique realms closures specialized
 ```
 
@@ -40,6 +41,26 @@ many different functions can behave differently.
   from a new JVM. Check the recorded hits and misses. Parsing still runs on
   cache hits. These timings include file I/O with the OS file cache in play.
 
+## Generated JS and TS programs
+
+The programs group rotates Scriptajav JS, Scriptajav TS and interpreted
+Rhino JS through five fresh JVMs each. Every process checks the first
+result and ten replays. Compare in-process timings here. A separate JS
+process counts hidden class loads across the same eleven executions.
+
+- **Invoices** generates 1,024 pairs of uniquely named functions from
+  `examples/invoice.js` and its TypeScript equivalent. Every execution
+  redefines all functions and invokes each rule once. The sum is 110,592.
+  This stresses short-lived functions and specialisation decisions.
+- **Lines** builds 4,096 objects and totals their varying prices, quantities
+  and discounts in a loop. The generator independently calculates the answer.
+  This exercises literal parsing, allocation, property access and loop scopes.
+
+The dashboard also tracks steady-state costs in the ordinary benchmark
+forks. Compare **Call without read** with **Array index** for the cost of
+calling a two-argument function from Java. **64 array reads in JS** measures
+one call that loops, reads alternating indices and sums the results.
+
 ## What stays alive?
 
 Each stress case runs once in a separate JVM with a 256 MiB heap limit,
@@ -56,6 +77,7 @@ class loading and unloading logs for Scriptajav's hidden classes.
 | realms | 10,000 realms | Running a shared script and discarding each realm |
 | closures | 2,000,000 functions | Creating a fresh function and calling it once in a long-lived realm |
 | specialized | 10,000 functions | Forcing numeric specialization with `bindUnary`, checking compiled calls and discarding each binding |
+| constants | 10,000 functions | Changing a literal in each specialized method to exercise eviction from the 256-entry method cache |
 
 Look for a plateau after the cache fills. Subtract unloaded classes from
 loaded classes for each of `Body` (baseline) and `Leaf` (numeric). Compare

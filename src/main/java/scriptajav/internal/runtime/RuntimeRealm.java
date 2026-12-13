@@ -47,7 +47,7 @@ import scriptajav.internal.builtins.StringBuiltins;
 import scriptajav.internal.builtins.StringPadding;
 import scriptajav.internal.builtins.SymbolBuiltins;
 import scriptajav.internal.builtins.WeakRefBuiltins;
-import scriptajav.internal.bytecode.BaselineCompiler;
+import scriptajav.internal.bytecode.CompiledBody;
 import scriptajav.internal.bytecode.DiskCodeCache;
 import scriptajav.internal.bytecode.NumericCompiler;
 import scriptajav.internal.compiler.Instructions.Binding;
@@ -3117,13 +3117,7 @@ public final class RuntimeRealm {
         }
 
         f.depth = depth;
-        if (f.program == null) {
-          if (f.callee == null) f.program = new BaselineCompiler(f.code);
-          else {
-            if (f.callee.program == null) f.callee.program = new BaselineCompiler(f.code);
-            f.program = f.callee.program;
-          }
-        }
+        if (f.program == null) f.program = CompiledBody.baseline(f.code);
         f.program.run(this, f);
         if (f.yieldSlot >= 0) return f.regs[f.suspension().left()];
         if (f.child != null) {

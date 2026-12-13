@@ -1,6 +1,7 @@
 package scriptajav.internal.compiler;
 
 import java.util.*;
+import scriptajav.internal.bytecode.CompiledBody;
 
 /** Register instructions and immutable code metadata shared by both bytecode compilers. */
 public final class Instructions {
@@ -93,7 +94,35 @@ public final class Instructions {
       Set<String> vars,
       int registers,
       List<Instruction> instructions,
-      SourceSpan span) {
+      SourceSpan span,
+      CompiledBody methods) {
+    public Code(
+        List<String> params,
+        boolean generator,
+        boolean async,
+        boolean usesArguments,
+        boolean arrow,
+        boolean classInitializer,
+        boolean legacyForTests,
+        Set<String> vars,
+        int registers,
+        List<Instruction> instructions,
+        SourceSpan span) {
+      this(
+          params,
+          generator,
+          async,
+          usesArguments,
+          arrow,
+          classInitializer,
+          legacyForTests,
+          vars,
+          registers,
+          instructions,
+          span,
+          new CompiledBody());
+    }
+
     Code withSpan(SourceSpan span) {
       return new Code(
           params,
@@ -106,7 +135,8 @@ public final class Instructions {
           vars,
           registers,
           instructions,
-          span);
+          span,
+          methods);
     }
   }
 

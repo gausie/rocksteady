@@ -9,7 +9,6 @@ import java.util.*;
 import java.util.function.*;
 import scriptajav.HostFunction;
 import scriptajav.internal.builtins.GeneratorBuiltins;
-import scriptajav.internal.bytecode.BaselineCompiler;
 import scriptajav.internal.bytecode.NumericCompiler;
 import scriptajav.internal.compiler.Instructions.Code;
 import scriptajav.internal.compiler.Instructions.Op;
@@ -107,7 +106,6 @@ public final class Functions {
   public static final class Closure extends JsObject {
     public final Code code;
     final Environment outer;
-    BaselineCompiler program;
     NumericCompiler compiled;
     boolean attempted;
     int calls;

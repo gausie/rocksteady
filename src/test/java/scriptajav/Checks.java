@@ -33,12 +33,20 @@ public class Checks {
     switch (args[0]) {
       case "conformance" -> conformance();
       case "benchmark" -> benchmark();
+      case "fileCache" -> {
+        var realm = new Realm();
+        eq(Double.valueOf(args[2]), realm.run(Path.of(args[1])));
+        if (Files.isDirectory(Path.of(System.getProperty("scriptajav.cacheDir")))) {
+          eq(true, args[3].equals("hit") ? realm.diskCacheHits() > 0 : realm.diskCacheMisses() > 0);
+        }
+      }
       default -> verify();
     }
   }
 
   static void verify() throws Exception {
     BytecodeLinkageChecks.run();
+    sharedCodeChecks();
     NativeChecks.run();
     LibraryChecks.run();
     var inferred = new Realm();
@@ -1420,6 +1428,69 @@ public class Checks {
     System.out.println("Engine checks passed");
   }
 
+  static void sharedCodeChecks() throws Exception {
+    // One shared body links to distinct typed hosts, boxed hosts and guest functions.
+    var script = Engine.compile("(function(x){return price(x)*2;});");
+    for (int round = 0; round < 3; round++) {
+      var typed = new Realm(10000, ExecutionMode.EAGER);
+      var boxed = new Realm(10000, ExecutionMode.EAGER);
+      var guest = new Realm(10000, ExecutionMode.EAGER);
+      typed.exportDouble("price", n -> n + 2);
+      boxed.export("price", args -> "7");
+      guest.run(Engine.compile("function price(x){return x*3;}"));
+      var a = typed.run(script);
+      var b = boxed.run(script);
+      var c = guest.run(script);
+      eq(10d, typed.call(a, 3));
+      eq(14d, boxed.call(b, 3));
+      eq(18d, guest.call(c, 3));
+      eq(1L, guest.compiledCalls());
+      guest.run(Engine.compile("price=function(x,y){return y===undefined?5:9;};"));
+      eq(10d, guest.call(c, 3));
+      eq(10d, guest.call(guest.run(script), 3));
+      eq(12d, typed.call(a, 4));
+      eq(14d, boxed.call(b, 4));
+      fails(
+          "ReferenceError",
+          () -> {
+            var empty = new Realm(10000, ExecutionMode.EAGER);
+            empty.call(empty.run(script), 1);
+          });
+    }
+    var source =
+        Engine.compile(
+            "function price(x){return x*3;} function bill(x){return price(x)*2;} bill(4);");
+    try (var workers = java.util.concurrent.Executors.newFixedThreadPool(4)) {
+      var results = new ArrayList<java.util.concurrent.Future<Object>>();
+      for (int i = 0; i < 24; i++) results.add(workers.submit(() -> new Realm().run(source)));
+      for (var result : results) eq(24d, result.get());
+    }
+    var realm = new Realm(10000, ExecutionMode.EAGER);
+    for (int i = 0; i < 300; i++) {
+      var fn = realm.run(Engine.compile("(function(x){return x+" + i + ";});"));
+      eq(i + 7d, realm.call(fn, 7));
+    }
+    eq(300L, realm.compiledCalls());
+  }
+
+  // A class already present in this JVM does not exercise the persistent cache.
+  static void freshFile(Path file, Path cache, String expected, String state) throws Exception {
+    var process =
+        new ProcessBuilder(
+                Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                "-Dscriptajav.cacheDir=" + cache,
+                "-cp",
+                System.getProperty("java.class.path"),
+                Checks.class.getName(),
+                "fileCache",
+                file.toString(),
+                expected,
+                state)
+            .inheritIO()
+            .start();
+    eq(0, process.waitFor());
+  }
+
   static void fileChecks() throws Exception {
     Path dir = Files.createTempDirectory("sj-check");
     String previous = System.getProperty("scriptajav.cacheDir");
@@ -1427,20 +1498,15 @@ public class Checks {
     try {
       System.setProperty("scriptajav.cacheDir", cache.toString());
       Files.writeString(file, "function price(x:number){return x*3;} price(4);");
-      var first = new Realm();
-      eq(12d, first.run(file));
-      if (first.diskCacheMisses() > 0) {
-        var second = new Realm();
-        eq(12d, second.run(file));
-        eq(true, second.diskCacheHits() > 0);
-        Files.writeString(file, "function price(x:number){return x*5;} price(4);");
-        eq(20d, new Realm().run(file));
+      freshFile(file, cache, "12", "miss");
+      freshFile(file, cache, "12", "hit");
+      Files.writeString(file, "function price(x:number){return x*5;} price(4);");
+      freshFile(file, cache, "20", "miss");
+      if (Files.isDirectory(cache)) {
         try (var entries = Files.list(cache)) {
           for (Path entry : entries.toList()) Files.write(entry, new byte[50]);
         }
-        var third = new Realm();
-        eq(20d, third.run(file));
-        eq(true, third.diskCacheMisses() > 0);
+        freshFile(file, cache, "20", "miss");
       }
       System.setProperty("scriptajav.cacheDir", "");
       eq(20d, new Realm().run(file));
@@ -1754,19 +1820,24 @@ public class Checks {
   }
 
   static void measure(String name, String workload, double expected, IntToDoubleFunction call) {
+    measure(name, workload, expected, call, 50000);
+  }
+
+  static void measure(
+      String name, String workload, double expected, IntToDoubleFunction call, int count) {
     var bean =
         (com.sun.management.ThreadMXBean) java.lang.management.ManagementFactory.getThreadMXBean();
     for (int round = -5; round < 5; round++) {
       long before = bean.getCurrentThreadAllocatedBytes();
       long start = System.nanoTime();
       double sum = 0;
-      for (int i = 0; i < 50000; i++) sum += call.applyAsDouble(i % 2);
+      for (int i = 0; i < count; i++) sum += call.applyAsDouble(i % 2);
       long elapsed = System.nanoTime() - start;
       long allocated = bean.getCurrentThreadAllocatedBytes() - before;
-      eq(25000d * expected, sum);
+      eq((count / 2d) * expected, sum);
       if (round < 0) continue;
-      System.out.println(name + " round " + round + " bytes/" + workload + " " + allocated / 50000);
-      System.out.println(name + " round " + round + " ns/" + workload + " " + elapsed / 50000);
+      System.out.println(name + " round " + round + " bytes/" + workload + " " + allocated / count);
+      System.out.println(name + " round " + round + " ns/" + workload + " " + elapsed / count);
     }
   }
 
@@ -1872,5 +1943,11 @@ public class Checks {
     measure("Scriptajav", "typedRead", 5, i -> (double) realm.call(read, typed, i));
     measure(
         "Scriptajav", "keyRead", 5, i -> (double) realm.call(read, literal, i == 0 ? "a" : "b"));
+    Object control = realm.run(Engine.compile("(function(a,i){return i;});"));
+    Object loop =
+        realm.run(
+            Engine.compile("(function(a,i){let n=0;for(let j=0;j<64;j++)n+=a[j%2];return n;});"));
+    measure("Scriptajav", "callOnly", 1, i -> (double) realm.call(control, array, i));
+    measure("Scriptajav", "loopRead", 320, i -> (double) realm.call(loop, array, i), 3000);
   }
 }

@@ -40,7 +40,10 @@ public final class CompilationBench {
     } else {
       var realm = new Realm();
       ready = System.nanoTime();
-      var program = Engine.compile(source);
+      var program =
+          path.toString().endsWith(".ts")
+              ? Engine.compileTypeScript(source)
+              : Engine.compile(source);
       compiled = System.nanoTime();
       first = realm.run(program);
       executed = System.nanoTime();
@@ -106,10 +109,12 @@ public final class CompilationBench {
           verify(realm.run(small), 42);
           return realm;
         }
-        case "closures", "specialized" -> {
-          Object fn = shared.run(factory);
-          if (mode.equals("specialized")) verify(shared.bindUnary(fn).applyAsDouble(i), i + 1);
-          else verify(shared.call(fn, (double) i), i + 1);
+        case "closures", "specialized", "constants" -> {
+          boolean vary = mode.equals("constants");
+          Object fn =
+              shared.run(vary ? Engine.compile("(function(x){return x+" + i + ";});") : factory);
+          if (mode.equals("closures")) verify(shared.call(fn, (double) i), i + 1);
+          else verify(shared.bindUnary(fn).applyAsDouble(i), vary ? i * 2 : i + 1);
           return fn;
         }
         default -> throw new IllegalArgumentException(mode);
@@ -155,7 +160,8 @@ public final class CompilationBench {
         elapsed += System.nanoTime() - start;
         snapshot((k + 1) * count / 10, elapsed);
       }
-      if (mode.equals("specialized") && shared.compiledCalls() != count)
+      if ((mode.equals("specialized") || mode.equals("constants"))
+          && shared.compiledCalls() != count)
         throw new AssertionError("Did not exercise numeric specialization");
       Reference.reachabilityFence(this);
     }

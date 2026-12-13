@@ -1,12 +1,6 @@
 package scriptajav.internal.bytecode;
 
-import static java.lang.constant.ConstantDescs.*;
-import static scriptajav.internal.bytecode.BytecodeLinkage.*;
-import static scriptajav.internal.bytecode.BytecodeLinkage.Numeric.*;
-
-import java.lang.classfile.*;
-import java.lang.constant.*;
-import java.lang.invoke.*;
+import java.lang.invoke.MethodHandle;
 import java.util.*;
 import scriptajav.HostFunction;
 import scriptajav.internal.compiler.Instructions;
@@ -20,11 +14,6 @@ import scriptajav.internal.runtime.RuntimeRealm;
  * instruction.
  */
 public final class NumericCompiler {
-  private static final MethodTypeDesc ENTRY =
-      MethodTypeDesc.of(CD_Object, REALM, CD_Object.arrayType());
-  private static final MethodTypeDesc DIRECT =
-      MethodTypeDesc.of(CD_double, REALM, CD_Object, CD_double, CD_double);
-
   public record Link(NumericCompiler target, java.util.function.BooleanSupplier valid) {}
 
   private final Object host;
@@ -41,15 +30,40 @@ public final class NumericCompiler {
     return host == null;
   }
 
-  private final int dynamicUse;
+  // Only the unbound template is retained by Code. A new closure must resolve and
+  // guard its own target, even if the caller was already compiled in a different realm.
+  record Template(
+      String name, int linkedArity, boolean dynamic, boolean primitive, MethodHandle entry) {
+    boolean matches(Object target) {
+      if (name == null) return target == null;
+      if (linkedArity >= 0) return target instanceof Link l && l.target.arity == linkedArity;
+      return target instanceof HostFunction
+          && dynamic == !(target instanceof Functions.NumericHost);
+    }
+  }
+
   public final boolean primitive;
   public final int arity;
-  private final Code code;
-  private final boolean[] bool;
   private final MethodHandle entry;
+
+  private NumericCompiler(Template template, Object host, int arity) {
+    this.primitive = template.primitive;
+    this.entry = template.entry;
+    this.host = host;
+    this.arity = arity;
+  }
 
   public static NumericCompiler compile(
       Code code, java.util.function.Function<String, Object> resolve) {
+    var methods = code.methods();
+    var cached = methods.numeric;
+    Object host = null;
+    String name = null;
+    if (cached != null) {
+      name = cached.name;
+      if (name != null && (host = resolve.apply(name)) == null) return null;
+      if (cached.matches(host)) return new NumericCompiler(cached, host, code.params().size());
+    }
     if (code.usesArguments()
         || code.registers() > 256
         || code.instructions().size() > 512
@@ -59,13 +73,15 @@ public final class NumericCompiler {
       if (code == null) return null;
     }
     boolean[] bool = new boolean[code.registers()];
-
-    Object host = null;
     boolean primitive = code.params().size() <= 2;
-    for (var i : code.instructions()) {
-      if (i.op() == Op.GET) {
-        host = resolve.apply((String) i.data());
-        if (host == null) return null;
+    if (cached == null) {
+      for (var i : code.instructions()) {
+        if (i.op() == Op.GET) {
+          if (name != null) return null;
+          name = (String) i.data();
+          host = resolve.apply(name);
+          if (host == null) return null;
+        }
       }
     }
     int dynamicUse = -1;
@@ -73,12 +89,20 @@ public final class NumericCompiler {
       dynamicUse = consumer(code);
       if (dynamicUse < 0) return null;
     }
-    if (!eligible(
-        code, bool, dynamicUse, host instanceof Link link ? link.target.code.params().size() : 1))
+    if (!eligible(code, bool, dynamicUse, host instanceof Link link ? link.target.arity : 1))
       return null;
     for (var i : code.instructions()) if (i.op() == Op.RETURN && bool[i.left()]) primitive = false;
     if (host != null && !primitive) return null;
-    return new NumericCompiler(code, bool, host, primitive, dynamicUse);
+    var emitter = new NumericEmitter(code, bool, dynamicUse, host instanceof Link, primitive);
+    var template =
+        new Template(
+            name,
+            host instanceof Link link ? link.target.arity : -1,
+            dynamicUse >= 0,
+            primitive,
+            emitter.method());
+    methods.numeric = template;
+    return new NumericCompiler(template, host, code.params().size());
   }
 
   // Straight-line numeric literals can use one JVM double per own property.
@@ -260,71 +284,6 @@ public final class NumericCompiler {
     else incoming[pc].and(live);
   }
 
-  private NumericCompiler(
-      Code code, boolean[] bool, Object host, boolean primitive, int dynamicUse) {
-    this.dynamicUse = dynamicUse;
-    this.host = host;
-    this.primitive = primitive;
-    this.arity = code.params().size();
-    this.code = code;
-    this.bool = bool;
-    var bytes =
-        DiskCodeCache.load(
-            this::cacheKey,
-            () ->
-                ClassFile.of()
-                    .build(
-                        LEAF,
-                        c ->
-                            c.withMethodBody(
-                                ENTRY_NAME,
-                                primitive ? DIRECT : ENTRY,
-                                ClassFile.ACC_STATIC,
-                                this::emit)));
-    try {
-      var lookup = MethodHandles.lookup().defineHiddenClass(bytes, true);
-      entry =
-          lookup.findStatic(
-              lookup.lookupClass(),
-              ENTRY_NAME,
-              primitive
-                  ? MethodType.methodType(
-                      double.class, RuntimeRealm.class, Object.class, double.class, double.class)
-                  : MethodType.methodType(Object.class, RuntimeRealm.class, Object[].class));
-    } catch (ReflectiveOperationException e) {
-      throw new AssertionError(e);
-    }
-  }
-
-  // Only embed the operands consumed by emit. Binding names and realm values
-  // are deliberately absent so a hit cannot capture another script's globals.
-  private String cacheKey() {
-    StringBuilder key =
-        new StringBuilder("numeric/")
-            .append(primitive)
-            .append('/')
-            .append(linked())
-            .append('/')
-            .append(dynamicUse)
-            .append('/')
-            .append(code.params().size());
-    for (var i : code.instructions()) {
-      key.append(';')
-          .append(i.op())
-          .append(':')
-          .append(i.dest())
-          .append(':')
-          .append(i.left())
-          .append(':')
-          .append(i.right());
-      switch (i.op()) {
-        case VALUE, ADD, LESS, BINARY, TRUE, FALSE, JUMP, CALL -> key.append(':').append(i.data());
-        default -> {}
-      }
-    }
-    return key.toString();
-  }
-
   public boolean accepts(Object[] args) {
     if (args.length != arity) return false;
     for (Object v : args) if (!(v instanceof Double || v instanceof Integer)) return false;
@@ -354,118 +313,6 @@ public final class NumericCompiler {
       throw e;
     } catch (Throwable e) {
       throw new AssertionError(e);
-    }
-  }
-
-  private static int slot(int r) {
-    return 6 + 2 * r;
-  }
-
-  private void emit(CodeBuilder out) {
-    var ops = code.instructions();
-    // Charge only executed blocks. Each return also consumes the frame-exit step.
-    BitSet starts = new BitSet();
-    starts.set(0);
-    starts.set(ops.size());
-    if (dynamicUse >= 0) starts.set(dynamicUse + 1);
-    for (int pc = 0; pc < ops.size(); pc++) {
-      var ins = ops.get(pc);
-      switch (ins.op()) {
-        case JUMP, TRUE, FALSE -> {
-          starts.set((int) ins.data());
-          starts.set(pc + 1);
-        }
-        case RETURN, CALL -> starts.set(pc + 1);
-        default -> {}
-      }
-    }
-    Label[] labels = new Label[ops.size()];
-    Arrays.setAll(labels, k -> out.newLabel());
-    for (int k = 0; k < code.params().size(); k++)
-      if (primitive) out.dload(2 + 2 * k).dstore(slot(ops.getFirst().left() + k));
-      else
-        out.aload(1)
-            .loadConstant(k)
-            .aaload()
-            .checkcast(CD_Number)
-            .invokevirtual(CD_Number, "doubleValue", MethodTypeDesc.of(CD_double))
-            .dstore(slot(ops.getFirst().left() + k));
-    for (int pc = 0; pc < ops.size(); pc++) {
-      out.labelBinding(labels[pc]);
-      if (starts.get(pc)) {
-        int end = starts.nextSetBit(pc + 1);
-        int count = end - pc + (ops.get(end - 1).op() == Op.RETURN ? 1 : 0);
-        CHARGE.emit(out.aload(0).loadConstant(count));
-      }
-      var i = ops.get(pc);
-      int a = slot(i.left()), b = slot(i.right()), d = slot(i.dest());
-      switch (i.op()) {
-        case LOCALS, GET -> {}
-        case CALL -> {
-          var args = (List<?>) i.data();
-          if (linked()) {
-            out.aload(1).checkcast(COMPILER).aload(0);
-            for (int k = 0; k < 2; k++) {
-              if (k < args.size()) out.dload(slot((int) args.get(k)));
-              else out.dconst_0();
-            }
-            DIRECT_CALL.emit(out).dstore(d);
-            break;
-          }
-          int arg = (int) args.getFirst();
-          if (dynamicUse >= 0)
-            UNARY.emit(out.aload(0).aload(1).checkcast(HOST).dload(slot(arg))).astore(d);
-          else APPLY.emit(out.aload(1).checkcast(NUMERIC_HOST).dload(slot(arg))).dstore(d);
-        }
-        case VALUE -> out.ldc((Double) i.data()).dstore(d);
-        case MOVE, READ_LOCAL, WRITE_LOCAL -> out.dload(a).dstore(d);
-        case TRUE -> out.iload(a).ifne(labels[(int) i.data()]);
-        case FALSE -> out.iload(a).ifeq(labels[(int) i.data()]);
-        case JUMP -> out.goto_(labels[(int) i.data()]);
-        case RETURN -> {
-          if (primitive) {
-            out.dload(a).dreturn();
-            break;
-          }
-          if (bool[i.left()])
-            out.iload(a)
-                .invokestatic(CD_Boolean, "valueOf", MethodTypeDesc.of(CD_Boolean, CD_boolean));
-          else
-            out.dload(a)
-                .invokestatic(CD_Double, "valueOf", MethodTypeDesc.of(CD_Double, CD_double));
-          out.areturn();
-        }
-        case ADD, LESS, BINARY -> {
-          String op = (String) i.data();
-          if (pc == dynamicUse) {
-            ARITHMETIC.emit(out.aload(a).dload(b).ldc(op)).dstore(d);
-            break;
-          }
-          out.dload(a).dload(b);
-          if (bool[i.dest()]) {
-            if (op.startsWith("<")) out.dcmpg();
-            else out.dcmpl();
-            Opcode branch =
-                switch (op) {
-                  case "<" -> Opcode.IFLT;
-                  case "<=" -> Opcode.IFLE;
-                  case ">" -> Opcode.IFGT;
-                  default -> Opcode.IFGE;
-                };
-            out.ifThenElse(branch, t -> t.iconst_1(), f -> f.iconst_0()).istore(d);
-          } else {
-            switch (op) {
-              case "+" -> out.dadd();
-              case "-" -> out.dsub();
-              case "*" -> out.dmul();
-              case "/" -> out.ddiv();
-              default -> out.drem();
-            }
-            out.dstore(d);
-          }
-        }
-        default -> throw new AssertionError(i);
-      }
     }
   }
 }

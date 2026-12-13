@@ -26,6 +26,7 @@ COUNTS = {
     "realms": (10_000, 500),
     "closures": (2_000_000, 5000),
     "specialized": (10_000, 500),
+    "constants": (10_000, 500),
 }
 
 
@@ -69,6 +70,41 @@ def fixture(path, size):
     return count * (count + 1) // 2
 
 
+def program(path, name):
+    """Vary function count and data volume independently of the arithmetic fixture."""
+    ts = path.suffix == ".ts"
+    source = ['"use strict";\n']
+    if name == "invoices":
+        body = (ROOT / "examples" / ("invoice" + path.suffix)).read_text().split("print(")[0]
+        source.append("var sum = 0;\n")
+        for i in range(1024):
+            rule = body.replace("Amount", f"Amount{i}").replace("subtotal", f"subtotal{i}")
+            source.append(rule.replace("invoice", f"invoice{i}") + f"sum += invoice{i}(40, 3);\n")
+        source.append("sum;\n")
+        expected = 108 * 1024
+    else:
+        if ts:
+            source.append("interface Line { price: number; quantity: number; discount: number; }\n")
+        source.append("var lines = [\n")
+        expected = 0
+        for i in range(4096):
+            price, quantity, discount = 10 + i % 157, 1 + i % 7, i % 5
+            source.append(f"  {{price: {price}, quantity: {quantity}, discount: {discount}}},\n")
+            expected += price * quantity - discount
+        source.append("];\nfunction total(items" + (": Line[]): number" if ts else ")") + """ {
+  let sum = 0;
+  for (let i = 0; i < items.length; i++) {
+    let item = items[i];
+    sum += item.price * item.quantity - item.discount;
+  }
+  return sum;
+}
+total(lines);
+""")
+    path.write_text("".join(source))
+    return expected
+
+
 def class_counts(log):
     result = {kind: {"loaded": 0, "unloaded": 0} for kind in ("Body", "Leaf")}
     with log.open() as lines:
@@ -92,6 +128,34 @@ def benchmark(tmp, cp, args, output, report):
     def save():
         output.write_text(json.dumps(report, indent=2) + "\n")
 
+    if "programs" in args.only:
+        for name in ("invoices", "lines"):
+            modes = ["scriptajav", "typescript", "rhino"]
+            paths = [tmp / f"{name}.{ext}" for ext in ("js", "ts")]
+            expected = program(paths[0], name)
+            if program(paths[1], name) != expected:
+                raise RuntimeError("Mismatched workloads")
+            samples = {m: [] for m in modes}
+            report["programs"][name] = samples
+            for fork in range(args.forks):
+                start = fork % len(modes)
+                for mode in modes[start:] + modes[:start]:
+                    engine = "rhino" if mode == "rhino" else "scriptajav"
+                    path = paths[1 if mode == "typescript" else 0]
+                    (row,), _ = invoke(engine, path, expected, 10)
+                    row["compile_and_run_ns"] = row["compile_ns"] + row["first_ns"]
+                    samples[mode].append(row)
+            # Keep class logging out of every timing window.
+            invoke("scriptajav", paths[0], expected, 10, extra=[STRESS[-1]])
+            report["program_classes"][name] = class_counts(tmp / "classes.log")
+            for mode, runs in samples.items():
+                keys = ("compile_ns", "first_ns", "compile_and_run_ns", "repeat_ns")
+                values = "  ".join(f"{k[:-3]} {statistics.median(x[k] for x in runs)/1e6:.3f} ms"
+                                   for k in keys)
+                print(f"{name:12} {mode:11} {values}", flush=True)
+            print(name, "classes", report["program_classes"][name], flush=True)
+            save()
+
     for name, counts in COUNTS.items():
         if name not in args.only:
             continue
@@ -103,6 +167,8 @@ def benchmark(tmp, cp, args, output, report):
             raise RuntimeError(f"Incomplete JVM diagnostics for {name}")
         if name == "specialized" and not generated["Leaf"]["loaded"]:
             raise RuntimeError("No specialization classes found in the JVM log")
+        if name == "constants" and generated["Leaf"]["loaded"] <= 256:
+            raise RuntimeError("Numeric cache eviction was not exercised")
         if name == "unique" and generated["Body"]["loaded"] <= 2048:
             raise RuntimeError("The workload did not exercise baseline cache eviction")
         report["stress"][name] = dict(samples=rows, generated=generated, wall_ns=wall)
@@ -153,7 +219,8 @@ def benchmark(tmp, cp, args, output, report):
 def dashboard(report):
     """Only full, standard runs can enter the commit history."""
     result = {"stress": {}, "rhino": report["rhino"], "forks": report["forks"]}
-    for group in ("cold", "replay", "file"):
+    result["program_classes"] = report["program_classes"]
+    for group in ("cold", "replay", "file", "programs"):
         result[group] = {}
         for size, modes in report[group].items():
             result[group][size] = {
@@ -173,7 +240,7 @@ def dashboard(report):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    options = [*COUNTS, "cold", "replay", "file"]
+    options = [*COUNTS, "cold", "replay", "file", "programs"]
     parser.add_argument("--only", nargs="+", choices=options, default=options)
     parser.add_argument("--quick", action="store_true", help="short stress tests and one timing fork")
     parser.add_argument("--forks", type=int, help="fresh JVM samples per timing case (default 5)")
@@ -202,7 +269,8 @@ def main():
         parser.error(f"{output} already exists")
     report = dict(revision=revision, platform=platform.platform(), quick=args.quick, forks=args.forks,
                   java=subprocess.check_output(["java", "-version"], stderr=subprocess.STDOUT, text=True).strip(),
-                  rhino=RHINO, jvm=JVM, stress_flags=STRESS, stress={}, cold={}, replay={}, file={})
+                  rhino=RHINO, jvm=JVM, stress_flags=STRESS, stress={}, cold={}, replay={}, file={},
+                  programs={}, program_classes={})
     print(f"Snapshot {revision}  Report {output}", flush=True)
     with tempfile.TemporaryDirectory() as work:
         tmp = Path(work)
