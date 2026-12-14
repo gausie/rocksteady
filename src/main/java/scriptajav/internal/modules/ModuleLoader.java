@@ -72,6 +72,7 @@ public final class ModuleLoader {
       Map<String, String> names = new LinkedHashMap<>();
       values.keySet().forEach(key -> names.put(key, key));
       var module = ModuleInstance.synthetic(realm, names);
+      if (realm.commonJS != null) module.namespace = realm.commonJS.nativeNamespace(input.module());
       values.forEach(
           (key, value) -> {
             var cell = new BindingCell(true, value);

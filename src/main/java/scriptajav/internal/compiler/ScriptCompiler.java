@@ -1222,6 +1222,17 @@ public final class ScriptCompiler extends Lexer {
     return params;
   }
 
+  public static Code commonJS(String body, boolean typescript) {
+    if (body.startsWith("\ufeff")) body = body.substring(1);
+    if (body.startsWith("#!")) body = "//" + body.substring(2);
+    // Parse exactly one function. Extra statements cannot escape the wrapper.
+    String source = "(exports,require,module,__filename,__dirname){\n" + body + "\n}";
+    var parser = new ScriptCompiler(source, typescript);
+    var code = parser.function(false, false, 0);
+    if (!parser.token.isEmpty()) throw parser.syntax("Invalid CommonJS body");
+    return code;
+  }
+
   public static Code dynamicFunction(
       String parameters, String body, boolean generator, boolean async, boolean legacy) {
     String prefix = "(" + parameters + "\n)";

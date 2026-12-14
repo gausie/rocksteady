@@ -17,6 +17,7 @@ public final class Realm {
     private ExecutionMode execution = ExecutionMode.TIERED;
     private ModuleResolver modules;
     private boolean reuseModules;
+    private boolean commonJS;
 
     Builder() {}
 
@@ -41,6 +42,12 @@ public final class Realm {
       return this;
     }
 
+    /** Enable strict CommonJS wrappers and a realm-local require cache. */
+    public Builder commonJS() {
+      commonJS = true;
+      return this;
+    }
+
     public Realm build() {
       return new Realm(this);
     }
@@ -49,6 +56,7 @@ public final class Realm {
   private Realm(Builder builder) {
     runtime =
         new RuntimeRealm(builder.budget, builder.execution, builder.modules, builder.reuseModules);
+    if (builder.commonJS) runtime.enableCommonJS();
   }
 
   /** Resolve an ES module entry with the configured resolver and return its exports. */
@@ -59,6 +67,20 @@ public final class Realm {
   /** Start a new graph on the next load. Existing handles retain their original graph. */
   public void clearModules() {
     runtime.clearModules();
+  }
+
+  /** Load a CommonJS entry and return its current module.exports value. */
+  public Object requireMain(String entry) {
+    runtime.check();
+    if (runtime.commonJS == null) throw new IllegalStateException("CommonJS is disabled");
+    return runtime.boundary(() -> runtime.commonJS.main(entry));
+  }
+
+  /** Invoke a named export from a module result or a CommonJS exports object. */
+  public Object callExport(Object exports, String name, Object... args) {
+    Objects.requireNonNull(name);
+    if (exports instanceof Map<?, ?> values) return runtime.call(values.get(name), args);
+    return runtime.callExport(exports, name, args);
   }
 
   public Object run(Path file) throws IOException {

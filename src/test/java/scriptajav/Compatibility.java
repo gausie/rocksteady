@@ -8,14 +8,11 @@ public final class Compatibility {
   private static final Path ROOT = Path.of("src/test/compat");
 
   static void common(String folder, String test, String expected) throws Exception {
-    var realm = new Realm();
-    // The package receives a private CommonJS module, with its source unchanged.
-    String code =
-        "var module={exports:{}};(function(module){\n"
-            + Files.readString(ROOT.resolve(folder).resolve("index.js"))
-            + "\n})(module);var fn=module.exports;\n"
-            + test;
-    Checks.eq(expected, Engine.display(realm.run(Engine.compile(code))));
+    var modules = ModuleResolver.builder().directory(ROOT.resolve(folder)).build();
+    var realm = Engine.realm().modules(modules).commonJS().build();
+    Object fn = realm.requireMain("index.js");
+    Object check = realm.run(Engine.compile("(function(fn){return " + test + "});"));
+    Checks.eq(expected, Engine.display(realm.call(check, fn)));
     System.out.println("PASS " + folder);
   }
 

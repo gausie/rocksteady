@@ -63,6 +63,7 @@ import scriptajav.internal.compiler.ScriptCompiler.ModuleCode;
 import scriptajav.internal.compiler.ScriptCompiler.NamedFunction;
 import scriptajav.internal.compiler.ScriptCompiler.PrivateName;
 import scriptajav.internal.compiler.ScriptCompiler.Template;
+import scriptajav.internal.modules.CommonJS;
 import scriptajav.internal.modules.ModuleAccess;
 import scriptajav.internal.modules.ModuleCodeCache;
 import scriptajav.internal.modules.ModuleGraph;
@@ -956,6 +957,43 @@ public final class RuntimeRealm {
   public void clearModules() {
     check();
     instances = null;
+    if (commonJS != null) enableCommonJS();
+  }
+
+  public CommonJS commonJS;
+
+  public void enableCommonJS() {
+    var resolver = modules();
+    commonJS =
+        new CommonJS(this, reuseModules ? graph(resolver) : new ModuleGraph(this, resolver, true));
+  }
+
+  public void executeCommonJS(
+      Code code,
+      Origin origin,
+      JsObject exports,
+      Builtin require,
+      JsObject module,
+      String directory) {
+    var env = new Environment(globals);
+    env.cells.put("@origin", new BindingCell(true, origin));
+    invokeCallback(
+        new Closure(this, code, env), exports, exports, require, module, origin.id, directory);
+  }
+
+  public Object callExport(Object exports, String name, Object[] arguments) {
+    return boundary(
+        () -> {
+          var object = requireObject(importValue(exports));
+          boolean member = object.owns(name);
+          boolean direct = !member && name.equals("default") && typeOf(object).equals("function");
+          Object target = member ? read(object, name) : direct ? object : UNDEFINED;
+          if (!typeOf(target).equals("function"))
+            throw new GuestException("TypeError", "Expected callable export " + name);
+          Object[] args = new Object[arguments.length];
+          for (int i = 0; i < args.length; i++) args[i] = importValue(arguments[i]);
+          return invokeCallback(target, direct ? UNDEFINED : object, args);
+        });
   }
 
   public ModuleResolver modules() {
@@ -1740,6 +1778,17 @@ public final class RuntimeRealm {
         });
   }
 
+  // A strict module may contain wrappers and nested lexical scopes. Walk
+  // only ordinary binding maps and stop at any declaration or import.
+  private boolean unshadowedHost(Environment env, String name) {
+    if (env.cells == globals.cells) return true;
+    for (var scope = env; scope != null && scope != globals; scope = scope.parent) {
+      if (!(scope.cells instanceof HashMap) || scope.cells.containsKey(name)) return false;
+      if (scope.parent == globals) return scope.cells.containsKey("@origin");
+    }
+    return false;
+  }
+
   private void promote(Closure c) {
     c.compiled =
         NumericCompiler.compile(
@@ -1768,12 +1817,7 @@ public final class RuntimeRealm {
                       () -> c.outer.cells.get(name) == cell && cell.value == target);
                 }
               }
-              // A linked module has a fixed set of declarations and imports.
-              // Only an unshadowed name may bind to an immutable host export.
-              if (c.outer.cells != globals.cells
-                  && (cell != null
-                      || c.outer.parent != globals
-                      || !c.outer.cells.containsKey("@origin"))) return null;
+              if (!unshadowedHost(c.outer, name)) return null;
               var global = globals.cells.get(name);
               return global != null
                       && global.constant

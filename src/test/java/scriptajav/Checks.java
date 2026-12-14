@@ -56,6 +56,7 @@ public class Checks {
     ModuleAccessChecks.run();
     ModulePathChecks.run();
     ModuleInstanceChecks.run();
+    CommonJSChecks.run();
     NativeChecks.run();
     LibraryChecks.run();
     var inferred = new Realm();
@@ -1938,10 +1939,11 @@ public class Checks {
       }
     }
     accessBenchmark();
-    moduleBenchmark("export " + source);
+    moduleBenchmark(source);
   }
 
-  static void moduleBenchmark(String source) {
+  static void moduleBenchmark(String orderScript) {
+    String source = "export " + orderScript;
     var realm = new Realm();
     realm.export("price", args -> price((double) args[0]));
     String id = "order.mjs";
@@ -1975,6 +1977,16 @@ public class Checks {
         183,
         i -> (double) shared.call(shared.run(id).get("order"), i, 3));
     eq(0L, shared.moduleCodeHits());
+    String cjs = orderScript + "\nmodule.exports=order;";
+    var common = Engine.realm().modules(name -> cjs).commonJS().build();
+    common.export("price", args -> price((double) args[0]));
+    measure(
+        "CommonJS",
+        "moduleLoad",
+        183,
+        i -> (double) common.call(common.requireMain("order.cjs"), i, 3));
+    Object required = common.requireMain("order.cjs");
+    measure("CommonJS", "moduleCall", 183, i -> (double) common.call(required, i, 3));
   }
 
   static void accessBenchmark() {

@@ -138,6 +138,25 @@ public final class ModuleGraph {
     return evaluate(linked(resolve(request), null));
   }
 
+  ModuleInstance requireSync(Resolution input) {
+    var root = linked(input, null);
+    var seen = new HashSet<ModuleInstance>();
+    var queue = new ArrayDeque<ModuleInstance>();
+    queue.add(root);
+    while (!queue.isEmpty()) {
+      var instance = queue.removeFirst();
+      if (!seen.add(instance)) continue;
+      realm.tick();
+      if (instance.topLevelAwait || instance.evaluating)
+        throw new GuestException(
+            "TypeError", "Cannot require an asynchronous or evaluating ES module");
+      for (var edge : instance.edges) queue.addLast(edge.target());
+    }
+    if (root.evaluateModule() != null)
+      throw new GuestException("TypeError", "Cannot require an asynchronous ES module");
+    return root;
+  }
+
   ModuleInstance load(String id, ModuleCode compiled) {
     if (compiled == null) return load(new Request(null, id, Kind.ENTRY, Map.of()));
     ModuleAccess.suppliedEntry(realm, resolver, id);

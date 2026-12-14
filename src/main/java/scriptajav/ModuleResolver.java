@@ -37,7 +37,9 @@ public interface ModuleResolver {
     DYNAMIC_IMPORT,
     DYNAMIC_DEFERRED_IMPORT,
     DYNAMIC_SOURCE_IMPORT,
-    SHADOW_IMPORT
+    SHADOW_IMPORT,
+    REQUIRE_MAIN,
+    REQUIRE
   }
 
   /** The original request. Entry points have a null importer. */
@@ -78,7 +80,7 @@ public interface ModuleResolver {
   /** Resolve a request without reading module contents. Null means unhandled. */
   default Resolution resolve(Request request) {
     String id =
-        request.kind() == Kind.ENTRY
+        request.kind() == Kind.ENTRY || request.kind() == Kind.REQUIRE_MAIN
             ? request.specifier()
             : resolve(request.importer(), request.specifier());
     return id == null ? null : Resolution.from(id, this);

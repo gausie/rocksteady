@@ -1,6 +1,6 @@
 # Offline compatibility fixtures
 
-Run `./gradlew compatibility` or `./gradlew check`. The Java test provides a minimal module.exports wrapper for three CommonJS packages. The TypeScript view imports the ESM files directly. The order calculator exercises type erasure, array methods and JSON. The fixtures are test-only and contribute no Test262 variants.
+Run `./gradlew compatibility` or `./gradlew check`. The Java test loads three CommonJS packages through the public `requireMain` API. The TypeScript view imports the ESM files directly. The order calculator exercises type erasure, array methods and JSON. The fixtures are test-only and contribute no Test262 variants.
 
 Each versioned directory holds an unchanged entry file and license from the corresponding MIT-licensed npm tarball. Retrieve a tarball with `npm pack --ignore-scripts name@version`. The clsx entry comes from dist/clsx.mjs.
 

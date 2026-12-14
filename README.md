@@ -258,7 +258,7 @@ Function and method overloads use exact argument counts. A function registered w
 
 ## Application compatibility
 
-Run `./gradlew compatibility` for five [offline npm package fixtures and two TypeScript workflows](src/test/compat/README.md). These checks also run with `check` on each tracked commit. CommonJS tests supply a local module.exports wrapper. The runtime has no Node package loader.
+Run `./gradlew compatibility` for five [offline npm package fixtures and two TypeScript workflows](src/test/compat/README.md). These checks also run with `check` on each tracked commit. The CommonJS cases use `requireMain`.
 
 ## Preview scope
 
@@ -400,6 +400,41 @@ Clear the graph after changing sources or to discard persistent state. This
 keeps the bounded compilation cache and realm-native registrations. Existing
 functions and pending imports retain their original graph. To revoke existing
 handles or reset globals and native state, discard the realm.
+
+### Opt in to CommonJS
+
+```java
+var files = Map.of("price.cjs", """
+    const tax = require('tax.cjs');
+    exports.total = price => price + tax;
+    """, "tax.cjs", "module.exports = 3;");
+var realm = Engine.realm().modules(files::get).commonJS().build();
+Object prices = realm.requireMain("price.cjs");
+Object total = realm.callExport(prices, "total", 39); // 42.0
+```
+
+The JVM compiler runs a strict function with local `exports`, `require`,
+`module`, `__filename` and `__dirname`. It binds `this` to the original
+`exports`. A cyclic require sees the current `module.exports`. A wrapper
+that throws is evicted. The cache lasts until `clearModules()` or realm
+disposal, independently of the ES module reuse setting. Each require,
+including a cache hit, consults the resolver and access policy.
+
+Supply exact specifiers. CommonJS has no package discovery, extension probing,
+Node globals or implicit host access. Use `.ts` or `.cts` for erasable
+TypeScript. A required `.json` file returns its parsed value. A required
+`.mjs` or `.mts` file returns an ES module namespace. The synchronous loader
+rejects graphs containing top-level await before guest evaluation. Use
+`import()` for those graphs. Native definitions use the same realm-local
+namespace across `require` and `import`.
+
+`callExport` accepts the object returned by `requireMain` or a Java snapshot
+from an ES module. For CommonJS own methods the receiver is the exports
+object. The name `"default"` selects a transpiled default export or a
+directly exported function. For a function value, `realm.call(fn, 39)`
+also works. Guest failures reach Java as `JsException`. The dashboard measures
+repeated `requireMain` plus a pricing call and calls to the retained function
+separately.
 
 ## Local preview and release gate
 
