@@ -16,6 +16,7 @@ public final class Realm {
     private long budget = RuntimeRealm.DEFAULT_BUDGET;
     private ExecutionMode execution = ExecutionMode.TIERED;
     private ModuleResolver modules;
+    private boolean reuseModules;
 
     Builder() {}
 
@@ -34,18 +35,30 @@ public final class Realm {
       return this;
     }
 
+    /** Retain linked instances across loads through this realm's configured resolver. */
+    public Builder reuseModules() {
+      reuseModules = true;
+      return this;
+    }
+
     public Realm build() {
       return new Realm(this);
     }
   }
 
   private Realm(Builder builder) {
-    runtime = new RuntimeRealm(builder.budget, builder.execution, builder.modules);
+    runtime =
+        new RuntimeRealm(builder.budget, builder.execution, builder.modules, builder.reuseModules);
   }
 
   /** Resolve an ES module entry with the configured resolver and return its exports. */
   public Map<String, Object> run(String entry) {
     return runtime.runModule(entry, runtime.modules());
+  }
+
+  /** Start a new graph on the next load. Existing handles retain their original graph. */
+  public void clearModules() {
+    runtime.clearModules();
   }
 
   public Object run(Path file) throws IOException {

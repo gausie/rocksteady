@@ -41,6 +41,12 @@ public final class NativeLifetime {
         });
     String module = "discard(api.temporary(7)); export function read(x){return x;}";
     for (int i = 0; i < 128; i++) readers.add(realm.runModule("main", id -> module).get("read"));
+    var cached = Engine.realm().modules(id -> "export const value={x:1};").reuseModules().build();
+    for (int i = 0; i < 128; i++) {
+      discarded.add(new WeakReference<>(cached.run("main").get("value")));
+      cached.clearModules();
+    }
+    readers.add(cached);
     return readers;
   }
 

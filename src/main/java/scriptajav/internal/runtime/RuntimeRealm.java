@@ -944,6 +944,19 @@ public final class RuntimeRealm {
 
   public static final long DEFAULT_BUDGET = 1_000_000;
   public final ModuleResolver configuredModules;
+  private final boolean reuseModules;
+  private ModuleGraph instances;
+
+  private ModuleGraph graph(ModuleResolver resolver) {
+    if (!reuseModules || resolver != configuredModules) return new ModuleGraph(this, resolver);
+    if (instances == null) instances = new ModuleGraph(this, resolver, true);
+    return instances;
+  }
+
+  public void clearModules() {
+    check();
+    instances = null;
+  }
 
   public ModuleResolver modules() {
     return configuredModules == null ? id -> null : configuredModules;
@@ -987,11 +1000,17 @@ public final class RuntimeRealm {
   public JsObject weakRefPrototype;
 
   public RuntimeRealm(long budget, ExecutionMode execution) {
-    this(budget, execution, null);
+    this(budget, execution, null, false);
   }
 
-  public RuntimeRealm(long budget, ExecutionMode execution, ModuleResolver configuredModules) {
-    this.configuredModules = configuredModules;
+  public RuntimeRealm(
+      long budget,
+      ExecutionMode execution,
+      ModuleResolver configuredModules,
+      boolean reuseModules) {
+    this.configuredModules =
+        reuseModules && configuredModules == null ? id -> null : configuredModules;
+    this.reuseModules = reuseModules;
     this.execution = Objects.requireNonNull(execution);
     if (budget < 1) throw new IllegalArgumentException();
     this.budget = budget;
@@ -1101,7 +1120,7 @@ public final class RuntimeRealm {
 
     public Shadow(RuntimeRealm parent, JsObject proto) {
       super(parent, proto);
-      child = new RuntimeRealm(parent.budget, parent.execution, parent.configuredModules);
+      child = new RuntimeRealm(parent.budget, parent.execution, parent.configuredModules, false);
       child.symbolRegistry = parent.symbolRegistry();
       var site = parent.shadowCaller == null ? null : parent.shadowCaller.env.find("@origin");
       var origin = site == null ? null : (Origin) site.value;
@@ -1411,7 +1430,8 @@ public final class RuntimeRealm {
     try {
       scriptId = entry;
       scriptResolver = resolver;
-      return ModuleLoader.runGraph(this, entry, compiled, resolver);
+      var graph = compiled == null ? graph(resolver) : new ModuleGraph(this, resolver);
+      return ModuleLoader.runGraph(this, entry, compiled, graph);
     } finally {
       scriptId = previous;
       scriptResolver = saved;
@@ -1593,8 +1613,7 @@ public final class RuntimeRealm {
             // Each script captures its own resolver, while global declarations
             // remain visible to other scripts and indirect eval in this realm.
             Environment origin = new Environment(null);
-            origin.cells.put(
-                "@origin", new BindingCell(true, new Origin(new ModuleGraph(this, resolver), id)));
+            origin.cells.put("@origin", new BindingCell(true, new Origin(graph(resolver), id)));
             Environment env = new Environment(origin, globals.cells);
             Frame f = new Frame(script, env, Frame.SCRIPT);
             f.receiver = globalObject;

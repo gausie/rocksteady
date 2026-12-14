@@ -14,10 +14,12 @@ import scriptajav.internal.runtime.RuntimeRealm.DataModule;
 import scriptajav.internal.runtime.RuntimeRealm.ModuleSourceObject;
 import scriptajav.internal.runtime.RuntimeRealm.Promise;
 
-/** Tracks resolved modules, cycles and evaluation order for one load. */
+/** Realm-local instances, cycles and evaluation order for a fresh or explicitly shared graph. */
 public final class ModuleGraph {
   private final RuntimeRealm realm;
-  private final Map<String, BindingCell> sources = new HashMap<>();
+  private final SequencedMap<String, BindingCell> sources = new LinkedHashMap<>();
+  private final boolean reusable;
+  private boolean linking;
 
   public BindingCell sourceBinding(Resolution input) {
     String id = input.id();
@@ -35,7 +37,7 @@ public final class ModuleGraph {
         });
   }
 
-  final Map<DataModule, ModuleInstance> dataModules = new HashMap<>();
+  private final SequencedMap<DataModule, ModuleInstance> dataModules = new LinkedHashMap<>();
 
   public ModuleInstance dataModule(Resolution input, String type) {
     String id = input.id();
@@ -73,11 +75,40 @@ public final class ModuleGraph {
   }
 
   private final ModuleResolver resolver;
-  final Map<String, ModuleInstance> modules = new LinkedHashMap<>();
+  final SequencedMap<String, ModuleInstance> modules = new LinkedHashMap<>();
 
   public ModuleGraph(RuntimeRealm realm, ModuleResolver resolver) {
+    this(realm, resolver, false);
+  }
+
+  public ModuleGraph(RuntimeRealm realm, ModuleResolver resolver, boolean reusable) {
     this.realm = realm;
     this.resolver = resolver;
+    this.reusable = reusable;
+  }
+
+  void remember(ModuleInstance instance, Request request, String id) {
+    if (!reusable) return;
+    if (instance.accesses == null) instance.accesses = new ArrayList<>();
+    instance.accesses.add(new ModuleInstance.Access(request, id));
+  }
+
+  // Check previously linked edges against today's policy without reading the files
+  // again. A cycle can visit a module more than once.
+  void recheck(ModuleInstance root) {
+    if (root.accesses == null || !root.linked) return;
+    var checked = new HashSet<ModuleInstance>();
+    var queue = new ArrayDeque<ModuleInstance>();
+    queue.add(root);
+    while (!queue.isEmpty()) {
+      var current = queue.removeFirst();
+      if (current.accesses == null || !checked.add(current)) continue;
+      for (var access : current.accesses) {
+        realm.tick();
+        ModuleAccess.check(realm, resolver, access.request(), access.id());
+      }
+      for (var edge : current.edges) queue.addLast(edge.target());
+    }
   }
 
   public Resolution resolve(Request request) {
@@ -114,6 +145,8 @@ public final class ModuleGraph {
   }
 
   private ModuleInstance evaluate(ModuleInstance root) {
+    if (root.evaluating && root.completion == null)
+      throw new GuestException("ResolutionError", "Module evaluation in progress");
     Promise wait = root.evaluateModule();
     if (wait != null) {
       while (!wait.settled && !realm.jobs.isEmpty()) {
@@ -127,21 +160,33 @@ public final class ModuleGraph {
   }
 
   private ModuleInstance linked(Resolution input, ModuleCode compiled) {
+    if (linking) throw new GuestException("ResolutionError", "Module linking in progress");
     String id = input.id();
     ModuleInstance previous = modules.get(id);
-    if (previous != null) return previous;
+    if (previous != null) {
+      recheck(previous);
+      return previous;
+    }
     var order = new ArrayList<ModuleInstance>();
     ModuleInstance root;
-    Set<String> existing = new HashSet<>(modules.keySet());
+    int count = modules.size(), dataCount = dataModules.size(), sourceCount = sources.size();
+    linking = true;
     try {
       root = ModuleLoader.link(realm, input, compiled, this, order, 0);
       for (var instance : order) instance.bindImports();
-    } catch (GuestException error) {
-      modules.keySet().retainAll(existing);
+    } catch (RuntimeException error) {
+      // Each map is insertion ordered. Undo only this link, including synthetic
+      // modules. A previously successful graph remains usable.
+      while (modules.size() > count) modules.pollLastEntry();
+      while (dataModules.size() > dataCount) dataModules.pollLastEntry();
+      while (sources.size() > sourceCount) sources.pollLastEntry();
       throw error;
+    } finally {
+      linking = false;
     }
     // Cyclic namespace imports can refer to bindings linked later in the graph.
     for (ModuleInstance instance : order) {
+      instance.linked = true;
       for (var edge : instance.edges)
         if (!edge.deferred()) {
           if (edge.target().importers == null) edge.target().importers = new ArrayList<>();

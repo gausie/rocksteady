@@ -56,7 +56,7 @@ for access in ('arrayRead','stringRead','typedRead','keyRead','callOnly','loopRe
     name='Scriptajav_'+access
     if len(timings[name])!=15 or len(allocations[name])!=15:
         raise SystemExit('Incomplete indexed read benchmark '+name)
-for name in ('Compile_moduleLoad', 'Fresh_moduleLoad', 'Scriptajav_moduleCall'):
+for name in ('Compile_moduleLoad', 'Fresh_moduleLoad', 'Instance_moduleLoad', 'Scriptajav_moduleCall'):
     if len(timings[name]) != 15 or len(allocations[name]) != 15:
         raise SystemExit('Incomplete module benchmark ' + name)
 for workload in ('dateConstruct', 'dateGet', 'dateSet', 'dateRoundTrip'):

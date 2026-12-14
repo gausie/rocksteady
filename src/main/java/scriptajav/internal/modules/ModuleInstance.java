@@ -5,6 +5,7 @@ import static scriptajav.internal.runtime.RuntimeRealm.AMBIGUOUS;
 import static scriptajav.internal.runtime.RuntimeRealm.tagKey;
 
 import java.util.*;
+import scriptajav.ModuleResolver.Request;
 import scriptajav.internal.compiler.Instructions.Code;
 import scriptajav.internal.compiler.ScriptCompiler;
 import scriptajav.internal.compiler.ScriptCompiler.ModuleCode;
@@ -83,6 +84,11 @@ public final class ModuleInstance {
 
   final ModuleCode source;
   final List<ModuleEdge> edges = new ArrayList<>();
+
+  record Access(Request request, String id) {}
+
+  List<Access> accesses;
+  boolean linked;
   final boolean topLevelAwait;
   boolean evaluating;
   BindingCell deferredBinding;
@@ -161,6 +167,7 @@ public final class ModuleInstance {
   boolean onStack;
 
   Promise evaluateModule() {
+    if (evaluated && failed == null && (cycleRoot == null || cycleRoot == this)) return null;
     return evaluateModule(new ArrayDeque<>());
   }
 

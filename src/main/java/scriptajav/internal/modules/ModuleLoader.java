@@ -3,7 +3,6 @@ package scriptajav.internal.modules;
 import static scriptajav.internal.runtime.RuntimeRealm.isTypeScript;
 
 import java.util.*;
-import scriptajav.ModuleResolver;
 import scriptajav.ModuleResolver.Request;
 import scriptajav.ModuleResolver.Resolution;
 import scriptajav.internal.compiler.ScriptCompiler.Dependency;
@@ -44,10 +43,15 @@ public final class ModuleLoader {
   }
 
   public static Map<String, Object> runGraph(
-      RuntimeRealm realm, String entry, ModuleCode compiled, ModuleResolver resolver) {
-    ModuleInstance root =
-        (ModuleInstance)
-            realm.boundary(() -> new ModuleGraph(realm, resolver).load(entry, compiled));
+      RuntimeRealm realm, String entry, ModuleCode compiled, ModuleGraph graph) {
+    ModuleInstance root = (ModuleInstance) realm.boundary(() -> graph.load(entry, compiled));
+    // Read live cells on every load, including cache hits. A single export needs
+    // no hash table, and the value can be JS null.
+    if (root.exports.isEmpty()) return Collections.emptyMap();
+    if (root.exports.size() == 1) {
+      var export = root.exports.entrySet().iterator().next();
+      return Collections.singletonMap(export.getKey(), export.getValue().get());
+    }
     Map<String, Object> values = new LinkedHashMap<>();
     root.exports.forEach((key, cell) -> values.put(key, cell.get()));
     return Collections.unmodifiableMap(values);
@@ -96,8 +100,9 @@ public final class ModuleLoader {
     graph.put(input.id(), instance);
     instance.env.cells.put("@origin", new BindingCell(true, realm.new Origin(context, input.id())));
     for (Dependency dep : instance.source.dependencies()) {
-      var resolved =
-          context.resolve(new Request(input.id(), dep.source(), dep.kind(), dep.attributes()));
+      var request = new Request(input.id(), dep.source(), dep.kind(), dep.attributes());
+      var resolved = context.resolve(request);
+      context.remember(instance, request, resolved.id());
       if (dep.sourcePhase()) {
         String local = dep.imports().keySet().iterator().next();
         instance.env.imports.add(local);
@@ -107,6 +112,7 @@ public final class ModuleLoader {
       ModuleInstance target =
           dep.type() == null ? graph.get(resolved.id()) : context.dataModule(resolved, dep.type());
       if (target == null) target = link(realm, resolved, null, context, order, depth + 1);
+      else context.recheck(target);
       instance.edges.add(new ModuleEdge(target, dep.deferred()));
       if (dep.star()) instance.stars.add(target);
       for (var spec : dep.imports().entrySet()) {

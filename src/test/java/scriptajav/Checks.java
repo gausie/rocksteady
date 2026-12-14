@@ -55,6 +55,7 @@ public class Checks {
     ModuleCodeChecks.run();
     ModuleAccessChecks.run();
     ModulePathChecks.run();
+    ModuleInstanceChecks.run();
     NativeChecks.run();
     LibraryChecks.run();
     var inferred = new Realm();
@@ -1966,6 +1967,14 @@ public class Checks {
     eq(19999L, realm.moduleCodeHits());
     Object order = realm.runModule(id, resolver).get("order");
     measure("Scriptajav", "moduleCall", 183, i -> (double) realm.call(order, i, 3));
+    var shared = Engine.realm().modules(resolver).reuseModules().build();
+    shared.export("price", args -> price((double) args[0]));
+    measure(
+        "Instance",
+        "moduleLoad",
+        183,
+        i -> (double) shared.call(shared.run(id).get("order"), i, 3));
+    eq(0L, shared.moduleCodeHits());
   }
 
   static void accessBenchmark() {

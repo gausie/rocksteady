@@ -27,8 +27,7 @@ public final class ModuleAccess {
     check(realm, resolver, new Request(null, id, Kind.ENTRY, Map.of()), id);
   }
 
-  private static void check(
-      RuntimeRealm realm, ModuleResolver resolver, Request request, String id) {
+  static void check(RuntimeRealm realm, ModuleResolver resolver, Request request, String id) {
     var configured = realm.configuredModules;
     if (configured != null && configured != resolver && !host(() -> configured.allows(request, id))
         || !host(() -> resolver.allows(request, id)))

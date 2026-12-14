@@ -281,7 +281,7 @@ do
 done
 ```
 
-Run [examples/Embed.java](examples/Embed.java) with the distribution JAR on the classpath to exercise host-supplied modules. Static imports, re-exports and dynamic imports accept `with { type: "json" }` or `with { type: "text" }` using the host resolver. Each type has its own default export and identity within the graph. Each runModule call links a new graph and returns a snapshot of the entry exports. Imports within that graph read live bindings. Module identifiers default to exact host map keys. Call realm.drainJobs() after evaluation to process queued promise reactions. The CLI does this automatically.
+Run [examples/Embed.java](examples/Embed.java) with the distribution JAR on the classpath to exercise host-supplied modules. Static imports, re-exports and dynamic imports accept `with { type: "json" }` or `with { type: "text" }` using the host resolver. Each type has its own default export and identity within the graph. By default each runModule call links a new graph and returns a snapshot of the entry exports. Imports within that graph read live bindings. Module identifiers default to exact host map keys. Call realm.drainJobs() after evaluation to process queued promise reactions. The CLI does this automatically.
 
 ### Reuse compiled modules
 
@@ -308,9 +308,9 @@ automatic hits. New graphs have independent evaluation, bindings, tagged
 template objects and `import.meta`. For repeated calls to one instance, retain
 the exported function and invoke it in its original realm.
 
-The dashboard compares compiling, loading and calling the order module with
-loading and calling it from cached code. A separate series measures calling an
-existing export. All three compute and check the same prices.
+The dashboard compares compiling and loading the order module, loading it
+from cached code, and reusing an evaluated instance. Each measurement includes
+one pricing call. A separate series measures calling an existing export.
 
 ### Module requests and access policy
 
@@ -379,6 +379,27 @@ registration also works with a configured resolver.
 An explicit resolver or `run(Path)` retains its own lookup rules. The
 realm's configured access policy still applies. A compiled script run with
 that configuration uses `<script>` as its ID unless Java supplies one.
+
+### Reuse module instances
+
+Use `Engine.realm().modules(modules).reuseModules().build()` for stateful
+applications. By default each load creates a fresh graph. With reuse enabled,
+loads using the configured resolver share one graph in that realm. Aliases
+to the same canonical ID and module type share evaluation and live bindings.
+JSON, text, byte and source imports have separate identities. Each Java
+result is a new snapshot of export values at the time of the call.
+
+Each request still goes through the resolver and access policy. Reusing an
+entry also rechecks the policy on its linked imports. The graph keeps
+successfully linked modules, including evaluation failures, until
+`realm.clearModules()`. Resolution, syntax and linking errors can be retried
+immediately. A load with a different resolver or an explicitly compiled
+entry has its own graph.
+
+Clear the graph after changing sources or to discard persistent state. This
+keeps the bounded compilation cache and realm-native registrations. Existing
+functions and pending imports retain their original graph. To revoke existing
+handles or reset globals and native state, discard the realm.
 
 ## Local preview and release gate
 
