@@ -67,11 +67,11 @@ components. Combining them duplicates the engine packages.
 
 | Features | Declare | Additional runtime dependencies | Installed bytes |
 | --- | --- | --- | ---: |
-| Standalone | `scriptajav` | None | 897,505 |
-| Core | `scriptajav-core` | None | 639,244 |
-| Core and Intl | `scriptajav-intl` | Core, time | 856,719 |
-| Core and Temporal | `scriptajav-temporal` | Core, time | 720,847 |
-| All components | `scriptajav-intl`, `scriptajav-temporal` | Core, time | 903,427 |
+| Standalone | `scriptajav` | None | 950,637 |
+| Core | `scriptajav-core` | None | 692,376 |
+| Core and Intl | `scriptajav-intl` | Core, time | 909,851 |
+| Core and Temporal | `scriptajav-temporal` | Core, time | 774,648 |
+| All components | `scriptajav-intl`, `scriptajav-temporal` | Core, time | 956,559 |
 
 These are compressed JAR sizes from the preview build. Gradle and Maven
 resolve `scriptajav-core` and the internal `scriptajav-time` once, even when
@@ -255,6 +255,66 @@ The identity cache holds weak references. Keeping only the Java payload allows t
 
 
 Function and method overloads use exact argument counts. A function registered without a count accepts any arity. Typed readers reject incompatible values, including fractional or out-of-range integers. Use `throw ctx.typeError(message)` for a public diagnostic. Other Java exceptions become a generic guest error. Exported values are read-only, and a property is writable only when its setter is registered. Callbacks determine which operations are available. No Java reflection bridge is installed.
+
+### Generated Java bindings
+
+The optional `scriptajav-bindings` compiler plugin generates the same
+`NativeModule` and `NativeType` calls as the explicit API. Add these two
+Gradle dependencies alongside any of the five runtime installations.
+
+```groovy
+dependencies {
+    compileOnly 'org.scriptajav:scriptajav-bindings:0.1.0-preview'
+    annotationProcessor 'org.scriptajav:scriptajav-bindings:0.1.0-preview'
+}
+```
+
+Named modules add `requires static org.scriptajav.bindings;`. With javac,
+put the tool JAR on the compilation path and on `--processor-path` or
+`--processor-module-path`. It has no runtime role. The annotations have
+source retention and generated adapters call Java directly.
+
+```java
+import scriptajav.bindings.*;
+
+@JsModule("catalog")
+public final class Catalog {
+    @JsFunction
+    public double lookup(String sku) {
+        return sku.equals("tea") ? 7 : 3;
+    }
+}
+```
+
+Register the generated module with an existing realm or resolver.
+
+```java
+var catalog = new Catalog();
+var realm = new Realm().nativeModule(CatalogBindings.ID, CatalogBindings.create(catalog));
+var exports = realm.runModule("main", id ->
+    "import {lookup} from 'catalog'; export const total = lookup('tea') * 6;");
+```
+
+* Use `@JsFunction` on public instance methods and `@JsStaticFunction` on
+  static methods. Modules with only static exports use `create()`. Set a
+  visible name with `@JsFunction("lookup")`. Overloads need different JS
+  argument counts. Export names use ASCII identifiers.
+* Directly nested `@JsType` classes are exported automatically. Include
+  other types with `@JsModule(value="catalog", types=Line.class)` in the same
+  compilation. Each generated type adapter has one `TYPE` registration.
+  Nested class names use underscores, as in `Catalog_ItemBindings.TYPE`.
+  A type allows guest construction only with an explicit `@JsConstructor`.
+  A `@JsProperty` getter is read-only unless paired with a matching
+  one-argument void setter under the same name.
+* Parameters and results support `int`, `double`, `boolean`, non-null
+  `String`, exported native types and raw guest values as `Object`.
+  A leading `NativeContext` parameter is supplied by the engine.
+  A void method returns JS `undefined`. Unsupported signatures and duplicate
+  names fail compilation. For other conversions use the explicit builders.
+
+See the [catalog fixture](src/test/java/embedding/Catalog.java) for the
+complete example. `./gradlew verifyBindings` checks compiler diagnostics,
+classpath and module-path consumers, and execution without the processor.
 
 ## Application compatibility
 
@@ -441,8 +501,8 @@ separately.
 After measuring HEAD, run `tools/qualify --preview` to build two local ZIPs
 from that commit in `build/qualification`. The first contains the standalone
 CLI, examples, coverage checklist, measurements and Test262 evidence. The
-second contains a Maven repository with all five JARs, POMs and Gradle module
-metadata. Unzip it and use its `repository` directory in the
+second contains a Maven repository with the five runtime JARs, the optional
+bindings processor, POMs and Gradle module metadata. Unzip it and use its `repository` directory in the
 [consumer examples](#local-gradle-and-maven-consumers). Both include a
 qualification report. No artifacts are uploaded.
 

@@ -22,7 +22,7 @@ profiles = {
     'temporal': ['scriptajav-core', 'scriptajav-temporal', 'scriptajav-time'],
     'both': ['scriptajav-core', 'scriptajav-intl', 'scriptajav-temporal', 'scriptajav-time'],
 }
-names = ['scriptajav', *profiles['both']]
+names = ['scriptajav', *profiles['both'], 'scriptajav-bindings']
 versions = [p.name for p in (group / 'scriptajav').iterdir() if p.is_dir()]
 if len(versions) != 1:
     raise SystemExit('Expected one clean preview repository. Run ./gradlew clean publish jarSizes.')
@@ -39,7 +39,8 @@ def consumer(metadata):
     with tempfile.TemporaryDirectory() as tmp:
         project = Path(tmp)
         (project / 'src').mkdir()
-        shutil.copy(root / 'src/test/java/embedding/Installation.java', project / 'src')
+        for fixture in ('Installation', 'Catalog', 'BindingChecks'):
+            shutil.copy(root / f'src/test/java/embedding/{fixture}.java', project / 'src')
         shutil.copy(root / 'gradle/consumer.gradle', project / 'build.gradle')
         for name in profiles:
             (project / name).mkdir()
@@ -75,9 +76,18 @@ def inspect():
                     'Implementation-Version: ' + release in manifest, 'Mismatched manifest in ' + name)
             if part in ('standalone', 'core'):
                 require('Main-Class: scriptajav.cli.Main' in manifest, 'Missing CLI entry point in ' + name)
-            require(z.read('META-INF/scriptajav/components').decode().strip() == f'{part} {release}',
-                    'Mismatched descriptor in ' + name)
-            if part != 'temporal':
+            service = 'META-INF/services/javax.annotation.processing.Processor'
+            if part == 'bindings':
+                require('META-INF/scriptajav/components' not in z.namelist() and
+                        z.read(service).decode().strip() == 'scriptajav.bindings.internal.BindingProcessor',
+                        'Invalid compiler service in ' + name)
+            else:
+                require(service not in z.namelist() and
+                        not any(p.startswith('scriptajav/bindings/') for p in z.namelist()),
+                        'Compiler tool bundled with ' + name)
+                require(z.read('META-INF/scriptajav/components').decode().strip() == f'{part} {release}',
+                        'Mismatched descriptor in ' + name)
+            if part not in ('temporal', 'bindings'):
                 require(z.read('UNICODE-LICENSE.txt') == (root / 'src/main/resources/UNICODE-LICENSE.txt').read_bytes(),
                         'Missing or stale notice in ' + name)
             require('module-info.class' in z.namelist(), 'Missing JPMS descriptor in ' + name)
@@ -109,7 +119,7 @@ def inspect():
             if source.is_file():
                 require(merged.get(source.relative_to(resources).as_posix()) == source.read_bytes(),
                         'Missing or stale resource ' + str(source))
-    for name, members in {**profiles, 'time': ['scriptajav-time']}.items():
+    for name, members in {**profiles, 'time': ['scriptajav-time'], 'bindings': ['scriptajav-bindings']}.items():
         files = [str(jars[n]) for n in members]
         result = subprocess.check_output(['jdeps', '--missing-deps', '--module-path', os.pathsep.join(files),
                                           *files], text=True)

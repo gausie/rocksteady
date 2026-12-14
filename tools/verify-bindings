@@ -1,0 +1,104 @@
+#!/usr/bin/env python3
+"""Exercise compiler discovery, diagnostics and the generated API without a runtime processor."""
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+engine, processor = sys.argv[1:]
+root = Path(__file__).resolve().parents[1]
+sources = [root / f'src/test/java/embedding/{name}.java' for name in ('Catalog', 'BindingChecks')]
+path = engine + os.pathsep + processor
+
+
+def reject(folder, cases):
+    probe = folder / 'Bad.java'
+    code = ['import scriptajav.bindings.*;', 'public class Bad {']
+    for i, (annotation, body, _) in enumerate(cases):
+        code.append(f'{annotation} public static class Host{i} {{ {body} }}')
+    probe.write_text('\n'.join(code) + '\n}')
+    result = subprocess.run(['javac', '-proc:only', '-cp', path, '--processor-path', processor,
+                             '-d', folder, probe], capture_output=True, text=True)
+    for i, (_, _, message) in enumerate(cases):
+        if message is None:
+            continue
+        if not result.returncode or f'Bad.java:{i+3}:' not in result.stderr or message not in result.stderr:
+            raise SystemExit('Missing binding diagnostic ' + message + '\n' + result.stderr)
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    folder = Path(tmp)
+    descriptor = folder / 'module-info.java'
+    descriptor.write_text('module consumer { requires org.scriptajav; requires static org.scriptajav.bindings; }')
+    target = folder / 'modules'
+    subprocess.run(['javac', '--module-path', path, '--processor-module-path', processor,
+                    '-d', target, descriptor, *sources], check=True)
+    subprocess.run(['java', '--module-path', engine + os.pathsep + str(target),
+                    '-m', 'consumer/embedding.BindingChecks'], check=True)
+
+    # A top-level record shared between two modules gets the same NativeType registration.
+    shared = folder / 'Amount.java'
+    shared.write_text('''package host;
+import scriptajav.bindings.*;
+@JsType public record Amount(@JsProperty int value) {}
+''')
+    probe = folder / 'Host.java'
+    probe.write_text('''package host;
+import scriptajav.*;
+import scriptajav.bindings.*;
+@JsModule(types=Amount.class)
+public class Host {
+  @JsFunction public Amount amount() throws Exception { return new Amount(42); }
+  @JsModule(types=Amount.class)
+  public interface Other {
+    @JsStaticFunction static int read(Amount value) { return value.value(); }
+  }
+  public static void main(String... args) {
+    var realm = new Realm().nativeModule("a", HostBindings.create(new Host()))
+        .nativeModule("b", Host_OtherBindings.create());
+    Object ok = realm.runModule("main", id -> """
+        import {Amount, amount} from "a";
+        import {Amount as Other, read} from "b";
+        let hidden = false;
+        try { new Amount(1); } catch (e) { hidden = e instanceof TypeError; }
+        export const ok = hidden && Amount === Other && read(amount()) === 42 && amount().value === 42;
+        """).get("ok");
+    if (!Boolean.TRUE.equals(ok)) throw new AssertionError("shared types and host-only constructors");
+  }
+}
+''')
+    classes = folder / 'classes'
+    subprocess.run(['javac', '-cp', path, '--processor-path', processor,
+                    '-d', classes, shared, probe], check=True)
+    subprocess.run(['java', '-cp', engine + os.pathsep + str(classes), 'host.Host'], check=True)
+
+    reject(folder, [
+        ('@JsModule', '@JsFunction public void f(int i) {} @JsFunction public void f(String s) {}',
+         'Duplicate export f with arity 1'),
+        ('@JsType', '@JsFunction public void f() {} @JsProperty public int f(int i) { return i; }',
+         'Expected a zero-argument getter'),
+        ('@JsType', '@JsFunction public void f() {} @JsProperty("f") public int get() {return 0;}',
+         'Duplicate export f'),
+        ('@JsType', '@JsProperty public int x(){return 0;} @JsProperty public void x(double v){}',
+         'Missing matching getter for x'),
+        ('@JsModule', '@JsFunction public void bad(long n) {}', 'Unsupported native binding type long'),
+        ('@JsModule', '@JsFunction public void bad(String... v) {}', 'fixed-arity member'),
+        ('@JsModule', '@JsFunction public static void f() {}', 'Use @JsStaticFunction'),
+        ('@JsModule', '@JsFunction private void f() {}', 'Expected a public'),
+        ('@JsModule', '@JsProperty public int f(){ return 1; }', '@JsProperty requires a @JsType'),
+        ('@JsType', '@JsStaticFunction public static void length() {}', 'Reserved native member length'),
+        ('@JsType', '@JsFunction public void constructor() {}', 'Reserved native member constructor'),
+        ('@JsModule', '@JsFunction("bad-name") public void f() {}', 'Invalid JavaScript export name'),
+        ('@JsModule', '@JsFunction @JsProperty public int f() {return 0;}', 'Choose one binding annotation'),
+        ('', '@JsFunction public void f() {}', 'Binding owner must have exactly one'),
+        ('@JsModule(types=String.class)', '', 'Expected @JsType in this compilation'),
+        ('@JsType', '@JsConstructor public Host15() {} @JsConstructor public Host15(int i) {}',
+         'Only one @JsConstructor'),
+    ])
+    reject(folder, [
+        ('@JsModule', '@JsType public static class Item {} @JsFunction public void Item() {}',
+         'Duplicate export Item'),
+        ('@JsModule', '@JsFunction public Host2 item(){ return null; }', 'Export Bad.Host2 from @JsModule'),
+        ('@JsType', '', None),
+    ])

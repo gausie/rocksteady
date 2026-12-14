@@ -29,13 +29,20 @@ subprojects {
     }
     dependencies {
         requested.each { implementation "org.scriptajav:${it}:${release}" }
+        compileOnly "org.scriptajav:scriptajav-bindings:${release}"
+        annotationProcessor "org.scriptajav:scriptajav-bindings:${release}"
     }
 
     def full = name == 'standalone'
     def intl = full || requested.contains('scriptajav-intl')
     def temporal = full || requested.contains('scriptajav-temporal')
     def expected = requested + (!full && (intl || temporal) ? ['scriptajav-core', 'scriptajav-time'] : [])
+    tasks.register('bindings', JavaExec) {
+        mainClass = 'embedding.BindingChecks'
+        classpath = sourceSets.main.runtimeClasspath
+    }
     tasks.register('verify', JavaExec) {
+        dependsOn 'bindings'
         mainClass = 'embedding.Installation'
         classpath = sourceSets.main.runtimeClasspath
         args intl, temporal

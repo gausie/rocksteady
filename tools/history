@@ -16,7 +16,7 @@ notes = {commit: blob for blob, commit in
          (line.split() for line in git('notes','--ref=metrics','list').splitlines())}
 if args.jars:
     print('Compressed bytes · component totals include each dependency once')
-    print('Commit    Standalone      Core      Time      Intl  Temporal  Core+Intl Core+Temp       Both     Rhino   Subject')
+    print('Commit    Standalone      Core      Time      Intl  Temporal  Bindings Core+Intl Core+Temp       Both     Rhino   Subject')
 else:
     print('Commit     Suite      Runner    Pass / Total  +Gain -Lost    Forks  Order ns     Loop ns    Object ns   Language      Strict+module  Compatible     JAR KiB JS/Rhino   Subject')
 for line in git('log','--first-parent','--reverse','--format=%H %s').splitlines():
@@ -41,7 +41,7 @@ for line in git('log','--first-parent','--reverse','--format=%H %s').splitlines(
         jars = jars or {}
         artifacts, installs = jars.get('artifacts', {}), jars.get('installations', {})
         values = [jars.get('Scriptajav'), *(artifacts.get('scriptajav-' + part)
-                  for part in ('core','time','intl','temporal')),
+                  for part in ('core','time','intl','temporal','bindings')),
                   *(installs.get(part) for part in ('intl','temporal','both')), jars.get('Rhino')]
         print(sha[:8], ''.join(f"{n if n is not None else '-':>10}" for n in values), ' ', title)
         continue

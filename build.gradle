@@ -37,9 +37,11 @@ allprojects {
     tasks.jar {
         inputs.property('component', part)
         inputs.property('release', release)
-        from(rootProject.file('gradle/components')) {
-            into 'META-INF/scriptajav'
-            expand(part: part, release: release)
+        if (part != 'bindings') {
+            from(rootProject.file('gradle/components')) {
+                into 'META-INF/scriptajav'
+                expand(part: part, release: release)
+            }
         }
         manifest.attributes('Implementation-Title': project.name, 'Implementation-Version': release)
         if (part in ['standalone', 'core']) manifest.attributes('Main-Class': 'scriptajav.cli.Main')
@@ -82,7 +84,8 @@ sourceSets.main {
     java.srcDirs = []
     resources.srcDirs = []
 }
-def parts = subprojects.collect { it.sourceSets.main.output }
+def runtimeParts = subprojects.findAll { it.name != 'scriptajav-bindings' }
+def parts = runtimeParts.collect { it.sourceSets.main.output }
 // The combined JAR has one descriptor and reuses the exact component bytecode.
 def mergedClasses = tasks.register('mergedClasses', Sync) {
     from parts.collect { it.classesDirs }
@@ -108,6 +111,8 @@ repositories { mavenCentral() }
 dependencies {
     testImplementation files(tasks.jar)
     testImplementation 'org.mozilla:rhino:1.9.3'
+    testCompileOnly project(':scriptajav-bindings')
+    testAnnotationProcessor project(':scriptajav-bindings')
 }
 tasks.run { classpath = files(tasks.jar) }
 
@@ -115,7 +120,7 @@ tasks.run { classpath = files(tasks.jar) }
 tasks.register('benchmarkClasses', Sync) {
     from mergedClasses
     from parts.collect { it.resourcesDir }
-    dependsOn subprojects.collect { it.tasks.named('processResources') }
+    dependsOn runtimeParts.collect { it.tasks.named('processResources') }
     into layout.buildDirectory.dir('benchmark-classes')
 }
 tasks.classes { dependsOn benchmarkClasses }
@@ -202,6 +207,18 @@ def moduleChecks = installations.collect { name, jars ->
 }
 tasks.register('verifyInstallations') { dependsOn checks, moduleChecks }
 check.dependsOn verifyInstallations
+
+tasks.register('verifyBindings', Exec) {
+    def engine = artifacts['scriptajav']
+    def processor = artifacts['scriptajav-bindings']
+    def jdk = javaToolchains.compilerFor(java.toolchain)
+    dependsOn engine, processor
+    doFirst {
+        environment 'PATH', jdk.get().executablePath.asFile.parent + File.pathSeparator + System.getenv('PATH')
+        commandLine 'tools/verify-bindings', engine.get().archiveFile.get().asFile, processor.get().archiveFile.get().asFile
+    }
+}
+check.dependsOn verifyBindings
 
 tasks.register('jarSizes') {
     dependsOn artifacts.values()

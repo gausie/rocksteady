@@ -1,6 +1,6 @@
 rootProject.name = 'scriptajav'
 
-['core': 'main', 'time': 'time', 'intl': 'intl', 'temporal': 'temporal'].each { part, dir ->
+['core': 'main', 'time': 'time', 'intl': 'intl', 'temporal': 'temporal', 'bindings': 'bindings'].each { part, dir ->
     def name = "scriptajav-${part}"
     include(name)
     project(":${name}").projectDir = file("src/${dir}")
