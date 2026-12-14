@@ -50,6 +50,7 @@ public class Checks {
     LexerChecks.run();
     sharedCodeChecks();
     CallChecks.run();
+    LocalChecks.run();
     NativeChecks.run();
     LibraryChecks.run();
     var inferred = new Realm();

@@ -2250,6 +2250,11 @@ public final class RuntimeRealm {
     next(f);
   }
 
+  public void opRESET_LOCALS(Frame f) {
+    var i = next(f);
+    Arrays.fill(f.regs, i.left(), i.right(), EMPTY);
+  }
+
   public void opREAD_LOCAL(Frame f) {
     var i = next(f);
     var a = i.left();
@@ -3058,7 +3063,8 @@ public final class RuntimeRealm {
     var d = i.dest();
     var r = f.regs;
 
-    if (r[a] instanceof Double left && r[b] instanceof Double right) r[d] = left + right;
+    if (r[a] instanceof Double left && r[b] instanceof Double right)
+      r[d] = Values.boxedNumber(left + right);
     else r[d] = Values.binary("+", r[a], r[b]);
   }
 
@@ -3109,8 +3115,8 @@ public final class RuntimeRealm {
       r[d] = increment ? n.add(BigInteger.ONE) : n.subtract(BigInteger.ONE);
     } else {
       double n = number(primitive);
-      r[b] = n;
-      r[d] = increment ? n + 1 : n - 1;
+      r[b] = primitive instanceof Double ? primitive : Values.boxedNumber(n);
+      r[d] = Values.boxedNumber(increment ? n + 1 : n - 1);
     }
   }
 

@@ -1,5 +1,6 @@
 package scriptajav.internal.binary;
 
+import static scriptajav.internal.runtime.Values.boxedNumber;
 import static scriptajav.internal.runtime.Values.number;
 import static scriptajav.internal.runtime.Values.numericPrimitive;
 
@@ -37,7 +38,7 @@ enum ElementType {
       BigInteger v = BigInteger.valueOf(x);
       return this == BigUint64 && x < 0 ? v.add(BigInteger.ONE.shiftLeft(64)) : v;
     }
-    return (double)
+    return boxedNumber(
         switch (this) {
           case Int8 -> data.get(i);
           case Uint8, Uint8Clamped -> Byte.toUnsignedInt(data.get(i));
@@ -49,7 +50,7 @@ enum ElementType {
           case Float32 -> data.getFloat(i);
           case Float64 -> data.getDouble(i);
           default -> throw new AssertionError();
-        };
+        });
   }
 
   long encode(Object v) {

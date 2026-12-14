@@ -9,52 +9,109 @@ import scriptajav.internal.compiler.Instructions.Op;
 
 /** Replaces eligible lexical bindings with frame registers after parsing a function. */
 final class LocalLowering {
-  // Keep addressable cells for captured and dynamic bindings. Otherwise the
-  // function's parameters and top-level lexical bindings can live in its frame.
+  private record Local(int slot, Binding binding) {}
+
+  private static final class Scope {
+    final Scope outer;
+    final Map<String, Local> locals = new HashMap<>();
+
+    Scope(Scope outer) {
+      this.outer = outer;
+    }
+
+    Local find(String name) {
+      for (Scope scope = this; scope != null; scope = scope.outer) {
+        Local slot = scope.locals.get(name);
+        if (slot != null) return slot;
+      }
+      return null;
+    }
+
+    void allocate(InstructionBuilder builder, Map<String, Binding> bindings) {
+      for (var entry : bindings.entrySet())
+        locals.put(entry.getKey(), new Local(builder.alloc(), entry.getValue()));
+    }
+  }
+
+  // Each lexical block has a fixed range of slots. When a closure or direct eval can
+  // observe an environment we leave the entire function on the binding-cell path.
   @SuppressWarnings("unchecked")
   static void lowerLocals(ScriptCompiler parser, List<String> params) {
     if (!params.isEmpty()
         && (params.getFirst().startsWith("@") || params.getFirst().startsWith("..."))) return;
-    if (parser.builder == parser.root
-        || parser.builder.usesArguments && parser.builder.arrow
-        || parser.builder.async
-        || parser.builder.generator
-        || !parser.builder.vars.isEmpty()) return;
-    var code = parser.builder.instructions;
+    var builder = parser.builder;
+    if (builder == parser.root
+        || builder.usesArguments && builder.arrow
+        || builder.async
+        || builder.generator
+        || !builder.vars.isEmpty()) return;
+    var code = builder.instructions;
     var bindings = (Map<String, Binding>) code.getFirst().data();
     for (var binding : bindings.values()) if (binding.function() != null) return;
+    int depth = 0;
+    boolean nested = false;
     for (int i = 1; i < code.size(); i++) {
       var ins = code.get(i);
       switch (ins.op()) {
         case ENTER -> {
-          if (!((Map<?, ?>) ins.data()).isEmpty()) return;
+          if (ins.left() != 0 || ins.right() != 0) return;
+          var block = (Map<String, Binding>) ins.data();
+          if (!block.isEmpty()) {
+            if (!SPECIALIZE || parser.legacySyntax()) return;
+            for (var binding : block.values()) if (binding.function() != null) return;
+            nested = true;
+            depth++;
+          }
         }
-        case ITER, COERCE, EVAL, FUNCTION, CLASS, TRY, DELETE, TYPE_NAME, LEAVE -> {
+        case LEAVE -> {
+          if (--depth < 0) return;
+        }
+        case ITER, COERCE, EVAL, FUNCTION, CLASS, TRY, DELETE, TYPE_NAME -> {
           return;
         }
         default -> {}
       }
     }
-    // Both backends execute the same control flow and pay the same instruction
-    // budget. Generic mode retains its property lookups and environment cells.
+    // A for-in body can exit its environment by jumping instead of a matching LEAVE.
+    if (depth != 0) return;
     if (!SPECIALIZE) {
       compactLocals(parser, params, bindings);
       return;
     }
-    Map<String, Integer> locals = new HashMap<>();
-    int base = parser.builder.registers;
-    for (String param : params) locals.put(param, parser.builder.alloc());
-    if (parser.builder.usesArguments) locals.put("arguments", parser.builder.alloc());
-    for (String name : bindings.keySet()) locals.put(name, parser.builder.alloc());
+    Scope scope = new Scope(null);
+    int base = builder.registers;
+    for (String param : params) scope.locals.put(param, new Local(builder.alloc(), null));
+    if (builder.usesArguments) scope.locals.put("arguments", new Local(builder.alloc(), null));
+    scope.allocate(builder, bindings);
     code.set(0, new Instruction(Op.LOCALS, 0, base, 0, bindings, code.getFirst().offset()));
     for (int i = 1; i < code.size(); i++) {
       var ins = code.get(i);
+      if (nested && ins.op() == Op.ENTER) {
+        var block = (Map<String, Binding>) ins.data();
+        if (!block.isEmpty()) {
+          scope = new Scope(scope);
+          int from = builder.registers;
+          scope.allocate(builder, block);
+          code.set(
+              i, new Instruction(Op.RESET_LOCALS, 0, from, builder.registers, null, ins.offset()));
+        }
+        continue;
+      }
+      // Keep one instruction at every original PC, including the iteration boundary.
+      // This preserves budgets, jumps, break/continue and source positions.
+      if (ins.op() == Op.LEAVE || ins.op() == Op.REBIND) {
+        if (ins.op() == Op.LEAVE) scope = scope.outer;
+        code.set(i, new Instruction(Op.LOCALS, 0, 0, 0, null, ins.offset()));
+        continue;
+      }
       if (!(ins.data() instanceof String id)) continue;
-      Integer slot = locals.get(id);
-      if (slot == null) continue;
-      var binding = bindings.get(id);
+      Local local = scope.find(id);
+      if (local == null) continue;
+      int slot = local.slot();
+      var binding = local.binding();
       Instruction replacement =
           switch (ins.op()) {
+            case RESOLVE -> nested ? new Instruction(Op.LOCALS, 0, 0, 0, null, ins.offset()) : ins;
             case GET ->
                 new Instruction(
                     binding == null ? Op.MOVE : Op.READ_LOCAL,
@@ -76,7 +133,7 @@ final class LocalLowering {
           };
       code.set(i, replacement);
     }
-    compactLocals(parser, params, bindings);
+    if (!nested) compactLocals(parser, params, bindings);
   }
 
   // These functions have one fixed lexical environment. Remap every branch

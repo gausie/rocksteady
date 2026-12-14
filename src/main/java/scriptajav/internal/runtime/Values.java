@@ -124,13 +124,20 @@ public final class Values {
     return "object";
   }
 
-  // Host Integer arguments can share immutable JS Number values across realms.
+  // Share small integer values across argument conversion, typed arrays and loop arithmetic.
   static final class SmallIntegers {
     static final Double[] values = new Double[256];
 
     static {
       for (int i = 0; i < values.length; i++) values[i] = (double) i;
     }
+  }
+
+  public static Double boxedNumber(double value) {
+    int index = (int) value;
+    if (index >= 0 && index < 256 && value == index && Double.doubleToRawLongBits(value) >= 0)
+      return SmallIntegers.values[index];
+    return Double.valueOf(value);
   }
 
   public static boolean truth(Object v) {
@@ -309,8 +316,8 @@ public final class Values {
       case ">>" -> (double) (RuntimeRealm.int32(a) >> RuntimeRealm.int32(b));
       case ">>>" ->
           (double) Integer.toUnsignedLong(RuntimeRealm.int32(a) >>> RuntimeRealm.int32(b));
-      case "+" -> a + b;
-      case "-", "*", "/", "%" -> arithmetic(a, b, op);
+      case "+" -> boxedNumber(a + b);
+      case "-", "*", "/", "%" -> boxedNumber(arithmetic(a, b, op));
       case "**" -> Math.pow(a, b);
 
       case "<" -> a < b;

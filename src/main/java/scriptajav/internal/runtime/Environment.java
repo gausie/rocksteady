@@ -23,7 +23,8 @@ public final class Environment {
     for (Environment e = this; e != null; e = e.parent) {
       BindingCell c = e.cells.get(id);
       if (c == null) continue;
-      if (e.imports.contains(id)) throw new GuestException("TypeError", "Cannot assign import");
+      if (!e.imports.isEmpty() && e.imports.contains(id))
+        throw new GuestException("TypeError", "Cannot assign import");
       if (c.value == EMPTY)
         throw new GuestException(
             "ReferenceError", "Uninitialized " + id, GuestException.Origin.UNINITIALIZED);

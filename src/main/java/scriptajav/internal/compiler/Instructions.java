@@ -29,6 +29,7 @@ public final class Instructions {
     SET,
     INIT,
     LOCALS,
+    RESET_LOCALS,
     READ_LOCAL,
     WRITE_LOCAL,
     ENTER,
