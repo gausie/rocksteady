@@ -2,6 +2,9 @@ package scriptajav.internal.modules;
 
 import java.util.*;
 import scriptajav.ModuleResolver;
+import scriptajav.ModuleResolver.Kind;
+import scriptajav.ModuleResolver.Request;
+import scriptajav.ModuleResolver.Resolution;
 import scriptajav.internal.builtins.JSON;
 import scriptajav.internal.compiler.ScriptCompiler.ModuleCode;
 import scriptajav.internal.runtime.BindingCell;
@@ -16,12 +19,13 @@ public final class ModuleGraph {
   private final RuntimeRealm realm;
   private final Map<String, BindingCell> sources = new HashMap<>();
 
-  public BindingCell sourceBinding(String id) {
-    if (id == null) throw new GuestException("TypeError", "Unresolved module source");
+  public BindingCell sourceBinding(Resolution input) {
+    String id = input.id();
     return sources.computeIfAbsent(
         id,
         key -> {
-          if (!resolver.hasSourceObject(key))
+          if (input.provider() == null
+              || !ModuleAccess.host(() -> input.provider().hasSourceObject(key)))
             throw new GuestException(
                 "SyntaxError",
                 "Module has no source representation",
@@ -33,8 +37,8 @@ public final class ModuleGraph {
 
   final Map<DataModule, ModuleInstance> dataModules = new HashMap<>();
 
-  public ModuleInstance dataModule(String id, String type) {
-    if (id == null) throw new GuestException("ResolutionError", "Unknown module");
+  public ModuleInstance dataModule(Resolution input, String type) {
+    String id = input.id();
     if (!type.equals("json") && !type.equals("text") && !type.equals("bytes"))
       throw new GuestException("TypeError", "Unsupported module type " + type);
     DataModule key = new DataModule(id, type);
@@ -42,12 +46,12 @@ public final class ModuleGraph {
     if (existing != null) return existing;
     Object value;
     if (type.equals("bytes")) {
-      byte[] bytes = resolver.bytes(id);
+      byte[] bytes =
+          input.provider() == null ? null : ModuleAccess.host(() -> input.provider().bytes(id));
       if (bytes == null) throw new GuestException("ResolutionError", "Missing module " + id);
       value = realm.binaryData().immutableBytes(bytes);
     } else {
-      String text = resolver.source(id);
-      if (text == null) throw new GuestException("ResolutionError", "Missing module " + id);
+      String text = ModuleAccess.source(input);
       value = text;
       if (type.equals("json")) {
         try {
@@ -68,7 +72,7 @@ public final class ModuleGraph {
     return module;
   }
 
-  public final ModuleResolver resolver;
+  private final ModuleResolver resolver;
   final Map<String, ModuleInstance> modules = new LinkedHashMap<>();
 
   public ModuleGraph(RuntimeRealm realm, ModuleResolver resolver) {
@@ -76,8 +80,16 @@ public final class ModuleGraph {
     this.resolver = resolver;
   }
 
-  public void importNamespace(String id, Promise promise, boolean deferred) {
-    ModuleInstance root = linked(id, null);
+  public Resolution resolve(Request request) {
+    return ModuleAccess.resolve(realm, resolver, request);
+  }
+
+  public ModuleResolver resolver() {
+    return resolver;
+  }
+
+  public void importNamespace(Resolution input, Promise promise, boolean deferred) {
+    ModuleInstance root = linked(input, null);
     Set<Promise> waits = new LinkedHashSet<>();
     if (deferred) root.collectAsync(new HashSet<>(), waits);
     else {
@@ -91,12 +103,17 @@ public final class ModuleGraph {
         () -> promise.resolve(deferred ? root.deferredNamespace() : root.namespace(), false));
   }
 
-  public ModuleInstance load(String id) {
-    return load(id, null);
+  public ModuleInstance load(Request request) {
+    return evaluate(linked(resolve(request), null));
   }
 
   ModuleInstance load(String id, ModuleCode compiled) {
-    ModuleInstance root = linked(id, compiled);
+    if (compiled == null) return load(new Request(null, id, Kind.ENTRY, Map.of()));
+    ModuleAccess.suppliedEntry(resolver, id);
+    return evaluate(linked(Resolution.from(id, resolver), compiled));
+  }
+
+  private ModuleInstance evaluate(ModuleInstance root) {
     Promise wait = root.evaluateModule();
     if (wait != null) {
       while (!wait.settled && !realm.jobs.isEmpty()) {
@@ -109,25 +126,15 @@ public final class ModuleGraph {
     return root;
   }
 
-  ModuleSource input(String id) {
-    return new ModuleSource(
-        id,
-        realm.nativeBindings != null && realm.nativeBindings.modules.containsKey(id)
-            ? null
-            : resolver.source(id),
-        null);
-  }
-
-  ModuleInstance linked(String id, ModuleCode compiled) {
-    if (id == null) throw new GuestException("ResolutionError", "Unknown module");
+  private ModuleInstance linked(Resolution input, ModuleCode compiled) {
+    String id = input.id();
     ModuleInstance previous = modules.get(id);
     if (previous != null) return previous;
     var order = new ArrayList<ModuleInstance>();
     ModuleInstance root;
     Set<String> existing = new HashSet<>(modules.keySet());
     try {
-      var source = compiled == null ? input(id) : new ModuleSource(id, null, compiled);
-      root = ModuleLoader.link(realm, source, this, order, 0);
+      root = ModuleLoader.link(realm, input, compiled, this, order, 0);
       for (var instance : order) instance.bindImports();
     } catch (GuestException error) {
       modules.keySet().retainAll(existing);

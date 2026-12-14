@@ -7,6 +7,7 @@ import static scriptajav.internal.compiler.Lexer.terminator;
 import java.util.*;
 import java.util.regex.*;
 import scriptajav.Engine;
+import scriptajav.ModuleResolver.Kind;
 import scriptajav.internal.builtins.BigInt;
 import scriptajav.internal.compiler.Instructions.Binding;
 import scriptajav.internal.compiler.Instructions.Code;
@@ -138,50 +139,46 @@ public final class ScriptCompiler extends Lexer {
       String source,
       Map<String, String> imports,
       boolean star,
-      boolean deferred,
-      String type,
-      String namespace,
-      boolean sourcePhase) {
+      Kind kind,
+      Map<String, String> attributes,
+      String namespace) {
     public Dependency {
       imports = Map.copyOf(imports);
+      attributes = Map.copyOf(attributes);
     }
 
-    Dependency(
-        String source,
-        Map<String, String> imports,
-        boolean star,
-        boolean deferred,
-        String type,
-        String namespace) {
-      this(source, imports, star, deferred, type, namespace, false);
+    public boolean deferred() {
+      return kind == Kind.DEFERRED_IMPORT;
     }
 
-    Dependency(
-        String source, Map<String, String> imports, boolean star, boolean deferred, String type) {
-      this(source, imports, star, deferred, type, null);
+    public boolean sourcePhase() {
+      return kind == Kind.SOURCE_IMPORT;
+    }
+
+    public String type() {
+      return attributes.get("type");
     }
   }
 
-  private String importAttributes() {
-    if (!take("with")) return null;
+  private Map<String, String> importAttributes() {
+    if (!take("with")) return Map.of();
     need("{");
-    Set<String> seen = new HashSet<>();
-    String type = null;
+    var attributes = new LinkedHashMap<String, String>();
     while (!take("}")) {
       if (decoded == null && !identifier(token)) throw early("Invalid import attribute key");
       String key = decoded == null ? token : decoded;
       advance();
-      if (!seen.add(key)) throw early("Duplicate import attribute " + key);
+      if (attributes.containsKey(key)) throw early("Duplicate import attribute " + key);
       need(":");
       if (decoded == null) throw early("Import attribute requires a string");
-      if (key.equals("type")) type = decoded;
+      attributes.put(key, decoded);
       advance();
       if (!take(",")) {
         need("}");
         break;
       }
     }
-    return type;
+    return attributes;
   }
 
   public record ModuleCode(
@@ -331,11 +328,13 @@ public final class ScriptCompiler extends Lexer {
     if (decoded == null) throw syntax("Expected module specifier");
     String spec = decoded;
     advance();
-    String type = importAttributes();
+    var attributes = importAttributes();
     if (!erased) {
       if (names.containsKey("eval") || names.containsKey("arguments"))
         throw early("Restricted import binding");
-      dependencies.add(new Dependency(spec, names, false, deferred, type, namespace, sourcePhase));
+      Kind kind =
+          sourcePhase ? Kind.SOURCE_IMPORT : deferred ? Kind.DEFERRED_IMPORT : Kind.STATIC_IMPORT;
+      dependencies.add(new Dependency(spec, names, false, kind, attributes, namespace));
     }
     endItem();
   }
@@ -347,12 +346,14 @@ public final class ScriptCompiler extends Lexer {
       if (decoded == null) throw syntax("Expected module specifier");
       String spec = decoded;
       advance();
-      String type = importAttributes();
-      if (alias == null) dependencies.add(new Dependency(spec, Map.of(), true, false, type));
+      var attributes = importAttributes();
+      if (alias == null)
+        dependencies.add(new Dependency(spec, Map.of(), true, Kind.RE_EXPORT, attributes, null));
       else {
         String local = "@namespace:" + alias;
         export(alias, local);
-        dependencies.add(new Dependency(spec, Map.of(local, "*"), false, false, type, local));
+        dependencies.add(
+            new Dependency(spec, Map.of(local, "*"), false, Kind.RE_EXPORT, attributes, local));
       }
       endItem();
       return;
@@ -393,7 +394,8 @@ public final class ScriptCompiler extends Lexer {
             });
         String spec = decoded;
         advance();
-        dependencies.add(new Dependency(spec, mapping, false, false, importAttributes()));
+        dependencies.add(
+            new Dependency(spec, mapping, false, Kind.RE_EXPORT, importAttributes(), null));
       } else {
         if (needsSource) throw early("String export requires a module source");
         list.forEach(this::export);

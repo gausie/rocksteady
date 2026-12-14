@@ -22,6 +22,8 @@ import java.util.function.*;
 import scriptajav.ExecutionMode;
 import scriptajav.HostFunction;
 import scriptajav.ModuleResolver;
+import scriptajav.ModuleResolver.Kind;
+import scriptajav.ModuleResolver.Request;
 import scriptajav.internal.binary.BinaryData;
 import scriptajav.internal.binary.DataView;
 import scriptajav.internal.binary.TypedArray;
@@ -61,6 +63,7 @@ import scriptajav.internal.compiler.ScriptCompiler.ModuleCode;
 import scriptajav.internal.compiler.ScriptCompiler.NamedFunction;
 import scriptajav.internal.compiler.ScriptCompiler.PrivateName;
 import scriptajav.internal.compiler.ScriptCompiler.Template;
+import scriptajav.internal.modules.ModuleAccess;
 import scriptajav.internal.modules.ModuleCodeCache;
 import scriptajav.internal.modules.ModuleGraph;
 import scriptajav.internal.modules.ModuleInstance;
@@ -1078,6 +1081,7 @@ public final class RuntimeRealm {
   public String scriptId;
   private ModuleResolver scriptResolver;
   public JsObject shadowPrototype;
+  private Frame shadowCaller;
 
   public static final class Shadow extends JsObject {
     public final RuntimeRealm child;
@@ -1087,8 +1091,10 @@ public final class RuntimeRealm {
       super(parent, proto);
       child = new RuntimeRealm(parent.budget, parent.execution);
       child.symbolRegistry = parent.symbolRegistry();
-      child.scriptResolver = parent.scriptResolver;
-      child.scriptId = parent.scriptId;
+      var site = parent.shadowCaller == null ? null : parent.shadowCaller.env.find("@origin");
+      var origin = site == null ? null : (Origin) site.value;
+      child.scriptResolver = origin == null ? parent.scriptResolver : origin.graph.resolver();
+      child.scriptId = origin == null ? parent.scriptId : origin.id;
       graph = child.scriptResolver == null ? null : new ModuleGraph(child, child.scriptResolver);
     }
   }
@@ -1169,6 +1175,10 @@ public final class RuntimeRealm {
     check();
     if (nativeBindings == null) nativeBindings = NativeDefinition.install(module, this);
     return nativeBindings;
+  }
+
+  public Map<String, Object> nativeExports(NativeModule module) {
+    return nativeBindings(module).exports(module);
   }
 
   /** Register an exact resolved module ID. Host exports are instantiated on first import. */
@@ -1426,36 +1436,43 @@ public final class RuntimeRealm {
     f.regs[i.dest()] = p;
     try {
       String spec = string(f.regs[i.left()]);
-      String type = null;
+      Map<String, String> options = Map.of();
       if (i.right() >= 0 && f.regs[i.right()] != UNDEFINED) {
         JsObject opts = requireObject(f.regs[i.right()]);
         Object attributes = read(opts, "with");
         if (attributes != UNDEFINED) {
           JsObject attrs = requireObject(attributes);
+          options = new LinkedHashMap<>();
           for (String key : attrs.ownNames()) {
             if (!attrs.enumerable(key)) continue;
             if (!(read(attrs, key) instanceof String attr))
               throw new GuestException("TypeError", "Invalid import attribute");
-            if (key.equals("type")) type = attr;
+            options.put(key, attr);
           }
         }
       }
-      String moduleType = type;
+      Kind kind =
+          switch ((String) i.data()) {
+            case "source" -> Kind.DYNAMIC_SOURCE_IMPORT;
+            case "defer" -> Kind.DYNAMIC_DEFERRED_IMPORT;
+            default -> Kind.DYNAMIC_IMPORT;
+          };
+      var request = new Request(origin == null ? null : origin.id, spec, kind, options);
       jobs.addLast(
           () -> {
             try {
               if (origin == null) throw new GuestException("TypeError", "No module resolver");
-              String id = origin.graph.resolver.resolve(origin.id, spec);
-              if (i.data().equals("source")) {
-                p.resolve(origin.graph.sourceBinding(id).get(), false);
+              var input = origin.graph.resolve(request);
+              if (kind == Kind.DYNAMIC_SOURCE_IMPORT) {
+                p.resolve(origin.graph.sourceBinding(input).get(), false);
                 return;
               }
-              boolean deferred = i.data().equals("defer");
-              if (moduleType == null) {
-                origin.graph.importNamespace(id, p, deferred);
+              boolean deferred = kind == Kind.DYNAMIC_DEFERRED_IMPORT;
+              if (request.type() == null) {
+                origin.graph.importNamespace(input, p, deferred);
                 return;
               }
-              ModuleInstance module = origin.graph.dataModule(id, moduleType);
+              ModuleInstance module = origin.graph.dataModule(input, request.type());
               p.resolve(deferred ? module.deferredNamespace() : module.namespace(), false);
             } catch (GuestException e) {
               reject(
@@ -1552,6 +1569,7 @@ public final class RuntimeRealm {
 
   public Object run(Code script, boolean dynamicImport, String id, ModuleResolver resolver) {
     check();
+    ModuleAccess.suppliedEntry(resolver, id);
     String previous = scriptId;
     ModuleResolver saved = scriptResolver;
     try {
@@ -2814,8 +2832,24 @@ public final class RuntimeRealm {
     r[d] = fn;
   }
 
-  @SuppressWarnings("unchecked")
   public void opEVAL(Frame f) {
+    if (shadowPrototype == null) {
+      invoke(f);
+      return;
+    }
+    // An exported function can construct a ShadowRealm long after linking.
+    // Its resolver and canonical importer still come from that function's module.
+    Frame previous = shadowCaller;
+    shadowCaller = f;
+    try {
+      invoke(f);
+    } finally {
+      shadowCaller = previous;
+    }
+  }
+
+  @SuppressWarnings("unchecked")
+  private void invoke(Frame f) {
     var i = next(f);
     var a = i.left();
     var b = i.right();

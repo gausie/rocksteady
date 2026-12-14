@@ -7,7 +7,10 @@ import static scriptajav.internal.runtime.Values.string;
 import static scriptajav.internal.runtime.Values.typeOf;
 
 import java.math.BigInteger;
+import java.util.Map;
 import java.util.function.*;
+import scriptajav.ModuleResolver.Kind;
+import scriptajav.ModuleResolver.Request;
 import scriptajav.internal.compiler.Instructions.Code;
 import scriptajav.internal.compiler.ScriptCompiler;
 import scriptajav.internal.modules.ModuleInstance;
@@ -145,8 +148,10 @@ public final class ShadowRealmBuiltins {
                           shadow.child,
                           () -> {
                             if (shadow.graph == null) throw shadowType();
-                            String id = shadow.graph.resolver.resolve(shadow.child.scriptId, spec);
-                            ModuleInstance module = shadow.graph.load(id);
+                            ModuleInstance module =
+                                shadow.graph.load(
+                                    new Request(
+                                        shadow.child.scriptId, spec, Kind.SHADOW_IMPORT, Map.of()));
                             BindingCell binding = module.exports.get(name);
                             if (binding == null) throw shadowType();
                             return binding.get();

@@ -312,6 +312,36 @@ The dashboard compares compiling, loading and calling the order module with
 loading and calling it from cached code. A separate series measures calling an
 existing export. All three compute and check the same prices.
 
+### Module requests and access policy
+
+`ModuleResolver.builder()` composes resolvers in registration order. A custom
+resolver receives the canonical importer ID, specifier, request kind and
+immutable import attributes. Return `null` for an unhandled request. Returning
+a resolution commits to that provider. Missing source, a provider exception
+or a denied request stops the load.
+
+```java
+var sources = Map.of("main", "export {price} from 'prices';",
+                     "prices", "export const price = 42;");
+var modules = ModuleResolver.builder()
+    .custom(request -> sources.containsKey(request.specifier())
+        ? ModuleResolver.Resolution.from(request.specifier(), sources::get)
+        : null)
+    .allow((request, id) -> sources.containsKey(id))
+    .build();
+var result = new Realm().runModule("main", modules);
+```
+
+Every policy must accept the original request and resolved ID. The check
+precedes reading the source, instantiating native exports and returning a
+cached module. Use `Resolution.from` to defer source or byte reads until
+after authorization. `Resolution.source` accepts text already held in memory.
+Compiled entries use the ID supplied by Java. Their dependencies still go
+through resolution. Static imports, re-exports, deferred, source and dynamic
+imports and `ShadowRealm.importValue` all use this policy. Host failures
+surface as `ResolutionError` for a synchronous load or a rejected promise for
+a dynamic import.
+
 ## Local preview and release gate
 
 After measuring HEAD, run `tools/qualify --preview` to build two local ZIPs
