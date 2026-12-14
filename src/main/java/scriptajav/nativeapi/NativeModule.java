@@ -13,6 +13,11 @@ import scriptajav.internal.runtime.RuntimeRealm;
 /** An immutable allow-list of exports. No Java member discovery is performed. */
 public abstract sealed class NativeModule {
   @FunctionalInterface
+  public interface Factory {
+    NativeModule create(NativeContext context) throws Exception;
+  }
+
+  @FunctionalInterface
   public interface Function {
     Object call(NativeContext context, NativeArguments arguments) throws Exception;
   }
@@ -24,12 +29,24 @@ public abstract sealed class NativeModule {
   private record Export(String key, Member member) {}
 
   private final Export[] exports;
+  private final Factory factory;
 
   private NativeModule(Builder b) {
+    factory = null;
     exports =
         b.snapshot().entrySet().stream()
             .map(e -> new Export(e.getKey(), e.getValue()))
             .toArray(Export[]::new);
+  }
+
+  private NativeModule(Factory factory) {
+    this.factory = Objects.requireNonNull(factory);
+    exports = new Export[0];
+  }
+
+  /** Lazily create one definition per realm, retrying if creation fails. */
+  public static NativeModule perRealm(Factory factory) {
+    return new Definition(factory);
   }
 
   public static Builder builder() {
@@ -134,6 +151,10 @@ public abstract sealed class NativeModule {
 
   // Only the private implementation talks to the engine's registry.
   private static final class Definition extends NativeModule implements NativeDefinition {
+    Definition(Factory factory) {
+      super(factory);
+    }
+
     Definition(Builder builder) {
       super(builder);
     }
@@ -159,6 +180,21 @@ public abstract sealed class NativeModule {
 
     @Override
     public Map<String, Object> exports(NativeModule module) {
+      if (module.factory != null) {
+        var ready = cache.get(module);
+        if (ready != null) return ready;
+        if (cache.containsKey(module)) throw context.typeError("Recursive native module factory");
+        cache.put(module, null);
+        try {
+          var values = exports(Objects.requireNonNull(module.factory.create(context)));
+          cache.put(module, values);
+          return values;
+        } catch (Exception failure) {
+          throw translate(failure);
+        } finally {
+          cache.remove(module, null);
+        }
+      }
       return cache.computeIfAbsent(
           module,
           m -> {

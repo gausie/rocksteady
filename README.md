@@ -342,6 +342,44 @@ imports and `ShadowRealm.importValue` all use this policy. Host failures
 surface as `ResolutionError` for a synchronous load or a rejected promise for
 a dynamic import.
 
+### Configure module roots
+
+```java
+var modules = ModuleResolver.builder()
+    .alias("@rates", "./rates.ts")
+    .nativeModule("catalog", ctx -> NativeModule.builder()
+        .function("lookup", 1, (c, a) -> a.getString(0).length())
+        .build())
+    .directory(Path.of("scripts"))
+    .classpath("/shared")
+    .allow((request, id) -> !id.endsWith("private.ts"))
+    .build();
+var realm = Engine.realm().modules(modules).build();
+var exports = realm.run("main.ts");
+```
+
+`run(String)` loads a module by specifier. Aliases are exact redirects relative
+to the configured roots. Custom resolvers see the redirected specifier, and
+the policy sees the original specifier and final ID. For permissions, check
+the **canonical ID** as well as any request-specific restrictions. File IDs
+are real paths. A classpath resource has an ID such as
+`classpath:/shared/rates.ts`. Use `classpath(loader, root)` to supply a class
+loader. Include extensions. Relative imports resolve against the importing
+module. Directory traversal and symlinks outside the root are rejected.
+Keep roots and class loaders under host control. These checks do not provide
+process isolation or protect against concurrent filesystem changes.
+
+Files use UTF-8 for source, JSON and text. For raw bytes use
+`with {type: "bytes"}`. A registered native factory runs once per realm on
+first authorized use. A failed factory is retried on the next load. Reusing
+the resolver shares its configuration across realms. Native state can be
+created inside the factory for each realm. An exact `realm.nativeModule`
+registration also works with a configured resolver.
+
+An explicit resolver or `run(Path)` retains its own lookup rules. The
+realm's configured access policy still applies. A compiled script run with
+that configuration uses `<script>` as its ID unless Java supplies one.
+
 ## Local preview and release gate
 
 After measuring HEAD, run `tools/qualify --preview` to build two local ZIPs

@@ -9,6 +9,11 @@ public final class Engine {
 
   public static final Undefined UNDEFINED = Undefined.INSTANCE;
 
+  /** Configure an isolated realm for the current thread. */
+  public static Realm.Builder realm() {
+    return new Realm.Builder();
+  }
+
   public static CompiledScript compile(String source) {
     return new CompiledScript(new ScriptCompiler(source));
   }

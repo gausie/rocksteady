@@ -23,22 +23,32 @@ public final class ModuleAccess {
     }
   }
 
-  public static void suppliedEntry(ModuleResolver resolver, String id) {
-    check(resolver, new Request(null, id, Kind.ENTRY, Map.of()), id);
+  public static void suppliedEntry(RuntimeRealm realm, ModuleResolver resolver, String id) {
+    check(realm, resolver, new Request(null, id, Kind.ENTRY, Map.of()), id);
   }
 
-  private static void check(ModuleResolver resolver, Request request, String id) {
-    if (!host(() -> resolver.allows(request, id)))
+  private static void check(
+      RuntimeRealm realm, ModuleResolver resolver, Request request, String id) {
+    var configured = realm.configuredModules;
+    if (configured != null && configured != resolver && !host(() -> configured.allows(request, id))
+        || !host(() -> resolver.allows(request, id)))
       throw new GuestException(
           "ResolutionError", "Module access denied for " + request.specifier());
   }
 
   static Resolution resolve(RuntimeRealm realm, ModuleResolver resolver, Request request) {
     var result = host(() -> resolver.resolve(request));
+    if (result == null
+        && resolver == realm.configuredModules
+        && request.type() == null
+        && realm.nativeBindings != null) {
+      var registered = realm.nativeBindings.modules.get(request.specifier());
+      if (registered != null) result = Resolution.nativeModule(request.specifier(), registered);
+    }
     if (result == null)
       throw new GuestException("ResolutionError", "Unknown specifier " + request.specifier());
     String id = result.id();
-    check(resolver, request, id);
+    check(realm, resolver, request, id);
     if (request.type() == null && realm.nativeBindings != null) {
       var registered = realm.nativeBindings.modules.get(id);
       if (registered != null) return Resolution.nativeModule(id, registered);

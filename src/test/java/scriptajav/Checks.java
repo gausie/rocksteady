@@ -54,6 +54,7 @@ public class Checks {
     LiteralChecks.run();
     ModuleCodeChecks.run();
     ModuleAccessChecks.run();
+    ModulePathChecks.run();
     NativeChecks.run();
     LibraryChecks.run();
     var inferred = new Realm();

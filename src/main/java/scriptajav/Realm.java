@@ -3,6 +3,7 @@ package scriptajav;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.Map;
+import java.util.Objects;
 import java.util.function.*;
 import scriptajav.internal.runtime.RuntimeRealm;
 import scriptajav.nativeapi.NativeModule;
@@ -10,6 +11,42 @@ import scriptajav.nativeapi.NativeModule;
 /** A JavaScript global environment and job queue confined to their creating thread. */
 public final class Realm {
   final RuntimeRealm runtime;
+
+  public static final class Builder {
+    private long budget = RuntimeRealm.DEFAULT_BUDGET;
+    private ExecutionMode execution = ExecutionMode.TIERED;
+    private ModuleResolver modules;
+
+    Builder() {}
+
+    public Builder budget(long steps) {
+      budget = steps;
+      return this;
+    }
+
+    public Builder execution(ExecutionMode mode) {
+      execution = Objects.requireNonNull(mode);
+      return this;
+    }
+
+    public Builder modules(ModuleResolver resolver) {
+      modules = Objects.requireNonNull(resolver);
+      return this;
+    }
+
+    public Realm build() {
+      return new Realm(this);
+    }
+  }
+
+  private Realm(Builder builder) {
+    runtime = new RuntimeRealm(builder.budget, builder.execution, builder.modules);
+  }
+
+  /** Resolve an ES module entry with the configured resolver and return its exports. */
+  public Map<String, Object> run(String entry) {
+    return runtime.runModule(entry, runtime.modules());
+  }
 
   public Object run(Path file) throws IOException {
     return runtime.run(file);
@@ -89,6 +126,8 @@ public final class Realm {
   }
 
   public Object run(CompiledScript script) {
+    if (runtime.configuredModules != null)
+      return run(script, "<script>", runtime.configuredModules);
     return runtime.run(script.code);
   }
 

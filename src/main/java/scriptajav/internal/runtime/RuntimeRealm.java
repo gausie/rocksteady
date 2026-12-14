@@ -942,8 +942,15 @@ public final class RuntimeRealm {
   public int nesting;
   private boolean retired;
 
+  public static final long DEFAULT_BUDGET = 1_000_000;
+  public final ModuleResolver configuredModules;
+
+  public ModuleResolver modules() {
+    return configuredModules == null ? id -> null : configuredModules;
+  }
+
   public RuntimeRealm() {
-    this(1_000_000);
+    this(DEFAULT_BUDGET);
   }
 
   public RuntimeRealm(long budget) {
@@ -980,6 +987,11 @@ public final class RuntimeRealm {
   public JsObject weakRefPrototype;
 
   public RuntimeRealm(long budget, ExecutionMode execution) {
+    this(budget, execution, null);
+  }
+
+  public RuntimeRealm(long budget, ExecutionMode execution, ModuleResolver configuredModules) {
+    this.configuredModules = configuredModules;
     this.execution = Objects.requireNonNull(execution);
     if (budget < 1) throw new IllegalArgumentException();
     this.budget = budget;
@@ -1089,7 +1101,7 @@ public final class RuntimeRealm {
 
     public Shadow(RuntimeRealm parent, JsObject proto) {
       super(parent, proto);
-      child = new RuntimeRealm(parent.budget, parent.execution);
+      child = new RuntimeRealm(parent.budget, parent.execution, parent.configuredModules);
       child.symbolRegistry = parent.symbolRegistry();
       var site = parent.shadowCaller == null ? null : parent.shadowCaller.env.find("@origin");
       var origin = site == null ? null : (Origin) site.value;
@@ -1569,7 +1581,7 @@ public final class RuntimeRealm {
 
   public Object run(Code script, boolean dynamicImport, String id, ModuleResolver resolver) {
     check();
-    ModuleAccess.suppliedEntry(resolver, id);
+    ModuleAccess.suppliedEntry(this, resolver, id);
     String previous = scriptId;
     ModuleResolver saved = scriptResolver;
     try {

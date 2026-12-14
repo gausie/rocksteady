@@ -1,7 +1,9 @@
 package scriptajav;
 
+import java.nio.file.Path;
 import java.util.*;
 import java.util.function.*;
+import scriptajav.internal.modules.ModulePaths;
 import scriptajav.nativeapi.NativeModule;
 
 /**
@@ -94,15 +96,53 @@ public interface ModuleResolver {
   }
 
   final class Builder {
-    private final List<Function<Request, Resolution>> resolvers = new ArrayList<>();
+    private final List<ModulePaths.Lookup> resolvers = new ArrayList<>();
+    private final Map<String, String> aliases = new HashMap<>();
     private BiPredicate<Request, String> access = (request, id) -> true;
 
     private Builder() {}
 
     /** Only returning null continues to the next resolver. */
     public Builder custom(Function<Request, Resolution> resolver) {
-      resolvers.add(Objects.requireNonNull(resolver));
+      Objects.requireNonNull(resolver);
+      resolvers.add((request, alias) -> resolver.apply(request));
       return this;
+    }
+
+    public Builder directory(String path) {
+      return directory(Path.of(path));
+    }
+
+    /** Resolve files under this directory. Relative imports use the importing file's parent. */
+    public Builder directory(Path directory) {
+      resolvers.add(ModulePaths.directory(directory));
+      return this;
+    }
+
+    public Builder classpath(String root) {
+      var loader = Thread.currentThread().getContextClassLoader();
+      return classpath(loader != null ? loader : ModuleResolver.class.getClassLoader(), root);
+    }
+
+    public Builder classpath(ClassLoader loader, String root) {
+      resolvers.add(ModulePaths.classpath(loader, root));
+      return this;
+    }
+
+    /** Redirect an exact specifier. Relative alias targets are rooted at a configured directory. */
+    public Builder alias(String name, String target) {
+      if (aliases.putIfAbsent(Objects.requireNonNull(name), Objects.requireNonNull(target)) != null)
+        throw new IllegalArgumentException("Duplicate module alias " + name);
+      return this;
+    }
+
+    public Builder nativeModule(String name, NativeModule module) {
+      var nativeModule = Resolution.nativeModule(name, module);
+      return custom(req -> name.equals(req.specifier()) ? nativeModule : null);
+    }
+
+    public Builder nativeModule(String name, NativeModule.Factory factory) {
+      return nativeModule(name, NativeModule.perRealm(factory));
     }
 
     /** All policies must accept the original request and the resulting canonical ID. */
@@ -114,11 +154,24 @@ public interface ModuleResolver {
     public ModuleResolver build() {
       var chain = List.copyOf(resolvers);
       var policy = access;
+      var redirects = new HashMap<String, String>();
+      for (String name : aliases.keySet()) {
+        String target = name;
+        var seen = new HashSet<String>();
+        while (aliases.containsKey(target)) {
+          if (!seen.add(target)) throw new IllegalArgumentException("Cyclic module alias " + name);
+          target = aliases.get(target);
+        }
+        redirects.put(name, target);
+      }
       return new ModuleResolver() {
         @Override
         public Resolution resolve(Request request) {
+          var target = redirects.get(request.specifier());
+          if (target != null)
+            request = new Request(request.importer(), target, request.kind(), request.attributes());
           for (var resolver : chain) {
-            var result = resolver.apply(request);
+            var result = resolver.resolve(request, target != null);
             if (result != null) return result;
           }
           return null;

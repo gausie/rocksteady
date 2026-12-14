@@ -109,7 +109,7 @@ public final class ModuleGraph {
 
   ModuleInstance load(String id, ModuleCode compiled) {
     if (compiled == null) return load(new Request(null, id, Kind.ENTRY, Map.of()));
-    ModuleAccess.suppliedEntry(resolver, id);
+    ModuleAccess.suppliedEntry(realm, resolver, id);
     return evaluate(linked(Resolution.from(id, resolver), compiled));
   }
 
