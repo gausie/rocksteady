@@ -19,6 +19,7 @@ final class ModuleCodeChecks {
         """;
 
   static void run() throws Exception {
+    pricing();
     var realm = new Realm();
     var sources = new HashMap<>(Map.of("main", "export * from 'dep';", "dep", COUNTER));
     int[] reads = {0};
@@ -90,5 +91,42 @@ final class ModuleCodeChecks {
     eq(false, cache.compile(code, false) == firstCode);
     String large = "/*" + " ".repeat(1 << 20) + "*/";
     eq(false, cache.compile(large, false) == cache.compile(large, false));
+  }
+
+  private static void pricing() {
+    String order = "export function order(i, n) { return price(i) * n; }";
+    var entry = Engine.compileModule(order);
+    var typed = new Realm();
+    typed.exportDouble("price", x -> x + 10);
+    var fn = typed.runModule("order", entry, id -> null).get("order");
+    eq(36d, typed.bindBinary(fn).applyAsDouble(2, 3));
+    eq(1L, typed.compiledCalls());
+    var other = new Realm();
+    other.export("price", args -> (double) args[0] + 20);
+    var otherFn = other.runModule("same", entry, id -> null).get("order");
+    for (int i = 0; i < 100; i++) eq(66d, other.call(otherFn, 2, 3));
+    eq(true, other.compiledCalls() > 0);
+    eq(36d, typed.call(fn, 2, 3));
+    // Never bypass an import or hoisted module binding with the same name.
+    var sources =
+        Map.of(
+            "main",
+            "import {price} from 'local';" + order,
+            "local",
+            "export const price = i => i + 30;");
+    Object imported = typed.runModule("main", sources::get).get("order");
+    Object local = typed.runModule("own", id -> order + " const price = i => i + 40;").get("order");
+    for (int i = 0; i < 100; i++) {
+      eq(96d, typed.call(imported, 2, 3));
+      eq(126d, typed.call(local, 2, 3));
+    }
+    var missing = new Realm();
+    Object absent = missing.runModule("same", entry, id -> null).get("order");
+    fails("ReferenceError", () -> missing.bindBinary(absent).applyAsDouble(2, 3));
+    var numbers = new Realm(10000, ExecutionMode.EAGER);
+    numbers.export("price", args -> args[0]);
+    Object identity = numbers.runModule("numbers", entry, id -> null).get("order");
+    for (double n : new double[] {-0d, 0d, 255d, 256d, 1.5, Double.NaN, Double.POSITIVE_INFINITY})
+      eq(n, numbers.call(identity, n, 1));
   }
 }

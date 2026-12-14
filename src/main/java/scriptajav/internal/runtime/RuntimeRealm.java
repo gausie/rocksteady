@@ -1590,13 +1590,14 @@ public final class RuntimeRealm {
   public Object call(Object function, Object x) {
     NumericCompiler code = linkedNumeric(function, 1, x, null);
     if (code == null) return callOne(function, x);
-    return invokeNumeric(code, ((Number) x).doubleValue(), 0);
+    return Values.boxedNumber(invokeNumeric(code, ((Number) x).doubleValue(), 0));
   }
 
   public Object call(Object function, Object x, Object y) {
     NumericCompiler code = linkedNumeric(function, 2, x, y);
     if (code == null) return callTwo(function, x, y);
-    return invokeNumeric(code, ((Number) x).doubleValue(), ((Number) y).doubleValue());
+    return Values.boxedNumber(
+        invokeNumeric(code, ((Number) x).doubleValue(), ((Number) y).doubleValue()));
   }
 
   private Object callOne(Object fn, Object x) {
@@ -1718,10 +1719,16 @@ public final class RuntimeRealm {
                       () -> c.outer.cells.get(name) == cell && cell.value == target);
                 }
               }
-              if (c.outer != globals) return null;
-              return cell != null
-                      && cell.constant
-                      && cell.value instanceof HostFunction host
+              // A linked module has a fixed set of declarations and imports.
+              // Only an unshadowed name may bind to an immutable host export.
+              if (c.outer.cells != globals.cells
+                  && (cell != null
+                      || c.outer.parent != globals
+                      || !c.outer.cells.containsKey("@origin"))) return null;
+              var global = globals.cells.get(name);
+              return global != null
+                      && global.constant
+                      && global.value instanceof HostFunction host
                       && !(host instanceof ErrorConstructor)
                   ? host
                   : null;
@@ -1783,7 +1790,7 @@ public final class RuntimeRealm {
   }
 
   public Object invokeUnary(HostFunction host, double x) {
-    return invokeHost(host, x);
+    return invokeHost(host, Values.boxedNumber(x));
   }
 
   public Object importValue(Object v) {
