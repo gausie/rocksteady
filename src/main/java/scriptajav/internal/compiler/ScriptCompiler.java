@@ -2412,7 +2412,9 @@ public final class ScriptCompiler extends Lexer {
         }
       }
       patch(start, length);
+      if (SPECIALIZE && builder == root && !dynamic) builder.arrayLiteral(start, r, length);
     } else if (take("{")) {
+      int start = mark();
       r = emit(Op.OBJECT, builder.alloc(), 0, 0, null);
       boolean proto = false;
       while (!take("}")) {
@@ -2481,6 +2483,8 @@ public final class ScriptCompiler extends Lexer {
           break;
         }
       }
+      // Numeric functions have a separate scalar replacement pass for literals.
+      if (SPECIALIZE && builder == root) builder.literal(start, r);
     } else if (token.equals("@")) r = decoratedClass(false);
     else if (take("class")) r = classBody(false);
     else if (builder.async && token.equals("await")) {

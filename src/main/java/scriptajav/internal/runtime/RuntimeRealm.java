@@ -68,6 +68,8 @@ import scriptajav.internal.objects.ArgumentsObject;
 import scriptajav.internal.objects.JsObject;
 import scriptajav.internal.objects.PropertyAccessor;
 import scriptajav.internal.objects.PropertyAttributes;
+import scriptajav.internal.objects.PropertyCache.Elements;
+import scriptajav.internal.objects.PropertyCache.Layout;
 import scriptajav.internal.objects.PropertyCache.Literal;
 import scriptajav.internal.objects.PropertyDescriptors;
 import scriptajav.internal.objects.Symbol;
@@ -2396,14 +2398,19 @@ public final class RuntimeRealm {
     var d = i.dest();
     var data = i.data();
     var r = f.regs;
-    r[d] = array((Integer) data);
+    if (data instanceof Elements initial) {
+      if (arrayConstructor == null) ArrayBuiltins.arrays(this);
+      var result = new JsObject(this, arrayPrototype, initial.instantiate(this));
+      result.array = true;
+      r[d] = result;
+    } else r[d] = array((Integer) data);
   }
 
   public void opOBJECT(Frame f) {
     var i = next(f);
     var d = i.dest();
     var r = f.regs;
-    r[d] = new Literal(this);
+    r[d] = i.data() instanceof Layout initial ? initial.instantiate(this) : new Literal(this);
   }
 
   private void prepareConstruction(Frame f, Object[] args, JsObject target) {
