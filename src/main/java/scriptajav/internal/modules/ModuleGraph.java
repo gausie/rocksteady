@@ -3,7 +3,6 @@ package scriptajav.internal.modules;
 import java.util.*;
 import scriptajav.ModuleResolver;
 import scriptajav.internal.builtins.JSON;
-import scriptajav.internal.compiler.ScriptCompiler;
 import scriptajav.internal.compiler.ScriptCompiler.ModuleCode;
 import scriptajav.internal.runtime.BindingCell;
 import scriptajav.internal.runtime.GuestException;
@@ -60,11 +59,7 @@ public final class ModuleGraph {
         }
       }
     }
-    ModuleInstance module =
-        new ModuleInstance(
-            realm,
-            new ModuleCode(
-                new ScriptCompiler("").compile(), List.of(), Map.of("default", "*default*")));
+    ModuleInstance module = ModuleInstance.synthetic(realm, Map.of("default", "*default*"));
     BindingCell cell = new BindingCell(true, value);
     module.env.cells.put("*default*", cell);
     module.exports.put("default", cell);
@@ -82,7 +77,7 @@ public final class ModuleGraph {
   }
 
   public void importNamespace(String id, Promise promise, boolean deferred) {
-    ModuleInstance root = linked(id);
+    ModuleInstance root = linked(id, null);
     Set<Promise> waits = new LinkedHashSet<>();
     if (deferred) root.collectAsync(new HashSet<>(), waits);
     else {
@@ -97,7 +92,11 @@ public final class ModuleGraph {
   }
 
   public ModuleInstance load(String id) {
-    ModuleInstance root = linked(id);
+    return load(id, null);
+  }
+
+  ModuleInstance load(String id, ModuleCode compiled) {
+    ModuleInstance root = linked(id, compiled);
     Promise wait = root.evaluateModule();
     if (wait != null) {
       while (!wait.settled && !realm.jobs.isEmpty()) {
@@ -115,10 +114,11 @@ public final class ModuleGraph {
         id,
         realm.nativeBindings != null && realm.nativeBindings.modules.containsKey(id)
             ? null
-            : resolver.source(id));
+            : resolver.source(id),
+        null);
   }
 
-  ModuleInstance linked(String id) {
+  ModuleInstance linked(String id, ModuleCode compiled) {
     if (id == null) throw new GuestException("ResolutionError", "Unknown module");
     ModuleInstance previous = modules.get(id);
     if (previous != null) return previous;
@@ -126,7 +126,8 @@ public final class ModuleGraph {
     ModuleInstance root;
     Set<String> existing = new HashSet<>(modules.keySet());
     try {
-      root = ModuleLoader.link(realm, input(id), this, order, 0);
+      var source = compiled == null ? input(id) : new ModuleSource(id, null, compiled);
+      root = ModuleLoader.link(realm, source, this, order, 0);
       for (var instance : order) instance.bindImports();
     } catch (GuestException error) {
       modules.keySet().retainAll(existing);

@@ -57,9 +57,11 @@ import scriptajav.internal.compiler.Instructions.Instruction;
 import scriptajav.internal.compiler.Instructions.Op;
 import scriptajav.internal.compiler.ScriptCompiler;
 import scriptajav.internal.compiler.ScriptCompiler.ClassBody;
+import scriptajav.internal.compiler.ScriptCompiler.ModuleCode;
 import scriptajav.internal.compiler.ScriptCompiler.NamedFunction;
 import scriptajav.internal.compiler.ScriptCompiler.PrivateName;
 import scriptajav.internal.compiler.ScriptCompiler.Template;
+import scriptajav.internal.modules.ModuleCodeCache;
 import scriptajav.internal.modules.ModuleGraph;
 import scriptajav.internal.modules.ModuleInstance;
 import scriptajav.internal.modules.ModuleLoader;
@@ -629,8 +631,17 @@ public final class RuntimeRealm {
   public void opTEMPLATE(Frame f) {
     var i = next(f);
     Template t = (Template) i.data();
-    if (templateSites == null) templateSites = new IdentityHashMap<>();
-    JsObject array = templateSites.get(t);
+    // Reusing a module body must not merge tagged template sites across instances.
+    Map<Template, JsObject> sites;
+    if (t.module()) {
+      var origin = (Origin) f.env.resolve("@origin").value;
+      if (origin.sites == null) origin.sites = new IdentityHashMap<>();
+      sites = origin.sites;
+    } else {
+      if (templateSites == null) templateSites = new IdentityHashMap<>();
+      sites = templateSites;
+    }
+    JsObject array = sites.get(t);
     if (array == null) {
       array = elements(t.cooked().toArray());
       JsObject raw = elements(t.raw().toArray());
@@ -638,7 +649,7 @@ public final class RuntimeRealm {
       array.properties.put("raw", raw);
       array.setAttributes("raw", PropertyAttributes.FIXED);
       ObjectBuiltins.integrity(this, array, true, false);
-      templateSites.put(t, array);
+      sites.put(t, array);
     }
     f.regs[i.dest()] = array;
   }
@@ -1354,15 +1365,31 @@ public final class RuntimeRealm {
 
   public static final BindingCell AMBIGUOUS = new BindingCell(true, EMPTY);
 
+  private ModuleCodeCache moduleCode;
+
+  public ModuleCodeCache moduleCode() {
+    if (moduleCode == null) moduleCode = new ModuleCodeCache();
+    return moduleCode;
+  }
+
+  public long moduleCodeHits() {
+    check();
+    return moduleCode == null ? 0 : moduleCode.hits();
+  }
+
   /** Link a graph supplied by the host. No file or network access is implicit. */
   public Map<String, Object> runModule(String entry, ModuleResolver resolver) {
+    return runModule(entry, null, resolver);
+  }
+
+  public Map<String, Object> runModule(String entry, ModuleCode compiled, ModuleResolver resolver) {
     check();
     String previous = scriptId;
     ModuleResolver saved = scriptResolver;
     try {
       scriptId = entry;
       scriptResolver = resolver;
-      return ModuleLoader.runGraph(this, entry, resolver);
+      return ModuleLoader.runGraph(this, entry, compiled, resolver);
     } finally {
       scriptId = previous;
       scriptResolver = saved;
@@ -1376,6 +1403,7 @@ public final class RuntimeRealm {
   public final class Origin {
     final ModuleGraph graph;
     final String id;
+    private Map<Template, JsObject> sites;
     final JsObject meta = new JsObject(RuntimeRealm.this, null);
 
     public Origin(ModuleGraph graph, String id) {

@@ -52,6 +52,7 @@ public class Checks {
     CallChecks.run();
     LocalChecks.run();
     LiteralChecks.run();
+    ModuleCodeChecks.run();
     NativeChecks.run();
     LibraryChecks.run();
     var inferred = new Realm();
@@ -1934,6 +1935,35 @@ public class Checks {
       }
     }
     accessBenchmark();
+    moduleBenchmark("export " + source);
+  }
+
+  static void moduleBenchmark(String source) {
+    var realm = new Realm();
+    realm.export("price", args -> price((double) args[0]));
+    String id = "order.mjs";
+    ModuleResolver resolver = name -> id.equals(name) ? source : null;
+    measure(
+        "Compile",
+        "moduleLoad",
+        183,
+        i -> {
+          var exports = realm.runModule(id, Engine.compileModule(source), resolver);
+          return (double) realm.call(exports.get("order"), i, 3);
+        },
+        2000);
+    measure(
+        "Fresh",
+        "moduleLoad",
+        183,
+        i -> {
+          var exports = realm.runModule(id, resolver);
+          return (double) realm.call(exports.get("order"), i, 3);
+        },
+        2000);
+    eq(19999L, realm.moduleCodeHits());
+    Object order = realm.runModule(id, resolver).get("order");
+    measure("Scriptajav", "moduleCall", 183, i -> (double) realm.call(order, i, 3));
   }
 
   static void accessBenchmark() {

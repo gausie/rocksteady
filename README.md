@@ -159,7 +159,7 @@ creates its own built-ins on first access.
 ## Embed
 
 The pre-release API now uses top-level types in `scriptajav`. Recompile callers
-with `Realm`, `CompiledScript`, `JsException`, `ExecutionMode`, `HostFunction`,
+with `Realm`, `CompiledScript`, `CompiledModule`, `JsException`, `ExecutionMode`, `HostFunction`,
 `ModuleResolver` and `Undefined`. Import native bindings from `scriptajav.nativeapi`. Callbacks receive
 `NativeContext` and `NativeArguments`. For the optional weak link, extend `NativeObject`.
 
@@ -282,6 +282,35 @@ done
 ```
 
 Run [examples/Embed.java](examples/Embed.java) with the distribution JAR on the classpath to exercise host-supplied modules. Static imports, re-exports and dynamic imports accept `with { type: "json" }` or `with { type: "text" }` using the host resolver. Each type has its own default export and identity within the graph. Each runModule call links a new graph and returns a snapshot of the entry exports. Imports within that graph read live bindings. Module identifiers default to exact host map keys. Call realm.drainJobs() after evaluation to process queued promise reactions. The CLI does this automatically.
+
+### Reuse compiled modules
+
+Compile an entry once with `Engine.compileModule` or `Engine.compileTypeScriptModule`.
+The host supplies its ID and the resolver for its dependencies on each run.
+
+```java
+var entry = Engine.compileModule("""
+    import {tax} from 'rates';
+    export function total(price) { return price + tax; }
+    """);
+var realm = new Realm();
+var exports = realm.runModule("order.mjs", entry, id ->
+    id.equals("rates") ? "export const tax = 3;" : null);
+Object total = realm.call(exports.get("total"), 39); // 42.0
+```
+
+Compiled entries can be shared between threads with separate realms. Each
+realm also caches up to 128 successful source compilations with a combined
+limit of 1,048,576 UTF-16 code units. The cache key includes the exact text
+and the JS or TS parse mode. A new graph still resolves and reads its sources,
+so edits and permission changes take effect. `realm.moduleCodeHits()` counts
+automatic hits. New graphs have independent evaluation, bindings, tagged
+template objects and `import.meta`. For repeated calls to one instance, retain
+the exported function and invoke it in its original realm.
+
+The dashboard compares compiling, loading and calling the order module with
+loading and calling it from cached code. A separate series measures calling an
+existing export. All three compute and check the same prices.
 
 ## Local preview and release gate
 

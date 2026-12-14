@@ -1,3 +1,5 @@
 package scriptajav.internal.modules;
 
-record ModuleSource(String id, String source) {}
+import scriptajav.internal.compiler.ScriptCompiler.ModuleCode;
+
+record ModuleSource(String id, String source, ModuleCode compiled) {}

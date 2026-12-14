@@ -65,6 +65,17 @@ public final class Realm {
     return runtime.runModule(entry, resolver);
   }
 
+  /** Link a compiled entry in a new graph. Resolve its imports with the supplied resolver. */
+  public Map<String, Object> runModule(
+      String entry, CompiledModule module, ModuleResolver resolver) {
+    return runtime.runModule(entry, module.code, resolver);
+  }
+
+  /** Number of source loads served by this realm's automatic compilation cache. */
+  public long moduleCodeHits() {
+    return runtime.moduleCodeHits();
+  }
+
   public long diskCacheHits() {
     return runtime.diskCacheHits();
   }

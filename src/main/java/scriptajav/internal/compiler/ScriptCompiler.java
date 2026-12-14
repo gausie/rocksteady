@@ -142,6 +142,10 @@ public final class ScriptCompiler extends Lexer {
       String type,
       String namespace,
       boolean sourcePhase) {
+    public Dependency {
+      imports = Map.copyOf(imports);
+    }
+
     Dependency(
         String source,
         Map<String, String> imports,
@@ -180,7 +184,19 @@ public final class ScriptCompiler extends Lexer {
     return type;
   }
 
-  public record ModuleCode(Code code, List<Dependency> dependencies, Map<String, String> exports) {}
+  public record ModuleCode(
+      Code code,
+      List<Dependency> dependencies,
+      Map<String, String> exports,
+      boolean topLevelAwait) {
+    public ModuleCode(Code code, List<Dependency> dependencies, Map<String, String> exports) {
+      this(
+          code,
+          List.copyOf(dependencies),
+          Map.copyOf(exports),
+          code.instructions().stream().anyMatch(i -> i.op() == Op.YIELD));
+    }
+  }
 
   private List<Dependency> dependencies;
   private Map<String, String> exports;
@@ -191,7 +207,7 @@ public final class ScriptCompiler extends Lexer {
     dependencies = new ArrayList<>();
     exports = new LinkedHashMap<>();
     Code code = compile();
-    return new ModuleCode(code, List.copyOf(dependencies), Map.copyOf(exports));
+    return new ModuleCode(code, dependencies, exports);
   }
 
   private void export(String external, String local) {
@@ -319,8 +335,7 @@ public final class ScriptCompiler extends Lexer {
     if (!erased) {
       if (names.containsKey("eval") || names.containsKey("arguments"))
         throw early("Restricted import binding");
-      dependencies.add(
-          new Dependency(spec, Map.copyOf(names), false, deferred, type, namespace, sourcePhase));
+      dependencies.add(new Dependency(spec, names, false, deferred, type, namespace, sourcePhase));
     }
     endItem();
   }
@@ -2188,7 +2203,7 @@ public final class ScriptCompiler extends Lexer {
     throw early("Unterminated regular expression");
   }
 
-  public record Template(List<Object> cooked, List<String> raw) {}
+  public record Template(List<Object> cooked, List<String> raw, boolean module) {}
 
   private int tagged(int fn, int receiver) {
     var args = new ArrayList<Integer>();
@@ -2215,7 +2230,7 @@ public final class ScriptCompiler extends Lexer {
       args.add(part);
       if (!token.equals("}")) throw syntax("Unclosed interpolation");
     }
-    patch(site, new Template(List.copyOf(cooked), List.copyOf(raw)));
+    patch(site, new Template(List.copyOf(cooked), List.copyOf(raw), moduleGoal()));
     return emit(Op.CALL, builder.alloc(), fn, receiver, List.copyOf(args));
   }
 

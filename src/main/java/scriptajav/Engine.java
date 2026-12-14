@@ -17,6 +17,14 @@ public final class Engine {
     return new CompiledScript(new ScriptCompiler(source, true));
   }
 
+  public static CompiledModule compileModule(String source) {
+    return new CompiledModule(new ScriptCompiler(source));
+  }
+
+  public static CompiledModule compileTypeScriptModule(String source) {
+    return new CompiledModule(new ScriptCompiler(source, true));
+  }
+
   public static String display(Object v) {
     if (v instanceof Double n) {
       if (Math.abs(n) < 1e16 && n == n.longValue()) return Long.toString(n.longValue());

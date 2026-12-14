@@ -4,7 +4,6 @@ import static scriptajav.internal.runtime.RuntimeRealm.isTypeScript;
 
 import java.util.*;
 import scriptajav.ModuleResolver;
-import scriptajav.internal.compiler.ScriptCompiler;
 import scriptajav.internal.compiler.ScriptCompiler.Dependency;
 import scriptajav.internal.compiler.ScriptCompiler.ModuleCode;
 import scriptajav.internal.runtime.BindingCell;
@@ -44,9 +43,10 @@ public final class ModuleLoader {
   }
 
   public static Map<String, Object> runGraph(
-      RuntimeRealm realm, String entry, ModuleResolver resolver) {
+      RuntimeRealm realm, String entry, ModuleCode compiled, ModuleResolver resolver) {
     ModuleInstance root =
-        (ModuleInstance) realm.boundary(() -> new ModuleGraph(realm, resolver).load(entry));
+        (ModuleInstance)
+            realm.boundary(() -> new ModuleGraph(realm, resolver).load(entry, compiled));
     Map<String, Object> values = new LinkedHashMap<>();
     root.exports.forEach((key, cell) -> values.put(key, cell.get()));
     return Collections.unmodifiableMap(values);
@@ -62,7 +62,7 @@ public final class ModuleLoader {
     var resolver = context.resolver;
     if (depth > 128) throw new GuestException("RangeError", "Module depth limit");
     if (graph.containsKey(input.id())) return graph.get(input.id());
-    if (input.source() == null) {
+    if (input.source() == null && input.compiled() == null) {
       NativeModule nativeModule =
           realm.nativeBindings == null ? null : realm.nativeBindings.modules.get(input.id());
       if (nativeModule == null)
@@ -70,9 +70,7 @@ public final class ModuleLoader {
       Map<String, Object> values = realm.nativeBindings.exports(nativeModule);
       Map<String, String> names = new LinkedHashMap<>();
       values.keySet().forEach(key -> names.put(key, key));
-      var module =
-          new ModuleInstance(
-              realm, new ModuleCode(new ScriptCompiler("").compile(), List.of(), names));
+      var module = ModuleInstance.synthetic(realm, names);
       values.forEach(
           (key, value) -> {
             var cell = new BindingCell(true, value);
@@ -86,7 +84,10 @@ public final class ModuleLoader {
     }
     ModuleCode parsed;
     try {
-      parsed = new ScriptCompiler(input.source(), isTypeScript(input.id())).module();
+      parsed =
+          input.compiled() != null
+              ? input.compiled()
+              : realm.moduleCode().compile(input.source(), isTypeScript(input.id()));
     } catch (GuestException error) {
       if (depth == 0 || error.origin != GuestException.Origin.EARLY) throw error;
       throw new GuestException(

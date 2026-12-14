@@ -5,7 +5,8 @@ import static scriptajav.internal.runtime.RuntimeRealm.AMBIGUOUS;
 import static scriptajav.internal.runtime.RuntimeRealm.tagKey;
 
 import java.util.*;
-import scriptajav.internal.compiler.Instructions.Op;
+import scriptajav.internal.compiler.Instructions.Code;
+import scriptajav.internal.compiler.ScriptCompiler;
 import scriptajav.internal.compiler.ScriptCompiler.ModuleCode;
 import scriptajav.internal.objects.JsObject;
 import scriptajav.internal.objects.PropertyAttributes;
@@ -118,6 +119,7 @@ public final class ModuleInstance {
   // Only follow eager edges. Deferred importers may never touch this namespace.
   void recordFailure(GuestException error) {
     if (failed != null) return;
+    frame = null;
     failed = error;
     if (importers != null)
       for (var importer : importers)
@@ -196,7 +198,7 @@ public final class ModuleInstance {
         }
       }
       if (waits.isEmpty() && !topLevelAwait) {
-        realm.execute(frame);
+        realm.execute(takeFrame());
         finishVisit(stack);
         evaluated = true;
         evaluating = false;
@@ -215,9 +217,9 @@ public final class ModuleInstance {
           waits,
           completion,
           () -> {
-            if (topLevelAwait) realm.runAsync(frame, completion);
+            if (topLevelAwait) realm.runAsync(takeFrame(), completion);
             else {
-              realm.execute(frame);
+              realm.execute(takeFrame());
               completion.resolve(UNDEFINED, false);
             }
           });
@@ -230,14 +232,32 @@ public final class ModuleInstance {
   }
 
   final Environment env;
-  final Frame frame;
+  private Frame frame;
+
+  // Once execution starts, the VM or a suspended continuation owns the frame.
+  // A reachable export must not keep its module's temporary registers alive.
+  private Frame takeFrame() {
+    Frame result = frame;
+    frame = null;
+    return result;
+  }
+
+  private static final class Empty {
+    static final Code BODY = new ScriptCompiler("").compile();
+  }
+
+  static ModuleInstance synthetic(RuntimeRealm realm, Map<String, String> names) {
+    var module = new ModuleInstance(realm, new ModuleCode(Empty.BODY, List.of(), names));
+    module.frame = null;
+    return module;
+  }
 
   ModuleInstance(RuntimeRealm realm, ModuleCode source) {
     this.realm = realm;
     env = new Environment(realm.globals);
     this.source = source;
     env.imports = new HashSet<>();
-    topLevelAwait = source.code().instructions().stream().anyMatch(i -> i.op() == Op.YIELD);
+    topLevelAwait = source.topLevelAwait();
     frame = new Frame(source.code(), env, Frame.DISCARD);
     frame.pc = 1;
     realm.enter(frame, source.code().instructions().getFirst());

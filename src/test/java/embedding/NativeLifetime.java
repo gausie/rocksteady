@@ -31,6 +31,16 @@ public final class NativeLifetime {
       discarded.add(new WeakReference<>(obj));
       discarded.add(new WeakReference<>(realm.call(fn, obj)));
     }
+    // Keep the graph alive through an export. Its finished frame includes
+    // a temporary native value that the exported function cannot observe.
+    realm.export(
+        "discard",
+        args -> {
+          discarded.add(new WeakReference<>(args[0]));
+          return Engine.UNDEFINED;
+        });
+    String module = "discard(api.temporary(7)); export function read(x){return x;}";
+    for (int i = 0; i < 128; i++) readers.add(realm.runModule("main", id -> module).get("read"));
     return readers;
   }
 
@@ -171,7 +181,7 @@ public final class NativeLifetime {
     check(realm.call(again, javaHandle) == javaHandle, "realm did not stay live");
     check(
         discarded.stream().filter(w -> !w.refersTo(null)).count() < 16,
-        "a live function retained its previous arguments or results");
+        "a live function or module retained temporary values");
     java.lang.ref.Reference.reachabilityFence(readers);
   }
 }
