@@ -13,6 +13,10 @@ public final class Frame {
   Frame caller, child;
   BaselineCompiler program;
 
+  public boolean hasChild() {
+    return child != null;
+  }
+
   // The program counter already identifies the suspension and its live registers.
   public Instruction suspension() {
     return code.instructions().get(pc - 1);

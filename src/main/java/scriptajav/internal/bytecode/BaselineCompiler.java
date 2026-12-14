@@ -139,7 +139,7 @@ public final class BaselineCompiler {
   private static MethodHandle generate(List<Op> ops) {
     byte[] bytes =
         DiskCodeCache.load(
-            () -> "baseline/" + CACHES + "/" + ops,
+            () -> "baseline/2/" + CACHES + "/" + ops,
             () ->
                 ClassFile.of()
                     .build(
@@ -165,31 +165,34 @@ public final class BaselineCompiler {
                                               "read" + k,
                                               MethodTypeDesc.of(CD_void, REALM, FRAME)));
                                     else out.invokevirtual(REALM, operation(op), OP);
-                                    // Only straight-line operations can fall through to the next
-                                    // instruction.
-                                    boolean stop =
-                                        switch (op) {
-                                          case CALL,
-                                              CONSTRUCT,
-                                              EVAL,
-                                              PROPERTY,
-                                              PUT,
-                                              RETURN,
-                                              YIELD,
-                                              THROW,
-                                              COMPLETE,
-                                              RESUME,
-                                              EXIT_LOOP,
-                                              NEXT_KEY,
-                                              JUMP,
-                                              OPTIONAL,
-                                              PRESENT,
-                                              TRUE,
-                                              FALSE ->
-                                              true;
-                                          default -> false;
-                                        };
-                                    if (stop || k + 1 == ops.size()) out.return_();
+                                    if (k + 1 == ops.size()) {
+                                      out.return_();
+                                      continue;
+                                    }
+                                    switch (op) {
+                                      // Accessors and guest calls can push a new frame. Direct
+                                      // reads and synchronous calls can stay in this JVM method.
+                                      case CALL, CONSTRUCT, EVAL, PROPERTY, PUT -> {
+                                        HAS_CHILD
+                                            .emit(out.aload(1))
+                                            .ifeq(cases.get(k + 1).target());
+                                        out.return_();
+                                      }
+                                      case RETURN,
+                                          YIELD,
+                                          THROW,
+                                          COMPLETE,
+                                          RESUME,
+                                          EXIT_LOOP,
+                                          NEXT_KEY,
+                                          JUMP,
+                                          OPTIONAL,
+                                          PRESENT,
+                                          TRUE,
+                                          FALSE ->
+                                          out.return_();
+                                      default -> {}
+                                    }
                                   }
                                 })));
     try {

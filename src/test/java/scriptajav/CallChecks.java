@@ -8,6 +8,28 @@ final class CallChecks {
   static void run() {
     for (ExecutionMode mode : ExecutionMode.values()) {
       var realm = new Realm(10000, mode);
+      // A call site can alternate between completing in the current frame and
+      // suspending it for a guest accessor, constructor or function.
+      eq(
+          "cgfs!7",
+          realm.run(
+              Engine.compile(
+                  """
+          (function() {
+            let trace="";
+            function Box(){trace+="c";}
+            function invoke(o, fn) { o.value = fn(o.value); return o.value; }
+            const b=new Box();
+            Object.defineProperty(b, "value", {
+              get(){trace+="g";return 4;},
+              set(x){trace+="s";if (x===5) throw 1;}
+            });
+            const a={value:-7};
+            invoke(a, Math.abs);
+            try { invoke(b, x=>{trace+="f";return x+1;}); } catch (e) {trace+="!";}
+            return trace+invoke(a, Math.abs);
+          })();
+          """)));
       Object left = realm.run(Engine.compile("[11,12];"));
       Object right = realm.run(Engine.compile("[21,22];"));
       Object read = realm.run(Engine.compile("(function(a,i){return a[i];});"));

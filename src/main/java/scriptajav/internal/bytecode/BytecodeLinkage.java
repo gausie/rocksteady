@@ -25,6 +25,8 @@ final class BytecodeLinkage {
   static final String ENTRY_NAME = "run";
   static final ClassDesc BODY = generatedClass("Body");
   static final MethodTypeDesc OP = MethodTypeDesc.of(CD_void, FRAME);
+  static final Target HAS_CHILD =
+      new Target(Opcode.INVOKEVIRTUAL, FRAME, "hasChild", MethodTypeDesc.of(CD_boolean));
   static final DirectMethodHandleDesc LINK =
       MethodHandleDesc.ofMethod(
           DirectMethodHandleDesc.Kind.STATIC,

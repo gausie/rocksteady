@@ -13,6 +13,11 @@ public final class BytecodeLinkageChecks {
       lookup.findVirtual(owner, BytecodeLinkage.operation(op), signature);
     }
     BytecodeLinkage.LINK.resolveConstantDesc(lookup);
+    var child = BytecodeLinkage.HAS_CHILD;
+    lookup.findVirtual(
+        child.owner().resolveConstantDesc(lookup),
+        child.name(),
+        child.type().resolveConstantDesc(lookup));
     for (var field : BytecodeLinkage.Numeric.class.getDeclaredFields()) {
       if (field.getType() != BytecodeLinkage.Target.class) continue;
       var target = (BytecodeLinkage.Target) field.get(null);
