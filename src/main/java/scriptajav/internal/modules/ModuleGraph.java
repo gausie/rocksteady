@@ -138,6 +138,12 @@ public final class ModuleGraph {
     return evaluate(linked(resolve(request), null));
   }
 
+  /** File entries are canonicalized and authorized before the first source read. */
+  void loadFile(String id) {
+    var entry = ModuleAccess.registered(realm, Resolution.from(id, resolver));
+    realm.boundary(() -> evaluate(linked(entry, null)));
+  }
+
   ModuleInstance requireSync(Resolution input) {
     var root = linked(input, null);
     var seen = new HashSet<ModuleInstance>();

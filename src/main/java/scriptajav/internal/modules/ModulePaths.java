@@ -10,6 +10,7 @@ import scriptajav.ModuleResolver;
 import scriptajav.ModuleResolver.Request;
 import scriptajav.ModuleResolver.Resolution;
 import scriptajav.internal.runtime.GuestException;
+import scriptajav.internal.runtime.RuntimeRealm;
 
 /** Explicit roots for host-configured modules. A lookup returns a lazy provider. */
 public final class ModulePaths {
@@ -94,6 +95,44 @@ public final class ModulePaths {
       if (parent == null || !parent.toRealPath().startsWith(root)) throw denied();
     } catch (IOException e) {
       throw denied();
+    }
+  }
+
+  /** The explicit Path API permits only relative dependencies of its real entry. */
+  public static final class FileEntry implements ModuleResolver {
+    private final Path path;
+    private final String source;
+
+    public FileEntry(RuntimeRealm realm, Path realPath) throws IOException {
+      this.path = realPath;
+      String id = path.toString();
+      if (realm.configuredModules != null) {
+        ModuleAccess.suppliedEntry(realm, realm.configuredModules, id);
+        if (!path.toRealPath().equals(path)) throw denied();
+      }
+      if (id.endsWith(".tsx") || id.endsWith(".d.ts"))
+        throw new GuestException("SyntaxError", "Unsupported TypeScript file " + id);
+      source = Files.readString(path);
+    }
+
+    public void runModule(RuntimeRealm realm) {
+      new ModuleGraph(realm, this).loadFile(path.toString());
+    }
+
+    @Override
+    public String source(String id) {
+      return path.toString().equals(id) ? source : null;
+    }
+
+    @Override
+    public Resolution resolve(Request request) {
+      if (!relative(request.specifier()) || request.importer() == null) return null;
+      try {
+        Path target = Path.of(request.importer()).resolveSibling(request.specifier());
+        return localFile(null, target, path.getParent());
+      } catch (IOException | InvalidPathException e) {
+        throw denied();
+      }
     }
   }
 

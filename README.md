@@ -67,11 +67,11 @@ components. Combining them duplicates the engine packages.
 
 | Features | Declare | Additional runtime dependencies | Installed bytes |
 | --- | --- | --- | ---: |
-| Standalone | `scriptajav` | None | 950,637 |
-| Core | `scriptajav-core` | None | 692,376 |
-| Core and Intl | `scriptajav-intl` | Core, time | 909,851 |
-| Core and Temporal | `scriptajav-temporal` | Core, time | 774,648 |
-| All components | `scriptajav-intl`, `scriptajav-temporal` | Core, time | 956,559 |
+| Standalone | `scriptajav` | None | 951,606 |
+| Core | `scriptajav-core` | None | 693,345 |
+| Core and Intl | `scriptajav-intl` | Core, time | 910,820 |
+| Core and Temporal | `scriptajav-temporal` | Core, time | 775,617 |
+| All components | `scriptajav-intl`, `scriptajav-temporal` | Core, time | 957,528 |
 
 These are compressed JAR sizes from the preview build. Gradle and Maven
 resolve `scriptajav-core` and the internal `scriptajav-time` once, even when
@@ -462,8 +462,11 @@ created inside the factory for each realm. An exact `realm.nativeModule`
 registration also works with a configured resolver.
 
 An explicit resolver or `run(Path)` retains its own lookup rules. The
-realm's configured access policy still applies. A compiled script run with
-that configuration uses `<script>` as its ID unless Java supplies one.
+realm's configured access policy still applies. The file API checks the
+real path of the entry before opening it, including when the file turns
+out to be a script. Each dependency must stay inside the entry directory.
+A compiled script run with that configuration uses `<script>` as its ID
+unless Java supplies one.
 
 ### Reuse module instances
 

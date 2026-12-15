@@ -70,6 +70,7 @@ import scriptajav.internal.modules.ModuleGraph;
 import scriptajav.internal.modules.ModuleInstance;
 import scriptajav.internal.modules.ModuleLoader;
 import scriptajav.internal.modules.ModuleNamespace;
+import scriptajav.internal.modules.ModulePaths;
 import scriptajav.internal.objects.ArgumentsObject;
 import scriptajav.internal.objects.JsObject;
 import scriptajav.internal.objects.PropertyAccessor;
@@ -1463,13 +1464,22 @@ public final class RuntimeRealm {
 
   public Map<String, Object> runModule(String entry, ModuleCode compiled, ModuleResolver resolver) {
     check();
+    return withOrigin(
+        entry,
+        resolver,
+        () -> {
+          var graph = compiled == null ? graph(resolver) : new ModuleGraph(this, resolver);
+          return ModuleLoader.runGraph(this, entry, compiled, graph);
+        });
+  }
+
+  private <T> T withOrigin(String id, ModuleResolver resolver, Supplier<T> action) {
     String previous = scriptId;
     ModuleResolver saved = scriptResolver;
     try {
-      scriptId = entry;
+      scriptId = id;
       scriptResolver = resolver;
-      var graph = compiled == null ? graph(resolver) : new ModuleGraph(this, resolver);
-      return ModuleLoader.runGraph(this, entry, compiled, graph);
+      return action.get();
     } finally {
       scriptId = previous;
       scriptResolver = saved;
@@ -1590,39 +1600,8 @@ public final class RuntimeRealm {
   private Object runFile(Path file) throws IOException {
     Path path = file.toRealPath();
     String id = path.toString();
-    String source = Files.readString(path);
-    if (id.endsWith(".tsx") || id.endsWith(".d.ts"))
-      throw new GuestException("SyntaxError", "Unsupported TypeScript file " + id);
-    ModuleResolver resolver =
-        new ModuleResolver() {
-          public String resolve(String from, String spec) {
-            if (!spec.startsWith("./") && !spec.startsWith("../")) return null;
-            try {
-              Path target = Path.of(from).resolveSibling(spec).toRealPath();
-              if (!target.startsWith(path.getParent()) || !Files.isRegularFile(target)) return null;
-              return target.toString();
-            } catch (IOException | InvalidPathException e) {
-              return null;
-            }
-          }
-
-          public byte[] bytes(String name) {
-            try {
-              return Files.readAllBytes(Path.of(name));
-            } catch (IOException e) {
-              return null;
-            }
-          }
-
-          public String source(String name) {
-            if (name.equals(id)) return source;
-            try {
-              return Files.readString(Path.of(name));
-            } catch (IOException e) {
-              return null;
-            }
-          }
-        };
+    var resolver = new ModulePaths.FileEntry(this, path);
+    String source = resolver.source(id);
     if (!id.endsWith(".mts") && !id.endsWith(".mjs")) {
       ScriptCompiler parser = new ScriptCompiler(source, isTypeScript(id));
       Code script = null;
@@ -1631,36 +1610,41 @@ public final class RuntimeRealm {
       } catch (GuestException e) {
         if (!parser.moduleSyntax) throw e;
       }
-      if (script != null) return run(script, parser.dynamicImport, id, resolver);
+      if (script != null) return runScript(script, parser.dynamicImport, id, resolver);
     }
-    runModule(id, resolver);
-    return UNDEFINED;
+    return withOrigin(
+        id,
+        resolver,
+        () -> {
+          resolver.runModule(this);
+          return UNDEFINED;
+        });
   }
 
   public Object run(Code script, boolean dynamicImport, String id, ModuleResolver resolver) {
     check();
     ModuleAccess.suppliedEntry(this, resolver, id);
-    String previous = scriptId;
-    ModuleResolver saved = scriptResolver;
-    try {
-      scriptId = id;
-      scriptResolver = resolver;
-      if (!dynamicImport) return run(script);
-      return boundary(
-          () -> {
-            // Each script captures its own resolver, while global declarations
-            // remain visible to other scripts and indirect eval in this realm.
-            Environment origin = new Environment(null);
-            origin.cells.put("@origin", new BindingCell(true, new Origin(graph(resolver), id)));
-            Environment env = new Environment(origin, globals.cells);
-            Frame f = new Frame(script, env, Frame.SCRIPT);
-            f.receiver = globalObject;
-            return execute(f);
-          });
-    } finally {
-      scriptId = previous;
-      scriptResolver = saved;
-    }
+    return runScript(script, dynamicImport, id, resolver);
+  }
+
+  private Object runScript(Code script, boolean dynamicImport, String id, ModuleResolver resolver) {
+    return withOrigin(
+        id,
+        resolver,
+        () -> {
+          if (!dynamicImport) return run(script);
+          return boundary(
+              () -> {
+                // Each script captures its own resolver, while global declarations
+                // remain visible to other scripts and indirect eval in this realm.
+                Environment origin = new Environment(null);
+                origin.cells.put("@origin", new BindingCell(true, new Origin(graph(resolver), id)));
+                Environment env = new Environment(origin, globals.cells);
+                Frame f = new Frame(script, env, Frame.SCRIPT);
+                f.receiver = globalObject;
+                return execute(f);
+              });
+        });
   }
 
   public Object run(Code script) {

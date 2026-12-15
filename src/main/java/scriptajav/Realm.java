@@ -79,7 +79,11 @@ public final class Realm {
   /** Invoke a named export from a module result or a CommonJS exports object. */
   public Object callExport(Object exports, String name, Object... args) {
     Objects.requireNonNull(name);
-    if (exports instanceof Map<?, ?> values) return runtime.call(values.get(name), args);
+    if (exports instanceof Map<?, ?> values) {
+      // A host-provided map can run Java code in get().
+      runtime.check();
+      return runtime.call(values.get(name), args);
+    }
     return runtime.callExport(exports, name, args);
   }
 

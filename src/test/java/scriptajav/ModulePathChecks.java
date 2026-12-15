@@ -149,6 +149,7 @@ final class ModulePathChecks {
                       .build())
               .build();
       fails("ResolutionError", () -> guarded.run("swap.js"));
+      fileEntry(root, outside);
       packed(tmp);
     } finally {
       try (var entries = Files.walk(tmp)) {
@@ -156,6 +157,84 @@ final class ModulePathChecks {
       }
     }
     factories();
+  }
+
+  private static void fileEntry(Path root, Path outside) throws IOException {
+    var decisions = new ArrayList<String>();
+    var deny =
+        Engine.realm()
+            .modules(
+                ModuleResolver.builder()
+                    .allow(
+                        (request, id) -> {
+                          decisions.add(id);
+                          return false;
+                        })
+                    .build())
+            .build();
+    for (String name : List.of("denied.js", "denied.mjs", "denied.ts", "denied.mts")) {
+      var invalid = Files.write(root.resolve(name), new byte[] {-1});
+      deniedFile(deny, invalid);
+      eq(List.of(invalid.toString()), decisions);
+      decisions.clear();
+    }
+    var allow =
+        Engine.realm()
+            .modules(
+                ModuleResolver.builder()
+                    .allow(
+                        (request, id) -> {
+                          decisions.add(id);
+                          return true;
+                        })
+                    .build())
+            .build();
+    var script = Files.writeString(root.resolve("plain.ts"), "const value: number = 42; value;");
+    eq(42d, allow.run(script));
+    eq(List.of(script.toString()), decisions);
+    decisions.clear();
+    var entry =
+        Files.writeString(root.resolve("entry.js"), "import {x} from './component.js'; record(x);");
+    var dep = Files.writeString(root.resolve("component.js"), "export const x=42;");
+    var events = new ArrayList<Object>();
+    allow.export("record", args -> events.add(args[0]));
+    eq(Engine.UNDEFINED, allow.run(entry));
+    eq(List.of(42d), events);
+    eq(List.of(entry.toString(), dep.toString()), decisions);
+
+    for (Path replace : List.of(dep, entry)) {
+      var swap =
+          Engine.realm()
+              .modules(
+                  ModuleResolver.builder()
+                      .allow(
+                          (request, id) -> {
+                            if (id.equals(replace.toString())) {
+                              try {
+                                Files.delete(replace);
+                                Files.createSymbolicLink(replace, outside);
+                              } catch (IOException e) {
+                                throw new AssertionError(e);
+                              }
+                            }
+                            return true;
+                          })
+                      .build())
+              .build();
+      deniedFile(swap, entry);
+    }
+  }
+
+  private static void deniedFile(Realm realm, Path path) {
+    fails(
+        "ResolutionError",
+        () -> {
+          try {
+            realm.run(path);
+          } catch (IOException e) {
+            throw new AssertionError("Read file before authorization", e);
+          }
+        });
   }
 
   private static void packed(Path root) throws IOException {

@@ -124,6 +124,23 @@ final class CommonJSChecks {
     files.put("loop", "for(;;){}");
     var limited = Engine.realm().modules(resolver).commonJS().budget(500).build();
     fails("Cancelled", () -> limited.requireMain("loop"));
+    var untouched =
+        new HashMap<String, Object>() {
+          public Object get(Object name) {
+            throw new AssertionError("Lookup before realm checks");
+          }
+        };
+    fails("Cancelled", () -> limited.callExport(untouched, "fn"));
+    java.util.concurrent.CompletableFuture.runAsync(
+            () -> {
+              try {
+                realm.callExport(untouched, "fn");
+                throw new AssertionError("Export call on the wrong thread");
+              } catch (IllegalStateException expected) {
+                eq("Wrong owner thread", expected.getMessage());
+              }
+            })
+        .join();
     interop();
     paths();
   }
