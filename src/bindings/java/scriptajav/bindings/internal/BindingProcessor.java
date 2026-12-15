@@ -4,6 +4,7 @@ import static javax.lang.model.element.Modifier.*;
 import static scriptajav.bindings.internal.Exports.*;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.regex.Pattern;
 import javax.annotation.processing.*;
@@ -11,11 +12,13 @@ import javax.lang.model.SourceVersion;
 import javax.lang.model.element.*;
 import javax.lang.model.type.*;
 import javax.tools.Diagnostic;
+import javax.tools.StandardLocation;
 import scriptajav.bindings.*;
 
 /** Builds native registrations from source declarations. No engine classes are loaded by javac. */
 @SupportedAnnotationTypes("scriptajav.bindings.*")
 @SupportedSourceVersion(SourceVersion.RELEASE_25)
+@SupportedOptions("scriptajav.typescript")
 public final class BindingProcessor extends AbstractProcessor {
   private static final String CONTEXT = "scriptajav.nativeapi.NativeContext";
   private static final Pattern IDENTIFIER = Pattern.compile("[a-zA-Z_$][a-zA-Z_$0-9]*");
@@ -28,6 +31,8 @@ public final class BindingProcessor extends AbstractProcessor {
               .split(" "));
 
   private static final class Invalid extends RuntimeException {}
+
+  private final Set<String> declarations = new HashSet<>();
 
   private Invalid error(Element element, String message) {
     processingEnv.getMessager().printMessage(Diagnostic.Kind.ERROR, message, element);
@@ -53,9 +58,18 @@ public final class BindingProcessor extends AbstractProcessor {
       }
     }
     if (models.size() != owners.size()) return true;
+    var option = processingEnv.getOptions().getOrDefault("scriptajav.typescript", "false");
+    boolean typescript = option == null || option.equals("true");
+    if (!typescript && !option.equals("false")) {
+      processingEnv
+          .getMessager()
+          .printMessage(Diagnostic.Kind.ERROR, "Expected -Ascriptajav.typescript=true or false");
+      return true;
+    }
     for (var model : models.values()) {
       try {
         if (model.module()) checkTypes(model, models);
+        if (typescript && model.module()) writeDeclaration(model, models);
         var file = processingEnv.getFiler().createSourceFile(model.binding(), model.host());
         try (var writer = file.openWriter()) {
           writer.write(
@@ -70,6 +84,26 @@ public final class BindingProcessor extends AbstractProcessor {
       }
     }
     return true;
+  }
+
+  private void writeDeclaration(Exports module, Map<TypeElement, Exports> models)
+      throws IOException {
+    String id = module.name();
+    if (!id.matches("[a-zA-Z0-9_@$][a-zA-Z0-9_@$./:-]*"))
+      throw error(module.host(), "Expected a non-relative TypeScript module name");
+    if (!declarations.add(id)) throw error(module.host(), "Duplicate TypeScript module " + id);
+    for (var type : module.types()) {
+      if (TypeScript.restricted(models.get(type).name()))
+        throw error(type, "Invalid TypeScript class name " + models.get(type).name());
+    }
+    String path = "META-INF/scriptajav/types/" + module.binding() + ".d.ts";
+    var file =
+        processingEnv
+            .getFiler()
+            .createResource(StandardLocation.CLASS_OUTPUT, "", path, module.host());
+    try (var out = file.openOutputStream()) {
+      out.write(TypeScript.generate(module, models).getBytes(StandardCharsets.UTF_8));
+    }
   }
 
   private Exports inspect(TypeElement owner) {
@@ -167,8 +201,12 @@ public final class BindingProcessor extends AbstractProcessor {
     return requested.isEmpty() ? member.getSimpleName().toString() : requested;
   }
 
+  static boolean identifier(String name) {
+    return IDENTIFIER.matcher(name).matches() && !RESERVED.contains(name);
+  }
+
   private void validateName(Element member, String name, boolean binding) {
-    if (!IDENTIFIER.matcher(name).matches() || binding && RESERVED.contains(name))
+    if (binding ? !identifier(name) : !IDENTIFIER.matcher(name).matches())
       throw error(member, "Invalid JavaScript export name " + name);
   }
 

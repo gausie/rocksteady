@@ -2,6 +2,7 @@
 """Exercise compiler discovery, diagnostics and the generated API without a runtime processor."""
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -19,11 +20,13 @@ def reject(folder, cases):
         code.append(f'{annotation} public static class Host{i} {{ {body} }}')
     probe.write_text('\n'.join(code) + '\n}')
     result = subprocess.run(['javac', '-proc:only', '-cp', path, '--processor-path', processor,
+                             '-Ascriptajav.typescript=true',
                              '-d', folder, probe], capture_output=True, text=True)
     for i, (_, _, message) in enumerate(cases):
         if message is None:
             continue
-        if not result.returncode or f'Bad.java:{i+3}:' not in result.stderr or message not in result.stderr:
+        if not result.returncode or not any(f'Bad.java:{i+3}:' in line and message in line
+                                            for line in result.stderr.splitlines()):
             raise SystemExit('Missing binding diagnostic ' + message + '\n' + result.stderr)
 
 
@@ -33,10 +36,16 @@ with tempfile.TemporaryDirectory() as tmp:
     descriptor.write_text('module consumer { requires org.scriptajav; requires static org.scriptajav.bindings; }')
     target = folder / 'modules'
     subprocess.run(['javac', '--module-path', path, '--processor-module-path', processor,
+                    '-Ascriptajav.typescript=true',
                     '-d', target, descriptor, *sources], check=True)
     subprocess.run(['java', '--module-path', engine + os.pathsep + str(target),
                     '-m', 'consumer/embedding.BindingChecks'], check=True)
 
+    fixtures = root / 'src/test/bindings'
+    declaration = target / 'META-INF/scriptajav/types/embedding.CatalogBindings.d.ts'
+    if (list(target.rglob('*.d.ts')) != [declaration] or
+            declaration.read_bytes() != (fixtures / 'catalog.d.ts').read_bytes()):
+        raise SystemExit('Generated catalog declarations differ from the expected API')
     # A top-level record shared between two modules gets the same NativeType registration.
     shared = folder / 'Amount.java'
     shared.write_text('''package host;
@@ -72,6 +81,18 @@ public class Host {
     subprocess.run(['javac', '-cp', path, '--processor-path', processor,
                     '-d', classes, shared, probe], check=True)
     subprocess.run(['java', '-cp', engine + os.pathsep + str(classes), 'host.Host'], check=True)
+    if any(classes.rglob('*.d.ts')):
+        raise SystemExit('TypeScript output must be opt-in')
+    types = folder / 'types'
+    subprocess.run(['javac', '-cp', path, '--processor-path', processor, '-Ascriptajav.typescript=true',
+                    '-d', types, shared, probe], check=True)
+    host = types / 'META-INF/scriptajav/types/host.HostBindings.d.ts'
+    if 'private constructor();' not in host.read_text() or 'readonly value: number;' not in host.read_text():
+        raise SystemExit('Record accessors or host-only construction missing in TypeScript')
+    if tsc := shutil.which('tsc'):
+        subprocess.run([tsc, '--strict', '--noEmit', '--target', 'es2022', declaration,
+                        *types.rglob('*.d.ts'), fixtures / 'consumer.ts'], cwd=folder, check=True)
+        print('TypeScript consumer checked with ' + subprocess.check_output([tsc,'--version'],text=True).strip())
 
     reject(folder, [
         ('@JsModule', '@JsFunction public void f(int i) {} @JsFunction public void f(String s) {}',
@@ -101,4 +122,8 @@ public class Host {
          'Duplicate export Item'),
         ('@JsModule', '@JsFunction public Host2 item(){ return null; }', 'Export Bad.Host2 from @JsModule'),
         ('@JsType', '', None),
+        ('@JsModule("./bad")', '', 'Expected a non-relative TypeScript module name'),
+        ('@JsModule', '@JsType("number") public static class Num {}', 'Invalid TypeScript class name'),
+        ('@JsModule("same")', '', None),
+        ('@JsModule("same")', '', 'Duplicate TypeScript module same'),
     ])

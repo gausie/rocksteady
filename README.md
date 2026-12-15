@@ -316,6 +316,25 @@ See the [catalog fixture](src/test/java/embedding/Catalog.java) for the
 complete example. `./gradlew verifyBindings` checks compiler diagnostics,
 classpath and module-path consumers, and execution without the processor.
 
+#### TypeScript declarations
+
+To generate ambient module declarations, pass `-Ascriptajav.typescript=true`
+to javac or add this line to your Gradle build.
+
+```groovy
+tasks.named('compileJava') { options.compilerArgs += ['-Ascriptajav.typescript=true'] }
+```
+
+Include the generated `META-INF/scriptajav/types/<qualified binding name>.d.ts`
+from the compiler's class output in your TypeScript project. For example,
+the [catalog declarations](src/test/bindings/catalog.d.ts) describe imports
+from `"catalog"`. Use a unique, non-relative module ID. An alias registered
+later by a host needs its own declaration. JS integers and doubles both
+appear as `number`, with integer range checks at runtime. Raw values use
+`unknown`. Types without a guest constructor get a private constructor.
+If `tsc` is available, `verifyBindings` also type-checks a consumer with
+both valid calls and expected errors.
+
 ## Application compatibility
 
 Run `./gradlew compatibility` for five [offline npm package fixtures and two TypeScript workflows](src/test/compat/README.md). These checks also run with `check` on each tracked commit. The CommonJS cases use `requireMain`.
