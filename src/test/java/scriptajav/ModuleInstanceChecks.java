@@ -73,7 +73,31 @@ final class ModuleInstanceChecks {
     var supplied = live.runModule("main", Engine.compileModule("export const x=9;"), resolver);
     eq(9d, supplied.get("x"));
     eq(20d, live.call(live.run("main").get("next")));
+    lateNamespace();
     failures();
+  }
+
+  private static void lateNamespace() {
+    var files =
+        Map.of(
+            "counter", "export let n=1; export function increment(){ n++; }",
+            "named", "export {increment} from 'counter';",
+            "view",
+                "import * as ns from 'counter'; export {ns}; export function read(){return ns.n;}",
+            "lazy",
+                "import defer * as later from 'counter'; export function read(){return later.n;}",
+            "again", "export * as ns from 'counter';");
+    var realm = Engine.realm().modules(files::get).reuseModules().build();
+    var increment = realm.run("named").get("increment");
+    // Linking the earlier entry did not need either form of namespace.
+    var view = realm.run("view");
+    var read = realm.run("lazy").get("read");
+    eq(1d, realm.call(view.get("read")));
+    eq(1d, realm.call(read));
+    realm.call(increment);
+    eq(2d, realm.call(view.get("read")));
+    eq(2d, realm.call(read));
+    eq(view.get("ns"), realm.run("again").get("ns"));
   }
 
   private static void failures() {

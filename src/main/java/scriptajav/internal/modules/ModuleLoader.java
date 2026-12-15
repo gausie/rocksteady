@@ -122,7 +122,9 @@ public final class ModuleLoader {
         if (local.equals(dep.namespace())) {
           instance.env.cells.put(
               local, dep.deferred() ? target.deferredCell() : target.namespaceCell());
-          if (dep.type() != null) {
+          // Data modules and previously linked dependencies are outside this link's
+          // completion order. Their first namespace request still needs live cells.
+          if (target.linked || dep.type() != null) {
             if (dep.deferred()) target.deferredNamespace();
             else target.namespace();
           }
