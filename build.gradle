@@ -337,3 +337,10 @@ dateForks.eachWithIndex { engine, i ->
 }
 tasks.register('benchmarkNativeDate') { dependsOn priorDateFork }
 tasks.named('benchmarks') { dependsOn benchmarkNativeDate }
+
+tasks.register('benchmarkBindings', JavaExec) {
+    mustRunAfter previousFork, benchmarkNativeDate
+    classpath = files(sourceSets.test.output, tasks.jar)
+    mainClass = 'embedding.BindingBenchmark'
+}
+tasks.named('benchmarks') { dependsOn benchmarkBindings }

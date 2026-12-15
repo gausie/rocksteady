@@ -51,7 +51,13 @@ public final class BindingChecks {
 
   public static void main(String[] args) {
     if (!CatalogBindings.ID.equals("catalog")) throw new AssertionError("catalog ID");
-    check(CatalogBindings.create(new Catalog()));
+    for (String mode : new String[] {"Explicit", "Metadata", "Generated"}) {
+      try {
+        check(CatalogAdapters.create(mode, new Catalog()));
+      } catch (RuntimeException | AssertionError failure) {
+        throw new AssertionError(mode + " catalog", failure);
+      }
+    }
   }
 
   private static void check(NativeModule module) {
@@ -62,11 +68,13 @@ public final class BindingChecks {
             .build();
     Object previous = null;
     for (int i = 0; i < 2; i++) {
-      Realm realm = Engine.realm().modules(resolver).build();
+      Realm realm = Engine.realm().modules(resolver).commonJS().build();
       var exports = realm.run("test.mjs");
       if (!Double.valueOf(42).equals(realm.callExport(exports, "total", 6))
           || exports.get("shared") == previous)
         throw new AssertionError("Java call or wrapper isolation");
+      if (realm.callExport(realm.requireMain("catalog"), "current") != exports.get("shared"))
+        throw new AssertionError("CommonJS and ESM native identity");
       previous = exports.get("shared");
     }
   }

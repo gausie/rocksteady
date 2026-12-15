@@ -39,7 +39,7 @@ def consumer(metadata):
     with tempfile.TemporaryDirectory() as tmp:
         project = Path(tmp)
         (project / 'src').mkdir()
-        for fixture in ('Installation', 'Catalog', 'BindingChecks'):
+        for fixture in ('Installation', 'Catalog', 'CatalogAdapters', 'BindingChecks'):
             shutil.copy(root / f'src/test/java/embedding/{fixture}.java', project / 'src')
         shutil.copy(root / 'gradle/consumer.gradle', project / 'build.gradle')
         for name in profiles:

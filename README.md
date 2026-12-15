@@ -335,6 +335,12 @@ appear as `number`, with integer range checks at runtime. Raw values use
 If `tsc` is available, `verifyBindings` also type-checks a consumer with
 both valid calls and expected errors.
 
+Run `./gradlew benchmarkBindings` for the [binding comparison](LIBRARY_BENCHMARKS.md#java-binding-styles).
+It compares generated adapters with handwritten registrations and a host
+that registers callbacks from its own metadata. Each tracked commit includes
+fresh startup, registration, load, first invocation, warmed lookup and native
+construction timings and allocations. Select a binding workload on the dashboard.
+
 ## Application compatibility
 
 Run `./gradlew compatibility` for five [offline npm package fixtures and two TypeScript workflows](src/test/compat/README.md). These checks also run with `check` on each tracked commit. The CommonJS cases use `requireMain`.

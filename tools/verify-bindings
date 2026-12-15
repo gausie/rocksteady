@@ -9,7 +9,8 @@ import tempfile
 
 engine, processor = sys.argv[1:]
 root = Path(__file__).resolve().parents[1]
-sources = [root / f'src/test/java/embedding/{name}.java' for name in ('Catalog', 'BindingChecks')]
+sources = [root / f'src/test/java/embedding/{name}.java'
+           for name in ('Catalog', 'CatalogAdapters', 'BindingChecks')]
 path = engine + os.pathsep + processor
 
 

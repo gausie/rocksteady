@@ -60,6 +60,13 @@ for name in ('Compile_moduleLoad', 'Fresh_moduleLoad', 'Instance_moduleLoad', 'S
              'CommonJS_moduleLoad', 'CommonJS_moduleCall'):
     if len(timings[name]) != 15 or len(allocations[name]) != 15:
         raise SystemExit('Incomplete module benchmark ' + name)
+binding_rounds = dict(bindingStartup=1, bindingRegister=1, bindingLoad=1, bindingFirst=1,
+                      bindingCall=5, bindingConstruct=5)
+for workload, rounds in binding_rounds.items():
+    for implementation in ('Generated', 'Explicit', 'Metadata'):
+        name = implementation + '_' + workload
+        if len(timings[name]) != 3*rounds or len(allocations[name]) != 3*rounds:
+            raise SystemExit('Incomplete binding comparison ' + name)
 for workload in ('dateConstruct', 'dateGet', 'dateSet', 'dateRoundTrip'):
     for implementation in ('CoreDate', 'NativeType', 'NativePayload'):
         name = implementation + '_' + workload
@@ -79,6 +86,7 @@ verified = collections.Counter(row.split('\t')[2] for row in negatives.splitline
 summary = dict(related_realms=True,language_budget=20000000,default_test_budget=20000000,stress_budget=100000000,typed_stress_budget=250000000,zip_budget=20000000,regexp_budget=100000000,negative_schema=2,verified_negative=verified,jar_bytes=jars,file_startup=startup,harness="upstream",commit=sha,test262=pin,files=len(expected),variants=len(cases),
     counts=collections.Counter(cases.values()),areas={},ns_per_invocation=timings,
     protocol="3x5-jvm",bind_ns=bindings,bytes_per_invocation=allocations,
+    binding_protocol=dict(forks=3, warmup=10, iterations=50000, rounds=binding_rounds),
     median_bytes={k:statistics.median(v) for k,v in allocations.items()},
     median_ns={k:statistics.median(v) for k,v in timings.items()},
     system=platform.platform(),java=subprocess.run(['java','-version'],capture_output=True,text=True).stderr.splitlines()[0])
