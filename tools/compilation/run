@@ -47,17 +47,19 @@ def build(tmp, revision, rhino, snapshot):
     classes = tmp / "classes"
     roots = [source / part for part in ("main", "time", "intl", "temporal")]
     files = sorted(file for root in roots for file in (root / "java").rglob("*.java") if file.name != "module-info.java")
-    bench = HERE / "CompilationBench.java"
-    # Compile the same workload against the original nested API on older revisions.
-    if not (source / "main/java/scriptajav/Realm.java").exists():
-        legacy = tmp / bench.name
-        legacy.write_text(bench.read_text().replace("import scriptajav.Realm;", "import scriptajav.Engine.Realm;")
-                          .replace("import scriptajav.CompiledScript;", "import scriptajav.Engine.Script;")
-                          .replace("final CompiledScript ", "final Script "))
-        bench = legacy
+    # Old revisions may use a different package or nest the API inside Engine.
+    engine, = (source / "main/java").glob("*/Engine.java")
+    package = engine.parent.name
+    bench = tmp / "CompilationBench.java"
+    text = (HERE / bench.name).read_text()
+    if not (engine.parent / "Realm.java").exists():
+        text = (text.replace("import rocksteady.Realm;", "import rocksteady.Engine.Realm;")
+                .replace("import rocksteady.CompiledScript;", "import rocksteady.Engine.Script;")
+                .replace("final CompiledScript ", "final Script "))
+    bench.write_text(text.replace("import rocksteady.", f"import {package}."))
     subprocess.run(["javac", "-cp", rhino, "-d", classes, *files, bench], cwd=tmp, check=True)
     resources = [root / "resources" for root in roots if (root / "resources").exists()]
-    return os.pathsep.join(map(str, [classes, *resources, rhino]))
+    return os.pathsep.join(map(str, [classes, *resources, rhino])), package
 
 
 def fixture(path, size):
@@ -105,20 +107,22 @@ total(lines);
     return expected
 
 
-def class_counts(log):
+def class_counts(log, package):
     result = {kind: {"loaded": 0, "unloaded": 0} for kind in ("Body", "Leaf")}
+    prefixes = tuple(f"{package}.{path}{kind}/"
+                     for path in ("", "internal.bytecode.") for kind in result)
     with log.open() as lines:
         for line in lines:
             name = line.removeprefix("unloading class ")
-            if name.startswith(("scriptajav.Body/", "scriptajav.Leaf/", "scriptajav.internal.bytecode.Body/", "scriptajav.internal.bytecode.Leaf/")):
+            if name.startswith(prefixes):
                 kind = name.split("/", 1)[0].rsplit(".", 1)[-1]
                 result[kind]["loaded" if name == line else "unloaded"] += 1
     return result
 
 
-def benchmark(tmp, cp, args, output, report):
+def benchmark(tmp, cp, package, args, output, report):
     def invoke(mode, *params, cache="", extra=()):
-        cmd = ["java", *JVM, *extra, f"-Dscriptajav.cacheDir={cache}",
+        cmd = ["java", *JVM, *extra, f"-D{package}.cacheDir={cache}",
                "-cp", cp, "CompilationBench", mode, *map(str, params)]
         start = time.perf_counter_ns()
         text = subprocess.check_output(cmd, text=True, cwd=tmp, timeout=600)
@@ -130,7 +134,7 @@ def benchmark(tmp, cp, args, output, report):
 
     if "programs" in args.only:
         for name in ("invoices", "lines"):
-            modes = ["scriptajav", "typescript", "rhino"]
+            modes = ["rocksteady", "typescript", "rhino"]
             paths = [tmp / f"{name}.{ext}" for ext in ("js", "ts")]
             expected = program(paths[0], name)
             if program(paths[1], name) != expected:
@@ -140,14 +144,14 @@ def benchmark(tmp, cp, args, output, report):
             for fork in range(args.forks):
                 start = fork % len(modes)
                 for mode in modes[start:] + modes[:start]:
-                    engine = "rhino" if mode == "rhino" else "scriptajav"
+                    engine = "rhino" if mode == "rhino" else "rocksteady"
                     path = paths[1 if mode == "typescript" else 0]
                     (row,), _ = invoke(engine, path, expected, 10)
                     row["compile_and_run_ns"] = row["compile_ns"] + row["first_ns"]
                     samples[mode].append(row)
             # Keep class logging out of every timing window.
-            invoke("scriptajav", paths[0], expected, 10, extra=[STRESS[-1]])
-            report["program_classes"][name] = class_counts(tmp / "classes.log")
+            invoke("rocksteady", paths[0], expected, 10, extra=[STRESS[-1]])
+            report["program_classes"][name] = class_counts(tmp / "classes.log", package)
             for mode, runs in samples.items():
                 keys = ("compile_ns", "first_ns", "compile_and_run_ns", "repeat_ns")
                 values = "  ".join(f"{k[:-3]} {statistics.median(x[k] for x in runs)/1e6:.3f} ms"
@@ -161,7 +165,7 @@ def benchmark(tmp, cp, args, output, report):
             continue
         count = counts[int(args.quick)]
         rows, wall = invoke(name, count, extra=STRESS)
-        generated = class_counts(tmp / "classes.log")
+        generated = class_counts(tmp / "classes.log", package)
         end = rows[-1]
         if len(rows) != 11 or end["operations"] != count or not generated["Body"]["loaded"]:
             raise RuntimeError(f"Incomplete JVM diagnostics for {name}")
@@ -185,7 +189,7 @@ def benchmark(tmp, cp, args, output, report):
         for group in ("cold", "replay", "file"):
             if group not in args.only:
                 continue
-            modes = ["off", "empty", "reuse"] if group == "file" else ["scriptajav", "rhino"]
+            modes = ["off", "empty", "reuse"] if group == "file" else ["rocksteady", "rhino"]
             samples = {m: [] for m in modes}
             report[group][size] = samples
             for fork in range(args.forks):
@@ -216,7 +220,7 @@ def benchmark(tmp, cp, args, output, report):
                 print(f"{group:7} {size//1024:4} KiB {mode:11} {values}", flush=True)
 
 
-def dashboard(report):
+def summary(report):
     """Only full, standard runs can enter the commit history."""
     result = {"stress": {}, "rhino": report["rhino"], "forks": report["forks"]}
     result["program_classes"] = report["program_classes"]
@@ -274,15 +278,16 @@ def main():
     print(f"Snapshot {revision}  Report {output}", flush=True)
     with tempfile.TemporaryDirectory() as work:
         tmp = Path(work)
-        benchmark(tmp, build(tmp, revision, args.rhino.resolve(), args.snapshot), args, output, report)
+        cp, package = build(tmp, revision, args.rhino.resolve(), args.snapshot)
+        benchmark(tmp, cp, package, args, output, report)
     if not args.quick and args.forks == 5 and set(args.only) == set(options):
-        report["dashboard"] = dashboard(report)
+        report["summary"] = summary(report)
         if not args.snapshot:
             directory = ROOT / "build/compilation"
             directory.mkdir(parents=True, exist_ok=True)
             with tempfile.NamedTemporaryFile("w", dir=directory, delete=False) as f:
-                json.dump(report["dashboard"], f)
-            Path(f.name).replace(directory / (revision + ".dashboard.json"))
+                json.dump(report["summary"], f)
+            Path(f.name).replace(directory / (revision + ".summary.json"))
         output.write_text(json.dumps(report, indent=2) + "\n")
 
 

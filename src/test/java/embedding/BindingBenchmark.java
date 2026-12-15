@@ -2,7 +2,7 @@ package embedding;
 
 import com.sun.management.ThreadMXBean;
 import java.lang.management.ManagementFactory;
-import scriptajav.Realm;
+import rocksteady.Realm;
 
 /** The parent clocks launch to the first checked result. Children time each stage and hot calls. */
 public final class BindingBenchmark {

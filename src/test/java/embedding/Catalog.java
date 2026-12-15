@@ -1,8 +1,8 @@
 package embedding;
 
-import scriptajav.bindings.*;
-import scriptajav.nativeapi.NativeContext;
-import scriptajav.nativeapi.NativeObject;
+import rocksteady.bindings.*;
+import rocksteady.nativeapi.NativeContext;
+import rocksteady.nativeapi.NativeObject;
 
 /** A small host API used by the compiler, distribution and runtime tests. */
 @JsModule("catalog")

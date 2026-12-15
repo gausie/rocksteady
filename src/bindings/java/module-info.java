@@ -1,8 +1,8 @@
-module org.scriptajav.bindings {
+module org.rocksteady.bindings {
   requires java.compiler;
 
-  exports scriptajav.bindings;
+  exports rocksteady.bindings;
 
   provides javax.annotation.processing.Processor with
-      scriptajav.bindings.internal.BindingProcessor;
+      rocksteady.bindings.internal.BindingProcessor;
 }

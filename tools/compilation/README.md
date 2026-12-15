@@ -14,7 +14,7 @@ tools/compilation/run --only same unique realms closures specialized
 
 The runner compiles the complete engine from a committed snapshot in a temporary directory.
 The default revision is HEAD. It uses the current benchmark code for both new
-and older revisions. It leaves Gradle, the dashboard, Git notes and the user's
+and older revisions. It leaves Gradle, Git notes and the user's
 class cache alone. Run on an idle machine for timing comparisons. Each run
 writes its measurements to a new JSON file under `build/compilation/` or the
 path supplied with `--output`. The console shows medians for timing tests and
@@ -31,19 +31,19 @@ many different functions can behave differently.
   Rhino uses its interpreter. `wall` includes process launch, reporting and
   shutdown. `total` measures file read through first result inside the JVM.
   Compare `compile_and_run` for hosts that already have a realm or Rhino scope.
-  Scriptajav emits baseline JVM bytecode during first execution, so the
+  Rocksteady emits baseline JVM bytecode during first execution, so the
   `compile` column alone misses part of the cost.
 - **replay** runs the compiled script ten more times in the same realm or
   scope. The report gives the mean per repeat for each fork. This measures
   early reuse, including JVM warmup.
-- **file** calls Scriptajav's `Realm.run(Path)` once per process. Each fork
+- **file** calls Rocksteady's `Realm.run(Path)` once per process. Each fork
   tests a disabled cache, an empty private cache and reuse of that cache
   from a new JVM. Check the recorded hits and misses. Parsing still runs on
   cache hits. These timings include file I/O with the OS file cache in play.
 
 ## Generated JS and TS programs
 
-The programs group rotates Scriptajav JS, Scriptajav TS and interpreted
+The programs group rotates Rocksteady JS, Rocksteady TS and interpreted
 Rhino JS through five fresh JVMs each. Every process checks the first
 result and ten replays. Compare in-process timings here. A separate JS
 process counts hidden class loads across the same eleven executions.
@@ -56,10 +56,10 @@ process counts hidden class loads across the same eleven executions.
   and discounts in a loop. The generator independently calculates the answer.
   This exercises literal parsing, allocation, property access and loop scopes.
 
-The dashboard also tracks steady-state costs in the ordinary benchmark
-forks. Compare **Call without read** with **Array index** for the cost of
-calling a two-argument function from Java. **64 array reads in JS** measures
-one call that loops, reads alternating indices and sums the results.
+The ordinary benchmark forks also track steady-state costs. Compare
+`callOnly` with `arrayRead` to isolate the cost of reading an array element
+in a two-argument function called from Java. The `loopRead` workload measures
+one call that loops, reads 64 alternating indices and sums the results.
 
 ## What stays alive?
 
@@ -68,7 +68,7 @@ a 128 MiB Metaspace limit and Serial GC. The runner requests a collection
 before work and after each tenth of the workload. The JSON samples include
 heap usage, used and committed Metaspace, JVM class counts and weak references
 to a sample of discarded objects. The `generated` totals come from HotSpot
-class loading and unloading logs for Scriptajav's hidden classes.
+class loading and unloading logs for Rocksteady's hidden classes.
 
 | Case | Full run | What it isolates |
 | --- | ---: | --- |
@@ -86,18 +86,14 @@ committed pages. Collection timing varies, and zero surviving samples alone
 cannot establish leak freedom. Stress timings include class logging and
 automatic collections. They exclude explicit collection checkpoints.
 
-## Dashboard
+## Recorded results
 
-The post-commit hook runs the full suite after the standard benchmarks.
-`tools/track` stores raw samples in `.git/metrics/<commit>/compilation.json`
-and adds a compact summary to the commit's metrics note. The
-[dashboard](../../dashboard/index.html) displays both timing series and
-class lifetime data. Hover over a timing point to inspect the same commit
-in the memory chart. The within-run view shows ten collection checkpoints
-and the initial sample. The other views compare commits.
+The post-commit hook runs the full compilation suite after the standard
+benchmarks. `tools/track` stores raw samples in
+`.git/metrics/<commit>/compilation.json` and adds a compact summary to
+the commit's metrics note.
 
-To fill a gap locally, run `tools/compilation/run --revision <commit>`
-and then `tools/dashboard`. The dashboard uses local summaries from
-`build/compilation/` only when the commit has no recorded compilation
-metrics. Quick runs, partial runs and nonstandard fork counts stay out
-of the graph.
+Run `tools/compilation/run --revision <commit>` for an independent
+comparison. A full run with the standard five forks also writes
+`build/compilation/<commit>.summary.json`. Quick runs, partial runs
+and nonstandard fork counts leave that summary untouched.

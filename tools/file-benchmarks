@@ -11,15 +11,15 @@ import time
 
 root = Path(__file__).resolve().parents[1]
 classes = root / 'build/benchmark-classes'
-if not (classes / 'scriptajav/cli/Main.class').exists():
+if not (classes / 'rocksteady/cli/Main.class').exists():
     subprocess.run(['./gradlew','-q','benchmarkClasses'],cwd=root,check=True)
 
 samples = collections.defaultdict(list)
 def measure(language, mode, directory):
-    command = ['java', '-Dscriptajav.cacheDir=' + directory, '-cp', str(classes),
-               'scriptajav.cli.Main', 'examples/invoice.' + language]
+    command = ['java', '-Drocksteady.cacheDir=' + directory, '-cp', str(classes),
+               'rocksteady.cli.Main', 'examples/invoice.' + language]
     if mode == 'aot':
-        command[3] = str(archive / 'scriptajav.jar')
+        command[3] = str(archive / 'rocksteady.jar')
         command.insert(1, '-XX:AOTCache=' + str(archive / 'app.aot'))
     start = time.perf_counter_ns()
     result = subprocess.run(command, cwd=root, stdout=subprocess.PIPE, text=True,

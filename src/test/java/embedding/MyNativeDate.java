@@ -1,6 +1,6 @@
 package embedding;
 
-import scriptajav.nativeapi.NativeType;
+import rocksteady.nativeapi.NativeType;
 
 /** Public API fixture covering the numeric millisecond operations used in the Date probes. */
 final class MyNativeDate {

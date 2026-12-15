@@ -1,0 +1,230 @@
+package rocksteady.nativeapi;
+
+import static rocksteady.internal.objects.JsObject.EMPTY_PROPERTIES;
+
+import java.lang.ref.Reference;
+import java.util.*;
+import rocksteady.Engine;
+import rocksteady.internal.builtins.Intrinsics;
+import rocksteady.internal.objects.JsObject;
+import rocksteady.internal.objects.PropertyAccessor;
+import rocksteady.internal.objects.PropertyAttributes;
+import rocksteady.internal.runtime.Functions.Builtin;
+import rocksteady.internal.runtime.Functions.TargetConstructor;
+import rocksteady.nativeapi.NativeModule.Function;
+import rocksteady.nativeapi.NativeModule.Member;
+
+/** A host type is identified by this registration, independently of the Java class. */
+public final class NativeType<T> {
+  @FunctionalInterface
+  public interface Method<T> {
+    Object call(T receiver, NativeContext context, NativeArguments arguments) throws Exception;
+  }
+
+  final String name;
+  private final Factory<T> factory;
+  private final int arity;
+  private final Map<String, Member> statics;
+  private final Map<String, Property<T>> properties;
+  private final Map<String, Map<Integer, Method<T>>> methods;
+
+  private record Property<T>(Method<T> getter, Method<T> setter) {}
+
+  private NativeType(Builder<T> b) {
+    name = b.name;
+    factory = b.factory;
+    arity = b.arity;
+    statics = b.statics.snapshot();
+    properties = Map.copyOf(b.properties);
+    methods = new LinkedHashMap<>();
+    b.methods.forEach((key, value) -> methods.put(key, Map.copyOf(value)));
+  }
+
+  public static <T> Builder<T> builder(String name) {
+    return new Builder<>(name);
+  }
+
+  public static final class Builder<T> {
+    private final String name;
+    private Factory<T> factory;
+    private int arity;
+    private final NativeModule.Builder statics = NativeModule.builder();
+    private final Map<String, Map<Integer, Method<T>>> methods = new LinkedHashMap<>();
+    private final Map<String, Property<T>> properties = new LinkedHashMap<>();
+
+    private Builder(String name) {
+      this.name = Objects.requireNonNull(name);
+    }
+
+    /** Uses the same realm-local wrapper identity as {@link Context#wrap}. */
+    public Builder<T> constructor(int arity, Factory<T> create) {
+      if (factory != null || arity < 0) throw new IllegalArgumentException("Invalid constructor");
+      Objects.requireNonNull(create);
+      this.arity = arity;
+      factory = create;
+      return this;
+    }
+
+    public Builder<T> method(String name, int arity, Method<T> fn) {
+      Objects.requireNonNull(fn);
+      if (arity < 0
+          || name.equals("constructor")
+          || properties.containsKey(name)
+          || methods.computeIfAbsent(name, k -> new HashMap<>()).putIfAbsent(arity, fn) != null)
+        throw NativeModule.duplicate(name);
+      return this;
+    }
+
+    public Builder<T> property(String name, Method<T> get) {
+      return property(name, get, null);
+    }
+
+    public Builder<T> property(String name, Method<T> get, Method<T> set) {
+      if (name.equals("constructor")
+          || methods.containsKey(name)
+          || properties.putIfAbsent(name, new Property<>(Objects.requireNonNull(get), set)) != null)
+        throw NativeModule.duplicate(name);
+      return this;
+    }
+
+    public Builder<T> staticFunction(String name, int arity, Function fn) {
+      checkStatic(name);
+      statics.function(name, arity, fn);
+      return this;
+    }
+
+    public Builder<T> constant(String name, Object value) {
+      checkStatic(name);
+      statics.constant(name, value);
+      return this;
+    }
+
+    private void checkStatic(String name) {
+      if (Set.of("name", "prototype", "length").contains(name)) throw NativeModule.duplicate(name);
+    }
+
+    public NativeType<T> build() {
+      return new NativeType<>(this);
+    }
+  }
+
+  @FunctionalInterface
+  public interface Factory<T> {
+    T create(NativeContext context, NativeArguments args) throws Exception;
+  }
+
+  abstract static class Binding<T> {
+    final NativeType<T> type;
+    final JsObject prototype;
+
+    Binding(NativeType<T> type, JsObject prototype) {
+      this.type = type;
+      this.prototype = prototype;
+    }
+  }
+
+  static final class Wrapper extends JsObject {
+    final Binding<?> binding;
+    final Object value;
+
+    Wrapper(Binding<?> binding, Object value) {
+      super(binding.prototype.owner, binding.prototype, EMPTY_PROPERTIES);
+      this.binding = binding;
+      this.value = value;
+    }
+  }
+
+  @SuppressWarnings("unchecked")
+  T unwrap(NativeContext ctx, Object value) {
+    if (value instanceof Wrapper w && w.owner == ctx.realm && w.binding.type == this)
+      return (T) w.value;
+    throw ctx.typeError("Expected " + name + " receiver");
+  }
+
+  static final class Installed<T> extends WrapperCache<T> {
+    final Builtin constructor;
+
+    Installed(NativeType<T> type, NativeContext ctx) {
+      super(type, new JsObject(ctx.realm, ctx.realm.objectPrototype));
+      constructor =
+          new Builtin(
+              ctx.realm,
+              type.name,
+              type.arity,
+              (self, args) -> {
+                throw ctx.typeError("Use new " + type.name);
+              });
+      if (type.factory != null)
+        constructor.construct =
+            (TargetConstructor)
+                (target, args) -> {
+                  if (target != Engine.UNDEFINED && target != constructor)
+                    throw ctx.typeError("Native type cannot be subclassed");
+                  if (args.length != type.arity)
+                    throw ctx.typeError("Invalid constructor arguments");
+                  try {
+                    return wrap(type.factory.create(ctx, new NativeArguments(ctx, args)));
+                  } catch (Exception ex) {
+                    throw NativeModule.translate(ex);
+                  } finally {
+                    Reference.reachabilityFence(args);
+                  }
+                };
+      Intrinsics.link(constructor, prototype, PropertyAttributes.FIXED);
+      type.statics.forEach((name, member) -> fixed(constructor, name, member.create(ctx, name)));
+      type.methods.forEach(
+          (name, table) ->
+              fixed(
+                  prototype,
+                  name,
+                  new Builtin(
+                      ctx.realm,
+                      name,
+                      Collections.min(table.keySet()),
+                      (self, args) -> {
+                        Method<T> body = table.get(args.length);
+                        if (body == null) throw ctx.typeError("No overload for " + name);
+                        return call(ctx, self, args, body);
+                      })));
+      type.properties.forEach(
+          (name, property) ->
+              fixed(
+                  prototype,
+                  name,
+                  new PropertyAccessor(
+                      new Builtin(
+                          ctx.realm,
+                          "get " + name,
+                          0,
+                          (self, args) -> call(ctx, self, args, property.getter)),
+                      property.setter == null
+                          ? null
+                          : new Builtin(
+                              ctx.realm,
+                              "set " + name,
+                              1,
+                              (self, args) -> call(ctx, self, args, property.setter)))));
+    }
+
+    private Object call(NativeContext ctx, Object self, Object[] args, Method<T> body) {
+      T host = type.unwrap(ctx, self);
+      try {
+        return ctx.realm.importValue(body.call(host, ctx, new NativeArguments(ctx, args)));
+      } catch (Exception ex) {
+        throw NativeModule.translate(ex);
+      } finally {
+        // The callback may re-enter JS and rewrap the receiver after unwrapping it.
+        Reference.reachabilityFence(self);
+        Reference.reachabilityFence(args);
+      }
+    }
+
+    private static void fixed(JsObject obj, String name, Object value) {
+      Intrinsics.define(obj, name, value, PropertyAttributes.FIXED);
+    }
+  }
+
+  Installed<T> install(NativeContext ctx) {
+    return new Installed<>(this, ctx);
+  }
+}

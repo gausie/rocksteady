@@ -1,14 +1,14 @@
-# Scriptajav
+# Rocksteady
 
 An experimental JavaScript engine written in Java 25. All guest code runs through generated JVM bytecode. The runtime has no third-party dependencies. [PLAN.md](PLAN.md) covers the longer-term ECMAScript 2026 target.
 
-The [Java source guide](src/main/java/scriptajav/README.md) traces a script from parsing to execution and points to the built-in implementations.
+The [Java source guide](src/main/java/rocksteady/README.md) traces a script from parsing to execution and points to the built-in implementations.
 
 ## Execution policy
 
 All JavaScript and type-stripped TypeScript runs in strict mode, including scripts, modules, direct and indirect eval, and dynamically constructed functions. No directive or flag is required. This intentionally differs from browsers for dynamically compiled source without a strict directive. Plain function calls preserve undefined receivers, arguments never alias parameters, and eval declarations stay local to eval. Legacy syntax such as `with` is rejected.
 
-Default and raw Test262 variants are still exercised under this policy. Their outcomes measure how those inputs behave in Scriptajav and cannot establish sloppy-mode conformance.
+Default and raw Test262 variants are still exercised under this policy. Their outcomes measure how those inputs behave in Rocksteady and cannot establish sloppy-mode conformance.
 
 ## Run
 
@@ -16,10 +16,10 @@ With JDK 25 installed, run the following from the project root. The default buil
 
 ```sh
 ./gradlew check installDist
-build/install/scriptajav/bin/scriptajav examples/counter.js
-build/install/scriptajav/bin/scriptajav examples/invoice.js
-build/install/scriptajav/bin/scriptajav examples/invoice.ts
-echo '6 * 7;' | build/install/scriptajav/bin/scriptajav
+build/install/rocksteady/bin/rocksteady examples/counter.js
+build/install/rocksteady/bin/rocksteady examples/invoice.js
+build/install/rocksteady/bin/rocksteady examples/invoice.ts
+echo '6 * 7;' | build/install/rocksteady/bin/rocksteady
 ```
 
 The counter prints 41, 42 and 43. The CLI prints the final script value unless it is undefined.
@@ -27,10 +27,10 @@ The counter prints 41, 42 and 43. The CLI prints the final script value unless i
 Both invoice examples print 108. No TypeScript toolchain, Node installation or generated bindings are required. File execution is also available in Java.
 
 ```java
-var realm = new scriptajav.Realm();
+var realm = new rocksteady.Realm();
 realm.export("print", values -> {
-    System.out.println(scriptajav.Engine.display(values[0]));
-    return scriptajav.Engine.UNDEFINED;
+    System.out.println(rocksteady.Engine.display(values[0]));
+    return rocksteady.Engine.UNDEFINED;
 });
 realm.run(java.nio.file.Path.of("examples/invoice.ts"));
 realm.drainJobs();
@@ -38,27 +38,33 @@ realm.drainJobs();
 
 ### Type stripping and files
 
-The Java parser consumes common erasable TypeScript syntax without type checking. It preserves original source offsets. Supported forms include variable, parameter and return annotations, interfaces, aliases, optional parameters, generic declarations and calls, non-null assertions, `as`, `satisfies` and explicit type-only imports. Both languages share the JVM compiler and use the same runtime checks. The type grammar is partial. Balanced type groups skip their contents, so malformed types can be accepted. Enums, parameter properties, namespaces requiring runtime code, TSX and decorators are unsupported. There is no tsconfig, Node package loader or CommonJS wrapper.
+The Java parser consumes common erasable TypeScript syntax without type checking. It preserves original source offsets. Supported forms include variable, parameter and return annotations, interfaces, aliases, optional parameters, generic declarations and calls, non-null assertions, `as`, `satisfies` and explicit type-only imports. Both languages share the JVM compiler and use the same runtime checks. The type grammar is partial. Balanced type groups skip their contents, so malformed types can be accepted. Enums, parameter properties, namespaces requiring runtime code, TSX and decorators are unsupported. The CLI runs without tsconfig or Node package discovery. Java hosts can [opt in to CommonJS](#opt-in-to-commonjs).
 
 Use `Engine.compileTypeScript(text)` for an in-memory script. Plain `Engine.compile(text)` and CLI stdin use JavaScript. File execution recognizes .ts, .cts and .mts as TypeScript. The .mts and .mjs extensions force module execution. Top-level imports or exports also select the module loader. File modules resolve explicit relative paths within the entry directory, including the extension. The existing host-provided module resolver remains available. Module runs through the file API return undefined.
 
 ### Generated class cache
 
-File runs reuse generated class bytes under `~/.scriptajav-cache` when a private owner-only POSIX directory is available. Use `-Dscriptajav.cacheDir=/private/path` to choose a trusted directory or `-Dscriptajav.cacheDir=` to disable disk caching. Treat the cache as executable code. Checksums detect accidental damage only. The 1,024 slots hold baseline opcode sequences and numeric specializations keyed by their emitted operands, JDK feature version and compiler ABI. Parsing, linking and realm creation still run. Runtime values and Java callbacks are resolved afresh. Inspect `realm.diskCacheHits()` and `realm.diskCacheMisses()` for cumulative counts.
+File runs reuse generated class bytes under `~/.rocksteady-cache` when a private owner-only POSIX directory is available. Use `-Drocksteady.cacheDir=/private/path` to choose a trusted directory or `-Drocksteady.cacheDir=` to disable disk caching. Treat the cache as executable code. Checksums detect accidental damage only. The 1,024 slots hold baseline opcode sequences and numeric specializations keyed by their emitted operands, JDK feature version and compiler ABI. Parsing, linking and realm creation still run. Runtime values and Java callbacks are resolved afresh. Inspect `realm.diskCacheHits()` and `realm.diskCacheMisses()` for cumulative counts.
 
 ### Optional JDK startup cache
 
 For repeated short CLI runs from a trusted checkout, run `tools/train-aot` with JDK 25, then `tools/run-aot examples/invoice.ts`. Training runs the counter example once and creates a local JAR snapshot and JVM cache in `build/aot`. Retrain after changing the engine or the JDK, moving the checkout or cleaning the build. Keep the directory private. See the [JDK 25 launcher reference](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html) for AOT cache options.
 
-`tools/file-benchmarks --aot` measures the trained JAR in addition to the existing classes-directory series. It excludes training and warms the generated class cache before timing six new JVMs for each input language. The dashboard shows both sets of medians.
+`tools/file-benchmarks --aot` measures the trained JAR in addition to the existing classes-directory series. It excludes training and warms the generated class cache before timing six new JVMs for each input language. The JSON report includes both sets of medians.
 
 ## Choose a distribution
 
-For the complete engine use `org.scriptajav:scriptajav:0.1.0-preview`.
+For the complete engine use `org.rocksteady:rocksteady:0.1.0-preview`.
 This is the same standalone JAR used by the CLI, ZIP and startup cache.
 Run `./gradlew jar` and then
-`java -jar build/libs/scriptajav-0.1.0-preview.jar examples/invoice.ts`
+`java -jar build/libs/rocksteady-0.1.0-preview.jar examples/invoice.ts`
 to try it. It prints 108.
+
+**Upgrading an earlier preview** requires recompiling Java callers. Update
+imports to `rocksteady`, `rocksteady.nativeapi` and `rocksteady.bindings` as
+needed. Switch dependencies and module declarations to the names below,
+regenerate binding adapters and update JVM options to use `-Drocksteady.*`.
+The CLI is now `rocksteady`. Retrain any optional JDK startup cache.
 
 For a smaller installation, declare the components in one row below.
 Use matching versions and a single class loader. Both the Java 25 classpath
@@ -67,42 +73,42 @@ components. Combining them duplicates the engine packages.
 
 | Features | Declare | Additional runtime dependencies | Installed bytes |
 | --- | --- | --- | ---: |
-| Standalone | `scriptajav` | None | 951,606 |
-| Core | `scriptajav-core` | None | 693,345 |
-| Core and Intl | `scriptajav-intl` | Core, time | 910,820 |
-| Core and Temporal | `scriptajav-temporal` | Core, time | 775,617 |
-| All components | `scriptajav-intl`, `scriptajav-temporal` | Core, time | 957,528 |
+| Standalone | `rocksteady` | None | 952,718 |
+| Core | `rocksteady-core` | None | 694,397 |
+| Core and Intl | `rocksteady-intl` | Core, time | 911,939 |
+| Core and Temporal | `rocksteady-temporal` | Core, time | 776,683 |
+| All components | `rocksteady-intl`, `rocksteady-temporal` | Core, time | 958,648 |
 
 These are compressed JAR sizes from the preview build. Gradle and Maven
-resolve `scriptajav-core` and the internal `scriptajav-time` once, even when
+resolve `rocksteady-core` and the internal `rocksteady-time` once, even when
 both optional libraries are present. Run `./gradlew jarSizes` to refresh
 `build/jar-sizes.json` for the current sources.
 
 ### Using the Java module path
 
-For the complete JAR, add `requires org.scriptajav;` to your application's
+For the complete JAR, add `requires org.rocksteady;` to your application's
 `module-info.java`. To use components, start with this declaration instead.
 
 ```java
 module my.application {
-    requires org.scriptajav.core;
+    requires org.rocksteady.core;
 }
 ```
 
 Put core on the module path, then add the desired provider JARs
-(`org.scriptajav.intl` and/or `org.scriptajav.temporal`) and their shared
-dependency `org.scriptajav.time` at runtime. The Java launcher binds the
+(`org.rocksteady.intl` and/or `org.rocksteady.temporal`) and their shared
+dependency `org.rocksteady.time` at runtime. The Java launcher binds the
 available providers through `ServiceLoader`. An application can also require
 a specific provider explicitly to make its presence mandatory.
 
-The exported packages are `scriptajav` for embedding and `scriptajav.nativeapi`
+The exported packages are `rocksteady` for embedding and `rocksteady.nativeapi`
 for host bindings. The module path enforces internal package boundaries.
 The classpath keeps the same supported API by convention.
 
 To run the modular CLI after `./gradlew jar`, use the Java launcher.
 
 ```sh
-java --module-path build/libs --module org.scriptajav/scriptajav.cli.Main examples/invoice.ts
+java --module-path build/libs --module org.rocksteady/rocksteady.cli.Main examples/invoice.ts
 ```
 
 ### Local Gradle and Maven consumers
@@ -115,10 +121,10 @@ A Gradle application can add Intl to core with one dependency.
 
 ```groovy
 repositories {
-    maven { url = uri('/absolute/path/to/scriptajav/build/repository') }
+    maven { url = uri('/absolute/path/to/rocksteady/build/repository') }
 }
 dependencies {
-    implementation 'org.scriptajav:scriptajav-intl:0.1.0-preview'
+    implementation 'org.rocksteady:rocksteady-intl:0.1.0-preview'
 }
 ```
 
@@ -127,14 +133,14 @@ The equivalent Maven project uses the generated POM.
 ```xml
 <repositories>
   <repository>
-    <id>scriptajav-preview</id>
-    <url>file:///absolute/path/to/scriptajav/build/repository</url>
+    <id>rocksteady-preview</id>
+    <url>file:///absolute/path/to/rocksteady/build/repository</url>
   </repository>
 </repositories>
 <dependencies>
   <dependency>
-    <groupId>org.scriptajav</groupId>
-    <artifactId>scriptajav-intl</artifactId>
+    <groupId>org.rocksteady</groupId>
+    <artifactId>rocksteady-intl</artifactId>
     <version>0.1.0-preview</version>
   </dependency>
 </dependencies>
@@ -158,14 +164,14 @@ creates its own built-ins on first access.
 
 ## Embed
 
-The pre-release API now uses top-level types in `scriptajav`. Recompile callers
+The pre-release API now uses top-level types in `rocksteady`. Recompile callers
 with `Realm`, `CompiledScript`, `CompiledModule`, `JsException`, `ExecutionMode`, `HostFunction`,
-`ModuleResolver` and `Undefined`. Import native bindings from `scriptajav.nativeapi`. Callbacks receive
+`ModuleResolver` and `Undefined`. Import native bindings from `rocksteady.nativeapi`. Callbacks receive
 `NativeContext` and `NativeArguments`. For the optional weak link, extend `NativeObject`.
 
 ```java
-import scriptajav.Engine;
-import scriptajav.Realm;
+import rocksteady.Engine;
+import rocksteady.Realm;
 
 var compiled = Engine.compile("""
     function counter(n) {
@@ -222,9 +228,9 @@ Specialization supports numeric locals, arithmetic, comparisons, branches, loops
 ### Explicit native bindings
 
 ```java
-import scriptajav.Realm;
-import scriptajav.nativeapi.NativeModule;
-import scriptajav.nativeapi.NativeType;
+import rocksteady.Realm;
+import rocksteady.nativeapi.NativeModule;
+import rocksteady.nativeapi.NativeType;
 
 var count = NativeType.<java.util.concurrent.atomic.AtomicInteger>builder("Count")
     .constructor(1, (ctx, args) -> new java.util.concurrent.atomic.AtomicInteger(args.getInt(0)))
@@ -251,31 +257,31 @@ Register the exact ID returned by the host resolver. Native IDs take precedence 
 
 The identity cache holds weak references. Keeping only the Java payload allows the wrapper to be collected. For example, if JS sets `counter.label = "cart"` and drops its last reference, a later export of that Java counter can have the same count but no `label`. Keep the wrapper itself reachable if JS-added properties must survive, or store persistent state on the Java object. A JS `WeakRef` follows the usual job rules. Call `realm.drainJobs()` at job boundaries to finish the checkpoint. Ordinary native instances require no explicit release.
 
-**Frequent construction.** If you control the Java class, it can extend [`NativeObject`](src/main/java/scriptajav/nativeapi/NativeObject.java). This adds one field for a weak link to the first wrapper, avoiding the identity hash and table lookup when constructing new instances. Additional realms and registrations can use the ordinary identity index. The constructor, methods, `ctx.wrap` and lifetime rules stay the same. Classes with another superclass and Java records can use the regular API unchanged. Compare [LinkedDate](src/test/java/embedding/LinkedDate.java) and [MyNativeDate](src/test/java/embedding/MyNativeDate.java).
+**Frequent construction.** If you control the Java class, it can extend [`NativeObject`](src/main/java/rocksteady/nativeapi/NativeObject.java). This adds one field for a weak link to the first wrapper, avoiding the identity hash and table lookup when constructing new instances. Additional realms and registrations can use the ordinary identity index. The constructor, methods, `ctx.wrap` and lifetime rules stay the same. Classes with another superclass and Java records can use the regular API unchanged. Compare [LinkedDate](src/test/java/embedding/LinkedDate.java) and [MyNativeDate](src/test/java/embedding/MyNativeDate.java).
 
 
 Function and method overloads use exact argument counts. A function registered without a count accepts any arity. Typed readers reject incompatible values, including fractional or out-of-range integers. Use `throw ctx.typeError(message)` for a public diagnostic. Other Java exceptions become a generic guest error. Exported values are read-only, and a property is writable only when its setter is registered. Callbacks determine which operations are available. No Java reflection bridge is installed.
 
 ### Generated Java bindings
 
-The optional `scriptajav-bindings` compiler plugin generates the same
+The optional `rocksteady-bindings` compiler plugin generates the same
 `NativeModule` and `NativeType` calls as the explicit API. Add these two
 Gradle dependencies alongside any of the five runtime installations.
 
 ```groovy
 dependencies {
-    compileOnly 'org.scriptajav:scriptajav-bindings:0.1.0-preview'
-    annotationProcessor 'org.scriptajav:scriptajav-bindings:0.1.0-preview'
+    compileOnly 'org.rocksteady:rocksteady-bindings:0.1.0-preview'
+    annotationProcessor 'org.rocksteady:rocksteady-bindings:0.1.0-preview'
 }
 ```
 
-Named modules add `requires static org.scriptajav.bindings;`. With javac,
+Named modules add `requires static org.rocksteady.bindings;`. With javac,
 put the tool JAR on the compilation path and on `--processor-path` or
 `--processor-module-path`. It has no runtime role. The annotations have
 source retention and generated adapters call Java directly.
 
 ```java
-import scriptajav.bindings.*;
+import rocksteady.bindings.*;
 
 @JsModule("catalog")
 public final class Catalog {
@@ -318,14 +324,14 @@ classpath and module-path consumers, and execution without the processor.
 
 #### TypeScript declarations
 
-To generate ambient module declarations, pass `-Ascriptajav.typescript=true`
+To generate ambient module declarations, pass `-Arocksteady.typescript=true`
 to javac or add this line to your Gradle build.
 
 ```groovy
-tasks.named('compileJava') { options.compilerArgs += ['-Ascriptajav.typescript=true'] }
+tasks.named('compileJava') { options.compilerArgs += ['-Arocksteady.typescript=true'] }
 ```
 
-Include the generated `META-INF/scriptajav/types/<qualified binding name>.d.ts`
+Include the generated `META-INF/rocksteady/types/<qualified binding name>.d.ts`
 from the compiler's class output in your TypeScript project. For example,
 the [catalog declarations](src/test/bindings/catalog.d.ts) describe imports
 from `"catalog"`. Use a unique, non-relative module ID. An alias registered
@@ -339,7 +345,7 @@ Run `./gradlew benchmarkBindings` for the [binding comparison](LIBRARY_BENCHMARK
 It compares generated adapters with handwritten registrations and a host
 that registers callbacks from its own metadata. Each tracked commit includes
 fresh startup, registration, load, first invocation, warmed lookup and native
-construction timings and allocations. Select a binding workload on the dashboard.
+construction timings and allocations.
 
 ## Application compatibility
 
@@ -353,7 +359,7 @@ The preview supports optional chaining, nullish coalescing, logical assignment, 
 
 The preview also handles destructuring, templates, async generators, derived classes, resource disposal, static and dynamic imports, and top-level await in modules. Library support includes iterator helpers, proxies, JSON, regular expressions, dates, buffers and typed arrays.
 
-Temporal supports ISO calendar operations and a subset of non-ISO calendars including Gregorian, Hebrew, Coptic, Persian, Japanese and Islamic variants. The Umm al-Qura implementation uses JDK dates for years 1300–1600 and tabular arithmetic outside that range. The Persian calendar uses an arithmetic cycle. Chinese and Dangi month tables come from ICU4C 79.1 and cover lunar years 1600–2399. The generator uses Hong Kong Observatory tables to correct the [1987 leap month](https://www.hko.gov.hk/en/gts/time/calendar/pdf/files/1987e.pdf) and New Year dates for [2027](https://www.hko.gov.hk/en/gts/time/calendar/pdf/files/2027e.pdf) and [2030](https://www.hko.gov.hk/en/gts/time/calendar/pdf/files/2030e.pdf). Other years repeat this 800-year block as an approximation. The Java runtime reads the generated data without requiring ICU. Temporal and Intl preserve named zone identifiers and compare their primary names using IANA tzdb 2026b metadata. Transition rules come from the installed JDK. Regenerate the table with `python3 tools/time-zones.py <tzdata-directory> > src/time/resources/scriptajav/internal/time/zones.txt` using `tzdata.zi` and `zone.tab` from the same release. Intl uses JDK locale data with partial formatting and locale negotiation. Some formats use English rules, and results can vary with the JDK and system locale. Regular expressions use a subset of Java Pattern with JavaScript-specific handling and Unicode 17 character properties and simple case folding generated by `tools/unicode-properties` from UCD.zip. The `v` flag supports nested set operations and string alternatives. Regenerate the Unicode 17 emoji tables with `tools/unicode-sequences <emoji-data-directory> > src/main/resources/scriptajav/sequences17.tsv` using the [Unicode sequence files](https://www.unicode.org/Public/17.0.0/emoji/). Shared memory operations run on a single owner thread. See [COVERAGE.md](COVERAGE.md) for missing semantics. Unsupported programs may fail or produce incorrect results.
+Temporal supports ISO calendar operations and a subset of non-ISO calendars including Gregorian, Hebrew, Coptic, Persian, Japanese and Islamic variants. The Umm al-Qura implementation uses JDK dates for years 1300–1600 and tabular arithmetic outside that range. The Persian calendar uses an arithmetic cycle. Chinese and Dangi month tables come from ICU4C 79.1 and cover lunar years 1600–2399. The generator uses Hong Kong Observatory tables to correct the [1987 leap month](https://www.hko.gov.hk/en/gts/time/calendar/pdf/files/1987e.pdf) and New Year dates for [2027](https://www.hko.gov.hk/en/gts/time/calendar/pdf/files/2027e.pdf) and [2030](https://www.hko.gov.hk/en/gts/time/calendar/pdf/files/2030e.pdf). Other years repeat this 800-year block as an approximation. The Java runtime reads the generated data without requiring ICU. Temporal and Intl preserve named zone identifiers and compare their primary names using IANA tzdb 2026b metadata. Transition rules come from the installed JDK. Regenerate the table with `python3 tools/time-zones.py <tzdata-directory> > src/time/resources/rocksteady/internal/time/zones.txt` using `tzdata.zi` and `zone.tab` from the same release. Intl uses JDK locale data with partial formatting and locale negotiation. Some formats use English rules, and results can vary with the JDK and system locale. Regular expressions use a subset of Java Pattern with JavaScript-specific handling and Unicode 17 character properties and simple case folding generated by `tools/unicode-properties` from UCD.zip. The `v` flag supports nested set operations and string alternatives. Regenerate the Unicode 17 emoji tables with `tools/unicode-sequences <emoji-data-directory> > src/main/resources/rocksteady/sequences17.tsv` using the [Unicode sequence files](https://www.unicode.org/Public/17.0.0/emoji/). Shared memory operations run on a single owner thread. See [COVERAGE.md](COVERAGE.md) for missing semantics. Unsupported programs may fail or produce incorrect results.
 
 Intl uses JDK collation with partial tailoring for European Latin ordering and individual emoji. Emoji sequences may sort differently from ICU. Regenerate those tables, plural rules, locale aliases and localized calendar names using ICU4C 79.1 on macOS with Homebrew.
 
@@ -362,7 +368,7 @@ dir=$(brew --prefix icu4c@79)
 for table in eor emoji-order plural plural-ranges locale-aliases calendar-names
 do
   clang++ -std=c++20 -I"$dir/include" -L"$dir/lib" "tools/$table.cpp" -licui18n -licuuc -o "/tmp/$table" &&
-    "/tmp/$table" > "src/intl/resources/scriptajav/internal/locale/$table.txt"
+    "/tmp/$table" > "src/intl/resources/rocksteady/internal/locale/$table.txt"
 done
 ```
 
@@ -393,7 +399,7 @@ automatic hits. New graphs have independent evaluation, bindings, tagged
 template objects and `import.meta`. For repeated calls to one instance, retain
 the exported function and invoke it in its original realm.
 
-The dashboard compares compiling and loading the order module, loading it
+The module benchmarks compare compiling and loading the order module, loading it
 from cached code, and reusing an evaluated instance. Each measurement includes
 one pricing call. A separate series measures calling an existing export.
 
@@ -520,7 +526,7 @@ namespace across `require` and `import`.
 from an ES module. For CommonJS own methods the receiver is the exports
 object. The name `"default"` selects a transpiled default export or a
 directly exported function. For a function value, `realm.call(fn, 39)`
-also works. Guest failures reach Java as `JsException`. The dashboard measures
+also works. Guest failures reach Java as `JsException`. The benchmarks measure
 repeated `requireMain` plus a pricing call and calls to the retained function
 separately.
 
@@ -567,13 +573,13 @@ The smoke tests run upstream assert.js and sta.js. They also verify that failed 
 
 ## Benchmark modes
 
-`./gradlew benchmarks` measures pricing, loops and object access. Each round checks the aggregate of 50,000 invocations. The dashboard compares the dynamic API (Scriptajav), typed bindings (Typed), general JVM code (Baseline), Rhino and handwritten Java. Pricing uses the same Java price function. Typed pricing uses `exportDouble` and `bindBinary`. The dynamic and baseline cases use `export` and `call`.
+`./gradlew benchmarks` measures pricing, loops and object access. Each round checks the aggregate of 50,000 invocations. The benchmarks compare the dynamic API (Rocksteady), typed bindings (Typed), general JVM code (Baseline), Rhino and handwritten Java. Pricing uses the same Java price function. Typed pricing uses `exportDouble` and `bindBinary`. The dynamic and baseline cases use `export` and `call`.
 
-`./gradlew verifyNativeLifetime` runs two million temporary date constructions per binding in one 32 MiB JVM heap. It runs as part of `check`. Run `./gradlew benchmarkNativeDate` for the [public NativeType comparison](LIBRARY_BENCHMARKS.md#public-native-date) alone. The tracked benchmarks include it on every commit. Choose a Date workload on the dashboard to compare construction, repeated methods and allocation for plain Java classes, `NativeObject` and core `Date`.
+`./gradlew verifyNativeLifetime` runs two million temporary date constructions per binding in one 32 MiB JVM heap. It runs as part of `check`. Run `./gradlew benchmarkNativeDate` for the [public NativeType comparison](LIBRARY_BENCHMARKS.md#public-native-date) alone. The tracked benchmarks include it on every commit. The Date workloads compare construction, repeated methods and allocations for plain Java classes, `NativeObject` and core `Date`.
 
 The `3x5-jvm` protocol adds the extra modes. Warm timings exclude compilation. The Git note also records one parse, run and typed bind sample per workload per fork under `bind_ns` in an already running JVM. Tiny workloads with alternating inputs are sensitive to inlining and constant folding. Retained memory and general application performance remain unmeasured.
 
-Run `./gradlew classes && tools/file-benchmarks` to measure the two invoice files. Each commit measures six fresh Java processes per language and cache state, including process startup, file I/O, parsing, compilation, execution, output validation and exit. The dashboard shows the medians in milliseconds. The cache can cost more than regeneration on small scripts. The benchmark uses the Java executable on PATH and the compiled class directory.
+Run `./gradlew classes && tools/file-benchmarks` to measure the two invoice files. Each commit measures six fresh Java processes per language and cache state, including process startup, file I/O, parsing, compilation, execution, output validation and exit. The report gives medians in milliseconds. The cache can cost more than regeneration on small scripts. The benchmark uses the Java executable on PATH and the compiled class directory.
 
 ## Commit hooks
 
@@ -589,26 +595,29 @@ stage the intended edits again before committing.
 ### Commit measurements
 
 Each commit runs checks, the full suite inventory and all benchmarks on a clean archive of HEAD. Run `tools/track` to retry or replace the current measurement.
+On macOS, the tracker records the power source and mode reported by `pmset`
+before and after the run when available. Check the `power` field in the metrics
+note to compare timings under the same power conditions.
 Read summaries with `git log --show-notes=metrics` and inspect per-variant results with
 `gzip -dc "$(git rev-parse --git-dir)/metrics/$(git rev-parse HEAD)/suite.tsv.gz"`.
 Notes and compressed files stay local. A failed post-commit run warns without undoing the commit.
 
 ES2027 is a moving draft. We pin the complete Test262 tree including staging, Annex B and Intl, excluding fixture files. Those groups are reported separately. This is a progress indicator only. The upstream runner evaluates unmodified assert.js, sta.js and requested includes in fresh realms, except for raw cases. The upstream report uses the original harness and fixtures. The strict compatibility run is described below. A harness-pass records successful execution. Strict semantics, module support and host hooks remain incomplete. Async tests require one success signal through doneprintHandle.js. Earlier proxy runs used a Java assertion substitute. Deltas reset when the runner changes. From the error-attribution checkpoint onward, negative passes require the specified phase, error type and an identified cause. Recognized lexical and early errors, module linkage errors (missing or ambiguous exports and verified dependency syntax errors), uninitialized binding accesses and thrown guest error objects qualify. Runtime evidence also includes early errors during eval, restricted global declarations and unresolvable assignment targets captured before the right-hand side runs. For tests whose expected result depends on an absent binding, the runner checks the reviewed upstream source digest, exact identifier, final expression offset and runtime read diagnostic. Generic parser expectations, unsupported syntax and other missing globals remain unverified. The pinned switch scope test for `let` has a placeholder body, so the engine checks exercise the actual declaration separately. The full run writes `build/suite.tsv.negative.tsv` for separate review. Earlier pass totals excluded all matching negatives. Check individual cases before attributing changes to correctness. The original 1x4 timing series discarded the first round. The 3x5 series uses three sequential JVM forks with five warmup rounds and five measured rounds per workload in each fork. Run `./gradlew benchmarks` to repeat it. Notes include raw times and thread allocation bytes. Compare results only within a protocol.
 
-The dynamic call API has fixed-arity paths for one or two inputs. Eligible numeric functions use primitive calls. A frequently called synchronous JS function with small, register-only locals can keep one cleared activation between calls. Reentrant calls get independent storage. The dashboard compares a call without a read, individual indexed reads and a loop doing 64 array reads in JS. Each measurement includes one Java-to-JS call. The object workload measures literal creation, update and read.
+The dynamic call API has fixed-arity paths for one or two inputs. Eligible numeric functions use primitive calls. A frequently called synchronous JS function with small, register-only locals can keep one cleared activation between calls. Reentrant calls get independent storage. The indexed access benchmarks compare a call without a read, individual indexed reads and a loop doing 64 array reads in JS. Each measurement includes one Java-to-JS call. The object workload measures literal creation, update and read.
 
 Run `tools/history` for a chronological comparison. Each timing pair shows
-Scriptajav/Rhino median nanoseconds per invocation. The loop adds the integers
+Rocksteady/Rhino median nanoseconds per invocation. The loop adds the integers
 0 through 9. The object workload creates a data property, updates it and reads
 it back. Dashes indicate workloads introduced after a commit. The pricing
 workload is present across the entire history. Compare counts only
 within a single Test262 pin and review changes to the runner itself.
 
-The Test262 runner allows 20 million steps per evaluation. The SpiderMonkey extension tests get a 32 MiB ArrayBuffer limit for their large DataView checks. Normal realms retain the 16 MiB limit. Exhaustive Unicode property scans using `regExpUtils.js`, URI decoding, built-in TypedArray tests and SpiderMonkey Array and Date stress tests get 100 million. SpiderMonkey TypedArray stress tests get 250 million for large sorts and conversion sweeps. The Test262 host also exposes `$262.gc()` to request garbage collection. The dashboard marks this measurement change. The default budget for embedded code remains one million steps.
+The Test262 runner allows 20 million steps per evaluation. The SpiderMonkey extension tests get a 32 MiB ArrayBuffer limit for their large DataView checks. Normal realms retain the 16 MiB limit. Exhaustive Unicode property scans using `regExpUtils.js`, URI decoding, built-in TypedArray tests and SpiderMonkey Array and Date stress tests get 100 million. SpiderMonkey TypedArray stress tests get 250 million for large sorts and conversion sweeps. The Test262 host also exposes `$262.gc()` to request garbage collection. The default budget for embedded code remains one million steps.
 
-## Live local dashboard
+## Strict compatibility
 
-The primary target is 100% **strict compatibility** for Test262 language scripts in strict mode and modules. The dashboard shows strict compatibility for Language and Overall. Overall includes staging and Intl. The raw upstream scores remain in the archived metrics. Earlier commits retain their measured results, with the change marked on the graph.
+The primary target is 100% **strict compatibility** for Test262 language scripts in strict mode and modules. The language score covers `language/`. The overall score also includes built-ins, staging and Intl. The archived metrics retain raw upstream scores for each commit.
 
 - The upstream run uses untouched tests, fixtures and harness files. Its complete inventory in `build/suite.tsv` drives the release gate, including default and raw modes. Git metrics retain `strict_language` and `strict_overall` for the upstream subsets.
 - The compatibility run reuses unaffected results. It reruns strict scripts and modules with [reviewed dependencies](strict-profile/fixtures.tsv) or a failed result involving a dynamic function, ShadowRealm evaluation or indirect eval. Both runs read the original upstream files. Only successful reruns that failed upstream count as **additional passes**.
@@ -617,14 +626,9 @@ The primary target is 100% **strict compatibility** for Test262 language scripts
 
 Run `./gradlew suite` to generate both reports. Each row in `build/suite.tsv.profile.tsv` gives the path, mode, original status, rerun status or exclusion, and dependency paths or reason. The commit archive and preview include this evidence in `strict-profile.tsv.gz`. See [strict-only compatibility](COVERAGE.md#strict-only-compatibility) for review instructions.
 
-Open [dashboard/index.html](dashboard/index.html) directly in a browser. With the hook enabled it polls the local feed every three seconds. The charts default to Test262 and pricing. Choose loops or object access, switch between time and allocation, or hover to inspect a commit. Dashed lines separate harness or benchmark changes. Missing data is shown as a dash. Run `tools/dashboard` to regenerate the feed from local Git notes.
-
-The JAR chart keeps standalone Scriptajav and the resolved Rhino benchmark
-JAR as the historical series. Choose a component installation to compare
-its total compressed size, including each dependency once. You can also
-select an individual optional JAR. Earlier builds without a component
-measurement leave a gap. Run `tools/history --jars` for the exact bytes.
-To fill earlier gaps, run `tools/backfill-jars` then `tools/dashboard`.
+Run `tools/history --jars` for compressed bytes per artifact and installation.
+Each installation counts shared dependencies once. A dash indicates a missing
+measurement. Run `tools/backfill-jars` to rebuild missing historical JAR sizes.
 Rebuilds use the current packaging and Rhino dependency with each historical
 source tree. Their sizes stay in the local metrics cache, separate from the
 original Git notes.
@@ -634,7 +638,7 @@ For a differential check, run
 checkout. The default tiered standalone run is compared byte for byte with
 generic execution, eager specialization and the complete component classpath.
 Checks include every variant status, strict compatibility decision and
-verified negative. Use `-Dscriptajav.generic=true` on the Java command line
+verified negative. Use `-Drocksteady.generic=true` on the Java command line
 to disable numeric specialization.
 
 ### Reduced installations
@@ -651,7 +655,7 @@ Inspect `build/core.tsv`, `build/intl.tsv` or `build/temporal.tsv` for
 individual results. Each has `.profile.tsv` and `.negative.tsv` evidence
 and an `.optional.tsv` list of tests that depend on a missing library.
 Run `tools/verify-reduced` to repeat just the comparison of these files.
-The dashboard and commit measurements keep the complete runtime as their baseline.
+Commit measurements keep the complete runtime as their baseline.
 
 ### Standard library performance checks
 

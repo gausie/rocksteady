@@ -8,7 +8,7 @@ root="$PWD/build/aot"
 mkdir -p "$root"
 tmp=$(mktemp -d "$root/train.XXXXXXXX")
 trap 'rm -rf "$tmp"' EXIT
-java "-XX:AOTCacheOutput=$tmp/app.aot" "-Dscriptajav.cacheDir=$tmp/classes" \
-  -cp "$root/scriptajav.jar" scriptajav.cli.Main examples/counter.js
+java "-XX:AOTCacheOutput=$tmp/app.aot" "-Drocksteady.cacheDir=$tmp/classes" \
+  -cp "$root/rocksteady.jar" rocksteady.cli.Main examples/counter.js
 test -s "$tmp/app.aot"
 mv "$tmp/app.aot" "$root/app.aot"

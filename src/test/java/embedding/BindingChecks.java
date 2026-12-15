@@ -1,9 +1,9 @@
 package embedding;
 
-import scriptajav.Engine;
-import scriptajav.ModuleResolver;
-import scriptajav.Realm;
-import scriptajav.nativeapi.NativeModule;
+import rocksteady.Engine;
+import rocksteady.ModuleResolver;
+import rocksteady.Realm;
+import rocksteady.nativeapi.NativeModule;
 
 /** Also run by external consumers without the build tool on the runtime path. */
 public final class BindingChecks {

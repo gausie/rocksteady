@@ -1,14 +1,14 @@
-package scriptajav;
+package rocksteady;
 
 // Also compile against revisions with a nested Realm.
 import java.lang.management.ManagementFactory;
 import java.util.*;
 import java.util.function.Supplier;
-import scriptajav.Engine.*;
+import rocksteady.Engine.*;
 
 /** Standalone probe for tools/compare-library. Keep setup out of hot samples. */
 public final class LibraryBench {
-  private static final int WARMUP = Integer.getInteger("scriptajav.benchWarmup", 8);
+  private static final int WARMUP = Integer.getInteger("rocksteady.benchWarmup", 8);
   static final com.sun.management.ThreadMXBean bean =
       (com.sun.management.ThreadMXBean) ManagementFactory.getThreadMXBean();
   static volatile Object sink;

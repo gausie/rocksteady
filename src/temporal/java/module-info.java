@@ -1,7 +1,7 @@
-module org.scriptajav.temporal {
-  requires transitive org.scriptajav.core;
-  requires org.scriptajav.time;
+module org.rocksteady.temporal {
+  requires transitive org.rocksteady.core;
+  requires org.rocksteady.time;
 
-  provides scriptajav.internal.runtime.OptionalLibraries.DateFactory with
-      scriptajav.internal.temporal.Temporal.Factory;
+  provides rocksteady.internal.runtime.OptionalLibraries.DateFactory with
+      rocksteady.internal.temporal.Temporal.Factory;
 }

@@ -1,11 +1,11 @@
 // Copied into a fresh build by tools/verify-distributions. Each project resolves
 // just the dependency an embedder would declare for its installation.
 def profiles = [
-    standalone: ['scriptajav'],
-    core: ['scriptajav-core'],
-    intl: ['scriptajav-intl'],
-    temporal: ['scriptajav-temporal'],
-    both: ['scriptajav-intl', 'scriptajav-temporal']
+    standalone: ['rocksteady'],
+    core: ['rocksteady-core'],
+    intl: ['rocksteady-intl'],
+    temporal: ['rocksteady-temporal'],
+    both: ['rocksteady-intl', 'rocksteady-temporal']
 ]
 
 subprojects {
@@ -28,15 +28,15 @@ subprojects {
         }
     }
     dependencies {
-        requested.each { implementation "org.scriptajav:${it}:${release}" }
-        compileOnly "org.scriptajav:scriptajav-bindings:${release}"
-        annotationProcessor "org.scriptajav:scriptajav-bindings:${release}"
+        requested.each { implementation "org.rocksteady:${it}:${release}" }
+        compileOnly "org.rocksteady:rocksteady-bindings:${release}"
+        annotationProcessor "org.rocksteady:rocksteady-bindings:${release}"
     }
 
     def full = name == 'standalone'
-    def intl = full || requested.contains('scriptajav-intl')
-    def temporal = full || requested.contains('scriptajav-temporal')
-    def expected = requested + (!full && (intl || temporal) ? ['scriptajav-core', 'scriptajav-time'] : [])
+    def intl = full || requested.contains('rocksteady-intl')
+    def temporal = full || requested.contains('rocksteady-temporal')
+    def expected = requested + (!full && (intl || temporal) ? ['rocksteady-core', 'rocksteady-time'] : [])
     tasks.register('bindings', JavaExec) {
         mainClass = 'embedding.BindingChecks'
         classpath = sourceSets.main.runtimeClasspath

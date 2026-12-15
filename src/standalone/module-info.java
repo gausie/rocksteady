@@ -1,13 +1,13 @@
 /** Complete distribution. Use separately from the component modules. */
-module org.scriptajav {
-  exports scriptajav;
-  exports scriptajav.nativeapi;
+module org.rocksteady {
+  exports rocksteady;
+  exports rocksteady.nativeapi;
 
-  uses scriptajav.internal.runtime.OptionalLibraries.LocaleFactory;
-  uses scriptajav.internal.runtime.OptionalLibraries.DateFactory;
+  uses rocksteady.internal.runtime.OptionalLibraries.LocaleFactory;
+  uses rocksteady.internal.runtime.OptionalLibraries.DateFactory;
 
-  provides scriptajav.internal.runtime.OptionalLibraries.LocaleFactory with
-      scriptajav.internal.intl.Intl.Factory;
-  provides scriptajav.internal.runtime.OptionalLibraries.DateFactory with
-      scriptajav.internal.temporal.Temporal.Factory;
+  provides rocksteady.internal.runtime.OptionalLibraries.LocaleFactory with
+      rocksteady.internal.intl.Intl.Factory;
+  provides rocksteady.internal.runtime.OptionalLibraries.DateFactory with
+      rocksteady.internal.temporal.Temporal.Factory;
 }

@@ -2,12 +2,12 @@ package embedding;
 
 import java.util.ArrayList;
 import java.util.Map;
-import scriptajav.Engine;
-import scriptajav.ExecutionMode;
-import scriptajav.Realm;
-import scriptajav.nativeapi.NativeModule;
-import scriptajav.nativeapi.NativeObject;
-import scriptajav.nativeapi.NativeType;
+import rocksteady.Engine;
+import rocksteady.ExecutionMode;
+import rocksteady.Realm;
+import rocksteady.nativeapi.NativeModule;
+import rocksteady.nativeapi.NativeObject;
+import rocksteady.nativeapi.NativeType;
 
 /** Also compiled in separate consumer builds against only the resolved public artifacts. */
 public final class Installation {

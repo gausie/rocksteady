@@ -59,7 +59,7 @@ if 'verified_negative' in summary:
 review = git('show',sha+':COVERAGE.md')
 unresolved = sum(counts.values()) - counts['harness-pass']
 blocked = unresolved or '- [ ]' in review
-lines = ['# Scriptajav qualification', '', 'Commit `'+sha+'`', '',
+lines = ['# Rocksteady qualification', '', 'Commit `'+sha+'`', '',
          'Test262 `'+summary['test262']+'`', '',
          '**Conformance gate '+('blocked' if blocked else 'ready for review')+'**', '',
          f"{counts['harness-pass']:,} successful variants and {unresolved:,} unresolved. See COVERAGE.md for applicability and review requirements.", '',
@@ -75,6 +75,8 @@ if summary.get('compatibility') or summary.get('global_helper'):
     lines.extend(['','Compatibility reruns enable limited non-strict behavior for dynamic code and reviewed dependencies. Normal execution stays strict.'])
 if negative_counts:
     lines.extend(['',f"Successful variants include {negative_counts['parse']:,} parse, {negative_counts['resolution']:,} resolution and {negative_counts['runtime']:,} runtime negatives. The preview includes the individual cases in `verified-negative.tsv.gz`."])
+if power:=summary.get('power'):
+    lines.extend(['', 'Power before and after tracking · ' + power['before'] + ' → ' + power['after']])
 lines.extend(['', summary['system']+' · '+summary['java'],'',
               '| Workload | Median ns | Median allocated bytes |','| --- | ---: | ---: |'])
 for key, ns in summary['median_ns'].items():
@@ -140,7 +142,7 @@ with tempfile.TemporaryDirectory() as tmp:
     subprocess.run(['tools/train-aot'],cwd=tmp,check=True)
     archive, = (build/'distributions').glob('*.zip')
     with zipfile.ZipFile(archive,'a') as bundle:
-        mode = bundle.getinfo(archive.stem+'/bin/scriptajav').external_attr >> 16
+        mode = bundle.getinfo(archive.stem+'/bin/rocksteady').external_attr >> 16
         if not mode & 0o100:
             raise SystemExit('The ZIP launcher is missing its executable bit')
         bundle.write(metrics/'summary.json',archive.stem+'/metrics.json')
@@ -156,21 +158,21 @@ with tempfile.TemporaryDirectory() as tmp:
         if result.stdout.strip()!=expected:
             raise SystemExit(f'{command} produced {result.stdout!r}')
     jar, = (build/'libs').glob('*.jar')
-    installed = build/'install/scriptajav'
+    installed = build/'install/rocksteady'
     for folder in (installed, dist):
         bundled, = (folder/'lib').glob('*.jar')
         if jar.read_bytes() != bundled.read_bytes():
             raise SystemExit('The CLI must contain the standalone JAR')
-    if (build/'aot/scriptajav.jar').read_bytes() != jar.read_bytes():
+    if (build/'aot/rocksteady.jar').read_bytes() != jar.read_bytes():
         raise SystemExit('The startup cache must use the standalone JAR')
     for ext in ['js','ts']:
         example = 'examples/invoice.'+ext
-        verify(['sh','bin/scriptajav',example],'108')
-        verify([installed/'bin/scriptajav',example],'108')
+        verify(['sh','bin/rocksteady',example],'108')
+        verify([installed/'bin/rocksteady',example],'108')
         verify(['java','-jar',jar,example],'108')
         verify([project/'tools/run-aot',example],'108')
-    verify(['sh','bin/scriptajav','examples/counter.js'],'41\n42\n43')
-    verify(['sh','bin/scriptajav'],'42','Promise.resolve(42).then(print); undefined;')
+    verify(['sh','bin/rocksteady','examples/counter.js'],'41\n42\n43')
+    verify(['sh','bin/rocksteady'],'42','Promise.resolve(42).then(print); undefined;')
     verify(['java','--class-path','lib/*','examples/Embed.java'],'42')
     lines.extend(['', '## Local preview checks', '',
                   'All five installations passed in fresh JVMs with Gradle module metadata and again with Maven POMs.',

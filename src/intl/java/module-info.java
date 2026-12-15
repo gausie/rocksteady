@@ -1,7 +1,7 @@
-module org.scriptajav.intl {
-  requires transitive org.scriptajav.core;
-  requires org.scriptajav.time;
+module org.rocksteady.intl {
+  requires transitive org.rocksteady.core;
+  requires org.rocksteady.time;
 
-  provides scriptajav.internal.runtime.OptionalLibraries.LocaleFactory with
-      scriptajav.internal.intl.Intl.Factory;
+  provides rocksteady.internal.runtime.OptionalLibraries.LocaleFactory with
+      rocksteady.internal.intl.Intl.Factory;
 }

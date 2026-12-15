@@ -14,6 +14,20 @@ Path = pathlib.Path
 def git(*args):
     return subprocess.check_output(['git', *args], text=True).strip()
 
+def power_state():
+    """Record the host's reported power source and mode where available."""
+    if platform.system() != 'Darwin':
+        return None
+    def settings(*args):
+        return subprocess.check_output(['/usr/bin/pmset', *args], timeout=3,
+                                       text=True, stderr=subprocess.DEVNULL)
+    try:
+        source = re.search(r"Now drawing from '([^']+)'", settings('-g', 'batt'))
+        mode = re.search(r'(?m)^\s*((?:low)?powermode)\s+(\d+)', settings('-g'))
+        return ' · '.join(filter(None, [source and source[1], mode and ' '.join(mode.groups())])) or None
+    except (OSError, subprocess.SubprocessError):
+        return None
+
 sha = git('rev-parse', 'HEAD')
 pin = git('show',sha+':test262.rev')
 if git('-C', 'test262', 'rev-parse', 'HEAD') != pin or git('-C','test262','status','--porcelain'):
@@ -27,6 +41,7 @@ with tempfile.TemporaryDirectory() as tmp:
     subprocess.run(['tar','-xf','-','-C',tmp],input=archive,check=True)
     project = Path(tmp)
     (project/'test262').symlink_to(Path('test262').resolve())
+    power_before = power_state()
     log = subprocess.check_output(['./gradlew','-q','check','conformance','suite','benchmarks','jarSizes'],cwd=tmp,text=True,timeout=600)
     jars=json.loads((project/'build/jar-sizes.json').read_text())
     startup=json.loads(subprocess.check_output(['tools/file-benchmarks','--aot'],cwd=tmp,text=True,timeout=120))
@@ -34,6 +49,7 @@ with tempfile.TemporaryDirectory() as tmp:
     runner = Path(__file__).resolve().parent/'compilation/run'
     output = project/'build/compilation.json'
     subprocess.run([runner,'--snapshot',project,'--revision',sha,'--output',output],check=True,timeout=600)
+    power_after = power_state()
     compilation = json.loads(output.read_text())
     rows = (project/'build/suite.tsv').read_text()
     differences = (project/'build/suite.tsv.profile.tsv').read_text()
@@ -53,10 +69,10 @@ for engine,unit,workload,ns in re.findall(r'(\w+) round \d+ (bytes|ns)/(\w+) (\d
         engine += '_' + workload
     (timings if unit=="ns" else allocations)[engine].append(int(ns))
 for access in ('arrayRead','stringRead','typedRead','keyRead','callOnly','loopRead'):
-    name='Scriptajav_'+access
+    name='Rocksteady_'+access
     if len(timings[name])!=15 or len(allocations[name])!=15:
         raise SystemExit('Incomplete indexed read benchmark '+name)
-for name in ('Compile_moduleLoad', 'Fresh_moduleLoad', 'Instance_moduleLoad', 'Scriptajav_moduleCall',
+for name in ('Compile_moduleLoad', 'Fresh_moduleLoad', 'Instance_moduleLoad', 'Rocksteady_moduleCall',
              'CommonJS_moduleLoad', 'CommonJS_moduleCall'):
     if len(timings[name]) != 15 or len(allocations[name]) != 15:
         raise SystemExit('Incomplete module benchmark ' + name)
@@ -78,7 +94,7 @@ for workload,ns in re.findall(r'bind ns/(\w+) (\d+)',log):
 for workload in ('order','loop','object'):
     if len(bindings[workload]) != 3:
         raise SystemExit('Incomplete binding measurement')
-    for engine in ('Scriptajav','Rhino','Typed','Baseline','Java'):
+    for engine in ('Rocksteady','Rhino','Typed','Baseline','Java'):
         name = engine if workload == 'order' else engine + '_' + workload
         if len(timings[name]) != 15 or len(allocations[name]) != 15:
             raise SystemExit('Incomplete benchmark ' + name)
@@ -90,6 +106,8 @@ summary = dict(related_realms=True,language_budget=20000000,default_test_budget=
     median_bytes={k:statistics.median(v) for k,v in allocations.items()},
     median_ns={k:statistics.median(v) for k,v in timings.items()},
     system=platform.platform(),java=subprocess.run(['java','-version'],capture_output=True,text=True).stderr.splitlines()[0])
+if power_before and power_after:
+    summary['power'] = dict(before=power_before, after=power_after)
 for (path,mode),status in cases.items():
     summary['areas'].setdefault(path.split('/')[0],collections.Counter())[status]+=1
 language=summary['areas']['language']
@@ -144,10 +162,9 @@ with gzip.open(dest/'suite.tsv.gz','wt') as f:
     f.write(rows)
 with gzip.open(dest/'verified-negative.tsv.gz','wt') as f:
     f.write(negatives)
-summary['compilation'] = compilation.pop('dashboard')
+summary['compilation'] = compilation.pop('summary')
 (dest/'compilation.json').write_text(json.dumps(compilation,indent=2)+'\n')
 report=dest/'summary.json'
 report.write_text(json.dumps(summary,indent=2)+'\n')
 git('notes','--ref=metrics','add','-f','-F',str(report),sha)
 print(sha[:10],summary['counts'],summary['median_ns'],summary['median_bytes'],flush=True)
-subprocess.run(['tools/dashboard'],check=True)

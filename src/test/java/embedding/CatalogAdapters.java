@@ -3,9 +3,9 @@ package embedding;
 import embedding.Catalog.Item;
 import java.util.List;
 import java.util.Objects;
-import scriptajav.Engine;
-import scriptajav.nativeapi.NativeModule;
-import scriptajav.nativeapi.NativeType;
+import rocksteady.Engine;
+import rocksteady.nativeapi.NativeModule;
+import rocksteady.nativeapi.NativeType;
 
 /** One Java catalog registered three ways. Only the selected implementation initializes. */
 final class CatalogAdapters {

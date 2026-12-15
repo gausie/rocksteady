@@ -16,12 +16,12 @@ path = engine + os.pathsep + processor
 
 def reject(folder, cases):
     probe = folder / 'Bad.java'
-    code = ['import scriptajav.bindings.*;', 'public class Bad {']
+    code = ['import rocksteady.bindings.*;', 'public class Bad {']
     for i, (annotation, body, _) in enumerate(cases):
         code.append(f'{annotation} public static class Host{i} {{ {body} }}')
     probe.write_text('\n'.join(code) + '\n}')
     result = subprocess.run(['javac', '-proc:only', '-cp', path, '--processor-path', processor,
-                             '-Ascriptajav.typescript=true',
+                             '-Arocksteady.typescript=true',
                              '-d', folder, probe], capture_output=True, text=True)
     for i, (_, _, message) in enumerate(cases):
         if message is None:
@@ -34,29 +34,29 @@ def reject(folder, cases):
 with tempfile.TemporaryDirectory() as tmp:
     folder = Path(tmp)
     descriptor = folder / 'module-info.java'
-    descriptor.write_text('module consumer { requires org.scriptajav; requires static org.scriptajav.bindings; }')
+    descriptor.write_text('module consumer { requires org.rocksteady; requires static org.rocksteady.bindings; }')
     target = folder / 'modules'
     subprocess.run(['javac', '--module-path', path, '--processor-module-path', processor,
-                    '-Ascriptajav.typescript=true',
+                    '-Arocksteady.typescript=true',
                     '-d', target, descriptor, *sources], check=True)
     subprocess.run(['java', '--module-path', engine + os.pathsep + str(target),
                     '-m', 'consumer/embedding.BindingChecks'], check=True)
 
     fixtures = root / 'src/test/bindings'
-    declaration = target / 'META-INF/scriptajav/types/embedding.CatalogBindings.d.ts'
+    declaration = target / 'META-INF/rocksteady/types/embedding.CatalogBindings.d.ts'
     if (list(target.rglob('*.d.ts')) != [declaration] or
             declaration.read_bytes() != (fixtures / 'catalog.d.ts').read_bytes()):
         raise SystemExit('Generated catalog declarations differ from the expected API')
     # A top-level record shared between two modules gets the same NativeType registration.
     shared = folder / 'Amount.java'
     shared.write_text('''package host;
-import scriptajav.bindings.*;
+import rocksteady.bindings.*;
 @JsType public record Amount(@JsProperty int value) {}
 ''')
     probe = folder / 'Host.java'
     probe.write_text('''package host;
-import scriptajav.*;
-import scriptajav.bindings.*;
+import rocksteady.*;
+import rocksteady.bindings.*;
 @JsModule(types=Amount.class)
 public class Host {
   @JsFunction public Amount amount() throws Exception { return new Amount(42); }
@@ -85,9 +85,9 @@ public class Host {
     if any(classes.rglob('*.d.ts')):
         raise SystemExit('TypeScript output must be opt-in')
     types = folder / 'types'
-    subprocess.run(['javac', '-cp', path, '--processor-path', processor, '-Ascriptajav.typescript=true',
+    subprocess.run(['javac', '-cp', path, '--processor-path', processor, '-Arocksteady.typescript=true',
                     '-d', types, shared, probe], check=True)
-    host = types / 'META-INF/scriptajav/types/host.HostBindings.d.ts'
+    host = types / 'META-INF/rocksteady/types/host.HostBindings.d.ts'
     if 'private constructor();' not in host.read_text() or 'readonly value: number;' not in host.read_text():
         raise SystemExit('Record accessors or host-only construction missing in TypeScript')
     if tsc := shutil.which('tsc'):

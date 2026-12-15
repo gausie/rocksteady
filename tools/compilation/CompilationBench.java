@@ -6,9 +6,9 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import org.mozilla.javascript.Context;
-import scriptajav.CompiledScript;
-import scriptajav.Engine;
-import scriptajav.Realm;
+import rocksteady.CompiledScript;
+import rocksteady.Engine;
+import rocksteady.Realm;
 
 /** One workload per process. The runner records fresh JVM times and class unloading separately. */
 public final class CompilationBench {
@@ -169,7 +169,7 @@ public final class CompilationBench {
 
   public static void main(String[] args) throws Exception {
     switch (args[0]) {
-      case "rhino", "scriptajav" ->
+      case "rhino", "rocksteady" ->
           cold(args[0], Path.of(args[1]), Long.parseLong(args[2]), Integer.parseInt(args[3]));
       case "file" -> file(Path.of(args[1]), Long.parseLong(args[2]));
       default -> new Stress(args[0]).run(Integer.parseInt(args[1]));

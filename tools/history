@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Display measurements attached to the first-parent history."""
 import argparse
-import json
 from pathlib import Path
 import subprocess
+from measurements import read_measurements
 
 def git(*args):
     return subprocess.check_output(['git', *args], text=True).strip()
@@ -24,7 +24,7 @@ for line in git('log','--first-parent','--reverse','--format=%H %s').splitlines(
     if sha not in notes:
         print(sha[:8], ' missing measurements ', title)
         continue
-    data = json.loads(git('cat-file','blob',notes[sha]))
+    data = read_measurements(git('cat-file','blob',notes[sha]))
     runner=data.get('harness','proxy')
     passes=data['counts'].get('harness-pass',data['counts'].get('proxy-pass',0))
     language=data.get('areas',{}).get('language',{})
@@ -36,20 +36,20 @@ for line in git('log','--first-parent','--reverse','--format=%H %s').splitlines(
     jars=data.get('jar_bytes')
     cache=metrics/sha/'jar-sizes.json'
     if not jars and cache.exists():
-        jars=json.loads(cache.read_text())
+        jars=read_measurements(cache.read_text())
     if args.jars:
         jars = jars or {}
         artifacts, installs = jars.get('artifacts', {}), jars.get('installations', {})
-        values = [jars.get('Scriptajav'), *(artifacts.get('scriptajav-' + part)
+        values = [jars.get('Rocksteady'), *(artifacts.get('rocksteady-' + part)
                   for part in ('core','time','intl','temporal','bindings')),
                   *(installs.get(part) for part in ('intl','temporal','both')), jars.get('Rhino')]
         print(sha[:8], ''.join(f"{n if n is not None else '-':>10}" for n in values), ' ', title)
         continue
-    sizes=f"{jars['Scriptajav']/1024:.1f}/{jars['Rhino']/1024:.1f}" if jars else '-'
+    sizes=f"{jars['Rocksteady']/1024:.1f}/{jars['Rhino']/1024:.1f}" if jars else '-'
     timing = data.get('median_ns') or data['median_after_first']
     cells = []
     for suffix in ['', '_loop', '_object']:
-        cells.append('/'.join(str(timing.get(name+suffix,'-')) for name in ['Scriptajav','Rhino']))
+        cells.append('/'.join(str(timing.get(name+suffix,'-')) for name in ['Rocksteady','Rhino']))
     print(f"{sha[:8]}   {data['test262'][:8]}  {runner:<8} {passes:5} / {data['variants']} "
           f"{len(data.get('gained',[])):5} {len(data.get('lost',[])):5} "
           + data.get("protocol","1x4") + "  " + ''.join(f'{v:>12}' for v in cells) + f'   {core:<13} {score:<14} {compatible:<14} {sizes:<18} ' + title)

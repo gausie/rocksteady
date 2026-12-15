@@ -1,5 +1,5 @@
-module org.scriptajav.time {
-  exports scriptajav.internal.time to
-      org.scriptajav.intl,
-      org.scriptajav.temporal;
+module org.rocksteady.time {
+  exports rocksteady.internal.time to
+      org.rocksteady.intl,
+      org.rocksteady.temporal;
 }

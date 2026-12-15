@@ -1,4 +1,8 @@
 .gradle/
 build/
 test262/
-dashboard/history.js
+__pycache__/
+
+# Optional local dashboard
+/dashboard/
+/tools/dashboard

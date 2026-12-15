@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 import shutil
 import tempfile
+from measurements import read_measurements
 
 root = Path(__file__).resolve().parents[1]
 
@@ -15,18 +16,18 @@ metrics = Path(git('rev-parse', '--absolute-git-dir')) / 'metrics'
 notes = {sha: blob for blob, sha in
          (line.split() for line in git('notes', '--ref=metrics', 'list').splitlines())}
 sizes = {}
+runtime = ['src/main', 'src/time', 'src/intl', 'src/temporal']
+roots = [*runtime, 'src/standalone', 'src/bindings']
 with tempfile.TemporaryDirectory() as tmp:
     project = Path(tmp)
     (project / 'gradle').mkdir()
-    for filename in ['settings.gradle', 'build.gradle', 'gradle/components']:
-        (project / filename).write_bytes((root / filename).read_bytes())
+    shutil.copy(root / 'gradle/components', project / 'gradle')
     for sha in git('rev-list', '--first-parent', 'HEAD').splitlines():
         if sha not in notes or 'jar_bytes' in json.loads(git('cat-file','blob',notes[sha])):
             continue
         target = metrics / sha / 'jar-sizes.json'
         if target.exists():
             continue
-        roots = ['src/main', 'src/time', 'src/intl', 'src/temporal']
         tree = git('ls-tree', '-d', sha, *roots)
         if tree not in sizes:
             source = project / 'src'
@@ -39,14 +40,21 @@ with tempfile.TemporaryDirectory() as tmp:
                 (project / directory).mkdir(parents=True)
             archive = subprocess.check_output(['git', 'archive', sha, *paths], cwd=root)
             subprocess.run(['tar','-xf','-'], input=archive, cwd=project, check=True)
+            # Keep manifests, service paths and module descriptors in the original namespace.
+            engine, = (source / 'main/java').glob('*/Engine.java')
+            for filename in ['settings.gradle', 'build.gradle']:
+                text = (root / filename).read_text().replace('rocksteady', engine.parent.name)
+                (project / filename).write_text(text)
             subprocess.run([root / 'gradlew', '-q', 'clean', 'jarSizes'], cwd=project, check=True)
-            sizes[tree] = json.loads((project / 'build/jar-sizes.json').read_text())
-            if set(paths) != set(roots):
+            sizes[tree] = read_measurements((project / 'build/jar-sizes.json').read_text())
+            if not set(runtime).issubset(paths):
                 # Earlier releases only ever shipped a standalone engine.
                 sizes[tree].pop('artifacts')
                 sizes[tree].pop('installations')
+            elif 'src/bindings' not in paths:
+                sizes[tree]['artifacts'].pop('rocksteady-bindings')
         target.parent.mkdir(parents=True,exist_ok=True)
         with tempfile.NamedTemporaryFile('w', dir=target.parent, delete=False) as f:
             json.dump(dict(sizes[tree], rebuilt=True),f)
         Path(f.name).replace(target)
-        print(sha[:8], sizes[tree]['Scriptajav'], flush=True)
+        print(sha[:8], sizes[tree]['Rocksteady'], flush=True)

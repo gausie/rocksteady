@@ -1,17 +1,17 @@
 /** JavaScript execution and the native binding API. */
-module org.scriptajav.core {
-  exports scriptajav;
-  exports scriptajav.nativeapi;
-  exports scriptajav.internal.runtime to
-      org.scriptajav.intl,
-      org.scriptajav.temporal;
-  exports scriptajav.internal.objects to
-      org.scriptajav.intl,
-      org.scriptajav.temporal;
-  exports scriptajav.internal.builtins to
-      org.scriptajav.intl,
-      org.scriptajav.temporal;
+module org.rocksteady.core {
+  exports rocksteady;
+  exports rocksteady.nativeapi;
+  exports rocksteady.internal.runtime to
+      org.rocksteady.intl,
+      org.rocksteady.temporal;
+  exports rocksteady.internal.objects to
+      org.rocksteady.intl,
+      org.rocksteady.temporal;
+  exports rocksteady.internal.builtins to
+      org.rocksteady.intl,
+      org.rocksteady.temporal;
 
-  uses scriptajav.internal.runtime.OptionalLibraries.LocaleFactory;
-  uses scriptajav.internal.runtime.OptionalLibraries.DateFactory;
+  uses rocksteady.internal.runtime.OptionalLibraries.LocaleFactory;
+  uses rocksteady.internal.runtime.OptionalLibraries.DateFactory;
 }

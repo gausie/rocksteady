@@ -10,20 +10,20 @@ import zipfile
 
 root = Path(__file__).resolve().parents[1]
 repository = root / 'build/repository'
-group = repository / 'org/scriptajav'
+group = repository / 'org/rocksteady'
 size_file = root / 'build/jar-sizes.json'
-if not size_file.exists() or not (group / 'scriptajav').is_dir():
+if not size_file.exists() or not (group / 'rocksteady').is_dir():
     raise SystemExit('Run ./gradlew publish jarSizes before checking the local repository.')
 sizes = json.loads(size_file.read_text())
 profiles = {
-    'standalone': ['scriptajav'],
-    'core': ['scriptajav-core'],
-    'intl': ['scriptajav-core', 'scriptajav-intl', 'scriptajav-time'],
-    'temporal': ['scriptajav-core', 'scriptajav-temporal', 'scriptajav-time'],
-    'both': ['scriptajav-core', 'scriptajav-intl', 'scriptajav-temporal', 'scriptajav-time'],
+    'standalone': ['rocksteady'],
+    'core': ['rocksteady-core'],
+    'intl': ['rocksteady-core', 'rocksteady-intl', 'rocksteady-time'],
+    'temporal': ['rocksteady-core', 'rocksteady-temporal', 'rocksteady-time'],
+    'both': ['rocksteady-core', 'rocksteady-intl', 'rocksteady-temporal', 'rocksteady-time'],
 }
-names = ['scriptajav', *profiles['both'], 'scriptajav-bindings']
-versions = [p.name for p in (group / 'scriptajav').iterdir() if p.is_dir()]
+names = ['rocksteady', *profiles['both'], 'rocksteady-bindings']
+versions = [p.name for p in (group / 'rocksteady').iterdir() if p.is_dir()]
 if len(versions) != 1:
     raise SystemExit('Expected one clean preview repository. Run ./gradlew clean publish jarSizes.')
 release = versions[0]
@@ -58,54 +58,54 @@ def consumer(metadata):
 
 def inspect():
     require(set(repository.rglob('*.jar')) == set(jars.values()), 'Unexpected or missing published JARs')
-    require((root / 'build/libs' / jars['scriptajav'].name).read_bytes() == jars['scriptajav'].read_bytes(),
+    require((root / 'build/libs' / jars['rocksteady'].name).read_bytes() == jars['rocksteady'].read_bytes(),
             'Published standalone JAR differs from the CLI build')
     actual = {name: jar.stat().st_size for name, jar in jars.items()}
-    require(actual == sizes['artifacts'] and actual['scriptajav'] == sizes['Scriptajav'],
+    require(actual == sizes['artifacts'] and actual['rocksteady'] == sizes['Rocksteady'],
             'Published JARs do not match jarSizes')
     for profile, members in profiles.items():
         require(sum(actual[n] for n in members) == sizes['installations'][profile],
                 'Incorrect JAR total for ' + profile)
     entries = {}
     for name, jar in jars.items():
-        part = name.removeprefix('scriptajav-') if name != 'scriptajav' else 'standalone'
+        part = name.removeprefix('rocksteady-') if name != 'rocksteady' else 'standalone'
         with zipfile.ZipFile(jar) as z:
             require(len(z.namelist()) == len(set(z.namelist())), 'Duplicate entry in ' + name)
             manifest = z.read('META-INF/MANIFEST.MF').decode().splitlines()
             require('Implementation-Title: ' + name in manifest and
                     'Implementation-Version: ' + release in manifest, 'Mismatched manifest in ' + name)
             if part in ('standalone', 'core'):
-                require('Main-Class: scriptajav.cli.Main' in manifest, 'Missing CLI entry point in ' + name)
+                require('Main-Class: rocksteady.cli.Main' in manifest, 'Missing CLI entry point in ' + name)
             service = 'META-INF/services/javax.annotation.processing.Processor'
             if part == 'bindings':
-                require('META-INF/scriptajav/components' not in z.namelist() and
-                        z.read(service).decode().strip() == 'scriptajav.bindings.internal.BindingProcessor',
+                require('META-INF/rocksteady/components' not in z.namelist() and
+                        z.read(service).decode().strip() == 'rocksteady.bindings.internal.BindingProcessor',
                         'Invalid compiler service in ' + name)
             else:
                 require(service not in z.namelist() and
-                        not any(p.startswith('scriptajav/bindings/') for p in z.namelist()),
+                        not any(p.startswith('rocksteady/bindings/') for p in z.namelist()),
                         'Compiler tool bundled with ' + name)
-                require(z.read('META-INF/scriptajav/components').decode().strip() == f'{part} {release}',
+                require(z.read('META-INF/rocksteady/components').decode().strip() == f'{part} {release}',
                         'Mismatched descriptor in ' + name)
             if part not in ('temporal', 'bindings'):
                 require(z.read('UNICODE-LICENSE.txt') == (root / 'src/main/resources/UNICODE-LICENSE.txt').read_bytes(),
                         'Missing or stale notice in ' + name)
             require('module-info.class' in z.namelist(), 'Missing JPMS descriptor in ' + name)
             entries[part] = {k: z.read(k) for k in z.namelist() if not k.endswith('/')
-                             and k not in {'module-info.class', 'META-INF/MANIFEST.MF', 'META-INF/scriptajav/components', 'UNICODE-LICENSE.txt'}}
+                             and k not in {'module-info.class', 'META-INF/MANIFEST.MF', 'META-INF/rocksteady/components', 'UNICODE-LICENSE.txt'}}
     merged = {}
     for part in ('core', 'intl', 'temporal', 'time'):
         for path, contents in entries[part].items():
             require(path not in merged, 'Repeated component entry ' + path)
             merged[path] = contents
-            if path.startswith(('scriptajav/internal/intl/', 'scriptajav/internal/locale/',
-                                'META-INF/services/scriptajav.internal.runtime.OptionalLibraries$LocaleFactory')):
+            if path.startswith(('rocksteady/internal/intl/', 'rocksteady/internal/locale/',
+                                'META-INF/services/rocksteady.internal.runtime.OptionalLibraries$LocaleFactory')):
                 owner = 'intl'
-            elif path.startswith('scriptajav/internal/time/') or path in (
-                    'scriptajav/zones.txt', 'scriptajav/lunisolar.txt'):
+            elif path.startswith('rocksteady/internal/time/') or path in (
+                    'rocksteady/zones.txt', 'rocksteady/lunisolar.txt'):
                 owner = 'time'
-            elif path.startswith(('scriptajav/internal/temporal/',
-                                  'META-INF/services/scriptajav.internal.runtime.OptionalLibraries$DateFactory')):
+            elif path.startswith(('rocksteady/internal/temporal/',
+                                  'META-INF/services/rocksteady.internal.runtime.OptionalLibraries$DateFactory')):
                 owner = 'temporal'
             elif path.endswith('.txt'):
                 owner = 'intl'
@@ -115,11 +115,11 @@ def inspect():
     require(entries['standalone'] == merged, 'Standalone contents differ from the components')
     for folder in ('main', 'intl', 'time'):
         resources = root / 'src' / folder / 'resources'
-        for source in (resources / 'scriptajav').rglob('*'):
+        for source in (resources / 'rocksteady').rglob('*'):
             if source.is_file():
                 require(merged.get(source.relative_to(resources).as_posix()) == source.read_bytes(),
                         'Missing or stale resource ' + str(source))
-    for name, members in {**profiles, 'time': ['scriptajav-time'], 'bindings': ['scriptajav-bindings']}.items():
+    for name, members in {**profiles, 'time': ['rocksteady-time'], 'bindings': ['rocksteady-bindings']}.items():
         files = [str(jars[n]) for n in members]
         result = subprocess.check_output(['jdeps', '--missing-deps', '--module-path', os.pathsep.join(files),
                                           *files], text=True)
@@ -128,25 +128,25 @@ def inspect():
 
 
 def broken_installs():
-    core, intl, time, temporal = (jars['scriptajav-' + part] for part in ('core', 'intl', 'time', 'temporal'))
+    core, intl, time, temporal = (jars['rocksteady-' + part] for part in ('core', 'intl', 'time', 'temporal'))
 
     def reject(files, message):
         cp = os.pathsep.join(map(str, files))
-        result = subprocess.run(['java', '-cp', cp, 'scriptajav.cli.Main'], input='42;', text=True,
+        result = subprocess.run(['java', '-cp', cp, 'rocksteady.cli.Main'], input='42;', text=True,
                                 capture_output=True, timeout=15)
         require(result.returncode and message in result.stderr, f'Expected {message} from {cp}\n{result.stderr}')
 
-    reject([jars['scriptajav'], core], 'standalone JAR or component JARs')
-    reject([core, jars['scriptajav']], 'standalone JAR or component JARs')
-    reject([core, intl], 'missing scriptajav-time')
-    reject([core, temporal], 'missing scriptajav-time')
+    reject([jars['rocksteady'], core], 'standalone JAR or component JARs')
+    reject([core, jars['rocksteady']], 'standalone JAR or component JARs')
+    reject([core, intl], 'missing rocksteady-time')
+    reject([core, temporal], 'missing rocksteady-time')
     with tempfile.TemporaryDirectory() as tmp:
         extra = Path(tmp) / 'extra.jar'
         shutil.copy(core, extra)
         reject([extra, core], 'duplicate core')
-        descriptor = 'META-INF/scriptajav/components'
+        descriptor = 'META-INF/rocksteady/components'
         for content, message in [('time wrong-version', 'mixed versions'), ('broken', 'bad descriptor'),
-                                 (f'intl {release}', 'missing factory for scriptajav-intl')]:
+                                 (f'intl {release}', 'missing factory for rocksteady-intl')]:
             with zipfile.ZipFile(extra, 'w') as jar:
                 jar.writestr(descriptor, content)
             reject([core, time, extra], message)
