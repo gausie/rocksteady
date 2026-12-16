@@ -20,6 +20,7 @@ public final class Realm {
     private boolean reuseModules;
     private boolean commonJS;
     private boolean captureStack;
+    private BooleanSupplier interrupted;
     private Consumer<Object> unhandledRejection;
 
     Builder() {}
@@ -42,6 +43,16 @@ public final class Realm {
     /** Retain linked instances across loads through this realm's configured resolver. */
     public Builder reuseModules() {
       reuseModules = true;
+      return this;
+    }
+
+    /**
+     * Poll a host stop condition on the realm thread at the first step and periodically thereafter.
+     * A true result initiates an uncatchable abort with synchronous cleanup. The predicate should
+     * only read host state.
+     */
+    public Builder interruptWhen(BooleanSupplier interrupted) {
+      this.interrupted = Objects.requireNonNull(interrupted);
       return this;
     }
 
@@ -77,6 +88,7 @@ public final class Realm {
     if (builder.commonJS) runtime.enableCommonJS();
     runtime.unhandledRejection = builder.unhandledRejection;
     if (builder.captureStack) runtime.enableStack();
+    runtime.interrupted = builder.interrupted;
   }
 
   /** Resolve an ES module entry with the configured resolver and return its exports. */

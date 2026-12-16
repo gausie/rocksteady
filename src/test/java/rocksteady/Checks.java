@@ -60,6 +60,7 @@ public class Checks {
     NativeChecks.run();
     JobChecks.run();
     GuestStackChecks.run();
+    AbortChecks.run();
     LibraryChecks.run();
     var inferred = new Realm();
     eq(

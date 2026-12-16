@@ -78,11 +78,11 @@ components. Combining them duplicates the engine packages.
 
 | Features | Declare | Additional runtime dependencies | Installed bytes |
 | --- | --- | --- | ---: |
-| Standalone | `rocksteady` | None | 965,275 |
-| Core | `rocksteady-core` | None | 706,954 |
-| Core and Intl | `rocksteady-intl` | Core, time | 924,496 |
-| Core and Temporal | `rocksteady-temporal` | Core, time | 789,240 |
-| All components | `rocksteady-intl`, `rocksteady-temporal` | Core, time | 971,205 |
+| Standalone | `rocksteady` | None | 966,961 |
+| Core | `rocksteady-core` | None | 708,640 |
+| Core and Intl | `rocksteady-intl` | Core, time | 926,182 |
+| Core and Temporal | `rocksteady-temporal` | Core, time | 790,926 |
+| All components | `rocksteady-intl`, `rocksteady-temporal` | Core, time | 972,891 |
 
 These are compressed JAR sizes from the preview build. Gradle and Maven
 resolve `rocksteady-core` and the internal `rocksteady-time` once, even when
@@ -225,6 +225,14 @@ rejections once per checkpoint, build the realm with
 `Engine.realm().onUnhandledRejection(reasons::add).build()`. This is opt-in.
 
 `FinalizationRegistry` uses JVM weak references. At the start of `drainJobs()`, the realm queues cleanup callbacks for collected targets. They run on the owning thread after pending jobs. Collection and callback timing are nondeterministic.
+
+To support a Stop button, build with `.interruptWhen(stopRequested::get)`
+using an `AtomicBoolean`. The realm polls the predicate on its own thread
+at the first step and about every 8,192 steps. A native callback can also
+`throw context.abort("Stopped")`. Both paths bypass guest catch clauses
+and promise rejection handlers, run synchronous finally blocks under the
+remaining budget, and surface a `JsException` of kind `Aborted`. Replace the
+realm after this exception. Cleanup cannot suspend or suppress the abort.
 
 Each outer run or call defaults to one million instruction steps. Pass a positive limit to the Realm constructor to change it. Nested callbacks share the remaining budget. Exhaustion, excessive call depth or thread interruption retires the realm. Use a fresh realm after cancellation. Only run trusted scripts. These limits do not bound memory, compilation or blocking Java code.
 

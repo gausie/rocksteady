@@ -2,6 +2,7 @@ package rocksteady.internal.runtime;
 
 import static rocksteady.internal.runtime.Values.EMPTY;
 
+import rocksteady.JsException;
 import rocksteady.internal.compiler.Instructions.Handler;
 import rocksteady.internal.compiler.Instructions.Instruction;
 
@@ -11,7 +12,7 @@ final class ActiveTry {
   final ActiveTry parent;
   boolean caught, cleaning;
   Object pendingReturn = EMPTY, completion;
-  GuestException pendingError;
+  JsException pendingError;
   Instruction pendingJump;
   int remainingHandlers;
 

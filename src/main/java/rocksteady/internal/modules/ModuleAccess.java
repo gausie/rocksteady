@@ -7,6 +7,7 @@ import rocksteady.ModuleResolver.Kind;
 import rocksteady.ModuleResolver.Request;
 import rocksteady.ModuleResolver.Resolution;
 import rocksteady.internal.runtime.GuestException;
+import rocksteady.internal.runtime.HostAbort;
 import rocksteady.internal.runtime.RuntimeRealm;
 
 /** The access decision precedes all reads and all lookups of cached guest values. */
@@ -16,7 +17,7 @@ public final class ModuleAccess {
   static <T> T host(Supplier<T> callback) {
     try {
       return callback.get();
-    } catch (GuestException e) {
+    } catch (GuestException | HostAbort e) {
       throw e;
     } catch (RuntimeException e) {
       throw new GuestException("ResolutionError", "Module provider failed");

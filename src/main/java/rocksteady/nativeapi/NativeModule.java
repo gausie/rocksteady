@@ -7,6 +7,7 @@ import rocksteady.internal.objects.JsObject;
 import rocksteady.internal.objects.PropertyAttributes;
 import rocksteady.internal.runtime.Functions.Builtin;
 import rocksteady.internal.runtime.GuestException;
+import rocksteady.internal.runtime.HostAbort;
 import rocksteady.internal.runtime.NativeDefinition;
 import rocksteady.internal.runtime.RuntimeRealm;
 
@@ -168,6 +169,7 @@ public abstract sealed class NativeModule {
   }
 
   static GuestException translate(Exception ex) {
+    if (ex instanceof HostAbort abort) throw abort;
     if (ex instanceof GuestException e) return e;
     if (ex instanceof InterruptedException) Thread.currentThread().interrupt();
     return new GuestException("Error", "Native callback failed");

@@ -545,7 +545,7 @@ public final class ArrayBuiltins {
     int kept = 0;
     for (long cursor = from; cursor < end; cursor++) {
       long i = backward ? length - 1 - cursor : cursor;
-      if (--realm.remaining < 0 || Thread.currentThread().isInterrupted()) realm.cancel();
+      realm.tick();
       String key = Long.toString(i);
       if ((!visitHoles && !typed || name.equals("indexOf")) && !source.has(key)) continue;
       Object value = realm.read(source, key);

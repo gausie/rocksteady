@@ -5,6 +5,7 @@ import rocksteady.JsFrame;
 import rocksteady.internal.builtins.JsProxy;
 import rocksteady.internal.objects.JsObject;
 import rocksteady.internal.runtime.GuestException;
+import rocksteady.internal.runtime.HostAbort;
 import rocksteady.internal.runtime.RuntimeRealm;
 import rocksteady.internal.runtime.Values;
 
@@ -145,6 +146,14 @@ public final class NativeContext {
   /** Create a catchable guest error with an explicitly chosen message. */
   public rocksteady.JsException error(String detail) {
     return new GuestException("Error", detail);
+  }
+
+  /**
+   * Throw the result from a callback to bypass guest catch clauses, run synchronous finally blocks
+   * under the remaining budget, and retire this realm on exit.
+   */
+  public rocksteady.JsException abort(String detail) {
+    return new HostAbort(Objects.requireNonNull(detail), stackTrace());
   }
 
   public rocksteady.JsException typeError(String detail) {

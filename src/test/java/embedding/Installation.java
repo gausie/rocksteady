@@ -56,6 +56,21 @@ public final class Installation {
     check(commands.await(result).equals(42d), "command result");
     var stack = commands.nativeContext().stackTrace(rejections.getFirst());
     check(stack.getFirst().source().equals("command"), "guest trace");
+    var stop = Engine.realm().interruptWhen(() -> false).build();
+    stop.nativeGlobals(
+        NativeModule.builder()
+            .function(
+                "stop",
+                (ctx, values) -> {
+                  throw ctx.abort("done");
+                })
+            .build());
+    try {
+      stop.evaluate("try { stop() } catch {}", "command");
+      throw new AssertionError("missed abort");
+    } catch (rocksteady.JsException e) {
+      check(e.kind.equals("Aborted") && e.detail().equals("done"), "host abort");
+    }
     // Exercise hidden classes and invokedynamic from a named consumer as well as the classpath.
     var eager = new Realm(1_000_000, ExecutionMode.EAGER);
     eager.exportDouble("doubleIt", x -> 2 * x);

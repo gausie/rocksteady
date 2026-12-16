@@ -21,6 +21,7 @@ import java.util.*;
 import java.util.function.*;
 import rocksteady.ExecutionMode;
 import rocksteady.HostFunction;
+import rocksteady.JsException;
 import rocksteady.JsFrame;
 import rocksteady.ModuleResolver;
 import rocksteady.ModuleResolver.Kind;
@@ -117,8 +118,21 @@ public final class RuntimeRealm {
     charge(1);
   }
 
+  public BooleanSupplier interrupted;
+  private long nextCheck = -1;
+
   public void charge(int count) {
-    if ((remaining -= count) < 0 || retired || Thread.currentThread().isInterrupted()) cancel();
+    if ((remaining -= count) <= nextCheck || retired || Thread.currentThread().isInterrupted())
+      checkExecution();
+  }
+
+  private void checkExecution() {
+    if (remaining < 0 || retired || Thread.currentThread().isInterrupted()) cancel();
+    nextCheck = Math.max(-1, remaining - 8192);
+    if (interrupted.getAsBoolean()) {
+      nextCheck = -1;
+      throw new HostAbort("Execution interrupted", stackTrace());
+    }
   }
 
   public final JsObject objectPrototype = new JsObject(this, null);
@@ -189,7 +203,7 @@ public final class RuntimeRealm {
           if (finalizers != null) finalizers.enqueue(this, jobs);
           do {
             while (!jobs.isEmpty()) {
-              if (--remaining < 0 || Thread.currentThread().isInterrupted()) cancel();
+              tick();
               jobs.removeFirst().run();
             }
           } while (binary != null && binary.pollWaiters());
@@ -1195,6 +1209,8 @@ public final class RuntimeRealm {
     public Shadow(RuntimeRealm parent, JsObject proto) {
       super(parent, proto);
       child = new RuntimeRealm(parent.budget, parent.execution, parent.configuredModules, false);
+      child.interrupted = parent.interrupted;
+      if (child.interrupted != null) child.nextCheck = parent.remaining;
       child.symbolRegistry = parent.symbolRegistry();
       var site = parent.shadowCaller == null ? null : parent.shadowCaller.env.find("@origin");
       var origin = site == null ? null : (Origin) site.value;
@@ -1390,7 +1406,10 @@ public final class RuntimeRealm {
 
   private void begin() {
     check();
-    if (nesting == 0) remaining = budget;
+    if (nesting == 0) {
+      remaining = budget;
+      if (interrupted != null) nextCheck = remaining;
+    }
     if (nesting >= 48) cancel();
     nesting++;
   }
@@ -1401,15 +1420,22 @@ public final class RuntimeRealm {
       T v = action.get();
       check();
       return v;
+    } catch (HostAbort abort) {
+      if (nesting == 1) retire();
+      throw abort;
     } finally {
       nesting--;
     }
   }
 
-  public void cancel() {
+  private void retire() {
     retired = true;
     jobs.clear();
     unhandled = null;
+  }
+
+  public void cancel() {
+    retire();
     throw new GuestException("Cancelled", "Execution limit exceeded");
   }
 
@@ -1776,6 +1802,9 @@ public final class RuntimeRealm {
       check();
       clearCall(f, base);
       return result;
+    } catch (HostAbort abort) {
+      if (nesting == 1) retire();
+      throw abort;
     } finally {
       nesting--;
     }
@@ -1916,6 +1945,9 @@ public final class RuntimeRealm {
       double value = code.direct(this, x, y);
       check();
       return value;
+    } catch (HostAbort abort) {
+      if (nesting == 1) retire();
+      throw abort;
     } finally {
       nesting--;
     }
@@ -1934,7 +1966,7 @@ public final class RuntimeRealm {
   Object invokeHost(HostFunction h, Object... args) {
     try {
       return importValue(h.invoke(args));
-    } catch (GuestException e) {
+    } catch (GuestException | HostAbort e) {
       throw e;
     } catch (RuntimeException ex) {
       throw new GuestException("HostError", ex.toString());
@@ -2026,21 +2058,28 @@ public final class RuntimeRealm {
     return result;
   }
 
-  // A cleanup runs once. A new abrupt completion inside it supersedes the saved one.
   public boolean unwind(Frame f, Object returned, GuestException error) {
+    JsException pending = transfer(f, returned, error);
+    if (pending instanceof HostAbort abort) throw abort;
+    return pending == null;
+  }
+
+  // A cleanup can supersede a JavaScript completion but cannot suppress a host abort.
+  private JsException transfer(Frame f, Object returned, JsException error) {
     while (f.active != null) {
       var t = f.active;
       Handler h = t.handler;
       f.env = t.outer;
-      if (error != null && !t.cleaning && !t.caught && h.catcher() >= 0) {
+      if (t.cleaning && t.pendingError instanceof HostAbort abort) error = abort;
+      if (error instanceof GuestException guest && !t.cleaning && !t.caught && h.catcher() >= 0) {
         t.caught = true;
         f.pc = h.catcher();
         f.result = UNDEFINED;
         if (h.name() != null) {
           f.env = new Environment(f.env);
-          f.env.cells.put(h.name(), new BindingCell(false, reason(error)));
+          f.env.cells.put(h.name(), new BindingCell(false, reason(guest)));
         }
-        return true;
+        return null;
       }
       if (!t.cleaning && h.cleanup() >= 0) {
         t.cleaning = true;
@@ -2049,18 +2088,18 @@ public final class RuntimeRealm {
         t.completion = f.result;
         f.result = UNDEFINED;
         f.pc = h.cleanup();
-        return true;
+        return null;
       }
       f.active = t.parent;
       if (returned == EMPTY && error == null) {
         f.pc = h.end();
-        return true;
+        return null;
       }
     }
-    if (error != null) return false;
+    if (error != null) return error;
     f.result = returned;
     f.pc = f.code.instructions().size();
-    return true;
+    return null;
   }
 
   public Instruction next(Frame f) {
@@ -2334,6 +2373,8 @@ public final class RuntimeRealm {
   }
 
   public void opYIELD(Frame f) {
+    for (var handler = f.active; handler != null; handler = handler.parent)
+      if (handler.pendingError instanceof HostAbort abort) throw abort;
     f.yieldSlot = next(f).dest();
   }
 
@@ -2351,7 +2392,9 @@ public final class RuntimeRealm {
 
   public void opDISPOSE(Frame f) {
     var i = next(f);
-    f.regs[i.dest()] = ((DisposableStack) f.regs[i.left()]).dispose(f.active.pendingError);
+    f.regs[i.dest()] =
+        ((DisposableStack) f.regs[i.left()])
+            .dispose(f.active.pendingError instanceof GuestException guest ? guest : null);
   }
 
   public void opCOMPLETE(Frame f) {
@@ -3152,6 +3195,7 @@ public final class RuntimeRealm {
     while (handlers > 0) {
       handlers--;
       ActiveTry t = f.active;
+      if (t.pendingError instanceof HostAbort abort) throw abort;
       f.env = t.outer;
       if (!t.cleaning && t.handler.cleanup() >= 0) {
         t.cleaning = true;
@@ -3351,7 +3395,8 @@ public final class RuntimeRealm {
   private static boolean canTailCall(Frame f) {
     if (f.constructing || !f.program.tailCall(f.pc - 1)) return false;
     for (ActiveTry t = f.active; t != null; t = t.parent) {
-      if (!t.cleaning && (!t.caught || t.handler.cleanup() >= 0)) return false;
+      if (t.pendingError instanceof HostAbort
+          || !t.cleaning && (!t.caught || t.handler.cleanup() >= 0)) return false;
     }
     return true;
   }
@@ -3426,14 +3471,19 @@ public final class RuntimeRealm {
           } else depth++;
         }
 
-      } catch (GuestException e) {
+      } catch (GuestException | HostAbort e) {
         if (e.kind.equals("Cancelled")) throw e;
-        if (trace != null && e.frames().isEmpty()) e.capture(stackTrace());
-        while (top != null && !unwind(top, EMPTY, e)) {
+        if (e instanceof HostAbort) nextCheck = -1;
+        if (trace != null && e instanceof GuestException guest && guest.frames().isEmpty())
+          guest.capture(stackTrace());
+        JsException pending = e;
+        while (top != null) {
+          pending = transfer(top, EMPTY, pending);
+          if (pending == null) break;
           top = top.caller;
           depth--;
         }
-        if (top == null) throw e;
+        if (pending != null) throw pending;
       }
     }
   }

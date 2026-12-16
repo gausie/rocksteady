@@ -30,7 +30,7 @@ public final class Functions {
     public double apply(double value) {
       try {
         return body.applyAsDouble(value);
-      } catch (GuestException e) {
+      } catch (GuestException | HostAbort e) {
         throw e;
       } catch (RuntimeException ex) {
         throw new GuestException("HostError", ex.toString());
