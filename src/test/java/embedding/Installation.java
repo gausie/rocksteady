@@ -41,6 +41,14 @@ public final class Installation {
             .build();
     var api = NativeModule.builder().type(type).build();
     var realm = new Realm().nativeGlobal("api", api).nativeModule("host", api);
+    var context = realm.nativeContext();
+    var payload = new Counter();
+    var record = context.object(Map.of("item", context.wrap(type, payload)));
+    var unpack = realm.run(Engine.compile("row => [row.item, row.item.next()]"));
+    var unpacked = context.elements(realm.call(unpack, record));
+    check(
+        context.unwrap(type, unpacked.get(0)) == payload && unpacked.get(1).equals(1d),
+        "native value round trip");
     // Exercise hidden classes and invokedynamic from a named consumer as well as the classpath.
     var eager = new Realm(1_000_000, ExecutionMode.EAGER);
     eager.exportDouble("doubleIt", x -> 2 * x);

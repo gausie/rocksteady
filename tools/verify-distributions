@@ -46,14 +46,18 @@ def consumer(metadata):
             (project / name).mkdir()
         (project / 'settings.gradle').write_text("rootProject.name = 'consumer'\n" +
             ''.join(f"include '{name}'\n" for name in profiles))
-        for jar in jars.values():
-            folder = project / 'repository' / jar.parent.relative_to(repository)
-            folder.mkdir(parents=True)
-            shutil.copy(jar, folder)
-            shutil.copy(jar.with_suffix('.' + metadata), folder)
+        options = []
+        if metadata == 'composite':
+            options = ['--include-build', root]
+        else:
+            for jar in jars.values():
+                folder = project / 'repository' / jar.parent.relative_to(repository)
+                folder.mkdir(parents=True)
+                shutil.copy(jar, folder)
+                shutil.copy(jar.with_suffix('.' + metadata), folder)
         subprocess.run([root / 'gradlew', '--offline', '-q', '-p', project, 'verify',
-                        '-Prelease=' + release, '-Pmetadata=' + metadata], check=True)
-    print(f'Passed {len(profiles)} consumer projects using .{metadata} metadata', flush=True)
+                        '-Prelease=' + release, '-Pmetadata=' + metadata, *options], check=True)
+    print(f'Passed {len(profiles)} consumer projects using {metadata}', flush=True)
 
 
 def inspect():
@@ -155,5 +159,5 @@ def broken_installs():
 
 inspect()
 broken_installs()
-for metadata in ('module', 'pom'):
+for metadata in ('module', 'pom', 'composite'):
     consumer(metadata)

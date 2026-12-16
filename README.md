@@ -60,6 +60,11 @@ Run `./gradlew jar` and then
 `java -jar build/libs/rocksteady-0.1.0-preview.jar examples/invoice.ts`
 to try it. It prints 108.
 
+During local development, declare the same dependency in your Gradle
+application and run `./gradlew --include-build ../rocksteady test` there.
+Point the flag at this checkout. Gradle assembles the engine JAR from the
+component projects without publishing it first.
+
 **Upgrading an earlier preview** requires recompiling Java callers. Update
 imports to `rocksteady`, `rocksteady.nativeapi` and `rocksteady.bindings` as
 needed. Switch dependencies and module declarations to the names below,

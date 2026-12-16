@@ -84,6 +84,11 @@ sourceSets.main {
     java.srcDirs = []
     resources.srcDirs = []
 }
+// An included build would otherwise offer empty root class and resource directories
+// ahead of the assembled JAR. Component projects still expose their own directories.
+[configurations.apiElements, configurations.runtimeElements].each { elements ->
+    elements.outgoing.variants.removeAll { it.name in ['classes', 'resources'] }
+}
 def runtimeParts = subprojects.findAll { it.name != 'rocksteady-bindings' }
 def parts = runtimeParts.collect { it.sourceSets.main.output }
 // The combined JAR has one descriptor and reuses the exact component bytecode.
