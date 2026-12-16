@@ -19,6 +19,7 @@ public final class Realm {
     private ModuleResolver modules;
     private boolean reuseModules;
     private boolean commonJS;
+    private Consumer<Object> unhandledRejection;
 
     Builder() {}
 
@@ -49,6 +50,15 @@ public final class Realm {
       return this;
     }
 
+    /**
+     * Receive the guest reason for each rejection still unhandled at the end of a job checkpoint.
+     * Reporting is disabled by default. Handlers run on the realm thread.
+     */
+    public Builder onUnhandledRejection(Consumer<Object> handler) {
+      unhandledRejection = Objects.requireNonNull(handler);
+      return this;
+    }
+
     public Realm build() {
       return new Realm(this);
     }
@@ -58,6 +68,7 @@ public final class Realm {
     runtime =
         new RuntimeRealm(builder.budget, builder.execution, builder.modules, builder.reuseModules);
     if (builder.commonJS) runtime.enableCommonJS();
+    runtime.unhandledRejection = builder.unhandledRejection;
   }
 
   /** Resolve an ES module entry with the configured resolver and return its exports. */
@@ -102,6 +113,16 @@ public final class Realm {
 
   public void drainJobs() {
     runtime.drainJobs();
+  }
+
+  /**
+   * Complete one job checkpoint and unwrap a returned guest Promise, or return an ordinary result.
+   * Does not wait for external events or call a user-defined then method on non-promises. A
+   * rejection throws a JsException with the guest reason. A still-pending promise throws a
+   * PendingPromise exception and may be awaited again later.
+   */
+  public Object await(Object result) {
+    return runtime.await(result);
   }
 
   public Realm() {

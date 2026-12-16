@@ -78,11 +78,11 @@ components. Combining them duplicates the engine packages.
 
 | Features | Declare | Additional runtime dependencies | Installed bytes |
 | --- | --- | --- | ---: |
-| Standalone | `rocksteady` | None | 957,795 |
-| Core | `rocksteady-core` | None | 699,474 |
-| Core and Intl | `rocksteady-intl` | Core, time | 917,016 |
-| Core and Temporal | `rocksteady-temporal` | Core, time | 781,760 |
-| All components | `rocksteady-intl`, `rocksteady-temporal` | Core, time | 963,725 |
+| Standalone | `rocksteady` | None | 958,950 |
+| Core | `rocksteady-core` | None | 700,629 |
+| Core and Intl | `rocksteady-intl` | Core, time | 918,171 |
+| Core and Temporal | `rocksteady-temporal` | Core, time | 782,915 |
+| All components | `rocksteady-intl`, `rocksteady-temporal` | Core, time | 964,880 |
 
 These are compressed JAR sizes from the preview build. Gradle and Maven
 resolve `rocksteady-core` and the internal `rocksteady-time` once, even when
@@ -201,6 +201,15 @@ Reuse compiled scripts across realms. A realm retains global bindings between ru
 `ShadowRealm.evaluate` runs strict code in a separate realm and shares the caller's execution budget. Only primitives and wrapped callables cross between realms. Use explicit `globalThis` properties to persist values between evaluations. Declarations stay local to each evaluation. `importValue` uses the host module resolver available at construction. Treat this experimental feature as a language API and keep untrusted code in a separate process.
 
 The Test262 host runs `$262.agent` workers on virtual threads with a separate realm per worker. Broadcasts create local SharedArrayBuffer wrappers sharing the same bytes and FIFO wait queues. Worker runs have a 100 million step budget for spin loops, a 15 second cluster deadline and a limit of 32 workers. The host interrupts and joins them after each test. The ordinary embedding API exposes no worker launcher and disallows blocking `Atomics.wait`. Use `drainJobs()` on the owning thread to process `Atomics.waitAsync` notifications and timeouts. The checkpoint itself does not wait for a future deadline.
+
+Hosts that accept synchronous or asynchronous entry points can call
+`realm.await(result)`. This drains the job queue, returns ordinary results or
+fulfilled values and throws `JsException` for rejections. Check
+`hasThrownValue()` before reading `thrownValue()`, which can be null. The
+`PendingPromise` kind means the queue emptied without settling the result.
+The host may drive external events and try again. To report other unhandled
+rejections once per checkpoint, build the realm with
+`Engine.realm().onUnhandledRejection(reasons::add).build()`. This is opt-in.
 
 `FinalizationRegistry` uses JVM weak references. At the start of `drainJobs()`, the realm queues cleanup callbacks for collected targets. They run on the owning thread after pending jobs. Collection and callback timing are nondeterministic.
 

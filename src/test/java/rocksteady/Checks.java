@@ -58,6 +58,7 @@ public class Checks {
     ModuleInstanceChecks.run();
     CommonJSChecks.run();
     NativeChecks.run();
+    JobChecks.run();
     LibraryChecks.run();
     var inferred = new Realm();
     eq(

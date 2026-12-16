@@ -29,6 +29,16 @@ public final class GuestException extends rocksteady.JsException {
     return this;
   }
 
+  @Override
+  public boolean hasThrownValue() {
+    return thrown != this;
+  }
+
+  @Override
+  public Object thrownValue() {
+    return hasThrownValue() ? thrown : super.thrownValue();
+  }
+
   public static GuestException guest(Object value) {
     if (value instanceof GuestException e) return e;
     GuestException error =

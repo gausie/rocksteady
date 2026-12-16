@@ -159,8 +159,27 @@ public final class RuntimeRealm {
   public final JsObject promisePrototype = new JsObject(this, objectPrototype);
   public Builtin promiseConstructor;
 
+  public Consumer<Object> unhandledRejection;
+  private Set<Promise> unhandled;
+
+  public Object await(Object result) {
+    check();
+    var value = importValue(result);
+    var promise = value instanceof Promise p ? p : null;
+    checkpoint(promise);
+    if (promise == null) return value;
+    if (!promise.settled)
+      throw new GuestException("PendingPromise", "Promise did not resolve or reject");
+    if (promise.rejected) throw GuestException.guest(promise.result);
+    return promise.result;
+  }
+
   /** Runs a complete FIFO microtask checkpoint on the owning thread. */
   public void drainJobs() {
+    checkpoint(null);
+  }
+
+  private void checkpoint(Promise awaited) {
     check();
     if (nesting != 0) throw new IllegalStateException("Checkpoint during evaluation");
     boundary(
@@ -174,6 +193,14 @@ public final class RuntimeRealm {
           } while (binary != null && binary.pollWaiters());
           if (keptTargets != null) keptTargets.clear();
           if (nativeBindings != null) nativeBindings.trimWrappers();
+          if (unhandled != null) {
+            // Detach before calling the host. Any new rejections belong to the next checkpoint.
+            var pending = unhandled;
+            unhandled = null;
+            for (Promise p : pending) {
+              if (p != awaited) unhandledRejection.accept(p.result);
+            }
+          }
           return UNDEFINED;
         });
   }
@@ -189,6 +216,7 @@ public final class RuntimeRealm {
     }
 
     public void observe(Runnable action) {
+      if (rejected && unhandled != null) unhandled.remove(this);
       if (settled) jobs.addLast(action);
       else reactions.add(action);
     }
@@ -198,6 +226,10 @@ public final class RuntimeRealm {
       settled = true;
       result = value;
       rejected = failed;
+      if (failed && unhandledRejection != null && reactions.isEmpty()) {
+        if (unhandled == null) unhandled = new LinkedHashSet<>();
+        unhandled.add(this);
+      }
       jobs.addAll(reactions);
       reactions.clear();
     }
@@ -1374,6 +1406,7 @@ public final class RuntimeRealm {
   public void cancel() {
     retired = true;
     jobs.clear();
+    unhandled = null;
     throw new GuestException("Cancelled", "Execution limit exceeded");
   }
 
