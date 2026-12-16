@@ -73,11 +73,11 @@ components. Combining them duplicates the engine packages.
 
 | Features | Declare | Additional runtime dependencies | Installed bytes |
 | --- | --- | --- | ---: |
-| Standalone | `rocksteady` | None | 952,718 |
-| Core | `rocksteady-core` | None | 694,397 |
-| Core and Intl | `rocksteady-intl` | Core, time | 911,939 |
-| Core and Temporal | `rocksteady-temporal` | Core, time | 776,683 |
-| All components | `rocksteady-intl`, `rocksteady-temporal` | Core, time | 958,648 |
+| Standalone | `rocksteady` | None | 957,795 |
+| Core | `rocksteady-core` | None | 699,474 |
+| Core and Intl | `rocksteady-intl` | Core, time | 917,016 |
+| Core and Temporal | `rocksteady-temporal` | Core, time | 781,760 |
+| All components | `rocksteady-intl`, `rocksteady-temporal` | Core, time | 963,725 |
 
 These are compressed JAR sizes from the preview build. Gradle and Maven
 resolve `rocksteady-core` and the internal `rocksteady-time` once, even when
@@ -252,6 +252,41 @@ var exports = realm.runModule("main", id -> """
 ```
 
 Register the exact ID returned by the host resolver. Native IDs take precedence over script source for ordinary imports. Use `realm.nativeGlobal("host", api)` for an explicit global namespace. A type with no registered constructor is available for wrapping existing objects. Return `ctx.wrap(type, value)` from a callback and use `args.get(index, type)` to recover the Java object after checking its realm and registration.
+
+Use `realm.nativeGlobals(api)` to expose individual exports directly as
+read-only globals. An existing own global or binding prevents the entire
+installation. Register the same module for imports to share its values.
+`NativeModule.Builder.value` computes a value once per realm on first use.
+
+### Working with guest values
+
+The callback context is available to Java hosts as `realm.nativeContext()`.
+Use it on the realm's owning thread. For example, a host can pass a record
+containing a native object and read back a JavaScript array.
+
+```java
+var ctx = realm.nativeContext();
+var counter = ctx.wrap(count, new java.util.concurrent.atomic.AtomicInteger(7));
+var input = ctx.object(java.util.Map.of("item", counter));
+var read = realm.run(Engine.compile("row => [row.item, row.item.value]"));
+var result = ctx.elements(realm.call(read, input));
+assert ctx.unwrap(count, result.get(0)).get() == 7;
+assert result.get(1).equals(7.0);
+```
+
+`ctx.array(list)` and `ctx.object(map)` copy the container into the guest.
+`ctx.elements(array)` and `ctx.properties(object)` take shallow snapshots
+back into Java. Nested objects retain their identity, including references
+back to the original container. Property snapshots include enumerable own
+string keys. Reads can invoke getters and proxy traps under the realm budget.
+`ctx.get(object, name)` follows prototypes and returns `Engine.UNDEFINED` for a
+missing property. Use `ctx.isInstance(type, value)` before unwrapping an
+unknown value. `ctx.constructor(type)` gives the realm's constructor object.
+
+Use `NativeType.Builder.staticProperty` for a read-only getter on a constructor.
+The getter receives the context and registration, so it can return an instance
+of its own type. The optional `sealed()` setting prevents adding properties to
+instances while preserving registered setters.
 
 **Instance lifetime.** A live JS wrapper keeps its Java payload alive. Within one realm and type registration, constructors and `ctx.wrap` reuse the same live wrapper for the same Java object, even across modules and globals. Separate registrations and realms have separate wrappers.
 

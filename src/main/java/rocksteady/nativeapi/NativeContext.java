@@ -1,10 +1,16 @@
 package rocksteady.nativeapi;
 
 import java.util.*;
+import rocksteady.internal.builtins.JsProxy;
+import rocksteady.internal.objects.JsObject;
 import rocksteady.internal.runtime.GuestException;
 import rocksteady.internal.runtime.RuntimeRealm;
+import rocksteady.internal.runtime.Values;
 
-/** Values returned by wrap belong to this callback's realm. */
+/**
+ * Explicit guest value operations shared by one realm and its native callbacks. Copies are shallow.
+ * Nested guest objects keep their identity and belong to this realm.
+ */
 public final class NativeContext {
   final RuntimeRealm realm;
   private IdentityHashMap<NativeType<?>, NativeType.Installed<?>> types;
@@ -31,6 +37,101 @@ public final class NativeContext {
    */
   public <T> Object wrap(NativeType<T> type, T value) {
     return type(type).wrap(value);
+  }
+
+  public Object constructor(NativeType<?> type) {
+    return type(type).constructor;
+  }
+
+  /** Recover a host object only when both the realm and the registration match. */
+  public <T> T unwrap(NativeType<T> type, Object value) {
+    realm.check();
+    return type.unwrap(this, value);
+  }
+
+  public boolean isInstance(NativeType<?> type, Object value) {
+    realm.check();
+    return value instanceof NativeType.Wrapper w && w.owner == realm && w.binding.type == type;
+  }
+
+  public boolean isArray(Object value) {
+    realm.check();
+    return JsProxy.isArray(realm.importValue(value));
+  }
+
+  public boolean isCallable(Object value) {
+    realm.check();
+    return Values.typeOf(realm.importValue(value)).equals("function");
+  }
+
+  public boolean isObject(Object value) {
+    realm.check();
+    return realm.importValue(value) instanceof JsObject;
+  }
+
+  /** Read a named property with ordinary JavaScript getter and prototype semantics. */
+  public Object get(Object value, String name) {
+    Objects.requireNonNull(name);
+    return realm.boundary(() -> realm.read(realm.requireObject(realm.importValue(value)), name));
+  }
+
+  /** Create a guest array, accepting the same values as a host callback may return. */
+  public Object array(List<?> elements) {
+    realm.check();
+    var array = realm.array(elements.size());
+    int i = 0;
+    for (Object element : elements) array.putOwn(Integer.toString(i++), realm.importValue(element));
+    return array;
+  }
+
+  /** Create ordinary data properties. A key named __proto__ has no special effect. */
+  public Object object(Map<String, ?> properties) {
+    realm.check();
+    var result = new JsObject(realm, realm.objectPrototype);
+    properties.forEach(
+        (key, value) -> result.putOwn(Objects.requireNonNull(key), realm.importValue(value)));
+    return result;
+  }
+
+  /** Snapshot indexed reads in order, including holes as observed through the prototype. */
+  public List<Object> elements(Object value) {
+    return realm.boundary(
+        () -> {
+          var array = realm.requireObject(realm.importValue(value));
+          if (!JsProxy.isArray(array)) throw typeError("Expected array");
+          long length = realm.lengthOf(array);
+          if (length > Integer.MAX_VALUE)
+            throw new GuestException("RangeError", "Array exceeds Java list size");
+          // Sparse arrays can have enormous lengths. Charge before allocating their elements.
+          realm.charge((int) length);
+          var result = new ArrayList<Object>((int) Math.min(length, 1024));
+          for (int i = 0; i < length; i++) result.add(realm.read(array, Integer.toString(i)));
+          return result;
+        });
+  }
+
+  /** Snapshot enumerable own string properties in JavaScript order, invoking getters once. */
+  public Map<String, Object> properties(Object value) {
+    return realm.boundary(
+        () -> {
+          var object = realm.requireObject(realm.importValue(value));
+          var result = new LinkedHashMap<String, Object>();
+          for (var key : object.ownNames()) {
+            realm.tick();
+            if (object.enumerable(key)) result.put(key, realm.read(object, key));
+          }
+          return result;
+        });
+  }
+
+  /** Apply JavaScript ToString, including user-defined conversion hooks. */
+  public String string(Object value) {
+    return realm.boundary(() -> Values.string(realm.importValue(value)));
+  }
+
+  /** Create a catchable guest error with an explicitly chosen message. */
+  public rocksteady.JsException error(String detail) {
+    return new GuestException("Error", detail);
   }
 
   public rocksteady.JsException typeError(String detail) {

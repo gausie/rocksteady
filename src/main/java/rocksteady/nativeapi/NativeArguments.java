@@ -16,6 +16,11 @@ public final class NativeArguments {
     return values.length;
   }
 
+  /** A copy for forwarding arguments to a host dispatcher. */
+  public Object[] toArray() {
+    return values.clone();
+  }
+
   public Object get(int index) {
     if (index < 0) throw new IndexOutOfBoundsException(index);
     return arg(values, index);

@@ -21,7 +21,14 @@ public final class NativeType<T> {
     Object call(T receiver, NativeContext context, NativeArguments arguments) throws Exception;
   }
 
+  @FunctionalInterface
+  public interface StaticGetter<T> {
+    Object get(NativeContext context, NativeType<T> type) throws Exception;
+  }
+
   final String name;
+  private final boolean sealed;
+  private final Map<String, StaticGetter<T>> staticProperties;
   private final Factory<T> factory;
   private final int arity;
   private final Map<String, Member> statics;
@@ -32,6 +39,8 @@ public final class NativeType<T> {
 
   private NativeType(Builder<T> b) {
     name = b.name;
+    sealed = b.sealed;
+    staticProperties = Map.copyOf(b.staticProperties);
     factory = b.factory;
     arity = b.arity;
     statics = b.statics.snapshot();
@@ -48,6 +57,8 @@ public final class NativeType<T> {
     private final String name;
     private Factory<T> factory;
     private int arity;
+    private boolean sealed;
+    private final Map<String, StaticGetter<T>> staticProperties = new LinkedHashMap<>();
     private final NativeModule.Builder statics = NativeModule.builder();
     private final Map<String, Map<Integer, Method<T>>> methods = new LinkedHashMap<>();
     private final Map<String, Property<T>> properties = new LinkedHashMap<>();
@@ -56,7 +67,13 @@ public final class NativeType<T> {
       this.name = Objects.requireNonNull(name);
     }
 
-    /** Uses the same realm-local wrapper identity as {@link Context#wrap}. */
+    /** Disallow additional own properties on instances. Registered setters still work. */
+    public Builder<T> sealed() {
+      sealed = true;
+      return this;
+    }
+
+    /** Uses the same realm-local wrapper identity as {@link NativeContext#wrap}. */
     public Builder<T> constructor(int arity, Factory<T> create) {
       if (factory != null || arity < 0) throw new IllegalArgumentException("Invalid constructor");
       Objects.requireNonNull(create);
@@ -93,6 +110,14 @@ public final class NativeType<T> {
       return this;
     }
 
+    /** A read-only static property evaluated on access, after the constructor is installed. */
+    public Builder<T> staticProperty(String name, StaticGetter<T> getter) {
+      checkStatic(name);
+      if (statics.contains(name)) throw NativeModule.duplicate(name);
+      staticProperties.put(name, Objects.requireNonNull(getter));
+      return this;
+    }
+
     public Builder<T> constant(String name, Object value) {
       checkStatic(name);
       statics.constant(name, value);
@@ -100,7 +125,8 @@ public final class NativeType<T> {
     }
 
     private void checkStatic(String name) {
-      if (Set.of("name", "prototype", "length").contains(name)) throw NativeModule.duplicate(name);
+      if (Set.of("name", "prototype", "length").contains(name)
+          || staticProperties.containsKey(name)) throw NativeModule.duplicate(name);
     }
 
     public NativeType<T> build() {
@@ -129,6 +155,7 @@ public final class NativeType<T> {
 
     Wrapper(Binding<?> binding, Object value) {
       super(binding.prototype.owner, binding.prototype, EMPTY_PROPERTIES);
+      extensible = !binding.type.sealed;
       this.binding = binding;
       this.value = value;
     }
@@ -172,6 +199,24 @@ public final class NativeType<T> {
                 };
       Intrinsics.link(constructor, prototype, PropertyAttributes.FIXED);
       type.statics.forEach((name, member) -> fixed(constructor, name, member.create(ctx, name)));
+      type.staticProperties.forEach(
+          (name, getter) ->
+              fixed(
+                  constructor,
+                  name,
+                  new PropertyAccessor(
+                      new Builtin(
+                          ctx.realm,
+                          "get " + name,
+                          0,
+                          (receiver, args) -> {
+                            try {
+                              return ctx.realm.importValue(getter.get(ctx, type));
+                            } catch (Exception e) {
+                              throw NativeModule.translate(e);
+                            }
+                          }),
+                      null)));
       type.methods.forEach(
           (name, table) ->
               fixed(

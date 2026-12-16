@@ -6,6 +6,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.function.*;
 import rocksteady.internal.runtime.RuntimeRealm;
+import rocksteady.nativeapi.NativeContext;
 import rocksteady.nativeapi.NativeModule;
 
 /** A JavaScript global environment and job queue confined to their creating thread. */
@@ -121,6 +122,17 @@ public final class Realm {
 
   public void exportDouble(String name, DoubleUnaryOperator callback) {
     runtime.exportDouble(name, callback);
+  }
+
+  /** The same realm-local value operations available to native callbacks. */
+  public NativeContext nativeContext() {
+    return runtime.nativeBindings().context();
+  }
+
+  /** Expose each member directly, sharing its identity with imports of the same module. */
+  public Realm nativeGlobals(NativeModule module) {
+    runtime.installGlobals(Objects.requireNonNull(module));
+    return this;
   }
 
   public Realm nativeModule(String id, NativeModule module) {

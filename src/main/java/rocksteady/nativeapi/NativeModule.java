@@ -22,6 +22,11 @@ public abstract sealed class NativeModule {
     Object call(NativeContext context, NativeArguments arguments) throws Exception;
   }
 
+  @FunctionalInterface
+  public interface ValueFactory {
+    Object create(NativeContext context) throws Exception;
+  }
+
   interface Member {
     Object create(NativeContext context, String name);
   }
@@ -59,6 +64,10 @@ public abstract sealed class NativeModule {
     private final Map<String, Member> members = new LinkedHashMap<>();
     private final Map<String, Map<Integer, Function>> functions = new LinkedHashMap<>();
 
+    boolean contains(String name) {
+      return members.containsKey(name) || functions.containsKey(name);
+    }
+
     private void add(String name, Member member) {
       Objects.requireNonNull(name);
       if (functions.containsKey(name) || members.putIfAbsent(name, member) != null)
@@ -71,6 +80,21 @@ public abstract sealed class NativeModule {
           && !(value instanceof Boolean || value instanceof String || value instanceof Number))
         throw new IllegalArgumentException("Constants must be scalar values");
       add(name, (ctx, key) -> ctx.realm.importValue(value));
+      return this;
+    }
+
+    /** Build an object or other guest value once per realm when this module is installed. */
+    public Builder value(String name, ValueFactory factory) {
+      Objects.requireNonNull(factory);
+      add(
+          name,
+          (ctx, key) -> {
+            try {
+              return ctx.realm.importValue(factory.create(ctx));
+            } catch (Exception e) {
+              throw translate(e);
+            }
+          });
       return this;
     }
 
@@ -174,34 +198,36 @@ public abstract sealed class NativeModule {
     }
 
     @Override
+    public NativeContext context() {
+      return context;
+    }
+
+    @Override
     public void trimWrappers() {
       context.trim();
     }
 
     @Override
     public Map<String, Object> exports(NativeModule module) {
-      if (module.factory != null) {
-        var ready = cache.get(module);
-        if (ready != null) return ready;
-        if (cache.containsKey(module)) throw context.typeError("Recursive native module factory");
-        cache.put(module, null);
-        try {
-          var values = exports(Objects.requireNonNull(module.factory.create(context)));
-          cache.put(module, values);
-          return values;
-        } catch (Exception failure) {
-          throw translate(failure);
-        } finally {
-          cache.remove(module, null);
+      var ready = cache.get(module);
+      if (ready != null) return ready;
+      if (cache.containsKey(module)) throw context.typeError("Recursive native module factory");
+      cache.put(module, null);
+      try {
+        Map<String, Object> values;
+        if (module.factory != null) {
+          values = exports(Objects.requireNonNull(module.factory.create(context)));
+        } else {
+          values = new LinkedHashMap<>();
+          for (Export e : module.exports) values.put(e.key, e.member.create(context, e.key));
         }
+        cache.put(module, values);
+        return values;
+      } catch (Exception failure) {
+        throw translate(failure);
+      } finally {
+        cache.remove(module, null);
       }
-      return cache.computeIfAbsent(
-          module,
-          m -> {
-            Map<String, Object> exports = new LinkedHashMap<>();
-            for (Export e : m.exports) exports.put(e.key, e.member.create(context, e.key));
-            return exports;
-          });
     }
 
     @Override

@@ -1241,32 +1241,48 @@ public final class RuntimeRealm {
 
   public NativeDefinition.Registry nativeBindings;
 
-  private NativeDefinition.Registry nativeBindings(NativeModule module) {
+  public NativeDefinition.Registry nativeBindings() {
     check();
-    if (nativeBindings == null) nativeBindings = NativeDefinition.install(module, this);
+    if (nativeBindings == null) nativeBindings = NativeDefinition.FACTORY.createRegistry(this);
     return nativeBindings;
   }
 
   public Map<String, Object> nativeExports(NativeModule module) {
-    return nativeBindings(module).exports(module);
+    return nativeBindings().exports(module);
   }
 
   /** Register an exact resolved module ID. Host exports are instantiated on first import. */
   public RuntimeRealm nativeModule(String id, NativeModule module) {
-    if (nativeBindings(Objects.requireNonNull(module))
-            .modules
-            .putIfAbsent(Objects.requireNonNull(id), module)
-        != null) throw new IllegalArgumentException("Already registered " + id);
+    Objects.requireNonNull(module);
+    if (nativeBindings().modules.putIfAbsent(Objects.requireNonNull(id), module) != null)
+      throw new IllegalArgumentException("Already registered " + id);
     return this;
   }
 
   /** Install a read-only namespace as a global without exposing any host class members. */
   public RuntimeRealm nativeGlobal(String name, NativeModule module) {
-    NativeDefinition.Registry registry = nativeBindings(Objects.requireNonNull(module));
+    Objects.requireNonNull(module);
+    NativeDefinition.Registry registry = nativeBindings();
     Objects.requireNonNull(name);
     if (globalObject.has(name)) throw new IllegalArgumentException("Already defined " + name);
     bind(name, registry.global(module));
     return this;
+  }
+
+  /** Check the complete set before publishing any binding. Inherited names may be shadowed. */
+  public void installGlobals(NativeModule module) {
+    var exports = nativeExports(module);
+    for (var name : exports.keySet()) {
+      if (globals.cells.containsKey(name) || globalObject.owns(name))
+        throw new IllegalArgumentException("Already defined " + name);
+    }
+    exports.forEach(
+        (name, value) -> {
+          var binding = new BindingCell(true, value);
+          globals.cells.put(name, binding);
+          globalObject.putOwn(name, binding);
+          globalObject.setAttributes(name, PropertyAttributes.FIXED);
+        });
   }
 
   public void namespace(String name, Map<String, HostFunction> methods) {
@@ -1344,10 +1360,10 @@ public final class RuntimeRealm {
     nesting++;
   }
 
-  public Object boundary(Supplier<Object> action) {
+  public <T> T boundary(Supplier<T> action) {
     begin();
     try {
-      Object v = action.get();
+      T v = action.get();
       check();
       return v;
     } finally {

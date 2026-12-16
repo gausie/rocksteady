@@ -37,6 +37,7 @@ final class NativeChecks {
     identity(() -> new Counter(1));
     identity(Linked::new);
     concurrentWrap();
+    NativeValueChecks.run();
     properties();
     var json = Engine.compile("JSON.parse;");
     var first = new Realm();
