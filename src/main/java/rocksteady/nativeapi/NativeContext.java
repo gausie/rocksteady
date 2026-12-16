@@ -1,6 +1,7 @@
 package rocksteady.nativeapi;
 
 import java.util.*;
+import rocksteady.JsFrame;
 import rocksteady.internal.builtins.JsProxy;
 import rocksteady.internal.objects.JsObject;
 import rocksteady.internal.runtime.GuestException;
@@ -37,6 +38,18 @@ public final class NativeContext {
    */
   public <T> Object wrap(NativeType<T> type, T value) {
     return type(type).wrap(value);
+  }
+
+  /** Snapshot of the current guest call stack when captureStack is enabled. */
+  public List<JsFrame> stackTrace() {
+    realm.check();
+    return realm.stackTrace();
+  }
+
+  /** Creation stack of a guest Error, without executing any user-defined getters. */
+  public List<JsFrame> stackTrace(Object value) {
+    realm.check();
+    return realm.errorStack(realm.importValue(value));
   }
 
   public Object constructor(NativeType<?> type) {

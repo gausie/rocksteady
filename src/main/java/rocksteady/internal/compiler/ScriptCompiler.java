@@ -16,6 +16,7 @@ import rocksteady.internal.compiler.Instructions.Instruction;
 import rocksteady.internal.compiler.Instructions.Op;
 import rocksteady.internal.compiler.Instructions.SourceSpan;
 import rocksteady.internal.regexp.RegExp;
+import rocksteady.internal.runtime.GuestException;
 
 /** Recursive descent parser that emits register instructions as it consumes tokens. */
 public final class ScriptCompiler extends Lexer {
@@ -104,6 +105,10 @@ public final class ScriptCompiler extends Lexer {
   static final boolean SPECIALIZE = !Boolean.getBoolean("rocksteady.generic");
 
   private int emit(Op op, int dest, int left, int right, Object data) {
+    return emitAt(pos, op, dest, left, right, data);
+  }
+
+  private int emitAt(int offset, Op op, int dest, int left, int right, Object data) {
     if (SPECIALIZE && op == Op.BINARY)
       op =
           switch ((String) data) {
@@ -117,7 +122,7 @@ public final class ScriptCompiler extends Lexer {
       if (builder.classInitializer) throw early("Arguments in class initializer");
       builder.usesArguments = true;
     }
-    builder.instructions.add(new Instruction(op, dest, left, right, data, pos));
+    builder.instructions.add(new Instruction(op, dest, left, right, data, offset));
     return dest;
   }
 
@@ -469,7 +474,7 @@ public final class ScriptCompiler extends Lexer {
 
   public Code compile() {
     block(true);
-    return finish(List.of());
+    return finish(List.of()).withSpan(new SourceSpan(source, 0, source.length()));
   }
 
   private Code finish(List<String> params) {
@@ -1222,15 +1227,19 @@ public final class ScriptCompiler extends Lexer {
     return params;
   }
 
-  public static Code commonJS(String body, boolean typescript) {
+  public static Code commonJS(String id, String body, boolean typescript) {
     if (body.startsWith("\ufeff")) body = body.substring(1);
     if (body.startsWith("#!")) body = "//" + body.substring(2);
     // Parse exactly one function. Extra statements cannot escape the wrapper.
     String source = "(exports,require,module,__filename,__dirname){\n" + body + "\n}";
-    var parser = new ScriptCompiler(source, typescript);
-    var code = parser.function(false, false, 0);
-    if (!parser.token.isEmpty()) throw parser.syntax("Invalid CommonJS body");
-    return code;
+    try {
+      var parser = new ScriptCompiler(source, typescript);
+      var code = parser.function(false, false, 0);
+      if (!parser.token.isEmpty()) throw parser.syntax("Invalid CommonJS body");
+      return code;
+    } catch (GuestException e) {
+      throw e.inSource(id, source, true);
+    }
   }
 
   public static Code dynamicFunction(
@@ -1805,7 +1814,7 @@ public final class ScriptCompiler extends Lexer {
       advance();
       if (lineBefore) throw early("Line break after throw");
       int arg = expression(1);
-      emit(Op.THROW, 0, arg, 0, null);
+      emitAt(fnStart, Op.THROW, 0, arg, 0, null);
     } else if (take("var")) {
       do {
         if (pattern()) {
@@ -2670,9 +2679,11 @@ public final class ScriptCompiler extends Lexer {
           // Direct eval can introduce import() even if this script contains none.
           dynamicImport = true;
         }
+        int callSite = lastEnd - 1;
         var args = callArguments();
         r =
-            emit(
+            emitAt(
+                callSite,
                 construct ? Op.CONSTRUCT : direct ? Op.EVAL : Op.CALL,
                 builder.alloc(),
                 r,

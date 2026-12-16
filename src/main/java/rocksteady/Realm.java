@@ -19,6 +19,7 @@ public final class Realm {
     private ModuleResolver modules;
     private boolean reuseModules;
     private boolean commonJS;
+    private boolean captureStack;
     private Consumer<Object> unhandledRejection;
 
     Builder() {}
@@ -41,6 +42,12 @@ public final class Realm {
     /** Retain linked instances across loads through this realm's configured resolver. */
     public Builder reuseModules() {
       reuseModules = true;
+      return this;
+    }
+
+    /** Record up to 32 synchronous guest frames for exceptions, Error values and native calls. */
+    public Builder captureStack() {
+      captureStack = true;
       return this;
     }
 
@@ -69,6 +76,7 @@ public final class Realm {
         new RuntimeRealm(builder.budget, builder.execution, builder.modules, builder.reuseModules);
     if (builder.commonJS) runtime.enableCommonJS();
     runtime.unhandledRejection = builder.unhandledRejection;
+    if (builder.captureStack) runtime.enableStack();
   }
 
   /** Resolve an ES module entry with the configured resolver and return its exports. */
@@ -195,6 +203,14 @@ public final class Realm {
 
   public Object run(CompiledScript script, String id, ModuleResolver resolver) {
     return runtime.run(script.code, script.dynamicImport, id, resolver);
+  }
+
+  /**
+   * Evaluate a strict command in its own declaration scope, sharing this realm's global object. The
+   * source ID names it in guest traces and is the base for dynamic imports.
+   */
+  public Object evaluate(String source, String id) {
+    return runtime.evaluateCommand(Objects.requireNonNull(source), Objects.requireNonNull(id));
   }
 
   public Object run(CompiledScript script) {

@@ -2,6 +2,8 @@ package rocksteady.internal.runtime;
 
 import static rocksteady.Engine.display;
 
+import java.util.List;
+import rocksteady.JsFrame;
 import rocksteady.internal.objects.JsObject;
 import rocksteady.internal.runtime.Errors.ErrorValue;
 
@@ -23,6 +25,29 @@ public final class GuestException extends rocksteady.JsException {
   public final Origin origin;
   public Object thrown = this;
   JsObject failedConstructor;
+  private List<JsFrame> frames = List.of();
+  private int syntaxOffset = -1;
+
+  @Override
+  public List<JsFrame> frames() {
+    return frames;
+  }
+
+  GuestException capture(List<JsFrame> trace) {
+    if (frames.isEmpty()) frames = trace;
+    return this;
+  }
+
+  public GuestException syntaxAt(int offset) {
+    syntaxOffset = offset;
+    return this;
+  }
+
+  public GuestException inSource(String id, String source, boolean commonJS) {
+    if (syntaxOffset >= 0)
+      capture(List.of(GuestStack.location(id, "", source, syntaxOffset, commonJS)));
+    return this;
+  }
 
   GuestException completionOf(JsObject constructor) {
     failedConstructor = constructor;

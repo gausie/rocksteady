@@ -78,11 +78,11 @@ components. Combining them duplicates the engine packages.
 
 | Features | Declare | Additional runtime dependencies | Installed bytes |
 | --- | --- | --- | ---: |
-| Standalone | `rocksteady` | None | 958,950 |
-| Core | `rocksteady-core` | None | 700,629 |
-| Core and Intl | `rocksteady-intl` | Core, time | 918,171 |
-| Core and Temporal | `rocksteady-temporal` | Core, time | 782,915 |
-| All components | `rocksteady-intl`, `rocksteady-temporal` | Core, time | 964,880 |
+| Standalone | `rocksteady` | None | 965,275 |
+| Core | `rocksteady-core` | None | 706,954 |
+| Core and Intl | `rocksteady-intl` | Core, time | 924,496 |
+| Core and Temporal | `rocksteady-temporal` | Core, time | 789,240 |
+| All components | `rocksteady-intl`, `rocksteady-temporal` | Core, time | 971,205 |
 
 These are compressed JAR sizes from the preview build. Gradle and Maven
 resolve `rocksteady-core` and the internal `rocksteady-time` once, even when
@@ -197,6 +197,19 @@ Object result = realm.call(next); // Double 43.0
 ```
 
 Reuse compiled scripts across realms. A realm retains global bindings between runs and belongs to its creating thread. Invoke returned JS functions in the originating realm. Java callbacks receive boxed values. Numeric inputs become doubles. Java null and Engine.UNDEFINED are distinct. JsException exposes the error kind.
+
+For a command prompt, `realm.evaluate(source, "command line")` gives each
+command a fresh declaration scope. A local `const` can shadow a host export
+and the next command still sees the original export. Explicit changes to
+`globalThis` persist. Use `run(compiled)` for shared global declarations.
+
+Opt in to source traces with `Engine.realm().captureStack().build()`.
+`JsException.frames()` lists up to 32 synchronous calls, innermost first.
+A native callback can read `context.stackTrace()` for its callers or
+`context.stackTrace(error)` for an Error's creation site. These snapshots
+contain names and one-based line and column numbers. They never read
+guest-defined stack getters. Proper tail calls can replace frames and an
+async suspension ends the synchronous stack.
 
 `ShadowRealm.evaluate` runs strict code in a separate realm and shares the caller's execution budget. Only primitives and wrapped callables cross between realms. Use explicit `globalThis` properties to persist values between evaluations. Declarations stay local to each evaluation. `importValue` uses the host module resolver available at construction. Treat this experimental feature as a language API and keep untrusted code in a separate process.
 

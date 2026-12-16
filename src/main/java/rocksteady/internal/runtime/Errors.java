@@ -6,6 +6,7 @@ import static rocksteady.internal.runtime.Values.string;
 
 import java.util.*;
 import rocksteady.HostFunction;
+import rocksteady.JsFrame;
 import rocksteady.internal.objects.JsObject;
 import rocksteady.internal.objects.PropertyAttributes;
 
@@ -14,11 +15,24 @@ public final class Errors {
     final String kind;
 
     public String stack;
+    List<JsFrame> frames = List.of();
 
-    void capture(Frame frame) {
+    private StringBuilder heading() {
       StringBuilder text = new StringBuilder(kind);
       if (properties.get("message") instanceof String message && !message.isEmpty())
         text.append(": ").append(message);
+      return text;
+    }
+
+    void capture(List<JsFrame> trace) {
+      frames = trace;
+      var text = heading();
+      for (var frame : trace) text.append("\n    at ").append(frame);
+      stack = text.toString();
+    }
+
+    void capture(Frame frame) {
+      var text = heading();
       for (int depth = 0; frame != null && depth < 32; frame = frame.caller, depth++) {
         Object name = frame.callee == null ? "<script>" : frame.callee.properties.get("name");
         text.append("\n    at ")
@@ -69,6 +83,7 @@ public final class Errors {
         e.detail("suppressed", arg(args, 1));
       } else if (arg(args, 1) instanceof JsObject opts && opts.has("cause"))
         e.detail("cause", owner.read(opts, "cause"));
+      if (owner.trace != null) e.capture(owner.stackTrace());
       return e;
     }
   }

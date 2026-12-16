@@ -43,7 +43,8 @@ public final class CommonJS {
     if (cached != null) return realm.read(cached, "exports");
     if (id.endsWith(".tsx") || id.endsWith(".d.ts"))
       throw new GuestException("SyntaxError", "Unsupported TypeScript file " + id);
-    var code = ScriptCompiler.commonJS(ModuleAccess.source(input), RuntimeRealm.isTypeScript(id));
+    var code =
+        ScriptCompiler.commonJS(id, ModuleAccess.source(input), RuntimeRealm.isTypeScript(id));
     var exports = new JsObject(realm, realm.objectPrototype);
     var module = new JsObject(realm, realm.objectPrototype);
     module.write("exports", exports);
@@ -66,7 +67,7 @@ public final class CommonJS {
     modules.put(id, module);
     boolean done = false;
     try {
-      realm.executeCommonJS(code, realm.new Origin(graph, id), exports, local, module, dir);
+      realm.executeCommonJS(code, realm.new Origin(graph, id, true), exports, local, module, dir);
       Object result = realm.read(module, "exports");
       done = true;
       return result;

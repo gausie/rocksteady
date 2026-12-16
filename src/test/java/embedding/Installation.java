@@ -49,6 +49,13 @@ public final class Installation {
     check(
         context.unwrap(type, unpacked.get(0)) == payload && unpacked.get(1).equals(1d),
         "native value round trip");
+    var rejections = new ArrayList<>();
+    var commands = Engine.realm().captureStack().onUnhandledRejection(rejections::add).build();
+    var result =
+        commands.evaluate("Promise.reject(new Error('unused')); Promise.resolve(42)", "command");
+    check(commands.await(result).equals(42d), "command result");
+    var stack = commands.nativeContext().stackTrace(rejections.getFirst());
+    check(stack.getFirst().source().equals("command"), "guest trace");
     // Exercise hidden classes and invokedynamic from a named consumer as well as the classpath.
     var eager = new Realm(1_000_000, ExecutionMode.EAGER);
     eager.exportDouble("doubleIt", x -> 2 * x);

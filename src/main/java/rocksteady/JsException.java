@@ -1,5 +1,7 @@
 package rocksteady;
 
+import java.util.List;
+
 /** An exception raised while compiling or executing JavaScript. */
 public class JsException extends RuntimeException {
   public final String kind;
@@ -14,6 +16,11 @@ public class JsException extends RuntimeException {
   /** The diagnostic without the exception kind prefix. */
   public final String detail() {
     return detail;
+  }
+
+  /** Innermost guest call first. No guest objects or Java stack frames are retained. */
+  public List<JsFrame> frames() {
+    return List.of();
   }
 
   /** True for an explicit guest throw or rejection, including null and undefined. */

@@ -29,14 +29,15 @@ abstract class Lexer {
   }
 
   GuestException syntax(String message) {
-    return new GuestException("SyntaxError", message + " at offset " + pos);
+    return new GuestException("SyntaxError", message + " at offset " + pos).syntaxAt(pos);
   }
 
   // Use only for a recognized production with a definite lexical or early error.
   // General token expectations and implementation limits stay unattributed.
   GuestException early(String rule) {
     return new GuestException(
-        "SyntaxError", rule + " at offset " + pos, GuestException.Origin.EARLY);
+            "SyntaxError", rule + " at offset " + pos, GuestException.Origin.EARLY)
+        .syntaxAt(pos);
   }
 
   boolean lineBefore, leadingHtmlComment;

@@ -21,6 +21,7 @@ import java.util.*;
 import java.util.function.*;
 import rocksteady.ExecutionMode;
 import rocksteady.HostFunction;
+import rocksteady.JsFrame;
 import rocksteady.ModuleResolver;
 import rocksteady.ModuleResolver.Kind;
 import rocksteady.ModuleResolver.Request;
@@ -170,7 +171,8 @@ public final class RuntimeRealm {
     if (promise == null) return value;
     if (!promise.settled)
       throw new GuestException("PendingPromise", "Promise did not resolve or reject");
-    if (promise.rejected) throw GuestException.guest(promise.result);
+    if (promise.rejected)
+      throw GuestException.guest(promise.result).capture(errorStack(promise.result));
     return promise.result;
   }
 
@@ -328,7 +330,8 @@ public final class RuntimeRealm {
     JsObject proto = errorPrototypes.get(error.kind);
     if (proto == null) return error;
     ErrorValue value = new ErrorValue(this, proto, error.kind);
-    value.detail("message", error.getMessage().substring(error.kind.length() + 2));
+    value.detail("message", error.detail());
+    if (trace != null) value.capture(error.frames().isEmpty() ? stackTrace() : error.frames());
     return value;
   }
 
@@ -1547,7 +1550,14 @@ public final class RuntimeRealm {
     private Map<Template, JsObject> sites;
     final JsObject meta = new JsObject(RuntimeRealm.this, null);
 
+    final boolean commonJS;
+
     public Origin(ModuleGraph graph, String id) {
+      this(graph, id, false);
+    }
+
+    public Origin(ModuleGraph graph, String id, boolean commonJS) {
+      this.commonJS = commonJS;
       this.graph = graph;
       this.id = id;
       meta.write("url", id);
@@ -1677,7 +1687,7 @@ public final class RuntimeRealm {
 
   private Object runScript(Code script, boolean dynamicImport, String id, ModuleResolver resolver) {
     try (var _ = new ScriptScope(id, resolver)) {
-      if (!dynamicImport) return run(script);
+      if (!dynamicImport && trace == null) return run(script);
       return boundary(
           () -> {
             // Each script captures its own resolver, while global declarations
@@ -1690,6 +1700,26 @@ public final class RuntimeRealm {
             return execute(f);
           });
     }
+  }
+
+  public Object evaluateCommand(String source, String id) {
+    check();
+    var resolver = modules();
+    ModuleAccess.suppliedEntry(this, resolver, id);
+    Code script;
+    try {
+      script = new ScriptCompiler(source).compile();
+    } catch (GuestException e) {
+      throw e.inSource(id, source, false);
+    }
+    return boundary(
+        () -> {
+          var env = new Environment(globals);
+          env.cells.put("@origin", new BindingCell(true, new Origin(graph(resolver), id)));
+          var frame = new Frame(script, env, Frame.SCRIPT);
+          frame.receiver = globalObject;
+          return execute(frame);
+        });
   }
 
   public Object run(Code script) {
@@ -3052,7 +3082,7 @@ public final class RuntimeRealm {
       r[d] = nativeFn.body.apply(b < 0 ? UNDEFINED : r[b], args);
     else if (r[a] instanceof ErrorConstructor ctor) {
       ErrorValue error = (ErrorValue) ctor.invoke(args);
-      error.capture(f);
+      if (trace == null) error.capture(f);
       r[d] = error;
     } else if (i.op() == Op.CONSTRUCT) {
       Frame called = frame(r[a], args, d);
@@ -3326,7 +3356,31 @@ public final class RuntimeRealm {
     return true;
   }
 
+  GuestStack trace;
+
+  public void enableStack() {
+    trace = new GuestStack();
+  }
+
+  public List<JsFrame> stackTrace() {
+    return trace == null ? List.of() : trace.snapshot();
+  }
+
+  public List<JsFrame> errorStack(Object value) {
+    return value instanceof ErrorValue error ? error.frames : List.of();
+  }
+
   public Object execute(Frame first) {
+    if (trace == null) return executeFrames(first);
+    if (trace.active != null) trace.callers.push(trace.active);
+    try {
+      return executeFrames(first);
+    } finally {
+      trace.active = trace.callers.poll();
+    }
+  }
+
+  private Object executeFrames(Frame first) {
     if (first.callee != null && first.callee.classConstructor && !first.constructing)
       throw new GuestException("TypeError", "Class requires new");
     Frame top = first;
@@ -3334,6 +3388,7 @@ public final class RuntimeRealm {
     while (true) {
       if (depth > 4096) cancel();
       Frame f = top;
+      if (trace != null) trace.active = f;
 
       try {
         // Completion errors from a derived constructor belong to its caller.
@@ -3373,6 +3428,7 @@ public final class RuntimeRealm {
 
       } catch (GuestException e) {
         if (e.kind.equals("Cancelled")) throw e;
+        if (trace != null && e.frames().isEmpty()) e.capture(stackTrace());
         while (top != null && !unwind(top, EMPTY, e)) {
           top = top.caller;
           depth--;

@@ -85,12 +85,14 @@ public final class ModuleLoader {
       return module;
     }
     ModuleCode parsed;
+    String source = compiled == null ? ModuleAccess.source(input) : null;
     try {
       parsed =
           compiled != null
               ? compiled
-              : realm.moduleCode().compile(ModuleAccess.source(input), isTypeScript(input.id()));
+              : realm.moduleCode().compile(source, isTypeScript(input.id()));
     } catch (GuestException error) {
+      if (source != null) error.inSource(input.id(), source, false);
       if (depth == 0 || error.origin != GuestException.Origin.EARLY) throw error;
       throw new GuestException(
           "SyntaxError",
