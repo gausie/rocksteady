@@ -128,6 +128,9 @@ public final class PropertyDescriptors {
               desc.writable(),
               desc.enumerable(),
               desc.configurable());
+    // Function prototypes are lazy. A partial descriptor must preserve the existing value
+    // even if this definition is the first operation to observe it.
+    target.materializePrototype(key);
     boolean exists = target.properties.containsKey(key);
     if (!exists && !target.extensible)
       throw new GuestException("TypeError", "Non-extensible object");

@@ -7,6 +7,35 @@ import static rocksteady.Checks.fails;
 /** A literal may share its template, but each creation owns its mutations and prototype. */
 final class LiteralChecks {
   static void run() {
+    eq(
+        true,
+        eval(
+            """
+      function C() {}
+      Object.defineProperty(C, "prototype", {writable:false});
+      const d = Object.getOwnPropertyDescriptor(C, "prototype");
+      new C() instanceof C && d.value.constructor === C && !d.writable && !d.configurable;
+      """));
+    eq(
+        true,
+        eval(
+            """
+      function D() {}
+      Object.preventExtensions(D);
+      Reflect.defineProperty(D, "prototype", {writable:false}) && new D() instanceof D;
+      """));
+    fails(
+        "TypeError",
+        () -> eval("Object.defineProperty(function(){}, 'prototype', {configurable:true})"));
+    eq(
+        true,
+        eval(
+            """
+      const arrow = () => 1;
+      Object.defineProperty(arrow, 'prototype', {writable:false});
+      arrow.prototype === undefined;
+      """));
+
     var script = Engine.compile("[{x:1,y:2,n:null},{x:3,y:4,n:null},1,true,null,'s',4,5];");
     for (int i = 0; i < 2; i++) {
       var r = new Realm();
