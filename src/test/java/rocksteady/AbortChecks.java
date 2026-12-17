@@ -80,6 +80,37 @@ final class AbortChecks {
         eq(2, polls.get());
       }
     }
+    // Polling does not add to or round down the host's original budget.
+    for (String code :
+        List.of(
+            "let n=0;while(n<7000)n++;n",
+            "new ShadowRealm().evaluate('let n=0;while(n<7000)n++;n')")) {
+      long low = 1, high = 200000;
+      while (low < high) {
+        long mid = (low + high) >>> 1;
+        try {
+          eq(7000d, Engine.realm().budget(mid).build().evaluate(code, "exact"));
+          high = mid;
+        } catch (JsException e) {
+          eq("Cancelled", e.kind);
+          low = mid + 1;
+        }
+      }
+      var polls = new AtomicInteger();
+      var enough =
+          Engine.realm()
+              .budget(low)
+              .interruptWhen(
+                  () -> {
+                    polls.incrementAndGet();
+                    return false;
+                  })
+              .build();
+      eq(7000d, enough.evaluate(code, "exact"));
+      eq(true, polls.get() > 1);
+      var shortByOne = Engine.realm().budget(low - 1).interruptWhen(() -> false).build();
+      fails("Cancelled", () -> shortByOne.evaluate(code, "short"));
+    }
     var realm = Engine.realm().budget(5000).build();
     var ctx = realm.nativeContext();
     realm.export(

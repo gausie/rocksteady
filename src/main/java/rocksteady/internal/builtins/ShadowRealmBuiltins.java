@@ -71,7 +71,7 @@ public final class ShadowRealmBuiltins {
   static Object shadowCall(RuntimeRealm realm, RuntimeRealm other, Supplier<Object> action) {
     int suspended = other.nesting;
     other.nesting = realm.nesting;
-    other.remaining = realm.remaining;
+    other.inheritSteps(realm);
     try {
       return other.boundary(() -> wrapShadow(realm, other, action.get()));
     } catch (GuestException e) {
@@ -79,7 +79,7 @@ public final class ShadowRealmBuiltins {
 
       throw shadowType();
     } finally {
-      realm.remaining = other.remaining;
+      realm.inheritSteps(other);
       other.nesting = suspended;
     }
   }

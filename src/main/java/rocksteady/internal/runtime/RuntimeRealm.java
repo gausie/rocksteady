@@ -119,20 +119,33 @@ public final class RuntimeRealm {
   }
 
   public BooleanSupplier interrupted;
-  private long nextCheck = -1;
+  // Without a host predicate the entire budget is available in one slice. Keep the normal
+  // charge path identical in both cases and poll only as a slice runs out.
+  private long remaining, reserve;
 
   public void charge(int count) {
-    if ((remaining -= count) <= nextCheck || retired || Thread.currentThread().isInterrupted())
-      checkExecution();
+    if ((remaining -= count) < 0 || retired || Thread.currentThread().isInterrupted()) refill();
   }
 
-  private void checkExecution() {
-    if (remaining < 0 || retired || Thread.currentThread().isInterrupted()) cancel();
-    nextCheck = Math.max(-1, remaining - 8192);
+  private void refill() {
+    long left = remaining + reserve;
+    if (left < 0 || retired || Thread.currentThread().isInterrupted()) cancel();
+    remaining = Math.min(8192, left);
+    reserve = left - remaining;
     if (interrupted.getAsBoolean()) {
-      nextCheck = -1;
+      finishPolling();
       throw new HostAbort("Execution interrupted", stackTrace());
     }
+  }
+
+  private void finishPolling() {
+    remaining += reserve;
+    reserve = 0;
+  }
+
+  public void inheritSteps(RuntimeRealm source) {
+    remaining = source.remaining;
+    reserve = source.reserve;
   }
 
   public final JsObject objectPrototype = new JsObject(this, null);
@@ -989,7 +1002,6 @@ public final class RuntimeRealm {
 
   public final Environment globals = new Environment(null);
   private final long budget;
-  public long remaining;
   public int nesting;
   private boolean retired;
 
@@ -1210,7 +1222,6 @@ public final class RuntimeRealm {
       super(parent, proto);
       child = new RuntimeRealm(parent.budget, parent.execution, parent.configuredModules, false);
       child.interrupted = parent.interrupted;
-      if (child.interrupted != null) child.nextCheck = parent.remaining;
       child.symbolRegistry = parent.symbolRegistry();
       var site = parent.shadowCaller == null ? null : parent.shadowCaller.env.find("@origin");
       var origin = site == null ? null : (Origin) site.value;
@@ -1272,7 +1283,7 @@ public final class RuntimeRealm {
     // including callbacks that re-enter a suspended realm.
     int suspended = target.nesting;
     target.nesting = nesting;
-    target.remaining = remaining;
+    target.inheritSteps(this);
     try {
       if (construct) return target.boundary(() -> target.constructReflect(fn, args, newTarget));
       return target.invokeCallback(fn, receiver, args);
@@ -1285,7 +1296,7 @@ public final class RuntimeRealm {
       }
       throw e;
     } finally {
-      remaining = target.remaining;
+      inheritSteps(target);
       target.nesting = suspended;
     }
   }
@@ -1407,8 +1418,11 @@ public final class RuntimeRealm {
   private void begin() {
     check();
     if (nesting == 0) {
-      remaining = budget;
-      if (interrupted != null) nextCheck = remaining;
+      if (interrupted == null) remaining = budget;
+      else {
+        remaining = 0;
+        reserve = budget;
+      }
     }
     if (nesting >= 48) cancel();
     nesting++;
@@ -3473,7 +3487,7 @@ public final class RuntimeRealm {
 
       } catch (GuestException | HostAbort e) {
         if (e.kind.equals("Cancelled")) throw e;
-        if (e instanceof HostAbort) nextCheck = -1;
+        if (e instanceof HostAbort) finishPolling();
         if (trace != null && e instanceof GuestException guest && guest.frames().isEmpty())
           guest.capture(stackTrace());
         JsException pending = e;
