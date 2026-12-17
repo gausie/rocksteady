@@ -1231,9 +1231,11 @@ public final class ScriptCompiler extends Lexer {
     if (body.startsWith("\ufeff")) body = body.substring(1);
     if (body.startsWith("#!")) body = "//" + body.substring(2);
     // Parse exactly one function. Extra statements cannot escape the wrapper.
-    String source = "(exports,require,module,__filename,__dirname){\n" + body + "\n}";
+    String prefix = "(exports,require,module,__filename,__dirname){\n";
+    String source = prefix + body + "\n}";
     try {
       var parser = new ScriptCompiler(source, typescript);
+      parser.sourceStart = prefix.length();
       var code = parser.function(false, false, 0);
       if (!parser.token.isEmpty()) throw parser.syntax("Invalid CommonJS body");
       return code;

@@ -10,6 +10,8 @@ abstract class Lexer {
   abstract boolean moduleGoal();
 
   int lastEnd;
+  // Keep instruction offsets in the compiled source, but exclude synthetic prefixes in errors.
+  int sourceStart;
 
   private static final class Numbers {
     static final Pattern LITERAL =
@@ -29,14 +31,18 @@ abstract class Lexer {
   }
 
   GuestException syntax(String message) {
-    return new GuestException("SyntaxError", message + " at offset " + pos).syntaxAt(pos);
+    return new GuestException(
+            "SyntaxError", message + " at offset " + Math.max(0, pos - sourceStart))
+        .syntaxAt(pos);
   }
 
   // Use only for a recognized production with a definite lexical or early error.
   // General token expectations and implementation limits stay unattributed.
   GuestException early(String rule) {
     return new GuestException(
-            "SyntaxError", rule + " at offset " + pos, GuestException.Origin.EARLY)
+            "SyntaxError",
+            rule + " at offset " + Math.max(0, pos - sourceStart),
+            GuestException.Origin.EARLY)
         .syntaxAt(pos);
   }
 

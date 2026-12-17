@@ -48,6 +48,7 @@ final class GuestStackChecks {
       realm.requireMain("syntax.js");
       throw new AssertionError("missing syntax error");
     } catch (JsException e) {
+      eq(true, e.detail().endsWith("at offset 16"));
       eq("syntax.js", e.frames().getFirst().source());
       eq(2, e.frames().getFirst().line());
     }
