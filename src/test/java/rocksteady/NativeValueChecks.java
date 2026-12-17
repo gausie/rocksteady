@@ -6,6 +6,7 @@ import static rocksteady.Checks.fails;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
+import rocksteady.nativeapi.NativeContext;
 import rocksteady.nativeapi.NativeModule;
 import rocksteady.nativeapi.NativeType;
 
@@ -130,6 +131,32 @@ final class NativeValueChecks {
     }
     try {
       CompletableFuture.runAsync(() -> ctx.elements(array)).join();
+      throw new AssertionError("Expected wrong thread");
+    } catch (CompletionException e) {
+      if (!(e.getCause() instanceof IllegalStateException)) throw e;
+    }
+    var key = new NativeContext.Key<AtomicInteger>();
+    var shared =
+        NativeModule.builder().function("bump", (c, a) -> c.get(key).incrementAndGet()).build();
+    var second = new Realm();
+    ctx.bind(key, new AtomicInteger());
+    second.nativeContext().bind(key, new AtomicInteger(10));
+    realm.nativeGlobals(shared);
+    second.nativeGlobals(shared);
+    var bump = Engine.compile("bump()");
+    eq(1d, realm.run(bump));
+    eq(11d, second.run(bump));
+    eq(2d, realm.run(bump));
+    for (Runnable action :
+        List.<Runnable>of(() -> ctx.bind(key, new AtomicInteger()), () -> other.get(key))) {
+      try {
+        action.run();
+        throw new AssertionError("Expected binding failure");
+      } catch (IllegalStateException expected) {
+      }
+    }
+    try {
+      CompletableFuture.runAsync(() -> ctx.get(key)).join();
       throw new AssertionError("Expected wrong thread");
     } catch (CompletionException e) {
       if (!(e.getCause() instanceof IllegalStateException)) throw e;

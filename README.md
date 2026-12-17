@@ -78,11 +78,11 @@ components. Combining them duplicates the engine packages.
 
 | Features | Declare | Additional runtime dependencies | Installed bytes |
 | --- | --- | --- | ---: |
-| Standalone | `rocksteady` | None | 967,208 |
-| Core | `rocksteady-core` | None | 708,887 |
-| Core and Intl | `rocksteady-intl` | Core, time | 926,429 |
-| Core and Temporal | `rocksteady-temporal` | Core, time | 791,173 |
-| All components | `rocksteady-intl`, `rocksteady-temporal` | Core, time | 973,138 |
+| Standalone | `rocksteady` | None | 968,076 |
+| Core | `rocksteady-core` | None | 709,755 |
+| Core and Intl | `rocksteady-intl` | Core, time | 927,297 |
+| Core and Temporal | `rocksteady-temporal` | Core, time | 792,041 |
+| All components | `rocksteady-intl`, `rocksteady-temporal` | Core, time | 974,006 |
 
 These are compressed JAR sizes from the preview build. Gradle and Maven
 resolve `rocksteady-core` and the internal `rocksteady-time` once, even when
@@ -292,6 +292,23 @@ Use `realm.nativeGlobals(api)` to expose individual exports directly as
 read-only globals. An existing own global or binding prevents the entire
 installation. Register the same module for imports to share its values.
 `NativeModule.Builder.value` computes a value once per realm on first use.
+
+Build a large native library once and bind its Java state per realm. The
+same definition can serve multiple threads, each using its own realm.
+
+```java
+var state = new NativeContext.Key<java.util.concurrent.atomic.AtomicInteger>();
+var library = NativeModule.builder()
+    .function("next", (ctx, args) -> ctx.get(state).incrementAndGet())
+    .build();
+var realm = new Realm();
+realm.nativeContext().bind(state, new java.util.concurrent.atomic.AtomicInteger());
+realm.nativeGlobals(library);
+```
+
+Keys use object identity and bind once in each realm. The context keeps
+the bound value alive for the realm's lifetime. Use this for the host
+session or services. Use `wrap` for individual objects handed to JavaScript.
 
 ### Working with guest values
 

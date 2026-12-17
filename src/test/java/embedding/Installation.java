@@ -5,6 +5,7 @@ import java.util.Map;
 import rocksteady.Engine;
 import rocksteady.ExecutionMode;
 import rocksteady.Realm;
+import rocksteady.nativeapi.NativeContext;
 import rocksteady.nativeapi.NativeModule;
 import rocksteady.nativeapi.NativeObject;
 import rocksteady.nativeapi.NativeType;
@@ -51,6 +52,10 @@ public final class Installation {
         "native value round trip");
     var rejections = new ArrayList<>();
     var commands = Engine.realm().captureStack().onUnhandledRejection(rejections::add).build();
+    var key = new NativeContext.Key<String>();
+    commands.nativeContext().bind(key, "isolated");
+    commands.nativeGlobals(NativeModule.builder().function("state", (c, a) -> c.get(key)).build());
+    check(commands.evaluate("state() === 'isolated'", "command"), "native state");
     var result =
         commands.evaluate("Promise.reject(new Error('unused')); Promise.resolve(42)", "command");
     check(commands.await(result).equals(42d), "command result");

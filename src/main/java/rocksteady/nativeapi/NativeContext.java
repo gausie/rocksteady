@@ -16,6 +16,35 @@ import rocksteady.internal.runtime.Values;
 public final class NativeContext {
   final RuntimeRealm realm;
   private IdentityHashMap<NativeType<?>, NativeType.Installed<?>> types;
+  private IdentityHashMap<Key<?>, Object> bindings;
+
+  /** An identity key for Java state shared by native callbacks in one realm. */
+  public static final class Key<T> {
+    public Key() {}
+  }
+
+  /**
+   * Associate host state with a reusable native definition. This realm keeps a strong reference to
+   * the state. It is never automatically exported to JavaScript.
+   */
+  public <T> void bind(Key<T> key, T value) {
+    realm.check();
+    Objects.requireNonNull(key);
+    Objects.requireNonNull(value);
+    if (bindings == null) bindings = new IdentityHashMap<>();
+    if (bindings.putIfAbsent(key, value) != null)
+      throw new IllegalStateException("Native key already bound");
+  }
+
+  /** Return this realm's state, failing if the host has not bound the key. */
+  @SuppressWarnings("unchecked")
+  public <T> T get(Key<T> key) {
+    realm.check();
+    Objects.requireNonNull(key);
+    var value = bindings == null ? null : bindings.get(key);
+    if (value == null) throw new IllegalStateException("Unbound native key");
+    return (T) value;
+  }
 
   NativeContext(RuntimeRealm realm) {
     this.realm = realm;
