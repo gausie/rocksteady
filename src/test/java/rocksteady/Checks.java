@@ -56,6 +56,18 @@ public class Checks {
     ModuleAccessChecks.run();
     ModulePathChecks.run();
     ModuleInstanceChecks.run();
+    eq(
+        "3:7",
+        eval(
+            """
+        let n = 0, seen = 0;
+        if (n++, true) seen += n;
+        while (n++, n < 3) seen += n;
+        do { seen++; } while (seen++, seen < 6);
+        try { throw n++, seen; } catch (value) { (n - 1) + ":" + value; }
+        """));
+    fails("SyntaxError", () -> eval("if (0,) {}"));
+    fails("SyntaxError", () -> eval("for (const x of 0, []) {}"));
     CommonJSChecks.run();
     NativeChecks.run();
     JobChecks.run();

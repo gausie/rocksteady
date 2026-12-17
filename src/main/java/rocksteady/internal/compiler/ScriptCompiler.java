@@ -1501,7 +1501,7 @@ public final class ScriptCompiler extends Lexer {
       if (builder != legacyBody) throw early("Strict with statement");
       advance();
       need("(");
-      int obj = expression(1);
+      int obj = sequence();
       need(")");
       emit(Op.ENTER, 0, -1, obj, Map.of());
       statement(false);
@@ -1598,14 +1598,12 @@ public final class ScriptCompiler extends Lexer {
         } else if (!resource) emit(Op.REBIND, 0, 0, 0, null);
       } else if (token.equals("var")) statementBody(false, true);
       else if (!take(";")) {
-        expression(1);
-        while (take(",")) expression(1);
+        sequence();
         forSeparator();
       }
       builder.noIn = false;
       int test = mark();
-      int cond = token.equals(";") ? value(true) : expression(1);
-      while (take(",")) cond = expression(1);
+      int cond = token.equals(";") ? value(true) : sequence();
       forSeparator();
       int done = mark();
       emit(Op.FALSE, 0, cond, 0, null);
@@ -1614,8 +1612,7 @@ public final class ScriptCompiler extends Lexer {
       int step = mark();
       if (lexical && !resource) emit(Op.REBIND, 0, 0, 0, null);
       if (!token.equals(")")) {
-        expression(1);
-        while (take(",")) expression(1);
+        sequence();
       }
       if (token.equals(";")) throw early("Extra for loop separator");
       need(")");
@@ -1641,7 +1638,7 @@ public final class ScriptCompiler extends Lexer {
       patch(step, mark());
       if (!take("while")) throw early("Missing while after do body");
       if (!take("(")) throw early("Missing opening parenthesis in statement");
-      int test = expression(1);
+      int test = sequence();
       need(")");
       take(";");
       emit(Op.TRUE, 0, test, 0, start);
@@ -1650,8 +1647,7 @@ public final class ScriptCompiler extends Lexer {
     }
     if (take("switch")) {
       if (!take("(")) throw early("Missing opening parenthesis in statement");
-      int input = expression(1);
-      while (take(",")) input = expression(1);
+      int input = sequence();
       need(")");
       if (!take("{")) throw early("Missing switch block");
       var previousScope = scope;
@@ -1667,8 +1663,7 @@ public final class ScriptCompiler extends Lexer {
       while (!take("}")) {
         if (take("case")) {
           if (mismatch >= 0) patch(mismatch, mark());
-          int candidate = expression(1);
-          while (take(",")) candidate = expression(1);
+          int candidate = sequence();
           need(":");
           int equal = emit(Op.BINARY, builder.alloc(), input, candidate, "===");
           mismatch = mark();
@@ -1765,7 +1760,7 @@ public final class ScriptCompiler extends Lexer {
     }
     if (take("if")) {
       if (!take("(")) throw early("Missing opening parenthesis in statement");
-      int cond = expression(1);
+      int cond = sequence();
       need(")");
       int branch = mark();
       emit(Op.FALSE, 0, cond, 0, null);
@@ -1782,7 +1777,7 @@ public final class ScriptCompiler extends Lexer {
     if (take("while")) {
       int start = mark();
       if (!take("(")) throw early("Missing opening parenthesis in statement");
-      int cond = expression(1);
+      int cond = sequence();
       need(")");
       int branch = mark();
       emit(Op.FALSE, 0, cond, 0, null);
@@ -1815,7 +1810,7 @@ public final class ScriptCompiler extends Lexer {
     if (token.equals("throw")) {
       advance();
       if (lineBefore) throw early("Line break after throw");
-      int arg = expression(1);
+      int arg = sequence();
       emitAt(fnStart, Op.THROW, 0, arg, 0, null);
     } else if (take("var")) {
       do {
@@ -1857,15 +1852,13 @@ public final class ScriptCompiler extends Lexer {
       advance();
       boolean newline = lineBefore;
       boolean bare = newline || token.equals(";") || token.equals("}");
-      int r = bare ? value(Engine.UNDEFINED) : expression(1);
-      if (!newline) while (take(",")) r = expression(1);
+      int r = bare ? value(Engine.UNDEFINED) : sequence();
       if (builder.async && builder.generator && !bare)
         r = emit(Op.YIELD, builder.alloc(), r, 0, "await");
       emit(Op.RETURN, 0, r, 0, null);
       if (newline) return;
     } else {
-      int r = expression(1);
-      while (take(",")) r = expression(1);
+      int r = sequence();
       if (builder == scriptBuilder && dependencies == null) emit(Op.RESULT, 0, r, 0, null);
     }
     if (forInitializer && token.equals("of")) throw early("Initializer in for-of declaration");
@@ -1955,6 +1948,14 @@ public final class ScriptCompiler extends Lexer {
     int rhs = inferName ? named(id) : expression(1);
     emit(Op.SET, 0, rhs, resolved + 1, id);
     return rhs;
+  }
+
+  // Expression permits a sequence. Arguments, initializers and for-of instead use
+  // AssignmentExpression, where the enclosing production owns any comma.
+  private int sequence() {
+    int result = expression(1);
+    while (take(",")) result = expression(1);
+    return result;
   }
 
   private int expression(int min) {
@@ -2641,8 +2642,7 @@ public final class ScriptCompiler extends Lexer {
       if (token.equals("[") || token.equals(".") || optional && !token.equals("(")) {
         Object key;
         if (take("[")) {
-          key = expression(1);
-          while (take(",")) key = expression(1);
+          key = sequence();
           need("]");
         } else {
           if (!optional) need(".");
