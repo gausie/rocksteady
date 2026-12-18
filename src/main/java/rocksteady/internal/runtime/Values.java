@@ -127,16 +127,29 @@ public final class Values {
   // Share small integer values across argument conversion, typed arrays and loop arithmetic.
   static final class SmallIntegers {
     static final Double[] values = new Double[256];
+    static final String[] strings = new String[values.length];
 
     static {
-      for (int i = 0; i < values.length; i++) values[i] = (double) i;
+      for (int i = 0; i < values.length; i++) {
+        values[i] = (double) i;
+        strings[i] = Integer.toString(i);
+      }
     }
+  }
+
+  // Array property keys are strings, including when a proxy observes the access.
+  public static String integerString(long value) {
+    return value >= 0 && value < SmallIntegers.strings.length
+        ? SmallIntegers.strings[(int) value]
+        : Long.toString(value);
   }
 
   public static Double boxedNumber(double value) {
     int index = (int) value;
-    if (index >= 0 && index < 256 && value == index && Double.doubleToRawLongBits(value) >= 0)
-      return SmallIntegers.values[index];
+    if (index >= 0
+        && index < SmallIntegers.values.length
+        && value == index
+        && Double.doubleToRawLongBits(value) >= 0) return SmallIntegers.values[index];
     return Double.valueOf(value);
   }
 

@@ -2,6 +2,7 @@ package rocksteady;
 
 import rocksteady.internal.compiler.ScriptCompiler;
 import rocksteady.internal.runtime.Functions.Closure;
+import rocksteady.internal.runtime.Values;
 
 /** Compile JavaScript or erasable TypeScript for use in one or more realms. */
 public final class Engine {
@@ -32,7 +33,7 @@ public final class Engine {
 
   public static String display(Object v) {
     if (v instanceof Double n) {
-      if (Math.abs(n) < 1e16 && n == n.longValue()) return Long.toString(n.longValue());
+      if (Math.abs(n) < 1e16 && n == n.longValue()) return Values.integerString(n.longValue());
       if (Math.abs(n) == Double.MIN_VALUE) return n < 0 ? "-5e-324" : "5e-324";
       String shortest = Double.toString(n);
       int e = shortest.indexOf('E');

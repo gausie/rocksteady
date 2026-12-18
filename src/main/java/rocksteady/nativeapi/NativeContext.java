@@ -123,7 +123,8 @@ public final class NativeContext {
     realm.check();
     var array = realm.array(elements.size());
     int i = 0;
-    for (Object element : elements) array.putOwn(Integer.toString(i++), realm.importValue(element));
+    for (Object element : elements)
+      array.putOwn(Values.integerString(i++), realm.importValue(element));
     return array;
   }
 
@@ -148,7 +149,7 @@ public final class NativeContext {
           // Sparse arrays can have enormous lengths. Charge before allocating their elements.
           realm.charge((int) length);
           var result = new ArrayList<Object>((int) Math.min(length, 1024));
-          for (int i = 0; i < length; i++) result.add(realm.read(array, Integer.toString(i)));
+          for (int i = 0; i < length; i++) result.add(realm.read(array, Values.integerString(i)));
           return result;
         });
   }

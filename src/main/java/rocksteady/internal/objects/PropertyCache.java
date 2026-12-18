@@ -6,6 +6,7 @@ import rocksteady.internal.binary.TypedArray;
 import rocksteady.internal.runtime.BindingCell;
 import rocksteady.internal.runtime.Frame;
 import rocksteady.internal.runtime.RuntimeRealm;
+import rocksteady.internal.runtime.Values;
 
 // Only literal objects participate. A shape describes ordered own string keys.
 // The per-site cache retains no object, property value or realm.
@@ -43,7 +44,7 @@ public final class PropertyCache {
 
     public String get(int slot) {
       Objects.checkIndex(slot, size());
-      return slot == 0 ? "length" : Integer.toString(slot - 1);
+      return slot == 0 ? "length" : Values.integerString(slot - 1);
     }
 
     public int indexOf(Object key) {
@@ -161,11 +162,10 @@ public final class PropertyCache {
   }
 
   private static final class SmallKeys {
-    static final String[] indices = new String[256], characters = new String[256];
+    static final String[] characters = new String[256];
 
     static {
       for (int i = 0; i < 256; i++) {
-        indices[i] = Integer.toString(i);
         characters[i] = String.valueOf((char) i);
       }
     }
@@ -201,7 +201,7 @@ public final class PropertyCache {
             f.regs[i.dest()] = fields.initial.values[index + 1];
             return;
           }
-          if (index < 256) raw = SmallKeys.indices[index];
+          raw = Values.integerString(index);
         }
       }
       if (raw instanceof String key

@@ -61,10 +61,10 @@ public final class ArrayBuiltins {
     try {
       while (iterable || i < length) {
         realm.tick();
-        String key = Long.toString(i);
+        String key = Values.integerString(i);
         Object v = iterable ? cursor.step(false) : realm.read(src, key);
         if (iterable && cursor.done) break;
-        if (map != UNDEFINED) v = realm.invokeCallback(map, arg(args, 2), v, (double) i);
+        if (map != UNDEFINED) v = realm.invokeCallback(map, arg(args, 2), v, Values.boxedNumber(i));
         realm.createIndex(out, i, v);
         i++;
       }
@@ -78,7 +78,7 @@ public final class ArrayBuiltins {
       }
       throw e;
     }
-    ObjectBuiltins.assign(realm, out, "length", (double) i);
+    ObjectBuiltins.assign(realm, out, "length", Values.boxedNumber(i));
     return out;
   }
 
@@ -99,7 +99,7 @@ public final class ArrayBuiltins {
               throw new GuestException("TypeError", "Too many items");
             for (long k = 0; k < count; k++, n++) {
               realm.tick();
-              String key = Long.toString(k);
+              String key = Values.integerString(k);
               if (part.has(key)) realm.createIndex(out, n, realm.read(part, key));
             }
           } else realm.createIndex(out, n++, v);
@@ -112,7 +112,7 @@ public final class ArrayBuiltins {
             end = arg(args, 2) == UNDEFINED ? length : relative(args[2], length);
         for (long i = start; i < end; i++) {
           realm.tick();
-          ObjectBuiltins.assign(realm, source, Long.toString(i), first);
+          ObjectBuiltins.assign(realm, source, Values.integerString(i), first);
         }
         return source;
       }
@@ -131,7 +131,7 @@ public final class ArrayBuiltins {
         for (long i = 0; i < length / 2; i++) {
           realm.tick();
           long j = length - 1 - i;
-          String a = Long.toString(i), b = Long.toString(j);
+          String a = Values.integerString(i), b = Values.integerString(j);
           boolean hasA = source.has(a);
           Object left = hasA ? realm.read(source, a) : UNDEFINED;
           boolean hasB = source.has(b);
@@ -154,10 +154,10 @@ public final class ArrayBuiltins {
         for (long i = 0; i < length; i++) {
           realm.tick();
           out.write(
-              Long.toString(i),
+              Values.integerString(i),
               !reverse && i == change
                   ? second
-                  : realm.read(source, Long.toString(reverse ? length - 1 - i : i)));
+                  : realm.read(source, Values.integerString(reverse ? length - 1 - i : i)));
         }
         return out;
       }
@@ -172,7 +172,7 @@ public final class ArrayBuiltins {
         List<Object> values = new ArrayList<>();
         for (long k = 0; k < length; k++) {
           realm.tick();
-          String key = Long.toString(k);
+          String key = Values.integerString(k);
           if (copy || source.has(key)) values.add(realm.read(source, key));
         }
         try {
@@ -192,7 +192,7 @@ public final class ArrayBuiltins {
           throw new GuestException("TypeError", "Inconsistent comparator");
         }
         int i = 0;
-        for (Object v : values) ObjectBuiltins.assign(realm, out, Integer.toString(i++), v);
+        for (Object v : values) ObjectBuiltins.assign(realm, out, Values.integerString(i++), v);
         while (i < length) realm.removeIndex(out, i++);
         return out;
       }
@@ -241,7 +241,7 @@ public final class ArrayBuiltins {
         } else {
           for (long i = 0; i < removed; i++) {
             realm.tick();
-            String key = Long.toString(start + i);
+            String key = Values.integerString(start + i);
             if (shift || source.has(key)) realm.createIndex(out, i, realm.read(source, key));
           }
           ObjectBuiltins.assign(realm, out, "length", (double) removed);
@@ -257,7 +257,8 @@ public final class ArrayBuiltins {
         }
         for (int i = 0; i < added; i++)
           if (copy) realm.createIndex(out, start + i, args[offset + i]);
-          else ObjectBuiltins.assign(realm, source, Long.toString(start + i), args[offset + i]);
+          else
+            ObjectBuiltins.assign(realm, source, Values.integerString(start + i), args[offset + i]);
         if (copy) return out;
         ObjectBuiltins.assign(realm, source, "length", (double) newSize);
         if (shift) return out.get("0");
@@ -280,10 +281,11 @@ public final class ArrayBuiltins {
     if (nesting > 128) throw new GuestException("RangeError", "Flatten depth");
     for (long i = 0; i < length; i++) {
       realm.tick();
-      String key = Long.toString(i);
+      String key = Values.integerString(i);
       if (!src.has(key)) continue;
       Object item = realm.read(src, key);
-      if (mapper != UNDEFINED) item = realm.invokeCallback(mapper, receiver, item, (double) i, src);
+      if (mapper != UNDEFINED)
+        item = realm.invokeCallback(mapper, receiver, item, Values.boxedNumber(i), src);
       if (depth > 0 && item instanceof JsObject o && JsProxy.isArray(o))
         index =
             flatten(
@@ -444,7 +446,7 @@ public final class ArrayBuiltins {
     for (long i = 0; i < length; i++) {
       realm.tick();
       if (i > 0) out.append(',');
-      Object value = realm.read(source, Long.toString(i));
+      Object value = realm.read(source, Values.integerString(i));
       if (value == UNDEFINED || value == null) continue;
       Object fn = realm.read(realm.box(value), "toLocaleString", value);
       // Only ECMA-402 forwards locales and options. Host callbacks own their varargs.
@@ -483,7 +485,7 @@ public final class ArrayBuiltins {
       if (length + args.length > 9007199254740991L)
         throw new GuestException("TypeError", "Array length");
       for (Object value : args)
-        ObjectBuiltins.assign(realm, source, Long.toString(length++), value);
+        ObjectBuiltins.assign(realm, source, Values.integerString(length++), value);
       ObjectBuiltins.assign(realm, source, "length", (double) length);
       return (double) length;
     }
@@ -493,7 +495,7 @@ public final class ArrayBuiltins {
         ObjectBuiltins.assign(realm, source, "length", 0d);
         return UNDEFINED;
       }
-      String key = Long.toString(--length);
+      String key = Values.integerString(--length);
       Object last = realm.read(source, key);
       if (source instanceof Literal obj) obj.invalidate();
       realm.removeIndex(source, length);
@@ -503,7 +505,7 @@ public final class ArrayBuiltins {
     if (name.equals("at")) {
       long i = integer(first);
       if (i < 0) i += length;
-      return i < 0 || i >= length ? UNDEFINED : realm.read(source, Long.toString(i));
+      return i < 0 || i >= length ? UNDEFINED : realm.read(source, Values.integerString(i));
     }
     boolean slice = name.equals("slice"),
         search = name.equals("includes") || name.equals("indexOf");
@@ -546,13 +548,13 @@ public final class ArrayBuiltins {
     for (long cursor = from; cursor < end; cursor++) {
       long i = backward ? length - 1 - cursor : cursor;
       realm.tick();
-      String key = Long.toString(i);
+      String key = Values.integerString(i);
       if ((!visitHoles && !typed || name.equals("indexOf")) && !source.has(key)) continue;
       Object value = realm.read(source, key);
       switch (name) {
         case "slice" -> realm.createIndex(output, i - from, value);
         case "indexOf" -> {
-          if (Values.strictEqual(value, first)) return (double) i;
+          if (Values.strictEqual(value, first)) return Values.boxedNumber(i);
         }
         case "includes" -> {
           if (Values.strictEqual(value, first)
@@ -566,9 +568,12 @@ public final class ArrayBuiltins {
             throw new GuestException("RangeError", "String length limit");
         }
         case "reduce" ->
-            acc = acc == EMPTY ? value : realm.callback(first, acc, value, (double) i, source);
+            acc =
+                acc == EMPTY
+                    ? value
+                    : realm.callback(first, acc, value, Values.boxedNumber(i), source);
         default -> {
-          Object answer = realm.invokeCallback(first, second, value, (double) i, source);
+          Object answer = realm.invokeCallback(first, second, value, Values.boxedNumber(i), source);
           switch (name) {
             case "map" -> realm.createIndex(output, i, answer);
             case "filter" -> {
@@ -584,7 +589,7 @@ public final class ArrayBuiltins {
               if (truth(answer)) return value;
             }
             case "findIndex" -> {
-              if (truth(answer)) return (double) i;
+              if (truth(answer)) return Values.boxedNumber(i);
             }
           }
         }

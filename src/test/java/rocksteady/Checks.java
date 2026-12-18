@@ -149,6 +149,20 @@ public class Checks {
     eq(
         "42",
         eval("Array.prototype.reduceRight.call({0:2,get 1(){return 4;},length:2},(a,b)=>a+b,'');"));
+    eq(
+        "string:255,number:255,string:256,number:256",
+        eval(
+            """
+            const log = [];
+            const target = {255: 4, 256: 5, length: 257};
+            const p = new Proxy(target, {get(o, k) {
+              if (k !== 'length') log.push(typeof k + ':' + k);
+              return o[k];
+            }});
+            Array.prototype.forEach.call(p, (_, i) => log.push(typeof i + ':' + i));
+            log.join(',');
+            """));
+    eq(6d, eval("Array.prototype.at.call({4294967296:6,length:4294967297},-1)"));
     eq(2d, eval("[1,,1].lastIndexOf(1);"));
     eq(-1d, eval("[1,,1].lastIndexOf(1,-4);"));
     eq(

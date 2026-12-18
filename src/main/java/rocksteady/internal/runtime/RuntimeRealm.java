@@ -637,7 +637,7 @@ public final class RuntimeRealm {
         setAttributes("length", PropertyAttributes.FIXED);
         for (int i = 0; i < text.length(); i++) {
           tick();
-          String key = Integer.toString(i);
+          String key = Values.integerString(i);
           properties.put(key, String.valueOf(text.charAt(i)));
           setAttributes(key, new PropertyAttributes(false, true, false));
         }
@@ -770,7 +770,7 @@ public final class RuntimeRealm {
 
   public JsObject elements(Object[] args) {
     JsObject result = array(args.length);
-    for (int i = 0; i < args.length; i++) result.properties.put(Integer.toString(i), args[i]);
+    for (int i = 0; i < args.length; i++) result.properties.put(Values.integerString(i), args[i]);
     return result;
   }
 
@@ -796,7 +796,7 @@ public final class RuntimeRealm {
   }
 
   public void createIndex(JsObject out, long index, Object value) {
-    String key = Long.toString(index);
+    String key = Values.integerString(index);
     if (out instanceof JsProxy proxy) {
       JsObject descriptor = new JsObject(this, objectPrototype);
       PropertyDescriptors.describeNumber(this, descriptor, value);
@@ -815,7 +815,7 @@ public final class RuntimeRealm {
   }
 
   public void removeIndex(JsObject source, long index) {
-    String key = Long.toString(index);
+    String key = Values.integerString(index);
     if (source instanceof TypedArray typed && typed.validIndex(key)
         || !source.attributes(key).configurable())
       throw new GuestException("TypeError", "Nonconfigurable index");
@@ -824,10 +824,10 @@ public final class RuntimeRealm {
 
   public void copyIndex(JsObject source, long from, JsObject target, long to, boolean holes) {
     tick();
-    String key = Long.toString(from);
+    String key = Values.integerString(from);
     if (!holes) createIndex(target, to, read(source, key));
     else if (!source.has(key)) removeIndex(target, to);
-    else ObjectBuiltins.assign(this, target, Long.toString(to), read(source, key));
+    else ObjectBuiltins.assign(this, target, Values.integerString(to), read(source, key));
   }
 
   private JsObject stringIteratorPrototype, regexpIteratorPrototype;
@@ -898,7 +898,7 @@ public final class RuntimeRealm {
       }
       index = i + 1;
       if (kind.equals("keys")) return iteration((double) i, false);
-      Object value = read(source, Long.toString(i));
+      Object value = read(source, Values.integerString(i));
       return iteration(
           kind.equals("entries") ? elements(new Object[] {(double) i, value}) : value, false);
     }
@@ -2018,7 +2018,7 @@ public final class RuntimeRealm {
     result.setAttributes(iteratorKey, PropertyAttributes.METHOD);
     for (int i = 0; i < args.length; i++)
       result.properties.put(
-          Integer.toString(i), dest == Frame.HOST_CALL ? importValue(args[i]) : args[i]);
+          Values.integerString(i), dest == Frame.HOST_CALL ? importValue(args[i]) : args[i]);
     return result;
   }
 
@@ -2198,7 +2198,7 @@ public final class RuntimeRealm {
       } else {
         JsObject array = (JsObject) source;
         if (index < number(array.get("length"))) {
-          String key = Integer.toString(index++);
+          String key = Values.integerString(index++);
           return skip ? UNDEFINED : read(array, key);
         }
       }
@@ -2318,12 +2318,12 @@ public final class RuntimeRealm {
     Object value = f.regs[i.right()];
     int index = integer(array.get("length"));
     switch ((int) i.data()) {
-      case 0 -> array.write(Integer.toString(index), value);
+      case 0 -> array.write(Values.integerString(index), value);
       case 1 -> {
         Cursor it = new Cursor(value, false);
         while (!it.done) {
           Object item = it.step(false);
-          if (!it.done) array.write(Integer.toString(index++), item);
+          if (!it.done) array.write(Values.integerString(index++), item);
         }
       }
       case 2 -> array.write("length", index + 1d);
