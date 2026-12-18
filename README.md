@@ -78,11 +78,11 @@ components. Combining them duplicates the engine packages.
 
 | Features | Declare | Additional runtime dependencies | Installed bytes |
 | --- | --- | --- | ---: |
-| Standalone | `rocksteady` | None | 968,248 |
-| Core | `rocksteady-core` | None | 709,927 |
-| Core and Intl | `rocksteady-intl` | Core, time | 927,469 |
-| Core and Temporal | `rocksteady-temporal` | Core, time | 792,213 |
-| All components | `rocksteady-intl`, `rocksteady-temporal` | Core, time | 974,178 |
+| Standalone | `rocksteady` | None | 971,659 |
+| Core | `rocksteady-core` | None | 713,338 |
+| Core and Intl | `rocksteady-intl` | Core, time | 930,880 |
+| Core and Temporal | `rocksteady-temporal` | Core, time | 795,624 |
+| All components | `rocksteady-intl`, `rocksteady-temporal` | Core, time | 977,589 |
 
 These are compressed JAR sizes from the preview build. Gradle and Maven
 resolve `rocksteady-core` and the internal `rocksteady-time` once, even when
@@ -485,6 +485,29 @@ so edits and permission changes take effect. `realm.moduleCodeHits()` counts
 automatic hits. New graphs have independent evaluation, bindings, tagged
 template objects and `import.meta`. For repeated calls to one instance, retain
 the exported function and invoke it in its original realm.
+
+For a host that creates a fresh realm for each invocation, pass the same
+`ModuleCache` to each builder. The cache is thread-safe. It stores compiled
+ES modules and CommonJS wrappers keyed by source text, language and module
+format. It never stores resolved dependencies, globals or host bindings.
+
+```java
+var cache = new ModuleCache(32, 2 * 1024 * 1024);
+var files = Map.of("entry.js", "let n = 0; exports.next = () => ++n;");
+for (int run = 0; run < 2; run++) {
+    var realm = Engine.realm().modules(files::get).commonJS().moduleCache(cache).build();
+    var entry = realm.requireMain("entry.js");
+    System.out.println(realm.callExport(entry, "next")); // 1.0 both times
+}
+cache.clear();
+```
+
+The two limits bound the entry count and total source length in UTF-16
+code units. Compiled instructions and generated JVM classes take additional
+memory. Oversized sources still run without entering the cache. Clearing
+the cache drops its references to compiled code. Existing modules keep their
+own code until their realm and handles are released. To share an evaluated
+module within a realm, use `reuseModules()`.
 
 The module benchmarks compare compiling and loading the order module, loading it
 from cached code, and reusing an evaluated instance. Each measurement includes

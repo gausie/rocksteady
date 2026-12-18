@@ -1539,6 +1539,10 @@ public final class RuntimeRealm {
 
   private ModuleCodeCache moduleCode;
 
+  public void shareModuleCode(ModuleCodeCache.Store store) {
+    moduleCode = new ModuleCodeCache(store);
+  }
+
   public ModuleCodeCache moduleCode() {
     if (moduleCode == null) moduleCode = new ModuleCodeCache();
     return moduleCode;

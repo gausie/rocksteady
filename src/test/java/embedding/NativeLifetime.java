@@ -4,7 +4,9 @@ import java.lang.ref.WeakReference;
 import java.util.*;
 import java.util.function.IntFunction;
 import rocksteady.Engine;
+import rocksteady.ModuleCache;
 import rocksteady.Realm;
+import rocksteady.nativeapi.NativeContext;
 import rocksteady.nativeapi.NativeModule;
 import rocksteady.nativeapi.NativeType;
 
@@ -47,6 +49,34 @@ public final class NativeLifetime {
       cached.clearModules();
     }
     readers.add(cached);
+
+    // Keep hot module code while discarding its resolvers, bindings, wrappers and exports.
+    var code = new ModuleCache(4, 4096);
+    var key = new NativeContext.Key<MyNativeDate>();
+    var library =
+        NativeModule.builder()
+            .type(MyNativeDate.TYPE)
+            .function("date", 0, (ctx, args) -> ctx.wrap(MyNativeDate.TYPE, ctx.get(key)))
+            .build();
+    for (int i = 0; i < 128; i++) {
+      var date = new MyNativeDate(i);
+      var isolated =
+          Engine.realm()
+              .commonJS()
+              .moduleCache(code)
+              .modules(id -> "const d = date(); exports.read = () => d.getTime();")
+              .build();
+      isolated.nativeContext().bind(key, date);
+      isolated.nativeGlobals(library);
+      var exports = isolated.requireMain("counter");
+      check(Double.valueOf(i).equals(isolated.callExport(exports, "read")), "shared guest binding");
+      check(isolated.moduleCodeHits() == (i == 0 ? 0 : 1), "missing compiled wrapper");
+      discarded.add(new WeakReference<>(isolated.nativeContext()));
+      discarded.add(new WeakReference<>(date));
+      discarded.add(new WeakReference<>(exports));
+    }
+    readers.add(code);
+    readers.add(library);
     return readers;
   }
 

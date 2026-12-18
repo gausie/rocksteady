@@ -1227,6 +1227,8 @@ public final class ScriptCompiler extends Lexer {
     return params;
   }
 
+  private boolean commonJSBody;
+
   public static Code commonJS(String id, String body, boolean typescript) {
     if (body.startsWith("\ufeff")) body = body.substring(1);
     if (body.startsWith("#!")) body = "//" + body.substring(2);
@@ -1236,6 +1238,7 @@ public final class ScriptCompiler extends Lexer {
     try {
       var parser = new ScriptCompiler(source, typescript);
       parser.sourceStart = prefix.length();
+      parser.commonJSBody = true;
       var code = parser.function(false, false, 0);
       if (!parser.token.isEmpty()) throw parser.syntax("Invalid CommonJS body");
       return code;
@@ -2255,7 +2258,7 @@ public final class ScriptCompiler extends Lexer {
       args.add(part);
       if (!token.equals("}")) throw syntax("Unclosed interpolation");
     }
-    patch(site, new Template(List.copyOf(cooked), List.copyOf(raw), moduleGoal()));
+    patch(site, new Template(List.copyOf(cooked), List.copyOf(raw), moduleGoal() || commonJSBody));
     return emit(Op.CALL, builder.alloc(), fn, receiver, List.copyOf(args));
   }
 

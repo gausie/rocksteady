@@ -1,39 +1,89 @@
 package rocksteady.internal.modules;
 
 import java.util.LinkedHashMap;
+import rocksteady.internal.compiler.Instructions.Code;
 import rocksteady.internal.compiler.ScriptCompiler;
 import rocksteady.internal.compiler.ScriptCompiler.ModuleCode;
 
-/**
- * A per-realm cache of successful compilations. Resolve and read the source before consulting it,
- * so a new graph observes edits and access decisions.
- */
+/** Per-realm accounting for a private or explicitly shared store of successful compilations. */
 public final class ModuleCodeCache {
-  private static final int MAX_ENTRIES = 128, MAX_CHARS = 1 << 20;
+  private record Key(String source, boolean typescript, boolean commonJS) {}
 
-  private record Key(String source, boolean typescript) {}
+  private record Entry(ModuleCode module, Code wrapper) {}
 
-  private final LinkedHashMap<Key, ModuleCode> entries = new LinkedHashMap<>(16, .75f, true);
-  private int chars;
+  public static final class Store {
+    private final int maxEntries, maxChars;
+    private final LinkedHashMap<Key, Entry> entries = new LinkedHashMap<>(16, .75f, true);
+    private long chars;
+
+    public Store(int maxEntries, int maxChars) {
+      if (maxEntries < 1 || maxChars < 1)
+        throw new IllegalArgumentException("Expected positive cache limits");
+      this.maxEntries = maxEntries;
+      this.maxChars = maxChars;
+    }
+
+    private synchronized Entry get(Key key) {
+      return entries.get(key);
+    }
+
+    private synchronized Entry remember(Key key, Entry result) {
+      var previous = entries.putIfAbsent(key, result);
+      if (previous != null) return previous;
+      chars += key.source.length();
+      while (entries.size() > maxEntries || chars > maxChars)
+        chars -= entries.pollFirstEntry().getKey().source.length();
+      return result;
+    }
+
+    public synchronized int size() {
+      return entries.size();
+    }
+
+    public synchronized void clear() {
+      entries.clear();
+      chars = 0;
+    }
+  }
+
+  private final Store store;
   private long hits;
+
+  public ModuleCodeCache() {
+    this(new Store(128, 1 << 20));
+  }
+
+  public ModuleCodeCache(Store store) {
+    this.store = store;
+  }
 
   public long hits() {
     return hits;
   }
 
   public ModuleCode compile(String source, boolean typescript) {
-    if (source.length() > MAX_CHARS) return new ScriptCompiler(source, typescript).module();
-    var key = new Key(source, typescript);
-    var cached = entries.get(key);
-    if (cached != null) {
-      hits++;
-      return cached;
+    return load(new Key(source, typescript, false), null).module;
+  }
+
+  public Code commonJS(String id, String source, boolean typescript) {
+    return load(new Key(source, typescript, true), id).wrapper;
+  }
+
+  // Always resolve and read before lookup. Compile outside the lock. Concurrent misses may
+  // duplicate parsing but share the winning body, including its lazily generated JVM methods.
+  private Entry load(Key key, String id) {
+    boolean fits = key.source.length() <= store.maxChars;
+    if (fits) {
+      var cached = store.get(key);
+      if (cached != null) {
+        hits++;
+        return cached;
+      }
     }
-    var code = new ScriptCompiler(source, typescript).module();
-    entries.put(key, code);
-    chars += source.length();
-    while (entries.size() > MAX_ENTRIES || chars > MAX_CHARS)
-      chars -= entries.pollFirstEntry().getKey().source().length();
-    return code;
+    var result =
+        key.commonJS
+            ? new Entry(null, ScriptCompiler.commonJS(id, key.source, key.typescript))
+            : new Entry(new ScriptCompiler(key.source, key.typescript).module(), null);
+    return fits ? store.remember(key, result) : result;
   }
 }

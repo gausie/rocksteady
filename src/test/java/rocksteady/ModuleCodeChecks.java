@@ -20,6 +20,7 @@ final class ModuleCodeChecks {
 
   static void run() throws Exception {
     pricing();
+    sharedCache();
     var realm = new Realm();
     var sources = new HashMap<>(Map.of("main", "export * from 'dep';", "dep", COUNTER));
     int[] reads = {0};
@@ -91,6 +92,95 @@ final class ModuleCodeChecks {
     eq(false, cache.compile(code, false) == firstCode);
     String large = "/*" + " ".repeat(1 << 20) + "*/";
     eq(false, cache.compile(large, false) == cache.compile(large, false));
+  }
+
+  private static void sharedCache() throws Exception {
+    var cache = new ModuleCache(8, 1024);
+    String body =
+        """
+        let n = 0;
+        exports.next = () => ++n;
+        exports.site = () => (s => s)`sample`;
+        exports.file = () => __filename;
+        """;
+    var files = new HashMap<>(Map.of("a", body, "b", body, "e", COUNTER));
+    var builder = Engine.realm().modules(files::get).commonJS().moduleCache(cache);
+    var first = builder.build();
+    var a = first.requireMain("a");
+    var b = first.requireMain("b");
+    eq(1L, first.moduleCodeHits());
+    eq(1d, first.callExport(a, "next"));
+    eq(1d, first.callExport(b, "next"));
+    eq("a", first.callExport(a, "file"));
+    eq("b", first.callExport(b, "file"));
+    var site = first.callExport(a, "site");
+    eq(site, first.callExport(a, "site"));
+    eq(false, site == first.callExport(b, "site"));
+    first.clearModules();
+    eq(false, site == first.callExport(first.requireMain("a"), "site"));
+    eq(2d, first.callExport(a, "next"));
+    eq(1d, first.call(first.run("e").get("next")));
+    var second = builder.build();
+    eq(1d, second.callExport(second.requireMain("a"), "next"));
+    eq(1d, second.call(second.run("e").get("next")));
+    eq(2L, second.moduleCodeHits());
+    eq(2, cache.size());
+
+    var denied =
+        ModuleResolver.builder()
+            .custom(request -> ModuleResolver.Resolution.from(request.specifier(), files::get))
+            .allow((request, id) -> false)
+            .build();
+    var restricted = Engine.realm().modules(denied).moduleCache(cache).commonJS().build();
+    fails("ResolutionError", () -> restricted.requireMain("a"));
+    fails("ResolutionError", () -> restricted.run("e"));
+    eq(0L, restricted.moduleCodeHits());
+    files.put("a", "module.exports = 42");
+    eq(42d, builder.build().requireMain("a"));
+    files.put("a", "let =");
+    fails("SyntaxError", () -> builder.build().requireMain("a"));
+    eq(3, cache.size());
+
+    // Identical text has different validity under each parse goal.
+    String typed = "const v: number = 3; module.exports = v";
+    var modes = Engine.realm().modules(id -> typed).moduleCache(cache).commonJS().build();
+    eq(3d, modes.requireMain("typed.cts"));
+    fails("SyntaxError", () -> modes.requireMain("plain.js"));
+    var separate = Engine.realm().modules(id -> "return;").moduleCache(cache).commonJS().build();
+    separate.requireMain("cjs");
+    fails("SyntaxError", () -> separate.run("esm"));
+
+    var small = new ModuleCache(2, 20);
+    var smallBuilder = Engine.realm().modules(id -> id).commonJS().moduleCache(small);
+    smallBuilder.build().requireMain("/*123456*/");
+    smallBuilder.build().requireMain("/*234567*/");
+    eq(2, small.size());
+    smallBuilder.build().requireMain("/*3456789*/");
+    eq(1, small.size());
+    smallBuilder.build().requireMain("/*this source is too large*/");
+    eq(1, small.size());
+    small.clear();
+    eq(0, small.size());
+
+    cache.clear();
+    try (var workers = Executors.newFixedThreadPool(4)) {
+      var tasks = new java.util.ArrayList<java.util.concurrent.Future<?>>();
+      for (int i = 0; i < 40; i++) {
+        int id = i;
+        tasks.add(
+            workers.submit(
+                () -> {
+                  var realm =
+                      Engine.realm().modules(name -> body).commonJS().moduleCache(cache).build();
+                  String name = "other" + id;
+                  var instance = realm.requireMain(name);
+                  eq(name, realm.callExport(instance, "file"));
+                  eq(1d, realm.callExport(instance, "next"));
+                }));
+      }
+      for (var task : tasks) task.get();
+    }
+    eq(1, cache.size());
   }
 
   private static void pricing() {

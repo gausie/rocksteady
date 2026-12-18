@@ -5,7 +5,6 @@ import static rocksteady.internal.runtime.Values.arg;
 import java.util.*;
 import rocksteady.ModuleResolver.Kind;
 import rocksteady.ModuleResolver.Request;
-import rocksteady.internal.compiler.ScriptCompiler;
 import rocksteady.internal.objects.JsObject;
 import rocksteady.internal.runtime.Functions.Builtin;
 import rocksteady.internal.runtime.GuestException;
@@ -44,7 +43,7 @@ public final class CommonJS {
     if (id.endsWith(".tsx") || id.endsWith(".d.ts"))
       throw new GuestException("SyntaxError", "Unsupported TypeScript file " + id);
     var code =
-        ScriptCompiler.commonJS(id, ModuleAccess.source(input), RuntimeRealm.isTypeScript(id));
+        realm.moduleCode().commonJS(id, ModuleAccess.source(input), RuntimeRealm.isTypeScript(id));
     var exports = new JsObject(realm, realm.objectPrototype);
     var module = new JsObject(realm, realm.objectPrototype);
     module.write("exports", exports);

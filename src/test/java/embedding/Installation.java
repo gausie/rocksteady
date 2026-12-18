@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.Map;
 import rocksteady.Engine;
 import rocksteady.ExecutionMode;
+import rocksteady.ModuleCache;
 import rocksteady.Realm;
 import rocksteady.nativeapi.NativeContext;
 import rocksteady.nativeapi.NativeModule;
@@ -96,6 +97,17 @@ public final class Installation {
             "cfg", "{\"n\":1}");
     check(realm.runModule("main", modules::get).get("ok"), "native and JSON imports");
     check(realm.run(Engine.compileTypeScript("const n: number = 4; n * 2 === 8;")), "TypeScript");
+    var cache = new ModuleCache(8, 8192);
+    for (int i = 0; i < 2; i++) {
+      var instance =
+          Engine.realm().moduleCache(cache).modules(id -> "module.exports = 42").commonJS().build();
+      check(
+          instance.requireMain("entry").equals(42d) && instance.moduleCodeHits() == i,
+          "shared code");
+    }
+    check(cache.size() == 1, "cached CommonJS wrapper");
+    cache.clear();
+    check(cache.size() == 0, "empty compilation cache");
     String globals = globals(intl, temporal);
     check(realm.run(Engine.compile(globals)), "globals");
     check(
