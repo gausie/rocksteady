@@ -146,10 +146,12 @@ public final class NativeContext {
           long length = realm.lengthOf(array);
           if (length > Integer.MAX_VALUE)
             throw new GuestException("RangeError", "Array exceeds Java list size");
-          // Sparse arrays can have enormous lengths. Charge before allocating their elements.
-          realm.charge((int) length);
+          realm.requireSteps((int) length);
           var result = new ArrayList<Object>((int) Math.min(length, 1024));
-          for (int i = 0; i < length; i++) result.add(realm.read(array, Values.integerString(i)));
+          for (int i = 0; i < length; i++) {
+            realm.tick();
+            result.add(realm.read(array, Values.integerString(i)));
+          }
           return result;
         });
   }

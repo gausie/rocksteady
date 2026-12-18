@@ -127,6 +127,12 @@ public final class RuntimeRealm {
     if ((remaining -= count) < 0 || retired || Thread.currentThread().isInterrupted()) refill();
   }
 
+  // Reject a sparse snapshot that cannot possibly fit before invoking any indexed getters.
+  // Individual reads still spend their steps normally, including cooperative interrupt polls.
+  public void requireSteps(int count) {
+    if (count > remaining + reserve) cancel();
+  }
+
   private void refill() {
     long left = remaining + reserve;
     if (left < 0 || retired || Thread.currentThread().isInterrupted()) cancel();

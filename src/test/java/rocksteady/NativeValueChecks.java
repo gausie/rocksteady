@@ -162,7 +162,30 @@ final class NativeValueChecks {
       if (!(e.getCause() instanceof IllegalStateException)) throw e;
     }
     var small = new Realm(100);
-    var sparse = small.run(Engine.compile("new Array(900000000)"));
+    int[] reads = {0};
+    small.export("read", args -> ++reads[0]);
+    var sparse =
+        small.run(
+            Engine.compile(
+                """
+        const huge = new Array(900000000);
+        Object.defineProperty(huge, "0", {get: () => read()});
+        huge;
+        """));
     fails("Cancelled", () -> small.nativeContext().elements(sparse));
+    eq(0, reads[0]);
+
+    // A host stop can arrive while copying a plain array with no guest accessors.
+    var polls = new AtomicInteger();
+    var stopping = Engine.realm().interruptWhen(() -> polls.incrementAndGet() == 2).build();
+    Object large = stopping.nativeContext().array(Collections.nCopies(20000, 1));
+    try {
+      stopping.nativeContext().elements(large);
+      throw new AssertionError("Missed interrupt while copying an array");
+    } catch (JsException e) {
+      eq("Aborted", e.kind);
+    }
+    eq(2, polls.get());
+    fails("Cancelled", () -> stopping.evaluate("0", "retired"));
   }
 }
