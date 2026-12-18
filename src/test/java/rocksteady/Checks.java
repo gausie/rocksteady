@@ -133,6 +133,26 @@ public class Checks {
     eq("f", eval("const [f=(()=>{})]=[];f.name;"));
     eq("", eval("const [f=(0,function(){})]=[];f.name;"));
     eq(1d, eval("function f(x,y=1,...z){}f.length;"));
+    eq(
+        "1::name,extra,length:3:kept",
+        eval(
+            """
+        const [a,b] = [1,2].map(n => (x, y=0) => n+x+y);
+        Object.defineProperty(a, "name", {value:"kept"});
+        delete a.length;
+        a.extra = true;
+        Object.defineProperty(a, "length", {value:3});
+        [b.length,b.name,Reflect.ownKeys(a).join(","),a.length,a.name].join(":");
+        """));
+    eq(
+        "abs:1:renamed:1",
+        eval(
+            """
+        const abs = Math.abs;
+        const old = abs.name + ':' + abs.length;
+        Object.defineProperty(abs, "name", {value:"renamed"});
+        old + ':' + abs.name + ':' + abs.length;
+        """));
     eq(42d, eval("({get ['x'](){return 42;}}).x;"));
     eq(3d, eval("let o={};Object.defineProperties(o,{x:{value:3}});o.x;"));
     eq(

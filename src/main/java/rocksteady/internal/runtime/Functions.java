@@ -14,6 +14,7 @@ import rocksteady.internal.compiler.Instructions.Code;
 import rocksteady.internal.compiler.Instructions.Op;
 import rocksteady.internal.objects.JsObject;
 import rocksteady.internal.objects.PropertyAttributes;
+import rocksteady.internal.objects.PropertyCache;
 
 public final class Functions {
   public static final class NumericHost implements HostFunction {
@@ -76,11 +77,11 @@ public final class Functions {
 
     public Builtin(RuntimeRealm realm, String name, int length, NativeBody body) {
       super(
-          realm, realm.functionPrototype == null ? realm.objectPrototype : realm.functionPrototype);
+          realm,
+          realm.functionPrototype == null ? realm.objectPrototype : realm.functionPrototype,
+          PropertyCache.functionFields(length, name));
       this.initialName = name;
       this.body = body;
-      properties.put("length", (double) length);
-      properties.put("name", name);
     }
   }
 
@@ -124,7 +125,8 @@ public final class Functions {
               ? GeneratorBuiltins.asyncPrototype(owner, code.generator())
               : code.generator()
                   ? GeneratorBuiltins.generatorFunctionPrototype(owner)
-                  : owner.functionPrototype);
+                  : owner.functionPrototype,
+          code.generator() ? new LinkedHashMap<>() : PropertyCache.functionFields(arity(code), ""));
       this.code = code;
       this.outer = outer;
       if (code.generator()) {
@@ -134,14 +136,18 @@ public final class Functions {
             new JsObject(
                 owner, code.async() ? owner.generatorPrototype : owner.syncGeneratorPrototype));
         setAttributes("prototype", PropertyAttributes.LENGTH);
+        properties.put("length", Values.boxedNumber(arity(code)));
+        properties.put("name", "");
       }
-      int arity = 0;
-      for (String param : code.params()) {
-        if (param.startsWith("@=") || param.startsWith("...")) break;
-        arity++;
+    }
+
+    private static int arity(Code code) {
+      var params = code.params();
+      for (int i = 0; i < params.size(); i++) {
+        String param = params.get(i);
+        if (param.startsWith("@=") || param.startsWith("...")) return i;
       }
-      properties.put("length", (double) arity);
-      properties.put("name", "");
+      return params.size();
     }
 
     @Override

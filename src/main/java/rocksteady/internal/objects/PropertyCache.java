@@ -30,6 +30,29 @@ public final class PropertyCache {
     }
   }
 
+  // Functions initially expose only length and name. Reuse the same copy-on-write storage
+  // as literals so an anonymous callback needs no hash table unless it gains properties.
+  private static final List<String> FUNCTION_KEYS = List.of("length", "name");
+
+  private static final class Anonymous {
+    static final Layout[] layouts = new Layout[8];
+
+    static {
+      for (int i = 0; i < layouts.length; i++) layouts[i] = functionLayout(i, "");
+    }
+  }
+
+  private static Layout functionLayout(int arity, String name) {
+    return new Layout(FUNCTION_KEYS, new Object[] {Values.boxedNumber(arity), name});
+  }
+
+  public static Map<Object, Object> functionFields(int arity, String name) {
+    return new Fields(
+        "".equals(name) && arity >= 0 && arity < Anonymous.layouts.length
+            ? Anonymous.layouts[arity]
+            : functionLayout(arity, name));
+  }
+
   // Slot zero holds length. Generate index strings only when the array needs a map.
   private static final class ArrayKeys extends AbstractList<String> {
     private final int length;
