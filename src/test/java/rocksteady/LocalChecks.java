@@ -63,5 +63,25 @@ final class LocalChecks {
         eval(
             "new Uint32Array([0xffffffff])[0] === 4294967295 && new Uint8ClampedArray([256])[0]===255;"));
     eq(true, eval("let z=-0; Object.is(z++,-0)&&z===1;"));
+    eq(
+        "3,4",
+        eval(
+            """
+        const suffix = "m";
+        const hit = n => n.parts.some(x => x.includes(suffix));
+        [{parts:["s"]},{parts:["hi","me"],id:3},{parts:["m"],id:4}]
+          .filter(hit).map(n => n.id).join(",");
+        """));
+    // The nested function may outlive the call. Preserve reads, writes, lexical this,
+    // shadowed variables, direct eval and references in deeper closures.
+    eq(42d, eval("(n => x => x+n)(40)(2)"));
+    eq(3d, eval("(n => () => ++n)(2)()"));
+    eq(5d, eval("(n => n => n+1)(7)(4)"));
+    eq(23d, eval("(n => x => () => n+x)(20)(3)()"));
+    eq(42d, eval("(n => () => eval('n'))(42)()"));
+    eq(11d, eval("(n => { {let n=11; return () => n;} })(7)()"));
+    eq(13d, eval("(function(n){return () => this.x;}).call({x:13},14)()"));
+    eq(4d, eval("(function(n){return () => arguments[0];})(4)()"));
+    eq(56d, eval("(function(n){return function(){return n;};})(56)()"));
   }
 }

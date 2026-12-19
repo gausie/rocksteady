@@ -4,6 +4,7 @@ import static rocksteady.internal.compiler.ScriptCompiler.SPECIALIZE;
 
 import java.util.*;
 import rocksteady.internal.compiler.Instructions.Binding;
+import rocksteady.internal.compiler.Instructions.Code;
 import rocksteady.internal.compiler.Instructions.Instruction;
 import rocksteady.internal.compiler.Instructions.Op;
 
@@ -33,6 +34,19 @@ final class LocalLowering {
     }
   }
 
+  // An inner callback can skip a parameter-only scope if it cannot observe any of the
+  // parameters. Limit this to a leaf with register locals: no eval, dynamic scopes or
+  // transitive closures. Name operands include reads, assignments and reference resolution.
+  private static boolean ignoresParameters(Code inner, List<String> parameters) {
+    var body = inner.instructions();
+    if (inner.usesArguments() || body.getFirst().op() != Op.LOCALS) return false;
+    for (var instruction : body) {
+      if (instruction.op() == Op.FUNCTION
+          || instruction.data() instanceof String id && parameters.contains(id)) return false;
+    }
+    return true;
+  }
+
   // Each lexical block has a fixed range of slots. When a closure or direct eval can
   // observe an environment we leave the entire function on the binding-cell path.
   @SuppressWarnings("unchecked")
@@ -49,7 +63,7 @@ final class LocalLowering {
     var bindings = (Map<String, Binding>) code.getFirst().data();
     for (var binding : bindings.values()) if (binding.function() != null) return;
     int depth = 0;
-    boolean nested = false;
+    boolean nested = false, hasFunction = false;
     for (int i = 1; i < code.size(); i++) {
       var ins = code.get(i);
       switch (ins.op()) {
@@ -66,14 +80,23 @@ final class LocalLowering {
         case LEAVE -> {
           if (--depth < 0) return;
         }
-        case ITER, COERCE, EVAL, FUNCTION, CLASS, TRY, DELETE, TYPE_NAME -> {
+        case FUNCTION -> {
+          if (!SPECIALIZE
+              || parser.legacySyntax()
+              || builder.usesArguments
+              || !bindings.isEmpty()
+              || !(ins.data() instanceof Code inner)
+              || !ignoresParameters(inner, params)) return;
+          hasFunction = true;
+        }
+        case ITER, COERCE, EVAL, CLASS, TRY, DELETE, TYPE_NAME -> {
           return;
         }
         default -> {}
       }
     }
     // A for-in body can exit its environment by jumping instead of a matching LEAVE.
-    if (depth != 0) return;
+    if (depth != 0 || hasFunction && nested) return;
     if (!SPECIALIZE) {
       compactLocals(parser, params, bindings);
       return;
