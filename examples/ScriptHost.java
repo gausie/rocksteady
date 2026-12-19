@@ -36,10 +36,10 @@ class ScriptHost {
           "cart.cjs",
           """
           const {forEachItem} = require('shop');
-          let total = 0;
-          exports.main = async () => {
-            forEachItem(item => { total += item.price; });
-            return total;
+          exports.total = 0;
+          exports.main = async function () {
+            forEachItem(item => { this.total += item.price; });
+            return this.total;
           };
           """);
 
@@ -47,8 +47,9 @@ class ScriptHost {
     var realm = Engine.realm().modules(FILES::get).moduleCache(CODE).commonJS().build();
     realm.nativeContext().bind(CART, List.copyOf(items));
     realm.nativeModule("shop", SHOP);
-    var entry = realm.requireMain("cart.cjs");
-    return realm.await(realm.callExport(entry, "main"));
+    var module = realm.loadCommonJS("cart.cjs");
+    var main = realm.entryPoint(module, "main");
+    return realm.await(main.call());
   }
 
   public static void main(String[] args) {

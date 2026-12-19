@@ -78,11 +78,11 @@ components. Combining them duplicates the engine packages.
 
 | Features | Declare | Additional runtime dependencies | Installed bytes |
 | --- | --- | --- | ---: |
-| Standalone | `rocksteady` | None | 982,571 |
-| Core | `rocksteady-core` | None | 724,250 |
-| Core and Intl | `rocksteady-intl` | Core, time | 941,792 |
-| Core and Temporal | `rocksteady-temporal` | Core, time | 806,536 |
-| All components | `rocksteady-intl`, `rocksteady-temporal` | Core, time | 988,501 |
+| Standalone | `rocksteady` | None | 984,462 |
+| Core | `rocksteady-core` | None | 726,141 |
+| Core and Intl | `rocksteady-intl` | Core, time | 943,683 |
+| Core and Temporal | `rocksteady-temporal` | Core, time | 808,427 |
+| All components | `rocksteady-intl`, `rocksteady-temporal` | Core, time | 990,392 |
 
 These are compressed JAR sizes from the preview build. Gradle and Maven
 resolve `rocksteady-core` and the internal `rocksteady-time` once, even when
@@ -718,6 +718,26 @@ when a file declares a function without exporting it. Only names are exposed.
 Block-local bindings, nested functions and wrapper parameters are excluded.
 Use `realm.nativeContext().has(exports, "name")` on an object to distinguish
 a missing export from one explicitly set to `undefined`.
+
+For a program with an entry point, resolve it once in the loading realm.
+
+```java
+var module = realm.loadCommonJS("order.cjs");
+var main = realm.entryPoint(module, "main");
+if (main.isCallable()) {
+    Object result = realm.await(main.call(39));
+}
+```
+
+`entryPoint` selects a `default` property marked by `__esModule === true`,
+then the named member, then a directly exported function. An explicit
+non-callable member takes precedence over the direct function. Use
+`isPresent()` to distinguish an absent entry from an explicit `undefined`.
+Property lookup follows prototypes and can run getters or proxy traps.
+The handle captures the selected value and receiver. Named and marked
+default methods see `module.exports` as `this`. A directly exported function
+receives `undefined`. Calling a non-callable entry throws `TypeError`.
+Guest exceptions propagate to Java. Resolve again to observe a replacement.
 
 `callExport` accepts the object returned by `requireMain` or a Java snapshot
 from an ES module. For CommonJS own methods the receiver is the exports

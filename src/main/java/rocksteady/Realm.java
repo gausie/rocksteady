@@ -6,7 +6,9 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.function.*;
 import rocksteady.internal.modules.CommonJS;
+import rocksteady.internal.objects.JsObject;
 import rocksteady.internal.runtime.RuntimeRealm;
+import rocksteady.internal.runtime.Values;
 import rocksteady.nativeapi.NativeContext;
 import rocksteady.nativeapi.NativeModule;
 
@@ -128,6 +130,55 @@ public final class Realm {
   public CommonJSModule loadCommonJS(String entry) {
     var loader = commonJS();
     return runtime.boundary(() -> loader.load(entry));
+  }
+
+  /**
+   * Resolve a conventional CommonJS entry once. A transpiled default marked with __esModule=true
+   * takes precedence, then the named member, then a directly exported function. Use callExport
+   * instead when the exact export name is required.
+   */
+  public EntryPoint entryPoint(CommonJSModule module, String name) {
+    Objects.requireNonNull(name);
+    return runtime.boundary(() -> new EntryPoint(runtime.importValue(module.exports()), name));
+  }
+
+  /** A snapshot of an entry and its receiver. Keep it only as long as its realm. */
+  public final class EntryPoint {
+    private final Object receiver, target;
+    private final String name;
+    private final boolean present;
+
+    private EntryPoint(Object exports, String fallback) {
+      if (exports instanceof JsObject object) {
+        boolean marked =
+            object.has("default") && Boolean.TRUE.equals(runtime.read(object, "__esModule"));
+        if (marked || object.has(fallback)) {
+          name = marked ? "default" : fallback;
+          receiver = object;
+          target = runtime.read(object, name);
+          present = true;
+          return;
+        }
+      }
+      name = fallback;
+      receiver = Engine.UNDEFINED;
+      target = exports;
+      present = isCallable();
+    }
+
+    /** True even for an explicit null or undefined export. */
+    public boolean isPresent() {
+      return present;
+    }
+
+    public boolean isCallable() {
+      return Values.typeOf(target).equals("function");
+    }
+
+    /** Invoke the captured function, or throw a guest TypeError if the entry is not callable. */
+    public Object call(Object... args) {
+      return runtime.boundary(() -> runtime.invokeExport(target, receiver, name, args));
+    }
   }
 
   /** Invoke a named export from a module result or a CommonJS exports object. */

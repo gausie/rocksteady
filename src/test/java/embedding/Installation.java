@@ -64,8 +64,30 @@ public final class Installation {
     var commands = Engine.realm().captureStack().onUnhandledRejection(rejections::add).build();
     var key = new NativeContext.Key<String>();
     commands.nativeContext().bind(key, "isolated");
-    commands.nativeGlobals(NativeModule.builder().function("state", (c, a) -> c.get(key)).build());
+    var library = NativeModule.builder().function("state", (c, a) -> c.get(key)).build();
+    commands.nativeGlobals(library);
     check(commands.evaluate("state() === 'isolated'", "command"), "native state");
+    var builder =
+        Engine.realm()
+            .commonJS()
+            .modules(
+                id ->
+                    """
+        exports.__esModule = true;
+        exports.n = 0;
+        exports.default = function() { return state() + ++this.n; };
+        """)
+            .moduleCache(new ModuleCache(2, 1024));
+    var a = builder.build().nativeGlobals(library);
+    var b = builder.build().nativeGlobals(library);
+    a.nativeContext().bind(key, "a");
+    b.nativeContext().bind(key, "b");
+    var first = a.entryPoint(a.loadCommonJS("entry"), "main");
+    var second = b.entryPoint(b.loadCommonJS("entry"), "main");
+    check(first.isPresent() && first.isCallable(), "marked default entry");
+    check(
+        "a1".equals(first.call()) && "b1".equals(second.call()) && "a2".equals(first.call()),
+        "per-realm entry receiver and state");
     var callback = commands.evaluate("new Proxy(x => x + 1, {})", "command");
     check(commands.nativeContext().call(callback, 41).equals(42d), "callable proxy");
     var data =

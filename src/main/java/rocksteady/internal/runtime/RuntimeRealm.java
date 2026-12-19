@@ -1083,12 +1083,18 @@ public final class RuntimeRealm {
           boolean member = object.owns(name);
           boolean direct = !member && name.equals("default") && typeOf(object).equals("function");
           Object target = member ? read(object, name) : direct ? object : UNDEFINED;
-          if (!typeOf(target).equals("function"))
-            throw new GuestException("TypeError", "Expected callable export " + name);
-          Object[] args = new Object[arguments.length];
-          for (int i = 0; i < args.length; i++) args[i] = importValue(arguments[i]);
-          return invokeCallback(target, direct ? UNDEFINED : object, args);
+          return invokeExport(target, direct ? UNDEFINED : object, name, arguments);
         });
+  }
+
+  public Object invokeExport(Object target, Object receiver, String name, Object[] arguments) {
+    if (!typeOf(target).equals("function"))
+      throw new GuestException("TypeError", "Expected callable export " + name);
+    Object[] args = new Object[arguments.length];
+    for (int i = 0; i < args.length; i++) args[i] = importValue(arguments[i]);
+    if (target instanceof HostFunction host && !(target instanceof JsObject))
+      return invokeHost(host, args);
+    return invokeCallback(target, receiver, args);
   }
 
   public ModuleResolver modules() {

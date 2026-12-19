@@ -148,10 +148,91 @@ final class CommonJSChecks {
             })
         .join();
     entryIdentity();
+    entryPoints();
     cachedResolution();
     declarations();
     interop();
     paths();
+  }
+
+  private static void entryPoints() {
+    var files =
+        Map.of(
+            "named",
+                """
+            exports.value = 40;
+            let reads = 0;
+            Object.defineProperty(exports,"main",{get(){
+              ++reads;
+              return function(n) { return this.value + reads + n; };
+            }});
+            """,
+            "default",
+                """
+            exports.__esModule = true;
+            exports.main = () => 0;
+            exports.value = 40;
+            exports.default = function(n) { return this.value + n; };
+            """,
+            "direct", "module.exports = function(n) { return this === undefined ? n : -1; };",
+            "missing", "exports.default = () => 1;",
+            "declared", "exports.main = undefined;",
+            "plain", "module.exports = null;",
+            "throw", "exports.main = () => { throw new RangeError('bad input'); };",
+            "getter", "Object.defineProperty(exports, 'main', { get() { throw 'broken'; } });",
+            "proxy",
+                """
+            module.exports = new Proxy({n: 40, main(x){return this.n + x;}}, {});
+            """);
+    var realm = Engine.realm().modules(files::get).commonJS().build();
+    var named = realm.entryPoint(realm.loadCommonJS("named"), "main");
+    eq(true, named.isCallable());
+    eq(42d, named.call(1));
+    eq(43d, named.call(2));
+    var marked = realm.loadCommonJS("default");
+    eq(42d, realm.entryPoint(marked, "main").call(2));
+    eq(0d, realm.callExport(marked.exports(), "main"));
+    eq(42d, realm.entryPoint(realm.loadCommonJS("direct"), "main").call(42));
+    eq(42d, realm.entryPoint(realm.loadCommonJS("proxy"), "main").call(2));
+    var present = realm.entryPoint(realm.loadCommonJS("declared"), "main");
+    eq(true, present.isPresent());
+    eq(false, present.isCallable());
+    fails("TypeError", () -> present.call());
+    for (var file : List.of("missing", "plain")) {
+      var absent = realm.entryPoint(realm.loadCommonJS(file), "main");
+      eq(false, absent.isPresent());
+      eq(false, absent.isCallable());
+      fails("TypeError", () -> absent.call());
+    }
+    var throwing = realm.entryPoint(realm.loadCommonJS("throw"), "main");
+    fails("RangeError", () -> throwing.call());
+    try {
+      realm.entryPoint(realm.loadCommonJS("getter"), "main");
+      throw new AssertionError("swallowed a throwing export getter");
+    } catch (JsException expected) {
+      eq("broken", expected.thrownValue());
+    }
+    var other = new Realm();
+    try {
+      named.call(other.nativeContext().object(Map.of()));
+      throw new AssertionError("accepted foreign arguments");
+    } catch (IllegalArgumentException expected) {
+    }
+    java.util.concurrent.CompletableFuture.runAsync(
+            () -> {
+              try {
+                named.call(1);
+                throw new AssertionError("entry on a foreign thread");
+              } catch (IllegalStateException expected) {
+                eq("Wrong owner thread", expected.getMessage());
+              }
+            })
+        .join();
+    try {
+      other.entryPoint(marked, "main");
+      throw new AssertionError("accepted foreign module");
+    } catch (IllegalArgumentException expected) {
+    }
   }
 
   private static void cachedResolution() {
