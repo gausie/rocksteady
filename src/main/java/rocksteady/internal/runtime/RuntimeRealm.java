@@ -391,6 +391,33 @@ public final class RuntimeRealm {
         });
   }
 
+  // Keep one activation on this array walk's stack. A nested walk gets its own activation,
+  // even for the same function. Register-only functions cannot leak their local slots.
+  public Frame arrayCallback(Object fn, Object receiver) {
+    if (!(fn instanceof Closure c)
+        || c.owner != this
+        || c.classConstructor
+        || c.code.usesArguments()
+        || c.code.legacyForTests()
+        || c.code.params().size() > 3
+        || c.code.instructions().getFirst().op() != Op.LOCALS) return null;
+
+    Frame f = frame(c, NO_ARGUMENTS, Frame.DISCARD);
+    if (!c.code.arrow()) f.receiver = receiver;
+    return f;
+  }
+
+  public Object visitArray(Frame f, Object value, long index, JsObject source) {
+    int arity = f.code.params().size();
+    int base = f.code.instructions().getFirst().left();
+    if (arity >= 1) f.regs[base] = value;
+    if (arity >= 2) f.regs[base + 1] = Values.boxedNumber(index);
+    if (arity >= 3) f.regs[base + 2] = source;
+    Object result = boundary(() -> execute(f));
+    resetCall(f, base);
+    return result;
+  }
+
   public Promise resolved(Object value) {
     if (value instanceof Promise p && read(p, "constructor") == promiseConstructor) return p;
     Promise promise = new Promise();
@@ -1834,16 +1861,19 @@ public final class RuntimeRealm {
     }
   }
 
-  // Only a completed synchronous host entry can reach here. Clear every temporary,
-  // argument and result so that keeping the function cannot pin a previous call.
+  // Only keep a completed synchronous host entry after clearing its arguments and locals.
   private static void clearCall(Frame f, int base) {
+    resetCall(f, base);
+    f.callee.idleCall = f;
+  }
+
+  private static void resetCall(Frame f, int base) {
     int locals = base + f.code.params().size();
     Arrays.fill(f.regs, 0, locals, null);
     Arrays.fill(f.regs, locals, f.regs.length, EMPTY);
     f.pc = 0;
     f.result = UNDEFINED;
     f.env = f.callee.outer;
-    f.callee.idleCall = f;
   }
 
   private NumericCompiler linkedNumeric(Object function, int arity, Object x, Object y) {

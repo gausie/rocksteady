@@ -23,6 +23,7 @@ import rocksteady.internal.objects.PropertyAccessor;
 import rocksteady.internal.objects.PropertyAttributes;
 import rocksteady.internal.objects.PropertyCache.Literal;
 import rocksteady.internal.objects.Symbol;
+import rocksteady.internal.runtime.Frame;
 import rocksteady.internal.runtime.Functions.Builtin;
 import rocksteady.internal.runtime.GuestException;
 import rocksteady.internal.runtime.OptionalLibraries;
@@ -544,6 +545,8 @@ public final class ArrayBuiltins {
           case "includes", "find", "findIndex", "join" -> true;
           default -> false;
         };
+    Frame callback = null;
+    int calls = 0;
     int kept = 0;
     for (long cursor = from; cursor < end; cursor++) {
       long i = backward ? length - 1 - cursor : cursor;
@@ -573,7 +576,13 @@ public final class ArrayBuiltins {
                     ? value
                     : realm.callback(first, acc, value, Values.boxedNumber(i), source);
         default -> {
-          Object answer = realm.invokeCallback(first, second, value, Values.boxedNumber(i), source);
+          // Many predicates stop at the first element. Wait for a second visit before
+          // preparing a reusable activation, including on sparse receivers.
+          if (callback == null && ++calls == 2) callback = realm.arrayCallback(first, second);
+          Object answer =
+              callback == null
+                  ? realm.invokeCallback(first, second, value, Values.boxedNumber(i), source)
+                  : realm.visitArray(callback, value, i, source);
           switch (name) {
             case "map" -> realm.createIndex(output, i, answer);
             case "filter" -> {

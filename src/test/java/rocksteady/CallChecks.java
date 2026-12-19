@@ -30,6 +30,53 @@ final class CallChecks {
             return trace+invoke(a, Math.abs);
           })();
           """)));
+      eq(
+          "6,10",
+          realm.run(
+              Engine.compile(
+                  """
+          function sum(x, i, a) {return x ? [0,x-1,x-1].map(sum)[1]+a[i] : 0;}
+          [3,4].map(sum).join(",");
+          """)));
+      eq(
+          "5,7,9",
+          realm.run(
+              Engine.compile(
+                  """
+          [1,2,3].map(function (v,i,a) {return this.n+a[i]+i;},{n:4}).join(",");
+          """)));
+      eq(
+          "3:0:4,3:1:5",
+          realm.run(
+              Engine.compile(
+                  """
+          [4,5].map(function (v) {
+            return arguments.length+":"+arguments[1]+":"+arguments[2][arguments[1]];
+          }).join(",");
+          """)));
+      eq(
+          "4,5",
+          realm.run(
+              Engine.compile(
+                  """
+          [4,5].map(x => () => x).map(read => read()).join(",");
+          """)));
+      eq(
+          "6,4",
+          realm.run(
+              Engine.compile(
+                  """
+          new Uint8Array([3,2]).map(x => x*2).join(",");
+          """)));
+      fails(
+          "ReferenceError",
+          () ->
+              realm.run(
+                  Engine.compile(
+                      """
+          [1,2,3].map((x,i) => { if (i===2) return y; let y = x; return y; });
+          """)));
+      eq("1,2,", realm.run(Engine.compile("[1,2,3].map(x => {if(x<3)return x;}).join(',')")));
       Object left = realm.run(Engine.compile("[11,12];"));
       Object right = realm.run(Engine.compile("[21,22];"));
       Object read = realm.run(Engine.compile("(function(a,i){return a[i];});"));
