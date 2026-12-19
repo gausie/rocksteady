@@ -174,6 +174,13 @@ with `Realm`, `CompiledScript`, `CompiledModule`, `JsException`, `ExecutionMode`
 `ModuleResolver` and `Undefined`. Import native bindings from `rocksteady.nativeapi`. Callbacks receive
 `NativeContext` and `NativeArguments`. For the optional weak link, extend `NativeObject`.
 
+Treat the public Java and generated binding APIs as provisional through
+alpha. Pin the runtime and binding generator to the same version. When
+upgrading, regenerate bindings, recompile the host and run its scripts
+against the new artifacts. The public packages are `rocksteady`,
+`rocksteady.nativeapi` and the optional `rocksteady.bindings`. Internal
+packages and generated JVM classes are implementation details.
+
 ```java
 import rocksteady.Engine;
 import rocksteady.Realm;
@@ -234,7 +241,14 @@ and promise rejection handlers, run synchronous finally blocks under the
 remaining budget, and surface a `JsException` of kind `Aborted`. Replace the
 realm after this exception. Cleanup cannot suspend or suppress the abort.
 
-Each outer run or call defaults to one million instruction steps. Pass a positive limit to the Realm constructor to change it. Nested callbacks share the remaining budget. Exhaustion, excessive call depth or thread interruption retires the realm. Use a fresh realm after cancellation. Only run trusted scripts. These limits do not bound memory, compilation or blocking Java code.
+Each outer run or call defaults to one million instruction steps. Set a
+positive limit with `Engine.realm().budget(steps)`. Nested callbacks share
+the remaining budget. Exhaustion, excessive call depth or thread
+interruption retires the realm. Use a fresh realm after cancellation.
+
+Only run trusted scripts. The execution budget does not bound memory,
+compilation or blocking Java code. For hard resource limits, run scripts in
+a separate process with an external deadline and memory limit.
 
 ### Numeric Java bindings
 
@@ -309,6 +323,27 @@ realm.nativeGlobals(library);
 Keys use object identity and bind once in each realm. The context keeps
 the bound value alive for the realm's lifetime. Use this for the host
 session or services. Use `wrap` for individual objects handed to JavaScript.
+
+### Running independent requests
+
+[ScriptHost.java](examples/ScriptHost.java) runs the same CommonJS file for
+two shopping carts. Both invocations share a `ModuleCache`, a native module
+and a host type. Each invocation creates a realm and binds its own cart.
+The guest calls a Java function, which calls a guest callback for each item.
+The entry point returns a promise. The example prints `42` and `7` because
+the second invocation starts with a fresh module.
+
+From a preview distribution, run the example with Java 25.
+
+```sh
+java --class-path 'lib/*' examples/ScriptHost.java
+```
+
+Release references to a finished realm, its guest handles and its callbacks
+together. Retaining a guest function can also keep its globals and host
+session alive. To run requests concurrently, create each realm on the
+thread that will execute it. Callbacks shared by multiple realms should use
+immutable definitions or synchronize access to any shared mutable state.
 
 ### Reentering JavaScript
 

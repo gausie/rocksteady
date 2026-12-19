@@ -174,10 +174,11 @@ with tempfile.TemporaryDirectory() as tmp:
     verify(['sh','bin/rocksteady','examples/counter.js'],'41\n42\n43')
     verify(['sh','bin/rocksteady'],'42','Promise.resolve(42).then(print); undefined;')
     verify(['java','--class-path','lib/*','examples/Embed.java'],'42')
+    verify(['java','--class-path','lib/*','examples/ScriptHost.java'],'42\n7')
     lines.extend(['', '## Local preview checks', '',
                   'All five installations passed in fresh JVMs with Gradle module metadata and again with Maven POMs.',
                   'The standalone JAR, installed CLI, ZIP and JDK startup cache ran the JS and TS invoices.',
-                  'The ZIP also passed the Java embedding, counter and standard input examples.'])
+                  'The ZIP also passed the Java embedding, isolated script host, counter and standard input examples.'])
     report.write_text('\n'.join(lines)+'\n')
     with zipfile.ZipFile(archive,'a') as bundle:
         bundle.write(report,archive.stem+'/QUALIFICATION.md')

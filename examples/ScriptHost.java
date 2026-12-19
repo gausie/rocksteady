@@ -1,0 +1,58 @@
+import java.util.List;
+import java.util.Map;
+import rocksteady.Engine;
+import rocksteady.ModuleCache;
+import rocksteady.nativeapi.NativeContext;
+import rocksteady.nativeapi.NativeModule;
+import rocksteady.nativeapi.NativeType;
+
+/** Share code and native definitions across invocations. Each request has fresh guest state. */
+class ScriptHost {
+  record Item(int price) {}
+
+  private static final NativeContext.Key<List<Item>> CART = new NativeContext.Key<>();
+  private static final NativeType<Item> ITEM =
+      NativeType.<Item>builder("Item")
+          .sealed()
+          .property("price", (item, context, args) -> item.price())
+          .build();
+  private static final NativeModule SHOP =
+      NativeModule.builder()
+          .type(ITEM)
+          .function(
+              "forEachItem",
+              1,
+              (context, args) -> {
+                Object visit = args.get(0);
+                for (Item item : context.get(CART)) {
+                  context.call(visit, context.wrap(ITEM, item));
+                }
+                return Engine.UNDEFINED;
+              })
+          .build();
+  private static final ModuleCache CODE = new ModuleCache(16, 256 * 1024);
+  private static final Map<String, String> FILES =
+      Map.of(
+          "cart.cjs",
+          """
+          const {forEachItem} = require('shop');
+          let total = 0;
+          exports.main = async () => {
+            forEachItem(item => { total += item.price; });
+            return total;
+          };
+          """);
+
+  static Object run(List<Item> items) {
+    var realm = Engine.realm().modules(FILES::get).moduleCache(CODE).commonJS().build();
+    realm.nativeContext().bind(CART, List.copyOf(items));
+    realm.nativeModule("shop", SHOP);
+    var entry = realm.requireMain("cart.cjs");
+    return realm.await(realm.callExport(entry, "main"));
+  }
+
+  public static void main(String[] args) {
+    System.out.println(Engine.display(run(List.of(new Item(12), new Item(30)))));
+    System.out.println(Engine.display(run(List.of(new Item(7)))));
+  }
+}
