@@ -767,6 +767,12 @@ includes Maven Central, remote staging, uploads and automated publishing.
 A roadmap item, a green check or a release request without that explicit
 approval authorizes local verification only.
 
+This checkout has no project-wide license file. The Unicode notice
+in the standalone, core, time and Intl JARs covers data used by the engine.
+The [third-party script fixtures](src/test/compat/README.md) and their
+licenses stay in the test tree. Review the project license and notices
+before distributing a release.
+
 After measuring HEAD, run `tools/qualify --preview` to build two local ZIPs
 from that commit in `build/qualification`. The first contains the standalone
 CLI, examples, coverage checklist, measurements and Test262 evidence. The
@@ -795,6 +801,9 @@ A successful preview does not imply a passing release gate.
 
 `./gradlew check` runs the engine checks including isolation, recursive calls, lexical errors, host reentry, cancellation and the order evaluator. It includes `verifyInstallations`, which checks each row of the [distribution table](#choose-a-distribution) on the classpath and from a named consumer on the module path. The named consumer also verifies that JPMS blocks access to internal runtime classes. These checks cover host bindings, JSON imports, TypeScript, shadow and worker realms, and the behavior of omitted libraries.
 
+The optional [cross-engine checks](COVERAGE.md#cross-engine-checks) compare
+strict scripts and modules with local V8 and SpiderMonkey installations.
+
 To run seven upstream block-local let and const initialization cases, fetch the pinned Test262 checkout once.
 
 ```sh
@@ -812,7 +821,7 @@ The smoke tests run upstream assert.js and sta.js. They also verify that failed 
 
 `./gradlew verifyNativeLifetime` runs two million temporary date constructions per binding in one 32 MiB JVM heap. It runs as part of `check`. Run `./gradlew benchmarkNativeDate` for the [public NativeType comparison](LIBRARY_BENCHMARKS.md#public-native-date) alone. The tracked benchmarks include it on every commit. The Date workloads compare construction, repeated methods and allocations for plain Java classes, `NativeObject` and core `Date`.
 
-The `3x5-jvm` protocol adds the extra modes. Warm timings exclude compilation. The Git note also records one parse, run and typed bind sample per workload per fork under `bind_ns` in an already running JVM. Tiny workloads with alternating inputs are sensitive to inlining and constant folding. Retained memory and general application performance remain unmeasured.
+The `3x5-jvm` protocol adds the extra modes. Warm timings exclude compilation. The Git note also records one parse, run and typed bind sample per workload per fork under `bind_ns` in an already running JVM. Tiny workloads with alternating inputs are sensitive to inlining and constant folding. The [embedding checks](COVERAGE.md#embedding-checks) measure retained memory and application workloads separately.
 
 Run `./gradlew classes && tools/file-benchmarks` to measure the two invoice files. Each commit measures six fresh Java processes per language and cache state, including process startup, file I/O, parsing, compilation, execution, output validation and exit. The report gives medians in milliseconds. The cache can cost more than regeneration on small scripts. The benchmark uses the Java executable on PATH and the compiled class directory.
 

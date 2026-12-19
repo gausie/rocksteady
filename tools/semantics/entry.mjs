@@ -1,0 +1,20 @@
+import * as state from "./counter.mjs";
+import {value, increment, token} from "./view.mjs";
+const checks = {moduleReceiver: this === undefined};
+checks.initial = [value, state.value, state.fromCycle()];
+increment();
+checks.live = [value, state.value, state.fromCycle(), token === state.token];
+checks.namespace = [Object.getPrototypeOf(state) === null, Object.keys(state)];
+try { state.value = 100; } catch (e) { checks.readOnly = e instanceof TypeError; }
+const order = [];
+const first = Promise.resolve().then(() => order.push("job"));
+order.push("before");
+await first;
+order.push("after");
+checks.topLevelAwait = order;
+const again = await import("./counter.mjs");
+checks.dynamic = [again === state, again.increment(), value, state.fromCycle()];
+checks.alias = (await import("././counter.mjs")) === state;
+const nested = await Promise.all([await Promise.resolve(10), Promise.resolve(32)]);
+checks.total = nested.reduce((x, y) => x + y);
+recordResult(JSON.stringify({module: checks}));
