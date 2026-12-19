@@ -177,6 +177,7 @@ public abstract sealed class NativeModule {
   }
 
   private static Object invoke(NativeContext ctx, Object[] args, Function body) {
+    var previous = ctx.realm.beforeCallback();
     try {
       return ctx.realm.importValue(body.call(ctx, new NativeArguments(ctx, args)));
     } catch (Exception ex) {
@@ -184,6 +185,7 @@ public abstract sealed class NativeModule {
     } finally {
       // Keep input wrappers alive if the callback unwraps them and later re-exports a payload.
       Reference.reachabilityFence(args);
+      ctx.realm.afterCallback(previous);
     }
   }
 

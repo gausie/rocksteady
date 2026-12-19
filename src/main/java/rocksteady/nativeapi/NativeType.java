@@ -205,7 +205,7 @@ public final class NativeType<T> {
                   if (args.length != type.arity)
                     throw ctx.typeError("Invalid constructor arguments");
                   try {
-                    return wrap(type.factory.create(ctx, new NativeArguments(ctx, args)));
+                    return wrap(construct(ctx, args));
                   } catch (Exception ex) {
                     throw NativeModule.translate(ex);
                   } finally {
@@ -225,10 +225,13 @@ public final class NativeType<T> {
                           "get " + name,
                           0,
                           (receiver, args) -> {
+                            var previous = ctx.realm.beforeCallback();
                             try {
                               return ctx.realm.importValue(getter.get(ctx, type));
                             } catch (Exception e) {
                               throw NativeModule.translate(e);
+                            } finally {
+                              ctx.realm.afterCallback(previous);
                             }
                           }),
                       null)));
@@ -266,8 +269,18 @@ public final class NativeType<T> {
                               (self, args) -> call(ctx, self, args, property.setter)))));
     }
 
+    private T construct(NativeContext ctx, Object[] args) throws Exception {
+      var previous = ctx.realm.beforeCallback();
+      try {
+        return type.factory.create(ctx, new NativeArguments(ctx, args));
+      } finally {
+        ctx.realm.afterCallback(previous);
+      }
+    }
+
     private Object call(NativeContext ctx, Object self, Object[] args, Method<T> body) {
       T host = type.unwrap(ctx, self);
+      var previous = ctx.realm.beforeCallback();
       try {
         return ctx.realm.importValue(body.call(host, ctx, new NativeArguments(ctx, args)));
       } catch (Exception ex) {
@@ -276,6 +289,7 @@ public final class NativeType<T> {
         // The callback may re-enter JS and rewrap the receiver after unwrapping it.
         Reference.reachabilityFence(self);
         Reference.reachabilityFence(args);
+        ctx.realm.afterCallback(previous);
       }
     }
 

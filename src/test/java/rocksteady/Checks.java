@@ -8,7 +8,6 @@ import rocksteady.StrictProfile.Run;
 import rocksteady.internal.bytecode.BytecodeLinkageChecks;
 import rocksteady.internal.compiler.LexerChecks;
 import rocksteady.internal.compiler.ScriptCompiler;
-import rocksteady.internal.runtime.GuestException;
 
 public class Checks {
   static void eq(Object expected, Object actual) {
@@ -19,7 +18,7 @@ public class Checks {
   static void fails(String kind, Runnable action) {
     try {
       action.run();
-    } catch (GuestException e) {
+    } catch (JsException e) {
       eq(kind, e.kind);
       return;
     }

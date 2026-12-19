@@ -64,7 +64,16 @@ public final class Installation {
     var commands = Engine.realm().captureStack().onUnhandledRejection(rejections::add).build();
     var key = new NativeContext.Key<String>();
     commands.nativeContext().bind(key, "isolated");
-    var library = NativeModule.builder().function("state", (c, a) -> c.get(key)).build();
+    var library =
+        NativeModule.builder()
+            .function("state", (c, a) -> c.get(key))
+            .function("visit", (c, a) -> c.call(a.get(0)))
+            .function(
+                "stop",
+                (c, a) -> {
+                  throw c.abort("done");
+                })
+            .build();
     commands.nativeGlobals(library);
     check(commands.evaluate("state() === 'isolated'", "command"), "native state");
     var builder =
@@ -75,7 +84,13 @@ public final class Installation {
                     """
         exports.__esModule = true;
         exports.n = 0;
-        exports.default = function() { return state() + ++this.n; };
+        exports.default = function() {
+          return visit(() => {
+            if (state() === "stop") stop();
+            if (state() === "fail") throw new TypeError("guest error");
+            return state() + ++this.n;
+          });
+        };
         """)
             .moduleCache(new ModuleCache(2, 1024));
     var a = builder.build().nativeGlobals(library);
@@ -99,21 +114,28 @@ public final class Installation {
     check(commands.await(result).equals(42d), "command result");
     var stack = commands.nativeContext().stackTrace(rejections.getFirst());
     check(stack.getFirst().source().equals("command"), "guest trace");
-    var stop = Engine.realm().interruptWhen(() -> false).build();
-    stop.nativeGlobals(
-        NativeModule.builder()
-            .function(
-                "stop",
-                (ctx, values) -> {
-                  throw ctx.abort("done");
-                })
-            .build());
-    try {
-      stop.evaluate("try { stop() } catch {}", "command");
-      throw new AssertionError("missed abort");
-    } catch (rocksteady.JsException e) {
-      check(e.kind.equals("Aborted") && e.detail().equals("done"), "host abort");
+    for (String action : List.of("stop", "fail")) {
+      var instance = builder.build().nativeGlobals(library);
+      instance.nativeContext().bind(key, action);
+      try {
+        instance.entryPoint(instance.loadCommonJS("entry"), "main").call();
+        throw new AssertionError("missed " + action);
+      } catch (rocksteady.JsException e) {
+        if (action.equals("stop"))
+          check(e.kind.equals("Aborted") && e.detail().equals("done"), "nested host abort");
+        else
+          check(
+              e.hasThrownValue()
+                  && Engine.display(e.thrownValue()).equals("TypeError: guest error"),
+              "guest throw");
+      }
     }
+    check("b2".equals(second.call()), "unaffected realm after nested abort");
+    var fresh = builder.build().nativeGlobals(library);
+    fresh.nativeContext().bind(key, "new");
+    check(
+        "new1".equals(fresh.entryPoint(fresh.loadCommonJS("entry"), "main").call()),
+        "fresh realm after nested abort");
     // Exercise hidden classes and invokedynamic from a named consumer as well as the classpath.
     var eager = new Realm(1_000_000, ExecutionMode.EAGER);
     eager.exportDouble("doubleIt", x -> 2 * x);

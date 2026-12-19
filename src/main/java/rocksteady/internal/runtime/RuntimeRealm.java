@@ -138,15 +138,39 @@ public final class RuntimeRealm {
     if (left < 0 || retired || Thread.currentThread().isInterrupted()) cancel();
     remaining = Math.min(8192, left);
     reserve = left - remaining;
-    if (interrupted.getAsBoolean()) {
-      finishPolling();
-      throw new HostAbort("Execution interrupted", stackTrace());
-    }
+    pollInterrupt();
   }
 
-  private void finishPolling() {
-    remaining += reserve;
-    reserve = 0;
+  private HostAbort aborting;
+
+  private void pollInterrupt() {
+    if (interrupted != null && interrupted.getAsBoolean())
+      throw unwindAbort(new HostAbort("Execution interrupted", stackTrace()));
+  }
+
+  // Keep the original stop through synchronous finally blocks, including callbacks that
+  // reenter this realm. Cleanup still spends the remaining budget.
+  private HostAbort unwindAbort(HostAbort signal) {
+    if (aborting == null) {
+      aborting = signal;
+      interrupted = null;
+      remaining += reserve;
+      reserve = 0;
+    }
+    return aborting;
+  }
+
+  public HostAbort beforeCallback() {
+    pollInterrupt();
+    return aborting;
+  }
+
+  public void afterCallback(HostAbort previous) {
+    // A Java handler may have caught a nested JsException and supplied a fallback
+    // or a different error. A callback entered during cleanup can return normally.
+    if (retired) return;
+    if (aborting != previous) throw aborting;
+    pollInterrupt();
   }
 
   public void inheritSteps(RuntimeRealm source) {
@@ -382,7 +406,7 @@ public final class RuntimeRealm {
     if (fn instanceof JsProxy proxy)
       return boundary(() -> proxy.invoke(this, receiver, args, false, proxy));
     if (fn instanceof Builtin nativeFn) return boundary(() -> nativeFn.body.apply(receiver, args));
-    if (fn instanceof HostFunction h) return importValue(h.invoke(args));
+    if (fn instanceof HostFunction h) return invokeHost(h, args);
     return boundary(
         () -> {
           Frame called = frame(fn, args, Frame.DISCARD);
@@ -1260,7 +1284,20 @@ public final class RuntimeRealm {
   }
 
   public void exportDouble(String name, DoubleUnaryOperator callback) {
-    export(name, new NumericHost(callback));
+    // Specialized numeric bytecode calls NumericHost directly, bypassing invokeHost.
+    Objects.requireNonNull(callback);
+    DoubleUnaryOperator target = callback;
+    if (interrupted != null)
+      target =
+          x -> {
+            var previous = beforeCallback();
+            try {
+              return callback.applyAsDouble(x);
+            } finally {
+              afterCallback(previous);
+            }
+          };
+    export(name, new NumericHost(target));
   }
 
   public Map<String, Symbol> symbolRegistry;
@@ -1499,11 +1536,15 @@ public final class RuntimeRealm {
       check();
       return v;
     } catch (HostAbort abort) {
-      if (nesting == 1) retire();
-      throw abort;
+      throw propagateAbort(abort);
     } finally {
       nesting--;
     }
+  }
+
+  private HostAbort propagateAbort(HostAbort signal) {
+    if (nesting == 1) retire();
+    return unwindAbort(signal);
   }
 
   private void retire() {
@@ -1885,8 +1926,7 @@ public final class RuntimeRealm {
       clearCall(f, base);
       return result;
     } catch (HostAbort abort) {
-      if (nesting == 1) retire();
-      throw abort;
+      throw propagateAbort(abort);
     } finally {
       nesting--;
     }
@@ -2035,8 +2075,7 @@ public final class RuntimeRealm {
       check();
       return value;
     } catch (HostAbort abort) {
-      if (nesting == 1) retire();
-      throw abort;
+      throw propagateAbort(abort);
     } finally {
       nesting--;
     }
@@ -2053,12 +2092,17 @@ public final class RuntimeRealm {
   }
 
   Object invokeHost(HostFunction h, Object... args) {
+    if (h instanceof NumericHost || h instanceof ErrorConstructor)
+      return importValue(h.invoke(args));
+    var previous = beforeCallback();
     try {
       return importValue(h.invoke(args));
     } catch (GuestException | HostAbort e) {
       throw e;
     } catch (RuntimeException ex) {
       throw new GuestException("HostError", ex.toString());
+    } finally {
+      afterCallback(previous);
     }
   }
 
@@ -3563,7 +3607,7 @@ public final class RuntimeRealm {
 
       } catch (GuestException | HostAbort e) {
         if (e.kind.equals("Cancelled")) throw e;
-        if (e instanceof HostAbort) finishPolling();
+        if (e instanceof HostAbort abort) unwindAbort(abort);
         if (trace != null && e instanceof GuestException guest && guest.frames().isEmpty())
           guest.capture(stackTrace());
         JsException pending = e;

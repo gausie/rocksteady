@@ -59,9 +59,10 @@ public final class Realm {
     }
 
     /**
-     * Poll a host stop condition on the realm thread at the first step and periodically thereafter.
-     * A true result initiates an uncatchable abort with synchronous cleanup. The predicate should
-     * only read host state.
+     * Poll a host stop condition on the realm thread at the first step, periodically thereafter,
+     * and when entering and leaving host functions and native type callbacks. A true result starts
+     * an uncatchable abort. Polling stops during synchronous cleanup. Keep the predicate fast and
+     * do not run guest code from it.
      */
     public Builder interruptWhen(BooleanSupplier interrupted) {
       this.interrupted = Objects.requireNonNull(interrupted);

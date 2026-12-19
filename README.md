@@ -78,11 +78,11 @@ components. Combining them duplicates the engine packages.
 
 | Features | Declare | Additional runtime dependencies | Installed bytes |
 | --- | --- | --- | ---: |
-| Standalone | `rocksteady` | None | 984,673 |
-| Core | `rocksteady-core` | None | 726,352 |
-| Core and Intl | `rocksteady-intl` | Core, time | 943,894 |
-| Core and Temporal | `rocksteady-temporal` | Core, time | 808,638 |
-| All components | `rocksteady-intl`, `rocksteady-temporal` | Core, time | 990,603 |
+| Standalone | `rocksteady` | None | 985,607 |
+| Core | `rocksteady-core` | None | 727,286 |
+| Core and Intl | `rocksteady-intl` | Core, time | 944,828 |
+| Core and Temporal | `rocksteady-temporal` | Core, time | 809,572 |
+| All components | `rocksteady-intl`, `rocksteady-temporal` | Core, time | 991,537 |
 
 These are compressed JAR sizes from the preview build. Gradle and Maven
 resolve `rocksteady-core` and the internal `rocksteady-time` once, even when
@@ -243,11 +243,17 @@ sites when stack capture is enabled.
 
 To support a Stop button, build with `.interruptWhen(stopRequested::get)`
 using an `AtomicBoolean`. The realm polls the predicate on its own thread
-at the first step and about every 8,192 steps. A native callback can also
+at the first step, about every 8,192 steps and when entering and leaving
+exported functions, native methods, constructors and accessors. Keep it
+cheap and avoid calling JavaScript from it. A native callback can also
 `throw context.abort("Stopped")`. Both paths bypass guest catch clauses
 and promise rejection handlers, run synchronous finally blocks under the
 remaining budget, and surface a `JsException` of kind `Aborted`. Replace the
-realm after this exception. Cleanup cannot suspend or suppress the abort.
+realm after this exception. Polling pauses during cleanup so a `finally`
+block can still call the host. Cleanup cannot suspend or suppress the abort.
+A callback that catches a `JsException` from a nested call should rethrow
+aborts. Returning a fallback or translating the error cannot resume the
+interrupted script.
 
 Each outer run or call defaults to one million instruction steps. Set a
 positive limit with `Engine.realm().budget(steps)`. Nested callbacks share
