@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Audit HEAD and optionally produce a local preview from the committed sources."""
+"""Audit HEAD and build local previews only.
+
+Maven publishing, remote staging, uploads and release automation require the user's
+prior explicit approval. Qualification never performs them."""
 import argparse
 from collections import Counter
 import gzip
@@ -111,10 +114,10 @@ with tempfile.TemporaryDirectory() as tmp:
         if git('-C','test262','rev-parse','HEAD') != summary['test262'] or git('-C','test262','status','--porcelain'):
             raise SystemExit('Expected a clean Test262 checkout at ' + summary['test262'])
         (project/'test262').symlink_to(Path('test262').resolve())
-    tasks = ['check','installDist','distZip','publish','jarSizes']
+    tasks = ['check','installDist','distZip','localPreviewRepository','jarSizes']
     if args.verify_modes:
         tasks.extend(['conformance','verifyGeneric','verifyEager','verifyComponents','verifyReduced'])
-    subprocess.run(['./gradlew','-q',*tasks],cwd=tmp,check=True)
+    subprocess.run(['./gradlew','--offline','-q',*tasks],cwd=tmp,check=True)
     build = project/'build'
     if json.loads((build/'jar-sizes.json').read_text()) != jars:
         raise SystemExit('Rebuilt JAR sizes differ from the tracked sizes')

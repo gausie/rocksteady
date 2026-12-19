@@ -118,9 +118,10 @@ java --module-path build/libs --module org.rocksteady/rocksteady.cli.Main exampl
 
 ### Local Gradle and Maven consumers
 
-Run `./gradlew publish` in this checkout to create a local Maven repository
-under `build/repository`. The examples use that directory and do not require
-a public release. Replace the absolute path with your checkout's location.
+Run `./gradlew localPreviewRepository` in this checkout. It copies the
+JARs, POMs and Gradle metadata into `build/repository` for local testing.
+It runs no publishing tasks and does not write to `~/.m2`. Replace the
+absolute path in the examples with your checkout's location.
 
 A Gradle application can add Intl to core with one dependency.
 
@@ -728,6 +729,11 @@ separately.
 
 ## Local preview and release gate
 
+**Maven publication requires the user's prior explicit approval.** This
+includes Maven Central, remote staging, uploads and automated publishing.
+A roadmap item, a green check or a release request without that explicit
+approval authorizes local verification only.
+
 After measuring HEAD, run `tools/qualify --preview` to build two local ZIPs
 from that commit in `build/qualification`. The first contains the standalone
 CLI, examples, coverage checklist, measurements and Test262 evidence. The
@@ -739,9 +745,9 @@ qualification report. No artifacts are uploaded.
 The preview checks the installed CLI, ZIP, standalone JAR and JDK startup
 cache with both JS and TS, then runs Java and stdin examples. It also runs
 `tools/verify-distributions` to inspect JARs, reject broken installations
-and build five isolated consumer projects twice, once per metadata format.
-To run just the publication checks on local changes, use
-`./gradlew publish jarSizes && tools/verify-distributions`.
+and build five isolated consumer projects with Gradle module metadata,
+Maven POMs and a composite build. To check the local artifacts, run
+`./gradlew localPreviewRepository jarSizes && tools/verify-distributions`.
 
 Use `tools/qualify --preview --verify-modes` with the pinned Test262 checkout
 for seven full runs. It compares four complete runtimes with the tracked

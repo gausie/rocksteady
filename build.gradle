@@ -51,10 +51,24 @@ allprojects {
         publications {
             mavenJava(MavenPublication) { from components.java }
         }
-        repositories {
-            maven {
-                name = 'preview'
-                url = rootProject.layout.buildDirectory.dir('repository')
+    }
+}
+
+// Verification only. No publishing destinations are configured. Maven publication, staging,
+// uploads or automation require the user's prior explicit approval for the proposed release.
+tasks.register('localPreviewRepository', Sync) {
+    group = 'build'
+    description = 'Assemble a file repository under build/ from the six local JARs and their metadata.'
+    into layout.buildDirectory.dir('repository')
+    allprojects.each { part ->
+        def base = "${part.name}-${part.version}"
+        into("${part.group.toString().replace('.', '/')}/${part.name}/${part.version}") {
+            from part.tasks.named('jar')
+            from(part.tasks.named('generatePomFileForMavenJavaPublication')) {
+                rename { "${base}.pom" }
+            }
+            from(part.tasks.named('generateMetadataFileForMavenJavaPublication')) {
+                rename { "${base}.module" }
             }
         }
     }

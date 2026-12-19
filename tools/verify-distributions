@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the local publications, then build clean consumers using each metadata format."""
+"""Check the local preview artifacts, then build clean consumers using each metadata format."""
 import json
 import os
 from pathlib import Path
@@ -13,7 +13,7 @@ repository = root / 'build/repository'
 group = repository / 'org/rocksteady'
 size_file = root / 'build/jar-sizes.json'
 if not size_file.exists() or not (group / 'rocksteady').is_dir():
-    raise SystemExit('Run ./gradlew publish jarSizes before checking the local repository.')
+    raise SystemExit('Run ./gradlew localPreviewRepository jarSizes before checking the local repository.')
 sizes = json.loads(size_file.read_text())
 profiles = {
     'standalone': ['rocksteady'],
@@ -25,7 +25,7 @@ profiles = {
 names = ['rocksteady', *profiles['both'], 'rocksteady-bindings']
 versions = [p.name for p in (group / 'rocksteady').iterdir() if p.is_dir()]
 if len(versions) != 1:
-    raise SystemExit('Expected one clean preview repository. Run ./gradlew clean publish jarSizes.')
+    raise SystemExit('Expected one clean preview repository. Run ./gradlew localPreviewRepository jarSizes.')
 release = versions[0]
 jars = {name: group / name / release / f'{name}-{release}.jar' for name in names}
 
@@ -61,12 +61,12 @@ def consumer(metadata):
 
 
 def inspect():
-    require(set(repository.rglob('*.jar')) == set(jars.values()), 'Unexpected or missing published JARs')
+    require(set(repository.rglob('*.jar')) == set(jars.values()), 'Unexpected or missing preview JARs')
     require((root / 'build/libs' / jars['rocksteady'].name).read_bytes() == jars['rocksteady'].read_bytes(),
-            'Published standalone JAR differs from the CLI build')
+            'Preview standalone JAR differs from the CLI build')
     actual = {name: jar.stat().st_size for name, jar in jars.items()}
     require(actual == sizes['artifacts'] and actual['rocksteady'] == sizes['Rocksteady'],
-            'Published JARs do not match jarSizes')
+            'Preview JARs do not match jarSizes')
     for profile, members in profiles.items():
         require(sum(actual[n] for n in members) == sizes['installations'][profile],
                 'Incorrect JAR total for ' + profile)
