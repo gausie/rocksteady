@@ -233,6 +233,10 @@ fulfilled values and throws `JsException` for rejections. Check
 The host may drive external events and try again. To report other unhandled
 rejections once per checkpoint, build the realm with
 `Engine.realm().onUnhandledRejection(reasons::add).build()`. This is opt-in.
+Each realm owns its pending rejections. A second command in another realm
+can finish while the first is inside a Java callback. The first script
+can still catch its rejection before its own checkpoint. Use a separate
+handler per realm to keep each command's diagnostics together.
 
 For diagnostics, use `Engine.display(reason)` for a rejection or a thrown
 value. An Error shows its intrinsic kind and any own string message. This

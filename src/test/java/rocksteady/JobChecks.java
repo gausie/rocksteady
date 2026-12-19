@@ -4,6 +4,7 @@ import static rocksteady.Checks.eq;
 import static rocksteady.Checks.fails;
 
 import java.util.*;
+import java.util.concurrent.CompletableFuture;
 
 final class JobChecks {
   static void run() {
@@ -66,5 +67,37 @@ final class JobChecks {
     realm.run(Engine.compile("Promise.reject(null); Promise.reject(undefined)"));
     realm.drainJobs();
     eq(Arrays.asList(null, Engine.UNDEFINED), unhandled);
+    independentRejections();
+  }
+
+  // Another command can finish before the first script has attached its catch handler.
+  private static void independentRejections() {
+    var reports = new ArrayList<>();
+    var first = Engine.realm().onUnhandledRejection(reports::add).build();
+    first.export(
+        "otherCommand", args -> CompletableFuture.supplyAsync(JobChecks::otherCommand).join());
+    var result =
+        first.evaluate(
+            """
+            const pending = Promise.reject('handled');
+            Promise.reject('A');
+            const value = otherCommand();
+            pending.catch(() => {});
+            value
+            """,
+            "a.js");
+    eq(List.of(), reports);
+    eq(22d, first.await(result));
+    eq(List.of("A"), reports);
+    first.drainJobs();
+    eq(List.of("A"), reports);
+  }
+
+  private static Object otherCommand() {
+    var reports = new ArrayList<>();
+    var second = Engine.realm().onUnhandledRejection(reports::add).build();
+    var result = second.await(second.evaluate("Promise.reject('B'); 22", "b.js"));
+    eq(List.of("B"), reports);
+    return result;
   }
 }
