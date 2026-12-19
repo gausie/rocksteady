@@ -1013,6 +1013,7 @@ public class Checks {
             "Temporal.PlainDate.from({year:5784,monthCode:'M05L',day:30,calendar:'hebrew'}).until({year:5785,monthCode:'M06',day:29,calendar:'hebrew'},{largestUnit:'year'}).toString();"));
     fileChecks();
     typedCalls();
+    SpecializationChecks.run();
     // Exercise a jump spanning several generated methods in both directions.
     eq(200d, eval("let total=0;while(total<200){" + "total=total+1;".repeat(100) + "}total;"));
     var eager = new Realm(1000, ExecutionMode.EAGER);
