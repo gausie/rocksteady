@@ -78,11 +78,11 @@ components. Combining them duplicates the engine packages.
 
 | Features | Declare | Additional runtime dependencies | Installed bytes |
 | --- | --- | --- | ---: |
-| Standalone | `rocksteady` | None | 979,670 |
-| Core | `rocksteady-core` | None | 721,349 |
-| Core and Intl | `rocksteady-intl` | Core, time | 938,891 |
-| Core and Temporal | `rocksteady-temporal` | Core, time | 803,635 |
-| All components | `rocksteady-intl`, `rocksteady-temporal` | Core, time | 985,600 |
+| Standalone | `rocksteady` | None | 979,805 |
+| Core | `rocksteady-core` | None | 721,484 |
+| Core and Intl | `rocksteady-intl` | Core, time | 939,026 |
+| Core and Temporal | `rocksteady-temporal` | Core, time | 803,770 |
+| All components | `rocksteady-intl`, `rocksteady-temporal` | Core, time | 985,735 |
 
 These are compressed JAR sizes from the preview build. Gradle and Maven
 resolve `rocksteady-core` and the internal `rocksteady-time` once, even when

@@ -17,6 +17,7 @@ import rocksteady.nativeapi.NativeModule;
 public final class CommonJS {
   private final RuntimeRealm realm;
   private final ModuleGraph graph;
+  private Request lastEntry;
 
   private record Loaded(JsObject module, Set<String> declaredNames) {}
 
@@ -46,17 +47,32 @@ public final class CommonJS {
 
   private Resolution resolve(String referrer, String specifier) {
     realm.tick();
-    var kind = referrer == null ? Kind.REQUIRE_MAIN : Kind.REQUIRE;
-    return graph.resolve(new Request(referrer, specifier, kind, Map.of()));
+    if (referrer != null)
+      return graph.resolve(new Request(referrer, specifier, Kind.REQUIRE, Map.of()));
+    // Only the immutable request is reusable. Resolution and access checks run every time.
+    var request = lastEntry;
+    if (request == null || request.specifier() != specifier)
+      request = new Request(null, specifier, Kind.REQUIRE_MAIN, Map.of());
+    var input = graph.resolve(request);
+    lastEntry = request;
+    return input;
   }
 
   private Object require(Resolution input, JsObject entry) {
+    // Resolve and check access on every request. An explicit native module takes
+    // precedence even if an earlier resolution of this id returned JavaScript.
+    if (input.module() == null) {
+      var cached = modules.get(input.id());
+      if (cached != null) return realm.read(cached.module, "exports");
+    }
+    return instantiate(input, entry);
+  }
+
+  private Object instantiate(Resolution input, JsObject entry) {
     String id = input.id();
     if (input.module() != null || id.endsWith(".mjs") || id.endsWith(".mts"))
       return graph.requireSync(input).namespace();
     if (id.endsWith(".json")) return graph.dataModule(input, "json").exports.get("default").get();
-    var cached = modules.get(id);
-    if (cached != null) return realm.read(cached.module, "exports");
     if (id.endsWith(".tsx") || id.endsWith(".d.ts"))
       throw new GuestException("SyntaxError", "Unsupported TypeScript file " + id);
     var wrapper =

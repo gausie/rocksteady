@@ -148,9 +148,49 @@ final class CommonJSChecks {
             })
         .join();
     entryIdentity();
+    cachedResolution();
     declarations();
     interop();
     paths();
+  }
+
+  private static void cachedResolution() {
+    var nativeLibrary = NativeModule.builder().constant("n", 42).build();
+    var resolver =
+        ModuleResolver.builder()
+            .custom(
+                request ->
+                    request.specifier().equals("native")
+                        ? Resolution.nativeModule("same", nativeLibrary)
+                        : Resolution.source(
+                            "same",
+                            """
+                let count = 0;
+                Object.defineProperty(module, "exports", {get() {return ++count;}});
+                """))
+            .build();
+    var realm = Engine.realm().modules(resolver).commonJS().build();
+    eq(1d, realm.requireMain("script"));
+    eq(2d, realm.requireMain("script"));
+    var entry = realm.loadCommonJS("native");
+    eq(42d, realm.nativeContext().get(entry.exports(), "n"));
+    eq(Set.of(), entry.declaredNames());
+    eq(3d, realm.requireMain("script"));
+
+    // The host may revoke permission between two calls with the very same specifier.
+    boolean[] allowed = {true};
+    var policy =
+        ModuleResolver.builder()
+            .custom(request -> Resolution.source(request.specifier(), "module.exports = 42"))
+            .allow((request, id) -> allowed[0])
+            .build();
+    var restricted = Engine.realm().modules(policy).commonJS().build();
+    eq(42d, restricted.requireMain("entry"));
+    allowed[0] = false;
+    fails("ResolutionError", () -> restricted.requireMain("entry"));
+    fails("ResolutionError", () -> restricted.loadCommonJS("entry"));
+    allowed[0] = true;
+    eq(42d, restricted.loadCommonJS("entry").exports());
   }
 
   private static void declarations() {
