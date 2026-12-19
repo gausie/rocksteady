@@ -205,6 +205,12 @@ public final class Realm {
     return runtime.compiledCalls();
   }
 
+  /** Native callbacks selected by an exact signature match, including calls which threw. */
+  public long specializedNativeCalls() {
+    runtime.check();
+    return runtime.specializedNativeCalls;
+  }
+
   public void drainJobs() {
     runtime.drainJobs();
   }

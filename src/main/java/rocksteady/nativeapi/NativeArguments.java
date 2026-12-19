@@ -1,28 +1,39 @@
 package rocksteady.nativeapi;
 
+import static rocksteady.Engine.UNDEFINED;
 import static rocksteady.internal.runtime.Values.arg;
 
 /** Strict conversions. Missing values are undefined. Numbers are never silently truncated. */
 public final class NativeArguments {
   private final NativeContext context;
   private final Object[] values;
+  private final Object single;
 
   NativeArguments(NativeContext context, Object[] values) {
     this.context = context;
     this.values = values;
+    this.single = null;
+  }
+
+  // A direct unary call can keep the argument itself, even when that argument is null.
+  NativeArguments(NativeContext context, Object single) {
+    this.context = context;
+    this.values = null;
+    this.single = single;
   }
 
   public int size() {
-    return values.length;
+    return values == null ? 1 : values.length;
   }
 
   /** A copy for forwarding arguments to a host dispatcher. */
   public Object[] toArray() {
-    return values.clone();
+    return values == null ? new Object[] {single} : values.clone();
   }
 
   public Object get(int index) {
     if (index < 0) throw new IndexOutOfBoundsException(index);
+    if (values == null) return index == 0 ? single : UNDEFINED;
     return arg(values, index);
   }
 

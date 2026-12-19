@@ -394,6 +394,43 @@ Keys use object identity and bind once in each realm. The context keeps
 the bound value alive for the realm's lifetime. Use this for the host
 session or services. Use `wrap` for individual objects handed to JavaScript.
 
+### Optional native signatures
+
+When a Java callback has a predictable result, add a signature after its
+`function` registration. The result type comes first, followed by the exact
+argument types. This example uses the `count` registration above.
+
+```java
+import static rocksteady.nativeapi.NativeSignature.Primitive.*;
+import rocksteady.nativeapi.NativeSignature;
+
+var queries = NativeModule.builder()
+    .function("read", 1, (ctx, args) -> args.get(0, count).get())
+    .specialize("read", new NativeSignature(NUMBER, count))
+    .function("ready", 0, (ctx, args) -> true)
+    .specialize("ready", new NativeSignature(BOOLEAN))
+    .build();
+```
+
+Arguments match by arity and primitive kind (`NUMBER`, `BOOLEAN`, `STRING`)
+or by the exact `NativeType` in the calling realm. Matching performs no
+coercion. The original function handles other inputs and keeps its JS
+`length`. A host that can skip expensive overload resolution may supply an
+equivalent callback as a third argument to `specialize`. It must preserve
+the original conversions, errors and effects for every matching input.
+
+For expressions such as `read(counter) * 3 + 1` and `ready() ? x + 1 : x - 1`,
+tiered and eager execution can use JVM primitives after the last call in
+a function. The callback still returns a normal host value. The engine
+checks that value and the other inputs before using specialized code. A
+mismatch continues with the actual result. A thrown exception propagates
+normally. Neither path calls the host again.
+
+`realm.specializedNativeCalls()` counts signature matches in all modes,
+including calls that throw. `realm.compiledCalls()` counts specialized JS
+executions, including these expressions. Baseline mode only uses the native
+dispatch optimization. See [the benchmark protocol](LIBRARY_BENCHMARKS.md#native-signatures).
+
 ### Running independent requests
 
 [ScriptHost.java](examples/ScriptHost.java) runs the same CommonJS file for

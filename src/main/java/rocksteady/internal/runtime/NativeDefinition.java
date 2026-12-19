@@ -10,6 +10,17 @@ import rocksteady.nativeapi.NativeModule;
 public interface NativeDefinition {
   Registry createRegistry(RuntimeRealm realm);
 
+  interface Guarded extends Functions.NativeBody {
+    Object invoke(Frame caller, Object[] args);
+
+    Object invokeOne(Frame caller, Object arg);
+
+    @Override
+    default Object apply(Object receiver, Object[] args) {
+      return invoke(null, args);
+    }
+  }
+
   // NativeModule is sealed. Its private implementation creates a registry independently
   // of which (if any) module the host installs first.
   NativeDefinition FACTORY = (NativeDefinition) NativeModule.builder().build();

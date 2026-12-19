@@ -139,7 +139,7 @@ public final class BaselineCompiler {
   private static MethodHandle generate(List<Op> ops) {
     byte[] bytes =
         DiskCodeCache.load(
-            () -> "baseline/2/" + CACHES + "/" + ops,
+            () -> "baseline/3/" + CACHES + "/" + ops,
             () ->
                 ClassFile.of()
                     .build(
@@ -173,7 +173,7 @@ public final class BaselineCompiler {
                                       // Accessors and guest calls can push a new frame. Direct
                                       // reads and synchronous calls can stay in this JVM method.
                                       case CALL, CONSTRUCT, EVAL, PROPERTY, PUT -> {
-                                        HAS_CHILD
+                                        (op == Op.CALL ? LEAVE_AFTER_CALL : HAS_CHILD)
                                             .emit(out.aload(1))
                                             .ifeq(cases.get(k + 1).target());
                                         out.return_();

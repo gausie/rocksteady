@@ -27,6 +27,8 @@ final class BytecodeLinkage {
   static final MethodTypeDesc OP = MethodTypeDesc.of(CD_void, FRAME);
   static final Target HAS_CHILD =
       new Target(Opcode.INVOKEVIRTUAL, FRAME, "hasChild", MethodTypeDesc.of(CD_boolean));
+  static final Target LEAVE_AFTER_CALL =
+      new Target(Opcode.INVOKEVIRTUAL, FRAME, "leaveAfterCall", MethodTypeDesc.of(CD_boolean));
   static final DirectMethodHandleDesc LINK =
       MethodHandleDesc.ofMethod(
           DirectMethodHandleDesc.Kind.STATIC,

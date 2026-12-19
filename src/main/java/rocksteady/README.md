@@ -53,8 +53,11 @@ when adding features to [RuntimeRealm](internal/runtime/RuntimeRealm.java).
   and [NumericEmitter](internal/bytecode/NumericEmitter.java) can reuse a
   bytecode template across realms. Guards and captured targets stay on the
   closure. Check arity, inputs and callee identity before falling back.
-  After a callback has run, consume its actual result once. Replaying the
-  function would repeat effects. See the
+  [NumericTail](internal/bytecode/NumericTail.java) can enter the same
+  emitter after a native call. It checks each live input and only compiles
+  a pure expression with forward branches. Its shared template holds no
+  host or realm state. A miss resumes at the instruction following the call
+  so the callback runs once. See the
   [type change benchmark](../../../../tools/compilation/README.md#when-a-number-becomes-a-string).
 
 ## Where do source locations and types belong?

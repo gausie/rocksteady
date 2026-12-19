@@ -15,6 +15,7 @@ import rocksteady.internal.runtime.Values;
  */
 public final class NativeContext {
   final RuntimeRealm realm;
+  final NativeArguments emptyArguments = new NativeArguments(this, Values.NO_ARGUMENTS);
   private IdentityHashMap<NativeType<?>, NativeType.Installed<?>> types;
   private IdentityHashMap<Key<?>, Object> bindings;
 

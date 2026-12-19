@@ -5,7 +5,9 @@ import java.util.*;
 import rocksteady.Engine;
 import rocksteady.internal.objects.JsObject;
 import rocksteady.internal.objects.PropertyAttributes;
+import rocksteady.internal.runtime.Frame;
 import rocksteady.internal.runtime.Functions.Builtin;
+import rocksteady.internal.runtime.Functions.NativeBody;
 import rocksteady.internal.runtime.GuestException;
 import rocksteady.internal.runtime.HostAbort;
 import rocksteady.internal.runtime.NativeDefinition;
@@ -33,6 +35,8 @@ public abstract sealed class NativeModule {
   }
 
   private record Export(String key, Member member) {}
+
+  private record Specialization(NativeSignature signature, Function target) {}
 
   private final Export[] exports;
   private final Factory factory;
@@ -89,6 +93,7 @@ public abstract sealed class NativeModule {
 
     private final Map<String, Member> members = new LinkedHashMap<>();
     private final Map<String, Map<Integer, Function>> functions = new LinkedHashMap<>();
+    private final Map<String, List<Specialization>> specializations = new HashMap<>();
 
     boolean contains(String name) {
       return members.containsKey(name) || functions.containsKey(name);
@@ -144,25 +149,55 @@ public abstract sealed class NativeModule {
       return this;
     }
 
+    /** Hint the types of an existing function without changing arity or accepted inputs. */
+    public Builder specialize(String name, NativeSignature signature) {
+      return addHint(name, signature, fallback(name, signature));
+    }
+
+    /**
+     * Supply an equivalent implementation for exact argument matches. The existing callback handles
+     * every other input. A different result type or a thrown exception never retries a call.
+     */
+    public Builder specialize(String name, NativeSignature signature, Function target) {
+      Objects.requireNonNull(target);
+      fallback(name, signature);
+      return addHint(name, signature, target);
+    }
+
+    private Builder addHint(String name, NativeSignature signature, Function target) {
+      var hints = specializations.computeIfAbsent(name, k -> new ArrayList<>());
+      for (var hint : hints)
+        if (hint.signature.parameters().equals(signature.parameters())) throw duplicate(name);
+      hints.add(new Specialization(signature, target));
+      return this;
+    }
+
+    private Function fallback(String name, NativeSignature signature) {
+      var options = functions.get(name);
+      if (options != null) {
+        var function = options.getOrDefault(signature.parameters().size(), options.get(-1));
+        if (function != null) return function;
+      }
+      throw new IllegalArgumentException("No matching function for " + name);
+    }
+
     Map<String, Member> snapshot() {
       var result = new LinkedHashMap<>(members);
       functions.forEach(
           (name, options) -> {
             var calls = new Overloads<>(options);
+            var hints =
+                specializations.getOrDefault(name, List.of()).toArray(Specialization[]::new);
             result.put(
                 name,
-                (ctx, key) ->
-                    new Builtin(
-                        ctx.realm,
-                        key,
-                        calls.length(),
-                        (receiver, args) -> {
-                          Function fn = calls.select(args.length);
-                          if (fn == null)
-                            throw ctx.typeError(
-                                "No overload for " + key + " with " + args.length + " arguments");
-                          return invoke(ctx, args, fn);
-                        }));
+                (ctx, key) -> {
+                  NativeBody body =
+                      hints.length == 0
+                          ? (receiver, args) ->
+                              dispatch(ctx, key, calls, new NativeArguments(ctx, args))
+                          : new GuardedFunction(ctx, key, calls, hints);
+                  return new Builtin(ctx.realm, key, calls.length(), body);
+                });
           });
       return Collections.unmodifiableMap(result);
     }
@@ -176,10 +211,43 @@ public abstract sealed class NativeModule {
     return new IllegalArgumentException("Duplicate member " + name);
   }
 
-  private static Object invoke(NativeContext ctx, Object[] args, Function body) {
+  private record GuardedFunction(
+      NativeContext ctx, String name, Overloads<Function> calls, Specialization[] hints)
+      implements NativeDefinition.Guarded {
+    @Override
+    public Object invoke(Frame caller, Object[] args) {
+      return call(caller, args.length == 0 ? ctx.emptyArguments : new NativeArguments(ctx, args));
+    }
+
+    @Override
+    public Object invokeOne(Frame caller, Object value) {
+      return call(caller, new NativeArguments(ctx, value));
+    }
+
+    private Object call(Frame caller, NativeArguments args) {
+      for (var hint : hints) {
+        if (!hint.signature.accepts(ctx, args)) continue;
+        ctx.realm.specializedNativeCalls++;
+        Object result = NativeModule.invoke(ctx, args, hint.target);
+        if (caller != null) ctx.realm.nativeResult(caller, hint.signature.result(), result);
+        return result;
+      }
+      return dispatch(ctx, name, calls, args);
+    }
+  }
+
+  private static Object dispatch(
+      NativeContext ctx, String key, Overloads<Function> calls, NativeArguments args) {
+    Function fn = calls.select(args.size());
+    if (fn == null)
+      throw ctx.typeError("No overload for " + key + " with " + args.size() + " arguments");
+    return invoke(ctx, args, fn);
+  }
+
+  private static Object invoke(NativeContext ctx, NativeArguments args, Function body) {
     var previous = ctx.realm.beforeCallback();
     try {
-      return ctx.realm.importValue(body.call(ctx, new NativeArguments(ctx, args)));
+      return ctx.realm.importValue(body.call(ctx, args));
     } catch (Exception ex) {
       throw translate(ex);
     } finally {
