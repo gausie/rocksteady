@@ -17,10 +17,19 @@ public final class Errors {
     public String stack;
     List<JsFrame> frames = List.of();
 
+    // Diagnostics must work even if guest code has replaced every Error property with a getter.
+    String message() {
+      return properties.get("message") instanceof String text ? text : "";
+    }
+
+    public String diagnostic() {
+      return heading().toString();
+    }
+
     private StringBuilder heading() {
       StringBuilder text = new StringBuilder(kind);
-      if (properties.get("message") instanceof String message && !message.isEmpty())
-        text.append(": ").append(message);
+      String message = message();
+      if (!message.isEmpty()) text.append(": ").append(message);
       return text;
     }
 

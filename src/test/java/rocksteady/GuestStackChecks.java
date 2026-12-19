@@ -63,18 +63,39 @@ final class GuestStackChecks {
       realm.await(realm.evaluate("Promise.reject(\n new Error('broken')\n)", "async"));
       throw new AssertionError("missing rejection");
     } catch (JsException e) {
+      eq("Error: broken", e.getMessage());
+      eq("broken", e.detail());
+      eq("Error: broken", Engine.display(e.thrownValue()));
       eq(List.of(new JsFrame("async", "", 2, 11)), ctx.stackTrace(e.thrownValue()));
       eq(ctx.stackTrace(e.thrownValue()), e.frames());
     }
     var error =
         realm.evaluate(
             """
-      let problem = new Error("x");
-      Object.defineProperty(problem, "stack", {get(){ throw 42; }});
+      globalThis.problem = new TypeError("x");
+      globalThis.reads = 0;
+      globalThis.unexpected = function() { reads++; throw 42; };
+      problem.toString = unexpected;
+      for (const key of ["name", "stack", Symbol.toPrimitive])
+        Object.defineProperty(problem, key, {get: unexpected});
       problem
       """,
             "hostile");
     eq("hostile", ctx.stackTrace(error).getFirst().source());
+    eq("TypeError: x", Engine.display(error));
+    realm.evaluate("Object.defineProperty(problem, 'message', {get: unexpected})", "accessor");
+    eq("TypeError", Engine.display(error));
+    try {
+      realm.evaluate("throw problem", "rethrow");
+      throw new AssertionError("missing throw");
+    } catch (JsException e) {
+      eq("", e.detail());
+      eq(error, e.thrownValue());
+    }
+    eq(
+        "[object Object]",
+        Engine.display(realm.evaluate("new Proxy(problem, {get: unexpected})", "proxy")));
+    eq(0d, realm.evaluate("reads", "checked"));
     eq(List.of(), ctx.stackTrace(null));
     var plain = new Realm();
     try {

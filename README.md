@@ -78,11 +78,11 @@ components. Combining them duplicates the engine packages.
 
 | Features | Declare | Additional runtime dependencies | Installed bytes |
 | --- | --- | --- | ---: |
-| Standalone | `rocksteady` | None | 984,462 |
-| Core | `rocksteady-core` | None | 726,141 |
-| Core and Intl | `rocksteady-intl` | Core, time | 943,683 |
-| Core and Temporal | `rocksteady-temporal` | Core, time | 808,427 |
-| All components | `rocksteady-intl`, `rocksteady-temporal` | Core, time | 990,392 |
+| Standalone | `rocksteady` | None | 984,673 |
+| Core | `rocksteady-core` | None | 726,352 |
+| Core and Intl | `rocksteady-intl` | Core, time | 943,894 |
+| Core and Temporal | `rocksteady-temporal` | Core, time | 808,638 |
+| All components | `rocksteady-intl`, `rocksteady-temporal` | Core, time | 990,603 |
 
 These are compressed JAR sizes from the preview build. Gradle and Maven
 resolve `rocksteady-core` and the internal `rocksteady-time` once, even when
@@ -231,6 +231,13 @@ fulfilled values and throws `JsException` for rejections. Check
 The host may drive external events and try again. To report other unhandled
 rejections once per checkpoint, build the realm with
 `Engine.realm().onUnhandledRejection(reasons::add).build()`. This is opt-in.
+
+For diagnostics, use `Engine.display(reason)` for a rejection or a thrown
+value. An Error shows its intrinsic kind and any own string message. This
+also works if a script installed throwing getters or a custom `toString`.
+Use `context.string(value)` when you intend to run JavaScript coercion.
+The exception's `detail()` omits the kind and `frames()` retains the call
+sites when stack capture is enabled.
 
 `FinalizationRegistry` uses JVM weak references. At the start of `drainJobs()`, the realm queues cleanup callbacks for collected targets. They run on the owning thread after pending jobs. Collection and callback timing are nondeterministic.
 

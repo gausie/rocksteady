@@ -69,7 +69,7 @@ public final class GuestException extends rocksteady.JsException {
     GuestException error =
         new GuestException(
             value instanceof ErrorValue v ? v.kind : "Throw",
-            display(value),
+            value instanceof ErrorValue v ? v.message() : display(value),
             value instanceof ErrorValue ? Origin.GUEST_ERROR : Origin.UNSPECIFIED);
     error.thrown = value;
     return error;

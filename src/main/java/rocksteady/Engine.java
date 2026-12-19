@@ -1,6 +1,7 @@
 package rocksteady;
 
 import rocksteady.internal.compiler.ScriptCompiler;
+import rocksteady.internal.runtime.Errors.ErrorValue;
 import rocksteady.internal.runtime.Functions.Closure;
 import rocksteady.internal.runtime.Values;
 
@@ -31,7 +32,12 @@ public final class Engine {
     return new CompiledModule(new ScriptCompiler(source, true));
   }
 
+  /**
+   * Format a guest value without running JavaScript. Errors use their intrinsic kind and any own
+   * string message. For guest coercion, use a native context's string method.
+   */
   public static String display(Object v) {
+    if (v instanceof ErrorValue error) return error.diagnostic();
     if (v instanceof Double n) {
       if (Math.abs(n) < 1e16 && n == n.longValue()) return Values.integerString(n.longValue());
       if (Math.abs(n) == Double.MIN_VALUE) return n < 0 ? "-5e-324" : "5e-324";
