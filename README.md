@@ -78,11 +78,11 @@ components. Combining them duplicates the engine packages.
 
 | Features | Declare | Additional runtime dependencies | Installed bytes |
 | --- | --- | --- | ---: |
-| Standalone | `rocksteady` | None | 978,108 |
-| Core | `rocksteady-core` | None | 719,787 |
-| Core and Intl | `rocksteady-intl` | Core, time | 937,329 |
-| Core and Temporal | `rocksteady-temporal` | Core, time | 802,073 |
-| All components | `rocksteady-intl`, `rocksteady-temporal` | Core, time | 984,038 |
+| Standalone | `rocksteady` | None | 979,670 |
+| Core | `rocksteady-core` | None | 721,349 |
+| Core and Intl | `rocksteady-intl` | Core, time | 938,891 |
+| Core and Temporal | `rocksteady-temporal` | Core, time | 803,635 |
+| All components | `rocksteady-intl`, `rocksteady-temporal` | Core, time | 985,600 |
 
 These are compressed JAR sizes from the preview build. Gradle and Maven
 resolve `rocksteady-core` and the internal `rocksteady-time` once, even when
@@ -334,6 +334,17 @@ string keys. Reads can invoke getters and proxy traps under the realm budget.
 `ctx.get(object, name)` follows prototypes and returns `Engine.UNDEFINED` for a
 missing property. Use `ctx.isInstance(type, value)` before unwrapping an
 unknown value. `ctx.constructor(type)` gives the realm's constructor object.
+
+When several registrations share a Java payload type, collect the accepted
+registrations with `Set.of(...)` or `Set.copyOf(definitions)`. A single
+`ctx.unwrapOrNull(accepted, value)` recovers the payload or returns `null`
+if the registration or realm differs. Wrapping a null payload is disallowed.
+
+Omit the argument count in `method(name, callback)` or
+`staticFunction(name, callback)` for a function that accepts any number
+of arguments. For example, one `toJSON` method can support direct calls
+and the key supplied by `JSON.stringify`. Use an explicit count for
+fixed overloads. A name cannot mix the two forms.
 
 Use `NativeType.Builder.staticProperty` for a read-only getter on a constructor.
 The getter receives the context and registration, so it can return an instance

@@ -22,6 +22,8 @@ final class NativeValueChecks {
             .sealed()
             .staticProperty("defaultValue", (c, t) -> c.wrap(t, initial))
             .property("count", (v, c, a) -> v.get())
+            .method("toJSON", (v, c, a) -> v.get() + a.size())
+            .staticFunction("countArgs", (c, a) -> a.size())
             .build();
     var module =
         NativeModule.builder()
@@ -72,7 +74,47 @@ final class NativeValueChecks {
     eq(body, ctx.get(ctx.constructor(type), "defaultValue"));
     eq(true, ctx.isInstance(type, body));
     eq(initial, ctx.unwrap(type, body));
+    eq(
+        true,
+        realm.run(
+            Engine.compile(
+                """
+        Counter.countArgs.length === 0 && Counter.countArgs() === 0 &&
+          Counter.countArgs(1,2,3) === 3 && Counter.defaultValue.toJSON() === 42 &&
+          Counter.defaultValue.toJSON(1,2) === 44 &&
+          JSON.stringify([Counter.defaultValue]) === '[43]';
+        """)));
+    fails("TypeError", () -> realm.run(Engine.compile("Counter.prototype.toJSON.call({})")));
+    var secondType = NativeType.<AtomicInteger>builder("Another").build();
+    var accepted = Set.of(type, secondType);
     var another = NativeType.<AtomicInteger>builder("Counter").build();
+    eq(initial, ctx.unwrapOrNull(accepted, body));
+    eq(initial, ctx.unwrapOrNull(accepted, ctx.wrap(secondType, initial)));
+    eq(null, ctx.unwrapOrNull(accepted, ctx.wrap(another, initial)));
+    eq(
+        null,
+        ctx.unwrapOrNull(accepted, realm.run(Engine.compile("Object.create(Counter.prototype)"))));
+    eq(null, ctx.unwrapOrNull(accepted, null));
+    var equalByComparator = new TreeSet<NativeType<AtomicInteger>>((a, b) -> 0);
+    equalByComparator.add(another);
+    eq(null, ctx.unwrapOrNull(equalByComparator, body));
+    NativeType.Method<Object> fn = (v, c, a) -> 0;
+    for (Runnable invalid :
+        List.<Runnable>of(
+            () -> NativeType.builder("Test").method("f", fn).method("f", 0, fn),
+            () -> NativeType.builder("Test").method("f", 1, fn).method("f", fn),
+            () -> NativeType.builder("Test").method("f", fn).property("f", fn),
+            () -> NativeType.builder("Test").method("constructor", fn),
+            () ->
+                NativeType.builder("Test")
+                    .staticFunction("f", (c, a) -> 0)
+                    .staticFunction("f", 0, (c, a) -> 1))) {
+      try {
+        invalid.run();
+        throw new AssertionError("Accepted incompatible overloads");
+      } catch (IllegalArgumentException expected) {
+      }
+    }
     eq(false, ctx.isInstance(another, body));
     fails("TypeError", () -> ctx.unwrap(another, body));
     var guest =
@@ -116,6 +158,7 @@ final class NativeValueChecks {
     var other = new Realm().nativeGlobals(module).nativeContext();
     eq(2, count.get());
     eq(false, other.isInstance(type, body));
+    eq(null, other.unwrapOrNull(accepted, body));
     fails("TypeError", () -> other.unwrap(type, body));
     for (Runnable action :
         List.<Runnable>of(

@@ -59,6 +59,31 @@ public abstract sealed class NativeModule {
     return new Builder();
   }
 
+  // Module functions, static functions and prototype methods use the same overload rules.
+  // A variable-argument registration owns the entire name.
+  static <F> void addOverload(Map<String, Map<Integer, F>> table, String name, int arity, F fn) {
+    Objects.requireNonNull(fn);
+    Objects.requireNonNull(name);
+    var options = table.computeIfAbsent(name, k -> new HashMap<>());
+    if (options.containsKey(-1)
+        || arity < 0 && !options.isEmpty()
+        || options.putIfAbsent(arity, fn) != null) throw duplicate(name);
+  }
+
+  record Overloads<F>(Map<Integer, F> options, int arity) {
+    Overloads(Map<Integer, F> options) {
+      this(Map.copyOf(options), Collections.min(options.keySet()));
+    }
+
+    int length() {
+      return Math.max(0, arity);
+    }
+
+    F select(int count) {
+      return options.get(arity < 0 ? -1 : count);
+    }
+  }
+
   public static final class Builder {
     private Builder() {}
 
@@ -114,13 +139,8 @@ public abstract sealed class NativeModule {
     }
 
     private Builder register(String name, int arity, Function body) {
-      Objects.requireNonNull(body);
-      Objects.requireNonNull(name);
       if (members.containsKey(name)) throw duplicate(name);
-      var set = functions.computeIfAbsent(name, n -> new TreeMap<>());
-      if (set.containsKey(-1)
-          || arity < 0 && !set.isEmpty()
-          || set.putIfAbsent(arity, body) != null) throw duplicate(name);
+      addOverload(functions, name, arity, body);
       return this;
     }
 
@@ -128,17 +148,16 @@ public abstract sealed class NativeModule {
       var result = new LinkedHashMap<>(members);
       functions.forEach(
           (name, options) -> {
-            var calls = Map.copyOf(options);
-            int length = Math.max(0, Collections.min(calls.keySet()));
+            var calls = new Overloads<>(options);
             result.put(
                 name,
                 (ctx, key) ->
                     new Builtin(
                         ctx.realm,
                         key,
-                        length,
+                        calls.length(),
                         (receiver, args) -> {
-                          Function fn = calls.getOrDefault(args.length, calls.get(-1));
+                          Function fn = calls.select(args.length);
                           if (fn == null)
                             throw ctx.typeError(
                                 "No overload for " + key + " with " + args.length + " arguments");

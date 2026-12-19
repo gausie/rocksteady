@@ -40,6 +40,8 @@ public final class Installation {
         NativeType.<Counter>builder("Counter")
             .constructor(0, (ctx, values) -> new Counter())
             .method("next", 0, (c, ctx, values) -> ++c.count)
+            .method("total", (c, ctx, values) -> c.count + values.size())
+            .staticFunction("count", (ctx, values) -> values.size())
             .build();
     var api = NativeModule.builder().type(type).build();
     var realm = new Realm().nativeGlobal("api", api).nativeModule("host", api);
@@ -51,6 +53,12 @@ public final class Installation {
     check(
         context.unwrap(type, unpacked.get(0)) == payload && unpacked.get(1).equals(1d),
         "native value round trip");
+    check(
+        context.unwrapOrNull(java.util.Set.of(type), unpacked.get(0)) == payload,
+        "registered native types");
+    check(
+        realm.run(Engine.compile("new api.Counter().total(1,2) === api.Counter.count(3,4)")),
+        "variable native arguments");
     var rejections = new ArrayList<>();
     var commands = Engine.realm().captureStack().onUnhandledRejection(rejections::add).build();
     var key = new NativeContext.Key<String>();

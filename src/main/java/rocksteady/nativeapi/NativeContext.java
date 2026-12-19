@@ -92,6 +92,22 @@ public final class NativeContext {
     return type.unwrap(this, value);
   }
 
+  /**
+   * Recover a payload from any of the supplied registrations. Returns null for other values,
+   * including wrappers from another realm. For repeated calls pass an immutable set created with
+   * Set.of or Set.copyOf.
+   */
+  @SuppressWarnings("unchecked")
+  public <T> T unwrapOrNull(Set<? extends NativeType<? extends T>> types, Object value) {
+    realm.check();
+    Objects.requireNonNull(types);
+    // Use registration identity even for a caller's set with a custom comparator.
+    if (value instanceof NativeType.Wrapper w
+        && w.owner == realm
+        && Set.copyOf(types).contains(w.binding.type)) return (T) w.value;
+    return null;
+  }
+
   public boolean isInstance(NativeType<?> type, Object value) {
     realm.check();
     return value instanceof NativeType.Wrapper w && w.owner == realm && w.binding.type == type;

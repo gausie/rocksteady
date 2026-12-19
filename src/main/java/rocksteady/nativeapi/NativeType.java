@@ -13,6 +13,7 @@ import rocksteady.internal.runtime.Functions.Builtin;
 import rocksteady.internal.runtime.Functions.TargetConstructor;
 import rocksteady.nativeapi.NativeModule.Function;
 import rocksteady.nativeapi.NativeModule.Member;
+import rocksteady.nativeapi.NativeModule.Overloads;
 
 /** A host type is identified by this registration, independently of the Java class. */
 public final class NativeType<T> {
@@ -33,7 +34,7 @@ public final class NativeType<T> {
   private final int arity;
   private final Map<String, Member> statics;
   private final Map<String, Property<T>> properties;
-  private final Map<String, Map<Integer, Method<T>>> methods;
+  private final Map<String, Overloads<Method<T>>> methods;
 
   private record Property<T>(Method<T> getter, Method<T> setter) {}
 
@@ -46,7 +47,7 @@ public final class NativeType<T> {
     statics = b.statics.snapshot();
     properties = Map.copyOf(b.properties);
     methods = new LinkedHashMap<>();
-    b.methods.forEach((key, value) -> methods.put(key, Map.copyOf(value)));
+    b.methods.forEach((key, value) -> methods.put(key, new Overloads<>(value)));
   }
 
   public static <T> Builder<T> builder(String name) {
@@ -82,13 +83,20 @@ public final class NativeType<T> {
       return this;
     }
 
+    /** Accept any number of arguments. This name cannot also have fixed-arity overloads. */
+    public Builder<T> method(String name, Method<T> fn) {
+      return register(name, -1, fn);
+    }
+
     public Builder<T> method(String name, int arity, Method<T> fn) {
-      Objects.requireNonNull(fn);
-      if (arity < 0
-          || name.equals("constructor")
-          || properties.containsKey(name)
-          || methods.computeIfAbsent(name, k -> new HashMap<>()).putIfAbsent(arity, fn) != null)
+      if (arity < 0) throw new IllegalArgumentException("Negative arity");
+      return register(name, arity, fn);
+    }
+
+    private Builder<T> register(String name, int arity, Method<T> fn) {
+      if (name.equals("constructor") || properties.containsKey(name))
         throw NativeModule.duplicate(name);
+      NativeModule.addOverload(methods, name, arity, fn);
       return this;
     }
 
@@ -101,6 +109,13 @@ public final class NativeType<T> {
           || methods.containsKey(name)
           || properties.putIfAbsent(name, new Property<>(Objects.requireNonNull(get), set)) != null)
         throw NativeModule.duplicate(name);
+      return this;
+    }
+
+    /** Accept any number of arguments, like NativeModule.Builder.function. */
+    public Builder<T> staticFunction(String name, Function fn) {
+      checkStatic(name);
+      statics.function(name, fn);
       return this;
     }
 
@@ -225,9 +240,9 @@ public final class NativeType<T> {
                   new Builtin(
                       ctx.realm,
                       name,
-                      Collections.min(table.keySet()),
+                      table.length(),
                       (self, args) -> {
-                        Method<T> body = table.get(args.length);
+                        Method<T> body = table.select(args.length);
                         if (body == null) throw ctx.typeError("No overload for " + name);
                         return call(ctx, self, args, body);
                       })));
