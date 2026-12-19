@@ -7,6 +7,73 @@ import static rocksteady.Checks.fails;
 /** Compare lexical lifetimes at block entries, loop backedges and abrupt exits. */
 final class LocalChecks {
   static void run() {
+    // The initializer, test, update and body can each retain a different iteration.
+    eq(
+        "0",
+        eval(
+            """
+          let saved;
+          for (let i=0, read=()=>i; i<3; i++) saved=read;
+          String(saved());
+          """));
+    eq(
+        "0123:123",
+        eval(
+            """
+          const tests=[], updates=[];
+          for (let i=0; (tests.push(()=>i), i<3); (updates.push(()=>i), i++)) {}
+          tests.map(f=>f()).join("") + ":" + updates.map(f=>f()).join("");
+          """));
+    eq(
+        "012",
+        eval(
+            """
+          const callbacks=[];
+          for (let i=0; i<3; ++i) {
+            function read() { return i; }
+            callbacks.push(read);
+          }
+          callbacks.map(f=>f()).join("");
+          """));
+    eq(
+        "012",
+        eval(
+            """
+          const callbacks=[];
+          for (let i=0; i<3; ++i) callbacks.push(eval("()=>i"));
+          callbacks.map(f=>f()).join("");
+          """));
+    eq(
+        "012",
+        eval(
+            """
+          const constructors=[];
+          for (let i=0; i<3; ++i) constructors.push(class { get value() { return i; } });
+          constructors.map(C=>new C().value).join("");
+          """));
+    eq(
+        "00,01,10,11",
+        eval(
+            """
+          let output="";
+          outer: for (let i=0; i<2; ++i) {
+            for (let j=0; j<4; ++j) {
+              if (j===2) continue outer;
+              output += (output ? "," : "") + i + j;
+            }
+          }
+          output;
+          """));
+    eq(
+        "00,01,10,11",
+        eval(
+            """
+          const callbacks=[];
+          for (let i=0; i<2; ++i) {
+            for (let j=0; j<2; ++j) callbacks.push(()=>"" + i + j);
+          }
+          callbacks.map(f=>f()).join(",");
+          """));
     eq(
         16d,
         eval(

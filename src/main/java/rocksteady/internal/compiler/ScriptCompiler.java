@@ -48,6 +48,9 @@ public final class ScriptCompiler extends Lexer {
   private InstructionBuilder legacyBody;
   public boolean directFunctionEval, allowSuperCall, allowSuperProperty;
   private Map<String, Binding> scope;
+  // A monotonic count lets nested loops detect possible captures in their entire
+  // header and body without rescanning the same instructions at every nesting level.
+  private int captureSites;
 
   final boolean ts;
   public boolean moduleSyntax, dynamicImport;
@@ -109,6 +112,7 @@ public final class ScriptCompiler extends Lexer {
   }
 
   private int emitAt(int offset, Op op, int dest, int left, int right, Object data) {
+    if (op == Op.FUNCTION || op == Op.CLASS || op == Op.EVAL) captureSites++;
     if (SPECIALIZE && op == Op.BINARY)
       op =
           switch ((String) data) {
@@ -497,6 +501,8 @@ public final class ScriptCompiler extends Lexer {
   }
 
   private void declare(String id, Binding binding) {
+    // Hoisted functions are created by ENTER and never emit FUNCTION.
+    if (binding.function() != null) captureSites++;
     if (builder != legacyBody && (id.equals("eval") || id.equals("arguments")))
       throw early("Restricted binding");
     var previous = scope.putIfAbsent(id, binding);
@@ -1360,6 +1366,12 @@ public final class ScriptCompiler extends Lexer {
     builder.iteration = iteration;
   }
 
+  // Preserve the step charge, jump targets and source position as in local lowering.
+  private void skipRebind(int pc) {
+    var code = builder.instructions;
+    code.set(pc, new Instruction(Op.LOCALS, 0, 0, 0, null, code.get(pc).offset()));
+  }
+
   private void loopBody(int step, int done, List<String> labels, Set<String> lexical) {
     int env = emit(Op.SAVE_ENV, builder.alloc(), 0, 0, null);
     Loop loop = new Loop(env, step, builder.tryDepth, new ArrayList<>());
@@ -1592,6 +1604,7 @@ public final class ScriptCompiler extends Lexer {
       List<Cleanup> resources = resource ? new ArrayList<>() : null;
       builder.noIn = true;
       boolean lexical = resource || token.equals("let") || token.equals("const");
+      int before = captureSites, firstRebind = -1;
       if (lexical) {
         scope = new LinkedHashMap<>();
         int start = mark();
@@ -1605,7 +1618,10 @@ public final class ScriptCompiler extends Lexer {
         if (scope.isEmpty()) {
           lexical = false;
           scope = outer;
-        } else if (!resource) emit(Op.REBIND, 0, 0, 0, null);
+        } else if (!resource) {
+          firstRebind = mark();
+          emit(Op.REBIND, 0, 0, 0, null);
+        }
       } else if (token.equals("var")) statementBody(false, true);
       else if (!take(";")) {
         sequence();
@@ -1629,6 +1645,11 @@ public final class ScriptCompiler extends Lexer {
       emit(Op.JUMP, 0, 0, 0, test);
       patch(body, mark());
       loopBody(step, done, labels, lexical ? scope.keySet() : Set.of());
+      if (firstRebind >= 0 && SPECIALIZE && !legacySyntax() && before == captureSites) {
+        // No closure or direct eval can observe the identity of this iteration's bindings.
+        skipRebind(firstRebind);
+        skipRebind(step);
+      }
       finishResources(resources);
       if (lexical) {
         emit(Op.LEAVE, 0, 0, 0, null);
