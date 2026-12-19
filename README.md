@@ -78,11 +78,11 @@ components. Combining them duplicates the engine packages.
 
 | Features | Declare | Additional runtime dependencies | Installed bytes |
 | --- | --- | --- | ---: |
-| Standalone | `rocksteady` | None | 979,805 |
-| Core | `rocksteady-core` | None | 721,484 |
-| Core and Intl | `rocksteady-intl` | Core, time | 939,026 |
-| Core and Temporal | `rocksteady-temporal` | Core, time | 803,770 |
-| All components | `rocksteady-intl`, `rocksteady-temporal` | Core, time | 985,735 |
+| Standalone | `rocksteady` | None | 980,445 |
+| Core | `rocksteady-core` | None | 722,124 |
+| Core and Intl | `rocksteady-intl` | Core, time | 939,666 |
+| Core and Temporal | `rocksteady-temporal` | Core, time | 804,410 |
+| All components | `rocksteady-intl`, `rocksteady-temporal` | Core, time | 986,375 |
 
 These are compressed JAR sizes from the preview build. Gradle and Maven
 resolve `rocksteady-core` and the internal `rocksteady-time` once, even when
@@ -310,6 +310,26 @@ Keys use object identity and bind once in each realm. The context keeps
 the bound value alive for the realm's lifetime. Use this for the host
 session or services. Use `wrap` for individual objects handed to JavaScript.
 
+### Reentering JavaScript
+
+A native callback can call `ctx.call(function, args...)` on the realm thread.
+This works with callable proxies, built-ins and Java callbacks explicitly
+exported in that realm. For example, a reusable definition can accept a
+guest function without retaining a particular realm.
+
+```java
+var library = NativeModule.builder()
+    .function("visit", 2, (ctx, args) -> ctx.call(args.get(0), args.get(1)))
+    .build();
+```
+
+The guest can immediately call back into the same Java code. Keep per-call
+state on the stack and expect nested calls to share the outer step budget.
+A guest exception can propagate back to its caller. A returned promise stays
+a guest value until the host reaches a job checkpoint. For a synchronous
+host entry point that also accepts async results, call `realm.await(result)`
+once the outermost guest call returns.
+
 ### Working with guest values
 
 The callback context is available to Java hosts as `realm.nativeContext()`.
@@ -358,7 +378,7 @@ The identity cache holds weak references. Keeping only the Java payload allows t
 **Frequent construction.** If you control the Java class, it can extend [`NativeObject`](src/main/java/rocksteady/nativeapi/NativeObject.java). This adds one field for a weak link to the first wrapper, avoiding the identity hash and table lookup when constructing new instances. Additional realms and registrations can use the ordinary identity index. The constructor, methods, `ctx.wrap` and lifetime rules stay the same. Classes with another superclass and Java records can use the regular API unchanged. Compare [LinkedDate](src/test/java/embedding/LinkedDate.java) and [MyNativeDate](src/test/java/embedding/MyNativeDate.java).
 
 
-Function and method overloads use exact argument counts. A function registered without a count accepts any arity. Typed readers reject incompatible values, including fractional or out-of-range integers. Use `throw ctx.typeError(message)` for a public diagnostic. Other Java exceptions become a generic guest error. Exported values are read-only, and a property is writable only when its setter is registered. Callbacks determine which operations are available. No Java reflection bridge is installed.
+Typed readers reject incompatible values, including fractional or out-of-range integers. Use `throw ctx.typeError(message)` for a public diagnostic. Other Java exceptions become a generic guest error. Exported values are read-only, and a property is writable only when its setter is registered. Callbacks determine which operations are available. No Java reflection bridge is installed.
 
 ### Generated Java bindings
 

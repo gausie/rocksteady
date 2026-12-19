@@ -123,6 +123,14 @@ public final class NativeContext {
     return Values.typeOf(realm.importValue(value)).equals("function");
   }
 
+  /**
+   * Invoke a guest callback with undefined as its receiver. A nested call shares the current
+   * execution budget. Returning a promise does not drain jobs or wait for completion.
+   */
+  public Object call(Object function, Object... args) {
+    return realm.call(function, args);
+  }
+
   public boolean isObject(Object value) {
     realm.check();
     return realm.importValue(value) instanceof JsObject;

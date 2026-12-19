@@ -42,6 +42,7 @@ final class NativeValueChecks {
                   copy[0] = null;
                   return c.object(Map.of("__proto__", a.get(0), "item", a.get(1)));
                 })
+            .function("visit", 2, (c, a) -> c.call(a.get(0), a.get(1)))
             .function(
                 "reject",
                 (c, a) -> {
@@ -66,11 +67,56 @@ final class NativeValueChecks {
         """)
             .get("ok"));
     eq("visible message", realm.run(Engine.compile("try {reject()} catch(e) {e.message}")));
+    eq(
+        true,
+        realm.run(
+            Engine.compile(
+                """
+        visit(new Proxy(v => visit(x => x, v), {}), Counter.defaultValue)
+            === Counter.defaultValue;
+        """)));
+    eq(
+        true,
+        realm.run(
+            Engine.compile(
+                """
+        try {visit(v => {throw v;}, Counter.defaultValue)} catch(e) {e === Counter.defaultValue}
+        """)));
     fails("TypeError", () -> realm.run(Engine.compile("classes = null")));
     fails("TypeError", () -> realm.run(Engine.compile("Counter.defaultValue = 1")));
     fails("TypeError", () -> realm.run(Engine.compile("Counter.defaultValue.extra = 1")));
     eq(true, realm.run(Engine.compile("Object.isSealed(Counter.defaultValue)")));
     var body = ctx.wrap(type, initial);
+    HostFunction twice = args -> 2 * (double) args[0];
+    realm.export("twice", twice);
+    realm.exportDouble("half", x -> x / 2);
+    realm.namespace("ops", Map.of("more", args -> 1 + (double) args[0]));
+    eq(true, ctx.isCallable(twice));
+    eq(42d, realm.run(Engine.compile("visit(twice, 21)")));
+    eq(42d, realm.run(Engine.compile("visit(half, 84)")));
+    eq(42d, realm.run(Engine.compile("visit(ops.more, 41)")));
+    eq("bad", realm.run(Engine.compile("visit(TypeError, 'bad').message")));
+    eq(42d, ctx.call(twice, 21));
+    fails("TypeError", () -> new Realm().call(twice, 21));
+    var foreignError = (HostFunction) new Realm().run(Engine.compile("TypeError"));
+    for (Runnable expose :
+        List.<Runnable>of(
+            () -> realm.export("bad", foreignError),
+            () -> realm.namespace("bad", Map.of("error", foreignError)))) {
+      try {
+        expose.run();
+        throw new AssertionError("Exported a foreign callback");
+      } catch (IllegalArgumentException expected) {
+        eq("undefined", realm.run(Engine.compile("typeof bad")));
+      }
+    }
+    HostFunction hidden = args -> 100d;
+    fails("TypeError", () -> ctx.call(hidden));
+    try {
+      ctx.array(List.of(hidden));
+      throw new AssertionError("Unexpected implicit callback export");
+    } catch (IllegalArgumentException expected) {
+    }
     eq(body, ctx.get(ctx.constructor(type), "defaultValue"));
     eq(true, ctx.isInstance(type, body));
     eq(initial, ctx.unwrap(type, body));

@@ -1227,12 +1227,34 @@ public final class RuntimeRealm {
     if (retired) throw new GuestException("Cancelled", "Realm retired");
   }
 
+  // Lightweight host callbacks have no object owner. Only explicitly exported callbacks
+  // can return through the public value API, including as arguments of a native function.
+  private IdentityHashMap<HostFunction, Boolean> exportedCallbacks;
+
+  private void checkCallback(HostFunction callback) {
+    if (callback instanceof JsObject object && object.owner != this)
+      throw new IllegalArgumentException("Foreign callback");
+  }
+
+  private void registerCallback(HostFunction callback) {
+    if (exportedCallbacks == null) exportedCallbacks = new IdentityHashMap<>(2);
+    exportedCallbacks.put(callback, Boolean.TRUE);
+  }
+
+  private boolean exportedCallback(Object value) {
+    return value instanceof HostFunction
+        && exportedCallbacks != null
+        && exportedCallbacks.containsKey(value);
+  }
+
   public void export(String name, HostFunction host) {
+    checkCallback(host);
     bind(name, Objects.requireNonNull(host));
+    registerCallback(host);
   }
 
   public void exportDouble(String name, DoubleUnaryOperator callback) {
-    bind(name, new NumericHost(callback));
+    export(name, new NumericHost(callback));
   }
 
   public Map<String, Symbol> symbolRegistry;
@@ -1381,7 +1403,10 @@ public final class RuntimeRealm {
   }
 
   public void namespace(String name, Map<String, HostFunction> methods) {
-    bind(name, new HostNamespace(Map.copyOf(methods)));
+    var exported = Map.copyOf(methods);
+    exported.values().forEach(this::checkCallback);
+    bind(name, new HostNamespace(exported));
+    exported.values().forEach(this::registerCallback);
   }
 
   public Builtin sourceConstructor;
@@ -1893,10 +1918,14 @@ public final class RuntimeRealm {
             Object value = specialized(c, args);
             if (value != EMPTY) return value;
           }
-          if (function instanceof Builtin b && b.owner == this) {
+          if (function instanceof Builtin b && b.owner == this
+              || function instanceof JsProxy p && p.owner == this && p.callable
+              || function instanceof ErrorConstructor e && e.owner == this
+              || exportedCallback(function)) {
             Object[] converted = new Object[args.length];
             for (int i = 0; i < args.length; i++) converted[i] = importValue(args[i]);
-            return invokeCallback(b, UNDEFINED, converted);
+            if (function instanceof HostFunction host) return invokeHost(host, converted);
+            return invokeCallback(function, UNDEFINED, converted);
           }
           Frame f = frame(function, args, Frame.HOST_CALL);
           Object result = start(f);
@@ -2042,6 +2071,7 @@ public final class RuntimeRealm {
     if (v instanceof Double) return v;
     if (v instanceof Integer n && n >= 0 && n < 256) return SmallIntegers.values[n];
     if (v instanceof Number n) return n.doubleValue();
+    if (exportedCallback(v)) return v;
     throw new IllegalArgumentException("Unsupported or foreign value");
   }
 

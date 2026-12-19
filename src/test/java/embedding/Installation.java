@@ -65,6 +65,8 @@ public final class Installation {
     commands.nativeContext().bind(key, "isolated");
     commands.nativeGlobals(NativeModule.builder().function("state", (c, a) -> c.get(key)).build());
     check(commands.evaluate("state() === 'isolated'", "command"), "native state");
+    var callback = commands.evaluate("new Proxy(x => x + 1, {})", "command");
+    check(commands.nativeContext().call(callback, 41).equals(42d), "callable proxy");
     var result =
         commands.evaluate("Promise.reject(new Error('unused')); Promise.resolve(42)", "command");
     check(commands.await(result).equals(42d), "command result");

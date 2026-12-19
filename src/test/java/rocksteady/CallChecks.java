@@ -77,6 +77,31 @@ final class CallChecks {
           [1,2,3].map((x,i) => { if (i===2) return y; let y = x; return y; });
           """)));
       eq("1,2,", realm.run(Engine.compile("[1,2,3].map(x => {if(x<3)return x;}).join(',')")));
+      var proxy =
+          realm.run(
+              Engine.compile(
+                  """
+          new Proxy((x, y) => x + y, {
+            apply(target, receiver, args) {
+              if (receiver !== undefined) throw new Error("Unexpected receiver");
+              return 1 + target(...args);
+            }
+          })
+          """));
+      eq(true, realm.nativeContext().isCallable(proxy));
+      eq(42d, realm.call(proxy, 20, 21));
+      eq(4d, realm.nativeContext().call(proxy, 1, 2));
+      fails("TypeError", () -> new Realm().call(proxy, 1, 2));
+      var revoked =
+          realm.run(
+              Engine.compile(
+                  """
+          (() => {const pair = Proxy.revocable(() => 1, {}); pair.revoke(); return pair.proxy;})()
+          """));
+      fails("TypeError", () -> realm.nativeContext().call(revoked));
+      var plain = realm.run(Engine.compile("new Proxy({}, {})"));
+      eq(false, realm.nativeContext().isCallable(plain));
+      fails("TypeError", () -> realm.call(plain));
       Object left = realm.run(Engine.compile("[11,12];"));
       Object right = realm.run(Engine.compile("[21,22];"));
       Object read = realm.run(Engine.compile("(function(a,i){return a[i];});"));
