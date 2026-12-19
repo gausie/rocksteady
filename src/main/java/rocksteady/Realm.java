@@ -5,6 +5,7 @@ import java.nio.file.Path;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.*;
+import rocksteady.internal.modules.CommonJS;
 import rocksteady.internal.runtime.RuntimeRealm;
 import rocksteady.nativeapi.NativeContext;
 import rocksteady.nativeapi.NativeModule;
@@ -111,11 +112,22 @@ public final class Realm {
     runtime.clearModules();
   }
 
-  /** Load a CommonJS entry and return its current module.exports value. */
-  public Object requireMain(String entry) {
+  private CommonJS commonJS() {
     runtime.check();
     if (runtime.commonJS == null) throw new IllegalStateException("CommonJS is disabled");
-    return runtime.boundary(() -> runtime.commonJS.main(entry));
+    return runtime.commonJS;
+  }
+
+  /** Load a CommonJS entry and return its current module.exports value. */
+  public Object requireMain(String entry) {
+    var loader = commonJS();
+    return runtime.boundary(() -> loader.main(entry));
+  }
+
+  /** Load the same entry as requireMain, including its canonical id and declared names. */
+  public CommonJSModule loadCommonJS(String entry) {
+    var loader = commonJS();
+    return runtime.boundary(() -> loader.load(entry));
   }
 
   /** Invoke a named export from a module result or a CommonJS exports object. */

@@ -3,8 +3,10 @@ package rocksteady.internal.modules;
 import static rocksteady.internal.runtime.Values.arg;
 
 import java.util.*;
+import rocksteady.CommonJSModule;
 import rocksteady.ModuleResolver.Kind;
 import rocksteady.ModuleResolver.Request;
+import rocksteady.ModuleResolver.Resolution;
 import rocksteady.internal.objects.JsObject;
 import rocksteady.internal.runtime.Functions.Builtin;
 import rocksteady.internal.runtime.GuestException;
@@ -15,7 +17,10 @@ import rocksteady.nativeapi.NativeModule;
 public final class CommonJS {
   private final RuntimeRealm realm;
   private final ModuleGraph graph;
-  private final Map<String, JsObject> modules = new HashMap<>();
+
+  private record Loaded(JsObject module, Set<String> declaredNames) {}
+
+  private final Map<String, Loaded> modules = new HashMap<>();
   private final Map<NativeModule, JsObject> namespaces = new IdentityHashMap<>();
 
   public CommonJS(RuntimeRealm realm, ModuleGraph graph) {
@@ -28,27 +33,42 @@ public final class CommonJS {
   }
 
   public Object main(String entry) {
-    return require(new Request(null, entry, Kind.REQUIRE_MAIN, Map.of()));
+    return require(resolve(null, entry), null);
   }
 
-  private Object require(Request request) {
+  public CommonJSModule load(String entry) {
+    var input = resolve(null, entry);
+    var exports = require(input, null);
+    var loaded = input.module() == null ? modules.get(input.id()) : null;
+    return new CommonJSModule(
+        input.id(), exports, loaded == null ? Set.of() : loaded.declaredNames);
+  }
+
+  private Resolution resolve(String referrer, String specifier) {
     realm.tick();
-    var input = graph.resolve(request);
+    var kind = referrer == null ? Kind.REQUIRE_MAIN : Kind.REQUIRE;
+    return graph.resolve(new Request(referrer, specifier, kind, Map.of()));
+  }
+
+  private Object require(Resolution input, JsObject entry) {
     String id = input.id();
     if (input.module() != null || id.endsWith(".mjs") || id.endsWith(".mts"))
       return graph.requireSync(input).namespace();
     if (id.endsWith(".json")) return graph.dataModule(input, "json").exports.get("default").get();
     var cached = modules.get(id);
-    if (cached != null) return realm.read(cached, "exports");
+    if (cached != null) return realm.read(cached.module, "exports");
     if (id.endsWith(".tsx") || id.endsWith(".d.ts"))
       throw new GuestException("SyntaxError", "Unsupported TypeScript file " + id);
-    var code =
+    var wrapper =
         realm.moduleCode().commonJS(id, ModuleAccess.source(input), RuntimeRealm.isTypeScript(id));
     var exports = new JsObject(realm, realm.objectPrototype);
     var module = new JsObject(realm, realm.objectPrototype);
     module.write("exports", exports);
     module.write("id", id);
     module.write("filename", id);
+    // A function may require more modules long after this wrapper returns. Capture the
+    // original entry with the local require, even if another entry is loaded in the meantime.
+    var main = entry == null ? module : entry;
     var local =
         new Builtin(
             realm,
@@ -57,16 +77,18 @@ public final class CommonJS {
             (receiver, args) -> {
               if (!(arg(args, 0) instanceof String specifier))
                 throw new GuestException("TypeError", "Expected a require specifier");
-              return require(new Request(id, specifier, Kind.REQUIRE, Map.of()));
+              return require(resolve(id, specifier), main);
             });
+    local.write("main", main);
     int slash = Math.max(id.lastIndexOf('/'), id.lastIndexOf('\\'));
     String dir = slash < 0 ? "." : id.substring(0, Math.max(1, slash));
     // A cyclic require must observe the current module.exports, even if it
     // has been reassigned since this wrapper began executing.
-    modules.put(id, module);
+    modules.put(id, new Loaded(module, wrapper.declaredNames()));
     boolean done = false;
     try {
-      realm.executeCommonJS(code, realm.new Origin(graph, id, true), exports, local, module, dir);
+      realm.executeCommonJS(
+          wrapper.code(), realm.new Origin(graph, id, true), exports, local, module, dir);
       Object result = realm.read(module, "exports");
       done = true;
       return result;

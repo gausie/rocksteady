@@ -1,15 +1,15 @@
 package rocksteady.internal.modules;
 
 import java.util.LinkedHashMap;
-import rocksteady.internal.compiler.Instructions.Code;
 import rocksteady.internal.compiler.ScriptCompiler;
+import rocksteady.internal.compiler.ScriptCompiler.CommonJSCode;
 import rocksteady.internal.compiler.ScriptCompiler.ModuleCode;
 
 /** Per-realm accounting for a private or explicitly shared store of successful compilations. */
 public final class ModuleCodeCache {
   private record Key(String source, boolean typescript, boolean commonJS) {}
 
-  private record Entry(ModuleCode module, Code wrapper) {}
+  private record Entry(ModuleCode module, CommonJSCode wrapper) {}
 
   public static final class Store {
     private final int maxEntries, maxChars;
@@ -65,7 +65,7 @@ public final class ModuleCodeCache {
     return load(new Key(source, typescript, false), null).module;
   }
 
-  public Code commonJS(String id, String source, boolean typescript) {
+  public CommonJSCode commonJS(String id, String source, boolean typescript) {
     return load(new Key(source, typescript, true), id).wrapper;
   }
 

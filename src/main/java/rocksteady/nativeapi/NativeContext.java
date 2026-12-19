@@ -112,6 +112,12 @@ public final class NativeContext {
     return realm.importValue(value) instanceof JsObject;
   }
 
+  /** Test for a property as with the JavaScript in operator, including inherited properties. */
+  public boolean has(Object value, String name) {
+    Objects.requireNonNull(name);
+    return realm.boundary(() -> realm.requireObject(realm.importValue(value)).has(name));
+  }
+
   /** Read a named property with ordinary JavaScript getter and prototype semantics. */
   public Object get(Object value, String name) {
     Objects.requireNonNull(name);

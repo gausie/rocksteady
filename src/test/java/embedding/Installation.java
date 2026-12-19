@@ -101,9 +101,18 @@ public final class Installation {
     for (int i = 0; i < 2; i++) {
       var instance =
           Engine.realm().moduleCache(cache).modules(id -> "module.exports = 42").commonJS().build();
+      var entry = instance.loadCommonJS("entry");
       check(
-          instance.requireMain("entry").equals(42d) && instance.moduleCodeHits() == i,
+          entry.id().equals("entry")
+              && entry.declaredNames().isEmpty()
+              && entry.exports().equals(42d)
+              && instance.moduleCodeHits() == i,
           "shared code");
+      var object = instance.nativeContext().object(Map.of("blank", Engine.UNDEFINED));
+      check(
+          instance.nativeContext().has(object, "blank")
+              && !instance.nativeContext().has(object, "missing"),
+          "property presence");
     }
     check(cache.size() == 1, "cached CommonJS wrapper");
     cache.clear();

@@ -1229,7 +1229,9 @@ public final class ScriptCompiler extends Lexer {
 
   private boolean commonJSBody;
 
-  public static Code commonJS(String id, String body, boolean typescript) {
+  public record CommonJSCode(Code code, Set<String> declaredNames) {}
+
+  public static CommonJSCode commonJS(String id, String body, boolean typescript) {
     if (body.startsWith("\ufeff")) body = body.substring(1);
     if (body.startsWith("#!")) body = "//" + body.substring(2);
     // Parse exactly one function. Extra statements cannot escape the wrapper.
@@ -1241,7 +1243,12 @@ public final class ScriptCompiler extends Lexer {
       parser.commonJSBody = true;
       var code = parser.function(false, false, 0);
       if (!parser.token.isEmpty()) throw parser.syntax("Invalid CommonJS body");
-      return code;
+      // The first scope carries top-level lexical declarations, including functions.
+      // Function-scoped var declarations may also occur inside nested statements.
+      var lexical = (Map<?, ?>) code.instructions().getFirst().data();
+      var names = new HashSet<>(code.vars());
+      for (Object key : lexical.keySet()) names.add((String) key);
+      return new CommonJSCode(code, Set.copyOf(names));
     } catch (GuestException e) {
       throw e.inSource(id, source, true);
     }

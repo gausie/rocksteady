@@ -78,11 +78,11 @@ components. Combining them duplicates the engine packages.
 
 | Features | Declare | Additional runtime dependencies | Installed bytes |
 | --- | --- | --- | ---: |
-| Standalone | `rocksteady` | None | 973,943 |
-| Core | `rocksteady-core` | None | 715,622 |
-| Core and Intl | `rocksteady-intl` | Core, time | 933,164 |
-| Core and Temporal | `rocksteady-temporal` | Core, time | 797,908 |
-| All components | `rocksteady-intl`, `rocksteady-temporal` | Core, time | 979,873 |
+| Standalone | `rocksteady` | None | 978,108 |
+| Core | `rocksteady-core` | None | 719,787 |
+| Core and Intl | `rocksteady-intl` | Core, time | 937,329 |
+| Core and Temporal | `rocksteady-temporal` | Core, time | 802,073 |
+| All components | `rocksteady-intl`, `rocksteady-temporal` | Core, time | 984,038 |
 
 These are compressed JAR sizes from the preview build. Gradle and Maven
 resolve `rocksteady-core` and the internal `rocksteady-time` once, even when
@@ -619,7 +619,10 @@ Object total = realm.callExport(prices, "total", 39); // 42.0
 
 The JVM compiler runs a strict function with local `exports`, `require`,
 `module`, `__filename` and `__dirname`. It binds `this` to the original
-`exports`. A cyclic require sees the current `module.exports`. A wrapper
+`exports`. Each local `require.main` refers to the entry module that first
+loaded that wrapper, including for dependencies required later from an
+exported function. Its `id` is the entry's canonical resolver ID. A cyclic
+require sees the current `module.exports`. A wrapper
 that throws is evicted. The cache lasts until `clearModules()` or realm
 disposal, independently of the ES module reuse setting. Each require,
 including a cache hit, consults the resolver and access policy.
@@ -631,6 +634,13 @@ TypeScript. A required `.json` file returns its parsed value. A required
 rejects graphs containing top-level await before guest evaluation. Use
 `import()` for those graphs. Native definitions use the same realm-local
 namespace across `require` and `import`.
+
+For diagnostics, `realm.loadCommonJS("price.cjs")` returns a `CommonJSModule`
+with `id()`, `exports()` and `declaredNames()`. For example, a host can warn
+when a file declares a function without exporting it. Only names are exposed.
+Block-local bindings, nested functions and wrapper parameters are excluded.
+Use `realm.nativeContext().has(exports, "name")` on an object to distinguish
+a missing export from one explicitly set to `undefined`.
 
 `callExport` accepts the object returned by `requireMain` or a Java snapshot
 from an ES module. For CommonJS own methods the receiver is the exports

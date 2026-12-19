@@ -67,6 +67,11 @@ final class CommonJSChecks {
     var a = realm.requireMain("alias");
     eq("start-end", realm.callExport(a, "finished"));
     eq(a, realm.requireMain("a"));
+    var description = realm.loadCommonJS("alias");
+    eq("a", description.id());
+    eq(a, description.exports());
+    eq(Set.of("hidden", "b"), description.declaredNames());
+    eq(Set.of(), realm.loadCommonJS("data.json").declaredNames());
     eq(new Request(null, "alias", Kind.REQUIRE_MAIN, Map.of()), requests.getFirst());
     eq(true, requests.contains(new Request("a", "b", Kind.REQUIRE, Map.of())));
     eq(true, requests.contains(new Request("b", "a", Kind.REQUIRE, Map.of())));
@@ -94,6 +99,7 @@ final class CommonJSChecks {
       """)));
     block[0] = true;
     fails("ResolutionError", () -> realm.requireMain("alias"));
+    fails("ResolutionError", () -> realm.loadCommonJS("alias"));
     fails("ResolutionError", () -> realm.callExport(exported, "loaded"));
     block[0] = false;
     realm.clearModules();
@@ -141,8 +147,82 @@ final class CommonJSChecks {
               }
             })
         .join();
+    entryIdentity();
+    declarations();
     interop();
     paths();
+  }
+
+  private static void declarations() {
+    var files =
+        Map.of(
+            "entry.cts",
+                """
+        type Marker = number;
+        function main() { const privateName = 0; }
+        { const block = 0; var outer = 1; }
+        const a: Marker = 3;
+        let b;
+        class C {}
+        const {first, second: alias} = {first: 1, second: 2};
+        module.exports = Object.create({ inherited: 2 }, {
+          blank: { value: undefined },
+          bad: {get() {throw new Error("getter");}}
+        });
+        """,
+            "esm.mjs", "export const x=42;",
+            "short", "const local = 1; module.exports = null;");
+    var cache = new ModuleCache(8, 4096);
+    for (int i = 0; i < 2; i++) {
+      var realm = Engine.realm().modules(files::get).moduleCache(cache).commonJS().build();
+      var entry = realm.loadCommonJS("entry.cts");
+      eq(Set.of("main", "outer", "a", "b", "C", "first", "alias"), entry.declaredNames());
+      var context = realm.nativeContext();
+      eq(true, context.has(entry.exports(), "blank"));
+      eq(true, context.has(entry.exports(), "bad"));
+      eq(true, context.has(entry.exports(), "inherited"));
+      eq(false, context.has(entry.exports(), "main"));
+      eq(Engine.UNDEFINED, context.get(entry.exports(), "blank"));
+      eq(Engine.UNDEFINED, context.get(entry.exports(), "main"));
+      fails("Error", () -> context.get(entry.exports(), "bad"));
+      eq(Set.of(), realm.loadCommonJS("esm.mjs").declaredNames());
+      eq(Set.of("local"), realm.loadCommonJS("short").declaredNames());
+      eq(null, realm.requireMain("short"));
+    }
+  }
+
+  private static void entryIdentity() {
+    var files =
+        Map.of(
+            "entry",
+                """
+        const dep = require("dep");
+        module.exports = {
+          id: () => require.main.id,
+          same: () => require.main === module && dep.entry === module,
+          late: () => dep.late() === module.exports
+        };
+        """,
+            "dep",
+                """
+        exports.entry = require.main;
+        exports.late = () => require("late");
+        """,
+            "late", "module.exports = require.main.exports;",
+            "other", "module.exports = require.main.id;");
+    var cache = new ModuleCache(8, 1024);
+    var realm = Engine.realm().modules(files::get).moduleCache(cache).commonJS().build();
+    var first = realm.requireMain("entry");
+    eq(true, realm.callExport(first, "same"));
+    eq("other", realm.requireMain("other"));
+    eq("entry", realm.callExport(first, "id"));
+    eq(true, realm.callExport(first, "late"));
+    realm.clearModules();
+    var next = realm.requireMain("entry");
+    eq(false, first == next);
+    eq(true, realm.callExport(next, "same"));
+    eq(true, realm.callExport(next, "late"));
+    eq(true, realm.callExport(first, "late"));
   }
 
   private static void interop() {
