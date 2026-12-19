@@ -9,27 +9,14 @@ import static rocksteady.internal.runtime.Values.typeOf;
 
 import java.math.BigInteger;
 import java.util.*;
-import java.util.regex.*;
 import rocksteady.internal.objects.JsObject;
 import rocksteady.internal.objects.PropertyAttributes;
 import rocksteady.internal.objects.Symbol;
 import rocksteady.internal.runtime.GuestException;
 import rocksteady.internal.runtime.RuntimeRealm;
 
-public final class JSON {
-  private static GuestException syntax() {
-    return new GuestException("SyntaxError", "Invalid JSON");
-  }
-
-  private static GuestException limit() {
-    return new GuestException("RangeError", "JSON size or depth limit");
-  }
-
-  private static final Pattern NUMBER =
-      Pattern.compile("-?(?:0|[1-9][0-9]*+)(?:[.][0-9]++)?(?:[Ee][+-]?[0-9]++)?");
+public final class JSON extends JsonReader<JsObject> {
   private final RuntimeRealm r;
-  private final String text;
-  private int pos;
   private final Map<JsObject, Map<String, Source>> sources = new IdentityHashMap<>();
 
   private record Source(Object value, String text) {}
@@ -44,105 +31,60 @@ public final class JSON {
   }
 
   private JSON(RuntimeRealm r, String text) {
+    super(text);
     this.r = r;
-    this.text = text;
   }
 
-  private void ws() {
-    while (pos < text.length() && " \r\n\t".indexOf(text.charAt(pos)) >= 0) pos++;
-  }
-
-  private boolean take(char c) {
-    if (pos >= text.length() || text.charAt(pos) != c) return false;
-    pos++;
-    return true;
-  }
-
-  private String quoted() {
-    if (!take('"')) throw syntax();
-    StringBuilder b = new StringBuilder();
-    while (pos < text.length()) {
-      char c = text.charAt(pos++);
-      if (c == '"') return b.toString();
-      if (c < 32) throw syntax();
-      if (c != 92) b.append(c);
-      else {
-        if (pos == text.length()) throw syntax();
-        char escape = text.charAt(pos++);
-        switch (escape) {
-          case '"', 92, '/' -> b.append(escape);
-          case 'b' -> b.append((char) 8);
-          case 't' -> b.append((char) 9);
-          case 'r' -> b.append((char) 13);
-          case 'n' -> b.append((char) 10);
-          case 'f' -> b.append((char) 12);
-          case 'u' -> {
-            int v = 0;
-            for (int i = 0; i < 4; i++) {
-              if (pos == text.length() || !HexFormat.isHexDigit(text.charAt(pos))) throw syntax();
-              v = v * 16 + Character.digit(text.charAt(pos++), 16);
-            }
-            b.append((char) v);
-          }
-          default -> throw syntax();
-        }
-      }
-    }
-    throw syntax();
-  }
-
-  private Object parseValue(int depth, JsObject holder, String key, boolean save) {
+  @Override
+  void step() {
     r.tick();
-    if (depth > 256) throw limit();
-    ws();
-    if (pos == text.length()) throw syntax();
-    int start = pos;
-    Object result;
-    char ch = text.charAt(pos);
-    if (ch == '{' || ch == '[') {
-      pos++;
-      boolean array = ch == '[';
-      char close = array ? ']' : '}';
-      JsObject obj = array ? r.array(0) : new JsObject(r, r.objectPrototype);
-      ws();
-      int index = 0;
-      if (!take(close)) {
-        do {
-          ws();
-          String k = array ? Integer.toString(index++) : quoted();
-          if (!array) {
-            ws();
-            if (!take(':')) throw syntax();
+  }
+
+  @Override
+  JsObject container(boolean array) {
+    return array ? r.array(0) : new JsObject(r, r.objectPrototype);
+  }
+
+  @Override
+  void put(JsObject parent, String key, Object value) {
+    parent.write(key, value);
+  }
+
+  @Override
+  void record(JsObject holder, String key, Object result, int start) {
+    sources
+        .computeIfAbsent(holder, k -> new HashMap<>())
+        .put(
+            key,
+            new Source(result, result instanceof JsObject ? null : text.substring(start, pos)));
+  }
+
+  /** Decode bounded host metadata without touching a guest realm, including after a hard abort. */
+  public static Object document(String text) {
+    var reader =
+        new JsonReader<Object>(text) {
+          private int remaining = 500_000;
+
+          @Override
+          void step() {
+            if (--remaining < 0) throw limit();
           }
-          obj.write(k, parseValue(depth + 1, obj, k, save));
-          ws();
-          if (take(close)) break;
-          if (!take(',')) throw syntax();
-        } while (true);
-      }
-      result = obj;
-    } else if (ch == '"') result = quoted();
-    else if (text.startsWith("true", pos)) {
-      pos += 4;
-      result = true;
-    } else if (text.startsWith("false", pos)) {
-      pos += 5;
-      result = false;
-    } else if (text.startsWith("null", pos)) {
-      pos += 4;
-      result = null;
-    } else {
-      Matcher m = NUMBER.matcher(text).region(pos, text.length());
-      if (!m.lookingAt()) throw syntax();
-      pos = m.end();
-      result = Double.parseDouble(m.group());
-    }
-    if (save)
-      sources
-          .computeIfAbsent(holder, k -> new HashMap<>())
-          .put(
-              key,
-              new Source(result, result instanceof JsObject ? null : text.substring(start, pos)));
+
+          @Override
+          Object container(boolean array) {
+            return array ? new ArrayList<>() : new HashMap<>();
+          }
+
+          @Override
+          @SuppressWarnings("unchecked")
+          void put(Object parent, String key, Object value) {
+            if (parent instanceof List<?>) ((List<Object>) parent).add(value);
+            else ((Map<String, Object>) parent).put(key, value);
+          }
+        };
+    Object result = reader.parseValue(0, null, null, false);
+    reader.ws();
+    if (reader.pos != text.length()) throw syntax();
     return result;
   }
 

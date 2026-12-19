@@ -78,11 +78,11 @@ components. Combining them duplicates the engine packages.
 
 | Features | Declare | Additional runtime dependencies | Installed bytes |
 | --- | --- | --- | ---: |
-| Standalone | `rocksteady` | None | 986,420 |
-| Core | `rocksteady-core` | None | 728,099 |
-| Core and Intl | `rocksteady-intl` | Core, time | 945,641 |
-| Core and Temporal | `rocksteady-temporal` | Core, time | 810,385 |
-| All components | `rocksteady-intl`, `rocksteady-temporal` | Core, time | 992,350 |
+| Standalone | `rocksteady` | None | 999,344 |
+| Core | `rocksteady-core` | None | 741,023 |
+| Core and Intl | `rocksteady-intl` | Core, time | 958,565 |
+| Core and Temporal | `rocksteady-temporal` | Core, time | 823,309 |
+| All components | `rocksteady-intl`, `rocksteady-temporal` | Core, time | 1,005,274 |
 
 These are compressed JAR sizes from the preview build. Gradle and Maven
 resolve `rocksteady-core` and the internal `rocksteady-time` once, even when
@@ -265,6 +265,56 @@ interruption retires the realm. Use a fresh realm after cancellation.
 Only run trusted scripts. The execution budget does not bound memory,
 compilation or blocking Java code. For hard resource limits, run scripts in
 a separate process with an external deadline and memory limit.
+
+### Report locations in original sources
+
+Opt in when a build tool produces JavaScript with a trailing
+`//# sourceMappingURL=...` comment. Keep a `SourceMaps` instance with
+the scripts it describes. New registrations for an ID replace the previous
+reference. The map resolver has its own access policy. For example, this host
+permits local `.map` files under `root` and inline JSON maps.
+
+```java
+var maps = new SourceMaps(ModuleResolver.builder()
+    .directory(root)
+    .allow((request, id) -> id.endsWith(".map")
+        || request.specifier().startsWith("data:"))
+    .build());
+var scripts = ModuleResolver.builder()
+    .directory(root)
+    .allow((request, id) -> id.endsWith(".js"))
+    .sourceMaps(maps)
+    .build();
+var realm = Engine.realm().modules(scripts).captureStack().commonJS().build();
+try {
+    var entry = realm.loadCommonJS("bundle.js");
+    realm.await(realm.entryPoint(entry, "main").call());
+} catch (JsException error) {
+    System.err.println(error.getMessage());
+    for (var frame : maps.original(error.frames())) {
+        System.err.println("    at " + frame);
+    }
+}
+```
+
+The module resolver records references when it reads the generated text,
+after checking access. For code supplied directly, call
+`maps.register(id, source)` with the same text and ID you pass to
+`realm.evaluate`. Keep the original frames for debugging. Only
+`maps.original(frames)` reads and decodes maps. A diagnostic checks
+`SOURCE_MAP` access again each time. External names are relative to the
+generated file with directory and classpath resolvers. Inline maps use
+the generated ID as the access target. The map's source names are labels.
+Rocksteady never loads those files or runs guest code to map a location.
+
+The reader supports flat version 3 mappings with a base64 JSON data URL
+or an external file. It uses the nearest preceding segment on the same
+generated line and preserves the function name. An explicit unmapped
+segment, missing or denied file, invalid map or unsupported index map
+leaves the generated position in place. Built-in readers limit map input
+to 16 MiB. A third-party resolver should bound reads before returning text.
+See the [source map checks](tools/source-maps/README.md) for real bundler
+examples and the limits of mapping optimised code.
 
 ### Numeric Java bindings
 

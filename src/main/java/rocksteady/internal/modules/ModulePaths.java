@@ -9,6 +9,7 @@ import java.util.*;
 import rocksteady.ModuleResolver;
 import rocksteady.ModuleResolver.Request;
 import rocksteady.ModuleResolver.Resolution;
+import rocksteady.internal.diagnostics.SourceMap;
 import rocksteady.internal.runtime.GuestException;
 import rocksteady.internal.runtime.RuntimeRealm;
 
@@ -47,14 +48,17 @@ public final class ModulePaths {
     InputStream open() throws IOException;
   }
 
-  private static Resolution resource(String id, Reader reader) {
+  private static Resolution resource(String id, boolean map, Reader reader) {
     return Resolution.from(
         id,
         new ModuleResolver() {
           @Override
           public byte[] bytes(String ignored) {
             try (var stream = reader.open()) {
-              return stream.readAllBytes();
+              if (!map) return stream.readAllBytes();
+              byte[] data = stream.readNBytes(SourceMap.LIMIT + 1);
+              if (data.length > SourceMap.LIMIT) throw denied();
+              return data;
             } catch (IOException e) {
               throw denied();
             }
@@ -74,11 +78,13 @@ public final class ModulePaths {
         });
   }
 
-  private static Resolution localFile(String id, Path path, Path root) throws IOException {
+  private static Resolution localFile(String id, Path path, Path root, Request request)
+      throws IOException {
     Path real = path.toRealPath();
     if (!real.startsWith(root) || !Files.isRegularFile(real)) throw denied();
     return resource(
         id == null ? real.toString() : id,
+        request.kind() == ModuleResolver.Kind.SOURCE_MAP,
         () -> {
           // A policy callback can run between resolution and opening the source.
           if (!path.toRealPath().equals(real) || !Files.isRegularFile(real)) throw denied();
@@ -129,7 +135,7 @@ public final class ModulePaths {
       if (!relative(request.specifier()) || request.importer() == null) return null;
       try {
         Path target = Path.of(request.importer()).resolveSibling(request.specifier());
-        return localFile(null, target, path.getParent());
+        return localFile(null, target, path.getParent(), request);
       } catch (IOException | InvalidPathException e) {
         throw denied();
       }
@@ -150,7 +156,9 @@ public final class ModulePaths {
       validate(name);
       Path base = root;
       String importer = request.importer();
-      if (!alias && relative(name) && importer != null) {
+      if (!alias
+          && importer != null
+          && (relative(name) || request.kind() == ModuleResolver.Kind.SOURCE_MAP)) {
         if (importer.startsWith(CLASSPATH)) return null;
         Path from = Path.of(importer);
         if (from.isAbsolute() && !from.startsWith(root)) return null;
@@ -159,7 +167,7 @@ public final class ModulePaths {
       Path target = base.resolve(name).normalize();
       if (!target.startsWith(root)) throw denied();
       try {
-        return localFile(null, target, root);
+        return localFile(null, target, root, request);
       } catch (NoSuchFileException missing) {
         checkMissing(target, root);
         return null;
@@ -188,7 +196,9 @@ public final class ModulePaths {
       validate(name);
       if (name.contains("%") || name.contains("?") || name.contains("#")) throw denied();
       String importer = request.importer();
-      if (!alias && relative(name) && importer != null) {
+      if (!alias
+          && importer != null
+          && (relative(name) || request.kind() == ModuleResolver.Kind.SOURCE_MAP)) {
         if (importer.startsWith(CLASSPATH)) {
           if (!importer.startsWith(root)) return null;
           name = importer.substring(root.length(), importer.lastIndexOf('/') + 1) + name;
@@ -211,12 +221,13 @@ public final class ModulePaths {
           var path = Path.of(resource.toURI());
           Path base = path;
           for (int i = 0; i < parts.size(); i++) base = base.getParent();
-          return localFile(CLASSPATH + key, path, base.toRealPath());
+          return localFile(CLASSPATH + key, path, base.toRealPath(), request);
         } catch (IOException | URISyntaxException e) {
           throw denied();
         }
       }
-      return resource(CLASSPATH + key, resource::openStream);
+      return resource(
+          CLASSPATH + key, request.kind() == ModuleResolver.Kind.SOURCE_MAP, resource::openStream);
     };
   }
 }

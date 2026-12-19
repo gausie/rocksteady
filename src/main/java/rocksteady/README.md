@@ -104,6 +104,7 @@ convention. The generated class labels Body and Leaf are also used by
 | Export a Java function, module or class | [HostFunction](HostFunction.java), [NativeModule](nativeapi/NativeModule.java), [NativeType](nativeapi/NativeType.java) |
 | Trace callback conversion and wrapper lifetime | [NativeArguments](nativeapi/NativeArguments.java), [NativeContext](nativeapi/NativeContext.java), [WrapperCache](nativeapi/WrapperCache.java) |
 | Resolve imports and link modules | [ModuleResolver](ModuleResolver.java), [ModuleLoader](internal/modules/ModuleLoader.java), [ModuleGraph](internal/modules/ModuleGraph.java), [ModuleInstance](internal/modules/ModuleInstance.java), [ModuleNamespace](internal/modules/ModuleNamespace.java) |
+| Report positions in the original source | [SourceMaps](SourceMaps.java), [SourceMap](internal/diagnostics/SourceMap.java), [GuestStack](internal/runtime/GuestStack.java) |
 | Trace variable access or closures | [Environment](internal/runtime/Environment.java), [BindingCell](internal/runtime/BindingCell.java), [Functions](internal/runtime/Functions.java) |
 | Follow property lookup and definition | [JsObject](internal/objects/JsObject.java), [PropertyDescriptors](internal/objects/PropertyDescriptors.java), [ObjectBuiltins](internal/builtins/ObjectBuiltins.java) |
 | Change arrays, promises or generators | [ArrayBuiltins](internal/builtins/ArrayBuiltins.java), [PromiseBuiltins](internal/builtins/PromiseBuiltins.java), [GeneratorBuiltins](internal/builtins/GeneratorBuiltins.java) |

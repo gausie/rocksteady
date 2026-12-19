@@ -7,8 +7,8 @@ import rocksteady.internal.modules.ModulePaths;
 import rocksteady.nativeapi.NativeModule;
 
 /**
- * Supplies module source and resolves specifiers relative to the importing module. A source map can
- * be used directly as a resolver with {@code sources::get}.
+ * Supplies module source and resolves specifiers relative to the importing module. A map of source
+ * texts can be used directly as a resolver with {@code sources::get}.
  */
 @FunctionalInterface
 public interface ModuleResolver {
@@ -39,7 +39,9 @@ public interface ModuleResolver {
     DYNAMIC_SOURCE_IMPORT,
     SHADOW_IMPORT,
     REQUIRE_MAIN,
-    REQUIRE
+    REQUIRE,
+    /** An optional diagnostic map. The importer is the generated source ID. */
+    SOURCE_MAP
   }
 
   /** The original request. Entry points have a null importer. */
@@ -101,6 +103,7 @@ public interface ModuleResolver {
     private final List<ModulePaths.Lookup> resolvers = new ArrayList<>();
     private final Map<String, String> aliases = new HashMap<>();
     private BiPredicate<Request, String> access = (request, id) -> true;
+    private SourceMaps sourceMaps;
 
     private Builder() {}
 
@@ -153,9 +156,20 @@ public interface ModuleResolver {
       return this;
     }
 
+    /**
+     * Remember map references when this resolver reads generated source. Scope this resolver and
+     * its SourceMaps to the same set of source IDs. Diagnostic access uses the resolver supplied to
+     * SourceMaps, independently of the policy for executable modules.
+     */
+    public Builder sourceMaps(SourceMaps maps) {
+      sourceMaps = Objects.requireNonNull(maps);
+      return this;
+    }
+
     public ModuleResolver build() {
       var chain = List.copyOf(resolvers);
       var policy = access;
+      var maps = sourceMaps;
       var redirects = new HashMap<String, String>();
       for (String name : aliases.keySet()) {
         String target = name;
@@ -174,7 +188,10 @@ public interface ModuleResolver {
             request = new Request(request.importer(), target, request.kind(), request.attributes());
           for (var resolver : chain) {
             var result = resolver.resolve(request, target != null);
-            if (result != null) return result;
+            if (result != null)
+              return maps == null || request.kind() == Kind.SOURCE_MAP
+                  ? result
+                  : maps.track(result);
           }
           return null;
         }
