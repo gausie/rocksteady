@@ -33,7 +33,7 @@ public final class GuestException extends rocksteady.JsException {
     return frames;
   }
 
-  GuestException capture(List<JsFrame> trace) {
+  public GuestException capture(List<JsFrame> trace) {
     if (frames.isEmpty()) frames = trace;
     return this;
   }

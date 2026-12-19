@@ -61,6 +61,47 @@ The ordinary benchmark forks also track steady-state costs. Compare
 in a two-argument function called from Java. The `loopRead` workload measures
 one call that loops, reads 64 alternating indices and sums the results.
 
+## When a number becomes a string
+
+Run `tools/compilation/run --only type-changes --forks 8` on demand.
+It runs equivalent JS and TS functions in baseline, tiered and eager mode.
+One workload calls `x + y` through `realm.call`, passing either 7 or
+`"7"` with 2. The other calls `price(x) * y` through the same Java
+`DoubleBinaryOperator` throughout. The host callback returns 7 or `"5"`.
+Every result is checked, including string concatenation. Each evaluation
+of the second function must call the host exactly once.
+
+Each JVM warms both input types on a separate function. It rotates four
+patterns through fresh realms. Each measured function sees only numbers
+through warmup and the first 262,144 calls. It then sees another numeric
+batch, one mismatch, one mismatch per 1,024 calls or alternating types.
+Every mixed batch ends with a mismatch. The runner checks the very next
+numeric call separately, then measures another 262,144 numeric calls.
+The JSON records elapsed nanoseconds, thread allocation, host calls,
+mismatches and `compiledCalls()` for each phase. Separate class logs
+count generated numeric classes without affecting the timings.
+
+On `8a9f7bd` with HotSpot 25.0.5.1 on an M5 Pro, the tiered medians
+over eight forks per language were as follows. Each cell gives nanoseconds
+and allocated bytes per call. The last column measures the numeric batch
+after alternating types.
+
+| Change | Numeric | 1 in 1,024 | Alternating | After |
+| --- | ---: | ---: | ---: | ---: |
+| Argument | 5.40 / 0 | 5.71 / 0.05 | 23.56 / 24 | 5.38 / 0 |
+| Callback result | 6.47 / 0 | 7.24 / 0.16 | 27.29 / 84 | 6.55 / 0 |
+
+The single mismatch took 27.4 µs and 216 bytes for the argument and
+4.6 µs and 168 bytes for the result. Single calls include timer and JVM
+transition costs. In all tiered and eager runs a string argument used
+the general call path, while multiplication converted a string result
+within the specialised call. The first numeric call after every pattern
+used specialised code again. Each class log showed one numeric class in
+tiered and eager mode and none in baseline. We found no sustained slowdown
+after returning to numbers. See
+[SpecializationChecks](../../src/test/java/rocksteady/SpecializationChecks.java)
+for the checks on null assertions, reassignment, exceptions and return types.
+
 ## What stays alive?
 
 Each stress case runs once in a separate JVM with a 256 MiB heap limit,

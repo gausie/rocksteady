@@ -1970,14 +1970,14 @@ public final class ScriptCompiler extends Lexer {
     return emit(Op.FUNCTION, builder.alloc(), 0, 0, code);
   }
 
-  private int assignment(String id, boolean inferName) {
+  private int assignment(String id, int site, boolean inferName) {
     // A declaration in the current scope already determines the reference.
     int resolved =
         builder.vars.contains(id) || scope != null && scope.containsKey(id)
             ? -1
-            : emit(Op.RESOLVE, builder.alloc(), 0, 0, id);
+            : emitAt(site, Op.RESOLVE, builder.alloc(), 0, 0, id);
     int rhs = inferName ? named(id) : expression(1);
-    emit(Op.SET, 0, rhs, resolved + 1, id);
+    emitAt(site, Op.SET, 0, rhs, resolved + 1, id);
     return rhs;
   }
 
@@ -2074,6 +2074,7 @@ public final class ScriptCompiler extends Lexer {
           };
       if (p < min) break;
       if (builder.noIn && token.equals("in")) throw early("Invalid in operator in for initializer");
+      int operator = pos;
       String op = advance();
       if (p == 2 || p == 3) {
         if (op.equals("??")) coalescing = true;
@@ -2090,7 +2091,7 @@ public final class ScriptCompiler extends Lexer {
         continue;
       }
       int right = expression(op.equals("**") ? p : p + 1);
-      r = emit(Op.BINARY, builder.alloc(), r, right, op);
+      r = emitAt(operator, Op.BINARY, builder.alloc(), r, right, op);
     }
     if (min == 1 && take("?")) {
       int branch = mark();
@@ -2120,10 +2121,10 @@ public final class ScriptCompiler extends Lexer {
       int receiver = ref.op() == Op.GET ? -1 : ref.right() > 0 ? ref.right() - 1 : ref.left();
       if (take("=")) {
         builder.instructions.removeLast();
-        if (receiver < 0) r = assignment((String) ref.data(), false);
+        if (receiver < 0) r = assignment((String) ref.data(), ref.offset(), false);
         else {
           r = expression(1);
-          emit(Op.PUT, ref.right(), ref.left(), r, ref.data());
+          emitAt(ref.offset(), Op.PUT, ref.right(), ref.left(), r, ref.data());
         }
       } else r = compound(r, receiver, ref.data(), false);
     }
@@ -2185,6 +2186,7 @@ public final class ScriptCompiler extends Lexer {
 
   private int compound(int old, int receiver, Object key, boolean infer) {
     if (receiver >= 0 && key instanceof Integer) key = normalizeKey().data();
+    int operator = pos;
     String assignment = advance();
     String op = assignment.substring(0, assignment.length() - 1);
     Op branch = shortCircuit(op);
@@ -2197,9 +2199,9 @@ public final class ScriptCompiler extends Lexer {
     }
     int rhs = infer && branch != null ? named((String) key) : expression(1);
     if (branch != null) emit(Op.MOVE, result, rhs, 0, null);
-    else emit(Op.BINARY, result, old, rhs, op);
-    if (receiver < 0) emit(Op.SET, 0, result, 0, key);
-    else emit(Op.PUT, 0, receiver, result, key);
+    else emitAt(operator, Op.BINARY, result, old, rhs, op);
+    if (receiver < 0) emitAt(operator, Op.SET, 0, result, 0, key);
+    else emitAt(operator, Op.PUT, 0, receiver, result, key);
     if (branch != null) patch(jump, mark());
     return result;
   }
@@ -2586,6 +2588,7 @@ public final class ScriptCompiler extends Lexer {
         || token.equals("!")
         || token.equals("-")
         || token.equals("+")) {
+      int operator = pos;
       String op = advance();
       int start = mark();
       int arg = expression(13);
@@ -2598,7 +2601,7 @@ public final class ScriptCompiler extends Lexer {
           return arg;
         }
       }
-      return emit(Op.UNARY, builder.alloc(), arg, 0, op);
+      return emitAt(operator, Op.UNARY, builder.alloc(), arg, 0, op);
     } else if (token.equals("/") || token.equals("/=")) r = regex();
     else if (token.equals("`")) r = template();
     else if (take("true")) r = value(true);
@@ -2640,11 +2643,12 @@ public final class ScriptCompiler extends Lexer {
         case ";", ",", ")", "]", "}", "=", "=>", "...", "?", "??", "*", ">", "&", ":" -> true;
         default -> false;
       }) throw early("Missing operand before " + token);
+      int site = pos;
       String id = name();
       if (!construct && min == 1 && take("=")) {
-        return assignment(id, true);
+        return assignment(id, site, true);
       }
-      r = emit(Op.GET, builder.alloc(), 0, 0, id);
+      r = emitAt(site, Op.GET, builder.alloc(), 0, 0, id);
       if (!construct && min == 1 && COMPOUND.contains(token)) return compound(r, -1, id, true);
     }
     List<Integer> guards = null;
@@ -2672,11 +2676,13 @@ public final class ScriptCompiler extends Lexer {
       }
       if (token.equals("[") || token.equals(".") || optional && !token.equals("(")) {
         Object key;
+        int site = pos;
         if (take("[")) {
           key = sequence();
           need("]");
         } else {
           if (!optional) need(".");
+          site = pos;
           if (parent && token.startsWith("#")) throw early("Private access on super");
           if (token.startsWith("#")) {
             usePrivate(token);
@@ -2692,11 +2698,11 @@ public final class ScriptCompiler extends Lexer {
         if (!construct && min == 1 && take("=")) {
           int receiverSlot = parent ? receiver + 1 : 0;
           int v = expression(1);
-          emit(Op.PUT, receiverSlot, r, v, key);
+          emitAt(site, Op.PUT, receiverSlot, r, v, key);
           return v;
         }
         if (!parent) receiver = r;
-        r = emit(Op.PROPERTY, builder.alloc(), r, parent ? receiver + 1 : 0, key);
+        r = emitAt(site, Op.PROPERTY, builder.alloc(), r, parent ? receiver + 1 : 0, key);
         parent = false;
         if (!construct && min == 1 && COMPOUND.contains(token))
           return compound(r, receiver, key, false);

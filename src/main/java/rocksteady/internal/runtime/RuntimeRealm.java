@@ -1813,12 +1813,13 @@ public final class RuntimeRealm {
     var resolver = new ModulePaths.FileEntry(this, path);
     String source = resolver.source(id);
     if (!id.endsWith(".mts") && !id.endsWith(".mjs")) {
-      ScriptCompiler parser = new ScriptCompiler(source, isTypeScript(id));
+      ScriptCompiler parser = null;
       Code script = null;
       try {
+        parser = new ScriptCompiler(source, isTypeScript(id));
         script = parser.compile();
       } catch (GuestException e) {
-        if (!parser.moduleSyntax) throw e;
+        if (parser == null || !parser.moduleSyntax) throw e.inSource(id, source, false);
       }
       if (script != null) return runScript(script, parser.dynamicImport, id, resolver);
     }

@@ -95,9 +95,10 @@ public final class ModuleLoader {
       if (source != null) error.inSource(input.id(), source, false);
       if (depth == 0 || error.origin != GuestException.Origin.EARLY) throw error;
       throw new GuestException(
-          "SyntaxError",
-          "Dependency " + input.id() + " failed parsing: " + error.getMessage(),
-          GuestException.Origin.LINKAGE);
+              "SyntaxError",
+              "Dependency " + input.id() + " failed parsing: " + error.getMessage(),
+              GuestException.Origin.LINKAGE)
+          .capture(error.frames());
     }
     ModuleInstance instance = new ModuleInstance(realm, parsed);
     graph.put(input.id(), instance);

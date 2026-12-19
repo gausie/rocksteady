@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Run standalone compilation and class lifetime benchmarks on a committed source snapshot."""
 import argparse
+import csv
 import io
 import json
 import os
@@ -120,6 +121,43 @@ def class_counts(log, package):
     return result
 
 
+def type_changes(tmp, cp, package, args):
+    """Use one JVM per language, mode and source of unexpected values."""
+    bench = tmp / "TypeChanges.java"
+    bench.write_text((HERE / bench.name).read_text().replace("import rocksteady.", f"import {package}."))
+    subprocess.run(["javac", "-cp", cp, "-d", tmp, bench], cwd=tmp, check=True)
+    result = []
+    count = 8192 if args.quick else 262144
+    for mode in ("BASELINE", "TIERED", "EAGER"):
+        for language in ("JS", "TS"):
+            for case in ("argument", "result"):
+                cmd = ["java", *JVM, f"-D{package}.cacheDir=", "-cp", os.pathsep.join([str(tmp), cp]),
+                       "TypeChanges", mode, language, case, str(count)]
+                forks = []
+                for fork in range(args.forks):
+                    text = subprocess.check_output([*cmd, str(fork)], text=True, cwd=tmp, timeout=120)
+                    rows = [{k: v if k in ("pattern", "phase") else int(v) for k, v in row.items()}
+                            for row in csv.DictReader(io.StringIO(text))]
+                    if len(rows) != 16 or any(row["bytes"] < 0 for row in rows):
+                        raise RuntimeError(f"Incomplete type change data for {case}")
+                    forks.append(rows)
+                # The class log belongs to an untimed replica of all four patterns.
+                subprocess.run(["java", STRESS[-1], *cmd[1:], "0"], cwd=tmp, check=True,
+                               stdout=subprocess.DEVNULL, timeout=120)
+                generated = class_counts(tmp / "classes.log", package)
+                if generated["Leaf"]["loaded"] != (0 if mode == "BASELINE" else 1):
+                    raise RuntimeError(f"Unexpected number of numeric classes: {generated}")
+                result.append(dict(mode=mode, language=language, case=case, runs=forks,
+                                   generated=generated))
+                times = []
+                for phase in ("before", "change", "after"):
+                    values = [row["ns"] / row["calls"] for rows in forks for row in rows
+                              if row["pattern"] == "ALTERNATING" and row["phase"] == phase]
+                    times.append(f"{phase} {statistics.median(values):.1f}")
+                print(f"{mode:8} {language} {case:8} alternating ns/op  " + "  ".join(times), flush=True)
+    return result
+
+
 def benchmark(tmp, cp, package, args, output, report):
     def invoke(mode, *params, cache="", extra=()):
         cmd = ["java", *JVM, *extra, f"-D{package}.cacheDir={cache}",
@@ -131,6 +169,10 @@ def benchmark(tmp, cp, package, args, output, report):
 
     def save():
         output.write_text(json.dumps(report, indent=2) + "\n")
+
+    if "type-changes" in args.only:
+        report["type_changes"] = type_changes(tmp, cp, package, args)
+        save()
 
     if "programs" in args.only:
         for name in ("invoices", "lines"):
@@ -245,7 +287,7 @@ def summary(report):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     options = [*COUNTS, "cold", "replay", "file", "programs"]
-    parser.add_argument("--only", nargs="+", choices=options, default=options)
+    parser.add_argument("--only", nargs="+", choices=[*options, "type-changes"], default=options)
     parser.add_argument("--quick", action="store_true", help="short stress tests and one timing fork")
     parser.add_argument("--forks", type=int, help="fresh JVM samples per timing case (default 5)")
     parser.add_argument("--revision", default="HEAD")

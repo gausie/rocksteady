@@ -48,7 +48,11 @@ public class Suite {
       return name != null
           && error
               .getMessage()
-              .equals("ReferenceError: Unknown " + name + " at offset " + source.lastIndexOf(';'));
+              .equals(
+                  "ReferenceError: Unknown "
+                      + name
+                      + " at offset "
+                      + source.lastIndexOf(name + ";"));
     } catch (java.security.NoSuchAlgorithmException impossible) {
       throw new AssertionError(impossible);
     }

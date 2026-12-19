@@ -78,11 +78,11 @@ components. Combining them duplicates the engine packages.
 
 | Features | Declare | Additional runtime dependencies | Installed bytes |
 | --- | --- | --- | ---: |
-| Standalone | `rocksteady` | None | 985,843 |
-| Core | `rocksteady-core` | None | 727,522 |
-| Core and Intl | `rocksteady-intl` | Core, time | 945,064 |
-| Core and Temporal | `rocksteady-temporal` | Core, time | 809,808 |
-| All components | `rocksteady-intl`, `rocksteady-temporal` | Core, time | 991,773 |
+| Standalone | `rocksteady` | None | 986,420 |
+| Core | `rocksteady-core` | None | 728,099 |
+| Core and Intl | `rocksteady-intl` | Core, time | 945,641 |
+| Core and Temporal | `rocksteady-temporal` | Core, time | 810,385 |
+| All components | `rocksteady-intl`, `rocksteady-temporal` | Core, time | 992,350 |
 
 These are compressed JAR sizes from the preview build. Gradle and Maven
 resolve `rocksteady-core` and the internal `rocksteady-time` once, even when
@@ -217,7 +217,9 @@ A native callback can read `context.stackTrace()` for its callers or
 `context.stackTrace(error)` for an Error's creation site. These snapshots
 contain names and one-based line and column numbers. They never read
 guest-defined stack getters. Proper tail calls can replace frames and an
-async suspension ends the synchronous stack.
+async suspension ends the synchronous stack. The CLI prints these locations
+on failure. A directly executed TypeScript file keeps its own path and token
+positions, including characters skipped when parsing type annotations.
 
 `ShadowRealm.evaluate` runs strict code in a separate realm and shares the caller's execution budget. Only primitives and wrapped callables cross between realms. Use explicit `globalThis` properties to persist values between evaluations. Declarations stay local to each evaluation. `importValue` uses the host module resolver available at construction. Treat this experimental feature as a language API and keep untrusted code in a separate process.
 

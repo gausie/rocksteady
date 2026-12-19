@@ -22,6 +22,67 @@ To trace the `.price` in `order.price`, start with `Op.PROPERTY` in the compiler
 The baseline compiler can link the read to `ReadSite.read` in [PropertyCache](internal/objects/PropertyCache.java).
 It falls back to `RuntimeRealm.opPROPERTY` when a read needs full JavaScript property semantics.
 
+## What belongs to a realm?
+
+A compiled program can be shared. Its bindings, callback targets, jobs and
+interrupt state belong to one execution environment. Keep these boundaries
+when adding features to [RuntimeRealm](internal/runtime/RuntimeRealm.java).
+
+- **Execution and callback entry.** Only the outermost `begin` replenishes
+  the budget. Reentrant calls share it. With a host interrupt predicate,
+  `refill` grants at most 8,192 steps between polls. `beforeCallback` and
+  `afterCallback` also poll around user callbacks. They preserve a stop
+  from nested evaluation even if Java catches the exception. Synchronous
+  cleanup may spend the remaining budget. `propagateAbort` retires the
+  realm at the outer boundary. Keep the nesting counter, budget and pending
+  abort together. Test changes with [AbortChecks](../../../test/java/rocksteady/AbortChecks.java).
+- **Jobs.** Only a host outside evaluation can start a `checkpoint`.
+  It queues finalizers, drains jobs in order, polls waiters, releases kept
+  targets and trims wrapper caches. It detaches the current rejection list
+  before reporting it. A callback can create a new rejection for the next
+  checkpoint. Promise operations can evolve separately in
+  [PromiseBuiltins](internal/builtins/PromiseBuiltins.java). Preserve this
+  ordering and the realm's queue in [JobChecks](../../../test/java/rocksteady/JobChecks.java).
+- **Globals and native definitions.** Intrinsic implementations and module
+  definitions can be shared. `defer` installs lazy bindings per realm.
+  Prototypes, constructors, native context data and wrapper identity must
+  follow the realm where the definition was installed. Use
+  [NativeChecks](../../../test/java/rocksteady/NativeChecks.java) when moving setup.
+- **Numeric calls.** `promote` resolves the current closure's binding cells
+  and unshadowed host functions. [NumericCompiler](internal/bytecode/NumericCompiler.java)
+  and [NumericEmitter](internal/bytecode/NumericEmitter.java) can reuse a
+  bytecode template across realms. Guards and captured targets stay on the
+  closure. Check arity, inputs and callee identity before falling back.
+  After a callback has run, consume its actual result once. Replaying the
+  function would repeat effects. See the
+  [type change benchmark](../../../../tools/compilation/README.md#when-a-number-becomes-a-string).
+
+## Where do source locations and types belong?
+
+`ScriptCompiler.statement` owns control flow and declarations.
+`expression` and `primary` read the same token stream, returning registers
+as they emit instructions. Lookahead can resolve an arrow or an ambiguous
+TS production before committing to it. `declare` records hoisted functions
+that have no `FUNCTION` instruction. Both declaration and instruction
+emission must account for possible captures of a loop binding.
+
+`finish` runs [LocalLowering](internal/compiler/LocalLowering.java) after
+the complete function is available. It can replace eligible lexical
+bindings with registers, preserving instruction positions for jumps, budgets
+and diagnostics. Direct eval or observable captures need environments.
+Keep optional TS hints beside the declaration they describe in the compiled
+program, and host signatures on their definitions. Neither changes how the
+parser resolves a name or how JavaScript converts an unexpected value.
+
+Keep offsets in UTF-16 units in the original source. Skipping a TS annotation
+doesn't move subsequent tokens. Use `emitAt` when the token responsible
+for an operation precedes its operands. [GuestStack](internal/runtime/GuestStack.java)
+reads the last executed instruction and accounts for the CommonJS wrapper.
+Only immutable [JsFrame](JsFrame.java) locations escape a snapshot.
+Mapping those locations to another source belongs in diagnostic formatting,
+outside parsing, instruction dispatch and the mutable realm. See
+[GuestStackChecks](../../../test/java/rocksteady/GuestStackChecks.java).
+
 ## Changing generated calls
 
 [BytecodeLinkage](internal/bytecode/BytecodeLinkage.java) defines the JVM targets shared by the emitters.

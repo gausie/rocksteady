@@ -2,17 +2,68 @@ package rocksteady;
 
 import static rocksteady.Checks.eq;
 
+import java.io.IOException;
+import java.nio.file.*;
 import java.util.*;
 import rocksteady.nativeapi.NativeModule;
 
 final class GuestStackChecks {
-  static void run() {
+  private static void fileError(Path file, String first, String last, String token, String kind)
+      throws IOException {
+    Files.writeString(file, first + last);
+    var realm = Engine.realm().captureStack().build();
+    try {
+      realm.await(realm.run(file));
+      throw new AssertionError("Expected " + kind);
+    } catch (JsException e) {
+      eq(kind, e.kind);
+      eq(
+          List.of(
+              new JsFrame(
+                  file.toRealPath().toString(),
+                  "",
+                  first.isEmpty() ? 1 : 2,
+                  last.indexOf(token) + 1)),
+          e.frames());
+    }
+  }
+
+  private static void files() throws IOException {
+    Path file = Files.createTempFile("rocksteady-trace-", ".ts");
+    try {
+      fileError(file, "", "'unterminated", "'", "SyntaxError");
+      fileError(
+          file, "interface Box { value: number }\r\n", "const x: Box = ;", ";", "SyntaxError");
+      String header = "type Box = { price: number };\u2028";
+      String declaration = "const face: string = '😀'; const box: Box = null; ";
+      fileError(file, header, declaration + "box!.price;", "price", "TypeError");
+      fileError(file, header, declaration + "box!['price'];", "[", "TypeError");
+      fileError(file, header, declaration + "box!.price = 5;", "price", "TypeError");
+      fileError(file, header, declaration + "absent + 2;", "absent", "ReferenceError");
+      fileError(file, header, declaration + "absent = 2;", "absent", "ReferenceError");
+      fileError(file, header, declaration + "1n + 2;", "+", "TypeError");
+      fileError(file, header, declaration + "+1n;", "+", "TypeError");
+      fileError(
+          file,
+          header,
+          declaration + "Promise.reject(new Error('rejected'));",
+          "('rejected'",
+          "Error");
+    } finally {
+      Files.deleteIfExists(file);
+    }
+  }
+
+  static void run() throws IOException {
+    files();
     var modules =
         Map.of(
             "entry.js", "const x = require('lib.js');\nx.run();",
             "lib.js",
                 "function fail(){\r\n  throw 'broken';\r\n}\nexports.run = function wrapper() { fail(); };",
             "syntax.js", "// header\nconst ;",
+            "importer.mjs", "import './broken.mts';",
+            "./broken.mts", "// a dependency\nthrow\n5",
             "module.mjs", "export function go() {\n throw 5;\n}");
     var realm = Engine.realm().captureStack().modules(modules::get).commonJS().build();
     var ctx = realm.nativeContext();
@@ -51,6 +102,13 @@ final class GuestStackChecks {
       eq(true, e.detail().endsWith("at offset 16"));
       eq("syntax.js", e.frames().getFirst().source());
       eq(2, e.frames().getFirst().line());
+    }
+    try {
+      realm.run("importer.mjs");
+      throw new AssertionError("missing dependency syntax error");
+    } catch (JsException e) {
+      eq("SyntaxError", e.kind);
+      eq(List.of(new JsFrame("./broken.mts", "", 3, 1)), e.frames());
     }
     try {
       realm.callExport(realm.run("module.mjs"), "go");

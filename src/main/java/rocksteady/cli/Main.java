@@ -3,12 +3,11 @@ package rocksteady.cli;
 import java.nio.file.*;
 import rocksteady.Engine;
 import rocksteady.JsException;
-import rocksteady.Realm;
 
 public class Main {
   public static void main(String[] args) throws Exception {
     try {
-      var realm = new Realm();
+      var realm = Engine.realm().captureStack().build();
       realm.export(
           "print",
           values -> {
@@ -26,6 +25,7 @@ public class Main {
       if (value != Engine.UNDEFINED) System.out.println(Engine.display(value));
     } catch (JsException e) {
       System.err.println(e.getMessage());
+      for (var frame : e.frames()) System.err.println("    at " + frame);
       System.exit(1);
     }
   }
