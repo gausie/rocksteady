@@ -13,6 +13,7 @@ import rocksteady.nativeapi.NativeType;
 /** Exercise only the public embedding API, including callbacks into the same realm. */
 final class NativeValueChecks {
   static void run() {
+    copyToGuest();
     var realm = new Realm();
     var ctx = realm.nativeContext();
     var count = new AtomicInteger();
@@ -276,5 +277,56 @@ final class NativeValueChecks {
     }
     eq(2, polls.get());
     fails("Cancelled", () -> stopping.evaluate("0", "retired"));
+  }
+
+  private static void copyToGuest() {
+    var realm = new Realm();
+    var context = realm.nativeContext();
+    var shared = new LinkedHashMap<String, Object>();
+    Object handle = context.object(Map.of("id", 42));
+    shared.put("child", handle);
+    shared.put("__proto__", "data");
+    var rows = Arrays.asList(shared, shared, null, Engine.UNDEFINED);
+    shared.put("rows", rows);
+    Object copied = context.copyToGuest(rows);
+    shared.clear();
+    eq(
+        true,
+        realm.call(
+            realm.run(
+                Engine.compile(
+                    """
+        (rows, child) => Array.isArray(rows) && rows[0] === rows[1] &&
+          rows[0].child === child && rows[0].rows === rows &&
+          rows[2] === null && rows[3] === undefined &&
+          rows[0].__proto__ === "data" && Object.getPrototypeOf(rows[0]) === Object.prototype
+        """)),
+            copied,
+            handle));
+    var record = Map.of("number", 1);
+    Object first = context.copyToGuest(record);
+    eq(false, first == context.copyToGuest(record));
+    var foreign = new Realm().nativeContext().array(List.of());
+    for (Object invalid : List.of(Map.of(1, true), List.of(foreign), new Object())) {
+      try {
+        context.copyToGuest(Map.of("nested", List.of(invalid)));
+        throw new AssertionError("Unexpected host value");
+      } catch (IllegalArgumentException expected) {
+      }
+    }
+    Object deep = 42;
+    for (int i = 0; i < 5000; ++i) deep = List.of(deep);
+    var unwrap = realm.run(Engine.compile("x => { while(Array.isArray(x)) x=x[0]; return x; }"));
+    eq(42d, realm.call(unwrap, context.copyToGuest(deep)));
+    var polls = new AtomicInteger();
+    var stopping = Engine.realm().interruptWhen(() -> polls.incrementAndGet() == 2).build();
+    try {
+      stopping.nativeContext().copyToGuest(Collections.nCopies(20000, 1));
+      throw new AssertionError("Missed interrupt while copying host data");
+    } catch (JsException e) {
+      eq("Aborted", e.kind);
+    }
+    eq(2, polls.get());
+    fails("Cancelled", () -> stopping.evaluate("1", "retired"));
   }
 }

@@ -78,11 +78,11 @@ components. Combining them duplicates the engine packages.
 
 | Features | Declare | Additional runtime dependencies | Installed bytes |
 | --- | --- | --- | ---: |
-| Standalone | `rocksteady` | None | 980,445 |
-| Core | `rocksteady-core` | None | 722,124 |
-| Core and Intl | `rocksteady-intl` | Core, time | 939,666 |
-| Core and Temporal | `rocksteady-temporal` | Core, time | 804,410 |
-| All components | `rocksteady-intl`, `rocksteady-temporal` | Core, time | 986,375 |
+| Standalone | `rocksteady` | None | 982,571 |
+| Core | `rocksteady-core` | None | 724,250 |
+| Core and Intl | `rocksteady-intl` | Core, time | 941,792 |
+| Core and Temporal | `rocksteady-temporal` | Core, time | 806,536 |
+| All components | `rocksteady-intl`, `rocksteady-temporal` | Core, time | 988,501 |
 
 These are compressed JAR sizes from the preview build. Gradle and Maven
 resolve `rocksteady-core` and the internal `rocksteady-time` once, even when
@@ -389,6 +389,16 @@ string keys. Reads can invoke getters and proxy traps under the realm budget.
 `ctx.get(object, name)` follows prototypes and returns `Engine.UNDEFINED` for a
 missing property. Use `ctx.isInstance(type, value)` before unwrapping an
 unknown value. `ctx.constructor(type)` gives the realm's constructor object.
+
+For nested Java data, use `ctx.copyToGuest(value)`. It copies lists and
+string-keyed maps into arrays and objects, preserving shared children and
+cycles within one copy. Guest handles from this realm, including wrapped
+payloads, keep their identity. Wrap application objects explicitly before
+including them. Other Java objects and non-string map keys are rejected.
+
+```java
+var order = ctx.copyToGuest(Map.of("lines", List.of(Map.of("item", counter, "quantity", 3))));
+```
 
 When several registrations share a Java payload type, collect the accepted
 registrations with `Set.of(...)` or `Set.copyOf(definitions)`. A single

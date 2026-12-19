@@ -10,8 +10,8 @@ import rocksteady.internal.runtime.RuntimeRealm;
 import rocksteady.internal.runtime.Values;
 
 /**
- * Explicit guest value operations shared by one realm and its native callbacks. Copies are shallow.
- * Nested guest objects keep their identity and belong to this realm.
+ * Explicit guest value operations shared by one realm and its native callbacks. Guest handles keep
+ * their identity and belong to this realm.
  */
 public final class NativeContext {
   final RuntimeRealm realm;
@@ -165,6 +165,59 @@ public final class NativeContext {
     properties.forEach(
         (key, value) -> result.putOwn(Objects.requireNonNull(key), realm.importValue(value)));
     return result;
+  }
+
+  /**
+   * Copy a graph of Java lists and string-keyed maps to guest arrays and ordinary objects. Shared
+   * children and cycles are preserved within the copy. Other values follow the usual callback
+   * return rules, including same-realm guest handles. No Java members are discovered.
+   */
+  public Object copyToGuest(Object value) {
+    return realm.boundary(() -> new GuestCopy().copy(value));
+  }
+
+  // Allocate each container before filling it. A work list handles deeply nested and cyclic data
+  // without using the Java call stack or calling equals/hashCode on the host's containers.
+  private final class GuestCopy {
+    private final IdentityHashMap<Object, JsObject> copies = new IdentityHashMap<>();
+    private final ArrayDeque<Object> pending = new ArrayDeque<>();
+
+    Object copy(Object root) {
+      Object result = convert(root);
+      while (!pending.isEmpty()) {
+        Object source = pending.removeLast();
+        var target = copies.get(source);
+        if (source instanceof List<?> list) {
+          int i = 0;
+          for (Object item : list) {
+            realm.tick();
+            target.putOwn(Values.integerString(i++), convert(item));
+          }
+        } else {
+          for (var entry : ((Map<?, ?>) source).entrySet()) {
+            realm.tick();
+            if (!(entry.getKey() instanceof String name))
+              throw new IllegalArgumentException("Expected a string property name");
+            target.putOwn(name, convert(entry.getValue()));
+          }
+        }
+      }
+      return result;
+    }
+
+    private Object convert(Object value) {
+      if (!(value instanceof List<?> || value instanceof Map<?, ?>))
+        return realm.importValue(value);
+      var known = copies.get(value);
+      if (known != null) return known;
+      var target =
+          value instanceof List<?> list
+              ? realm.array(list.size())
+              : new JsObject(realm, realm.objectPrototype);
+      copies.put(value, target);
+      pending.add(value);
+      return target;
+    }
   }
 
   /** Snapshot indexed reads in order, including holes as observed through the prototype. */

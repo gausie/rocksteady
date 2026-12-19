@@ -1,6 +1,7 @@
 package embedding;
 
 import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import rocksteady.Engine;
 import rocksteady.ExecutionMode;
@@ -67,6 +68,10 @@ public final class Installation {
     check(commands.evaluate("state() === 'isolated'", "command"), "native state");
     var callback = commands.evaluate("new Proxy(x => x + 1, {})", "command");
     check(commands.nativeContext().call(callback, 41).equals(42d), "callable proxy");
+    var data =
+        commands.nativeContext().copyToGuest(Map.of("lines", List.of(Map.of("read", callback))));
+    var read = commands.evaluate("x => x.lines[0].read(41)", "command");
+    check(commands.call(read, data).equals(42d), "copy nested host data with a guest callback");
     var result =
         commands.evaluate("Promise.reject(new Error('unused')); Promise.resolve(42)", "command");
     check(commands.await(result).equals(42d), "command result");
