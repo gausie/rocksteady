@@ -40,6 +40,7 @@ final class NativeChecks {
     concurrentWrap();
     NativeValueChecks.run();
     emptyArguments();
+    moduleArguments();
     properties();
     var json = Engine.compile("JSON.parse;");
     var first = new Realm();
@@ -198,6 +199,34 @@ final class NativeChecks {
         eq(Engine.UNDEFINED, args.get(0));
         if (args.toArray() == args.toArray()) throw new AssertionError("Shared argument copy");
       }
+      seen.clear();
+    }
+  }
+
+  private static void moduleArguments() {
+    var seen = new ArrayList<NativeArguments>();
+    var module = NativeModule.builder().function("record", (ctx, args) -> seen.add(args)).build();
+    var script =
+        Engine.compile(
+            """
+            record(); record(null); record(undefined); record("x");
+            record(...[]); record(...["y", 1]);
+            """);
+    for (var mode : ExecutionMode.values()) {
+      new Realm(100_000, mode).nativeGlobals(module).run(script);
+      eq(6, seen.size());
+      eq(0, seen.getFirst().size());
+      eq(1, seen.get(1).size());
+      eq(null, seen.get(1).get(0));
+      eq(1, seen.get(2).size());
+      eq(Engine.UNDEFINED, seen.get(2).get(0));
+      var one = seen.get(3);
+      one.toArray()[0] = "changed";
+      eq("x", one.getString(0));
+      eq(Engine.UNDEFINED, one.get(1));
+      eq(0, seen.get(4).size());
+      eq("y", seen.getLast().getString(0));
+      eq(1, seen.getLast().getInt(1));
       seen.clear();
     }
   }

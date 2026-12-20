@@ -89,11 +89,7 @@ public final class NumericCompiler {
       dynamicUse = consumer(code);
       if (dynamicUse < 0) return null;
     }
-    var parameters = new BitSet();
-    int base = code.instructions().getFirst().left();
-    parameters.set(base, base + code.params().size());
-    if (!eligible(
-        code, bool, dynamicUse, host instanceof Link link ? link.target.arity : 1, 0, parameters))
+    if (!eligible(code, bool, dynamicUse, host instanceof Link link ? link.target.arity : 1))
       return null;
     for (var i : code.instructions()) if (i.op() == Op.RETURN && bool[i.left()]) primitive = false;
     if (host != null && !primitive) return null;
@@ -200,16 +196,16 @@ public final class NumericCompiler {
 
   // Intersect defined slots at joins. Back edges only add definitions.
   // Comparison results are single-use temporaries, never numeric locals.
-  static boolean eligible(
-      Code code, boolean[] bool, int dynamicUse, int arity, int start, BitSet initialized) {
+  private static boolean eligible(Code code, boolean[] bool, int dynamicUse, int arity) {
     var ops = code.instructions();
     BitSet[] incoming = new BitSet[ops.size() + 1];
     int base = ops.getFirst().left();
     int hostSlot = -1;
     boolean called = false;
     boolean branch = false;
-    incoming[start] = initialized;
-    for (int pc = start; pc < ops.size(); pc++) {
+    incoming[0] = new BitSet();
+    incoming[0].set(base, base + code.params().size());
+    for (int pc = 0; pc < ops.size(); pc++) {
       if (incoming[pc] == null) return false;
       var live = (BitSet) incoming[pc].clone();
       var i = ops.get(pc);
@@ -263,7 +259,7 @@ public final class NumericCompiler {
           if (i.op() != Op.JUMP && (!live.get(a) || !bool[a])) return false;
           int target = (int) i.data();
           if (target <= pc) {
-            if (dynamicUse >= 0 || start != 0) return false;
+            if (dynamicUse >= 0) return false;
             var missing = (BitSet) incoming[target].clone();
             missing.andNot(live);
             if (!missing.isEmpty()) return false;

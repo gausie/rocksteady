@@ -88,11 +88,6 @@ for workload in ('dateConstruct', 'dateGet', 'dateSet', 'dateRoundTrip'):
         name = implementation + '_' + workload
         if len(timings[name]) != 15 or len(allocations[name]) != 15:
             raise SystemExit('Incomplete native Date comparison ' + name)
-for workload in ('signatureNumber', 'signatureBranch', 'signatureObject'):
-    for implementation in ('Plain', 'Hinted'):
-        name = implementation + '_' + workload
-        if len(timings[name]) != 20 or len(allocations[name]) != 20:
-            raise SystemExit('Incomplete native signature comparison ' + name)
 bindings = collections.defaultdict(list)
 for workload,ns in re.findall(r'bind ns/(\w+) (\d+)',log):
     bindings[workload].append(int(ns))
@@ -108,7 +103,6 @@ summary = dict(related_realms=True,language_budget=20000000,default_test_budget=
     counts=collections.Counter(cases.values()),areas={},ns_per_invocation=timings,
     protocol="3x5-jvm",bind_ns=bindings,bytes_per_invocation=allocations,
     binding_protocol=dict(forks=3, warmup=10, iterations=50000, rounds=binding_rounds),
-    signature_protocol=dict(forks=4, warmup=10, iterations=65536, rounds=5),
     median_bytes={k:statistics.median(v) for k,v in allocations.items()},
     median_ns={k:statistics.median(v) for k,v in timings.items()},
     system=platform.platform(),java=subprocess.run(['java','-version'],capture_output=True,text=True).stderr.splitlines()[0])

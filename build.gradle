@@ -363,21 +363,3 @@ tasks.register('benchmarkBindings', JavaExec) {
     mainClass = 'embedding.BindingBenchmark'
 }
 tasks.named('benchmarks') { dependsOn benchmarkBindings }
-
-// Four pairs of independent JVMs. Each configuration starts first twice.
-def priorSignatureFork = null
-def signatureOrder = ['Plain', 'Hinted', 'Hinted', 'Plain'] * 2
-signatureOrder.eachWithIndex { configuration, i ->
-    def predecessor = priorSignatureFork
-    priorSignatureFork = tasks.register("nativeSignatureFork${i + 1}", JavaExec) {
-        if (predecessor != null) dependsOn predecessor
-        mustRunAfter benchmarkBindings
-        classpath = files(sourceSets.test.output, tasks.jar)
-        mainClass = 'embedding.SignatureBenchmark'
-        args configuration
-        minHeapSize = '64m'
-        maxHeapSize = '64m'
-    }
-}
-tasks.register('benchmarkNativeSignatures') { dependsOn priorSignatureFork }
-tasks.named('benchmarks') { dependsOn benchmarkNativeSignatures }

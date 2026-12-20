@@ -16,7 +16,7 @@ import rocksteady.nativeapi.NativeModule.Member;
 import rocksteady.nativeapi.NativeModule.Overloads;
 
 /** A host type is identified by this registration, independently of the Java class. */
-public final class NativeType<T> implements NativeSignature.Type {
+public final class NativeType<T> {
   @FunctionalInterface
   public interface Method<T> {
     Object call(T receiver, NativeContext context, NativeArguments arguments) throws Exception;

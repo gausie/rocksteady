@@ -17,10 +17,6 @@ public final class Frame {
     return child != null;
   }
 
-  public boolean leaveAfterCall() {
-    return child != null || pc == code.instructions().size();
-  }
-
   // The program counter already identifies the suspension and its live registers.
   public Instruction suspension() {
     return code.instructions().get(pc - 1);

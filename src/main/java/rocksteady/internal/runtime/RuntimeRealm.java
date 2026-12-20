@@ -54,7 +54,6 @@ import rocksteady.internal.builtins.WeakRefBuiltins;
 import rocksteady.internal.bytecode.CompiledBody;
 import rocksteady.internal.bytecode.DiskCodeCache;
 import rocksteady.internal.bytecode.NumericCompiler;
-import rocksteady.internal.bytecode.NumericTail;
 import rocksteady.internal.compiler.Instructions.Binding;
 import rocksteady.internal.compiler.Instructions.Code;
 import rocksteady.internal.compiler.Instructions.Handler;
@@ -98,12 +97,11 @@ import rocksteady.internal.runtime.Functions.NumericUnary;
 import rocksteady.internal.runtime.Functions.TargetConstructor;
 import rocksteady.internal.runtime.Values.SmallIntegers;
 import rocksteady.nativeapi.NativeModule;
-import rocksteady.nativeapi.NativeSignature;
 
 /** A JavaScript global environment and job queue confined to the thread that created it. */
 public final class RuntimeRealm {
   private final ExecutionMode execution;
-  public long compiledCalls, cacheHits, specializedNativeCalls;
+  public long compiledCalls, cacheHits;
   public final LinkedHashMap<List<String>, List<String>> shapes = new LinkedHashMap<>();
 
   public long propertyCacheHits() {
@@ -2113,34 +2111,6 @@ public final class RuntimeRealm {
     return invokeHost(host, Values.boxedNumber(x));
   }
 
-  // The actual callback has already returned, including its interrupt and exception checks.
-  // On a guard miss the ordinary JVM method continues immediately after that call.
-  public void nativeResult(Frame f, NativeSignature.Type type, Object result) {
-    if (execution == ExecutionMode.BASELINE
-        || f.callee == null
-        || f.active != null
-        || f.constructing
-        || f.pc == f.code.instructions().size()
-        || (type != NativeSignature.Primitive.NUMBER || !(result instanceof Double))
-            && (type != NativeSignature.Primitive.BOOLEAN || !(result instanceof Boolean))) return;
-    // Built-ins can call a guest predicate through a reusable frame without going through
-    // specialized(). Count those calls as well, without double counting ordinary invocations.
-    if (execution == ExecutionMode.TIERED && !f.callee.attempted) {
-      if (f.dest != Frame.DISCARD) return;
-      if (f.callee.calls < 63) {
-        f.callee.calls++;
-        return;
-      }
-    }
-    f.regs[f.suspension().dest()] = result;
-    Object value = NumericTail.run(this, f);
-    if (value != EMPTY) {
-      compiledCalls++;
-      f.result = value;
-      f.pc = f.code.instructions().size();
-    }
-  }
-
   public Object importValue(Object v) {
     if (v == null
         || v == UNDEFINED
@@ -3236,7 +3206,7 @@ public final class RuntimeRealm {
       }
       if (builtin.body instanceof NativeDefinition.ModuleFunction function
           && !(arg instanceof Spread)) {
-        r[d] = function.invokeOne(f, arg);
+        r[d] = function.invokeOne(arg);
         return;
       }
     }
@@ -3293,10 +3263,7 @@ public final class RuntimeRealm {
         && (i.op() != Op.CONSTRUCT
             || nativeFn == arrayConstructor
             || nativeFn == objectConstructor))
-      r[d] =
-          i.op() == Op.CALL && nativeFn.body instanceof NativeDefinition.ModuleFunction function
-              ? function.invoke(f, args)
-              : nativeFn.body.apply(b < 0 ? UNDEFINED : r[b], args);
+      r[d] = nativeFn.body.apply(b < 0 ? UNDEFINED : r[b], args);
     else if (r[a] instanceof ErrorConstructor ctor) {
       ErrorValue error = (ErrorValue) ctor.invoke(args);
       if (trace == null) error.capture(f);

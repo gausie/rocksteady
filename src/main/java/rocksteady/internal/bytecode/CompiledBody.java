@@ -6,7 +6,6 @@ import rocksteady.internal.compiler.Instructions.Code;
 public final class CompiledBody {
   private volatile BaselineCompiler baseline;
   volatile NumericCompiler.Template numeric;
-  volatile NumericTail nativeTail;
 
   public static BaselineCompiler baseline(Code code) {
     var methods = code.methods();

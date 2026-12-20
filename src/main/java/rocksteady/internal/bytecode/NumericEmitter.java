@@ -14,17 +14,7 @@ import rocksteady.internal.runtime.RuntimeRealm;
 
 /** Emits a stateless numeric method. Host targets and binding guards are arguments at run time. */
 record NumericEmitter(
-    Code code,
-    boolean[] bool,
-    int dynamicUse,
-    boolean linked,
-    boolean primitive,
-    int start,
-    int[] inputs) {
-  NumericEmitter(Code code, boolean[] bool, int dynamicUse, boolean linked, boolean primitive) {
-    this(code, bool, dynamicUse, linked, primitive, 0, null);
-  }
-
+    Code code, boolean[] bool, int dynamicUse, boolean linked, boolean primitive) {
   private static final SequencedMap<String, MethodHandle> methods =
       new LinkedHashMap<>(32, .75f, true);
   private static final MethodTypeDesc ENTRY =
@@ -87,11 +77,7 @@ record NumericEmitter(
             .append(dynamicUse)
             .append('/')
             .append(code.params().size());
-    if (inputs != null) {
-      key.append("/tail/").append(start);
-      for (int input : inputs) key.append(bool[input] ? 'b' : 'd').append(input);
-    }
-    for (var i : code.instructions().subList(start, code.instructions().size())) {
+    for (var i : code.instructions()) {
       key.append(';')
           .append(i.op())
           .append(':')
@@ -114,13 +100,12 @@ record NumericEmitter(
 
   private void emit(CodeBuilder out) {
     var ops = code.instructions();
-    // A whole numeric method pays for frame exit here. A specialized suffix returns to
-    // executeFrames, which charges the exit itself.
+    // Charge only executed blocks. Each return also consumes the frame-exit step.
     BitSet starts = new BitSet();
-    starts.set(start);
+    starts.set(0);
     starts.set(ops.size());
     if (dynamicUse >= 0) starts.set(dynamicUse + 1);
-    for (int pc = start; pc < ops.size(); pc++) {
+    for (int pc = 0; pc < ops.size(); pc++) {
       var ins = ops.get(pc);
       switch (ins.op()) {
         case JUMP, TRUE, FALSE -> {
@@ -133,33 +118,20 @@ record NumericEmitter(
     }
     Label[] labels = new Label[ops.size()];
     Arrays.setAll(labels, k -> out.newLabel());
-    if (inputs != null) {
-      for (int input : inputs) {
-        out.aload(1).loadConstant(input).aaload();
-        if (bool[input])
-          out.checkcast(CD_Boolean)
-              .invokevirtual(CD_Boolean, "booleanValue", MethodTypeDesc.of(CD_boolean))
-              .istore(slot(input));
-        else
-          out.checkcast(CD_Double)
-              .invokevirtual(CD_Double, "doubleValue", MethodTypeDesc.of(CD_double))
-              .dstore(slot(input));
-      }
-    } else
-      for (int k = 0; k < code.params().size(); k++)
-        if (primitive) out.dload(2 + 2 * k).dstore(slot(ops.getFirst().left() + k));
-        else
-          out.aload(1)
-              .loadConstant(k)
-              .aaload()
-              .checkcast(CD_Number)
-              .invokevirtual(CD_Number, "doubleValue", MethodTypeDesc.of(CD_double))
-              .dstore(slot(ops.getFirst().left() + k));
-    for (int pc = start; pc < ops.size(); pc++) {
+    for (int k = 0; k < code.params().size(); k++)
+      if (primitive) out.dload(2 + 2 * k).dstore(slot(ops.getFirst().left() + k));
+      else
+        out.aload(1)
+            .loadConstant(k)
+            .aaload()
+            .checkcast(CD_Number)
+            .invokevirtual(CD_Number, "doubleValue", MethodTypeDesc.of(CD_double))
+            .dstore(slot(ops.getFirst().left() + k));
+    for (int pc = 0; pc < ops.size(); pc++) {
       out.labelBinding(labels[pc]);
       if (starts.get(pc)) {
         int end = starts.nextSetBit(pc + 1);
-        int count = end - pc + (inputs == null && ops.get(end - 1).op() == Op.RETURN ? 1 : 0);
+        int count = end - pc + (ops.get(end - 1).op() == Op.RETURN ? 1 : 0);
         CHARGE.emit(out.aload(0).loadConstant(count));
       }
       var i = ops.get(pc);
