@@ -1,0 +1,57 @@
+// ES5 workloads shared by every engine in EngineComparison. Each returns a number so the
+// harness can check that all engines agree.
+
+function fib(n) {
+  return n < 2 ? n : fib(n - 1) + fib(n - 2);
+}
+
+function bench_fib() {
+  return fib(24);
+}
+
+function bench_loop() {
+  var s = 0;
+  for (var i = 0; i < 1000000; i++) s = (s + i * i) % 1000003;
+  return s;
+}
+
+function bench_objects() {
+  var total = 0;
+  for (var i = 0; i < 50000; i++) {
+    var p = { x: i, y: i * 2, z: { w: i % 7 } };
+    total += p.x + p.y + p.z.w;
+  }
+  return total;
+}
+
+function bench_strings() {
+  var parts = [];
+  for (var i = 0; i < 10000; i++) parts.push('item' + i);
+  var joined = parts.join(',');
+  return joined.split(',').length + joined.length + joined.indexOf('item9999');
+}
+
+function bench_json() {
+  var data = [];
+  for (var i = 0; i < 1000; i++) data.push({ id: i, name: 'n' + i, tags: ['a', 'b'], ok: i % 2 === 0 });
+  var text = JSON.stringify(data);
+  return JSON.parse(text).length + text.length;
+}
+
+function bench_sort() {
+  var a = [];
+  var seed = 42;
+  for (var i = 0; i < 10000; i++) {
+    seed = (seed * 1103515245 + 12345) % 2147483648;
+    a.push(seed);
+  }
+  a.sort(function (x, y) { return x - y; });
+  return a[0] + a[a.length - 1] + a[5000];
+}
+
+// Calls a Java function supplied by the host.
+function bench_host() {
+  var t = 0;
+  for (var i = 0; i < 100000; i++) t += price(i % 10);
+  return t;
+}

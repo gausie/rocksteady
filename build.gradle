@@ -156,6 +156,7 @@ repositories { mavenCentral() }
 dependencies {
     testImplementation files(tasks.jar)
     testImplementation 'org.mozilla:rhino:1.9.3'
+    testImplementation 'org.openjdk.nashorn:nashorn-core:15.7'
     testCompileOnly project(':rocksteady-bindings')
     testAnnotationProcessor project(':rocksteady-bindings')
 }
@@ -215,7 +216,10 @@ tasks.named('conformance') {
     }.standardOutput.asText
     doFirst {
         if (!file('test262/.git').exists() || revision.get().trim() != file('test262.rev').text.trim()) {
-            throw new GradleException('Check out the pinned Test262 revision as described in README.md')
+            throw new GradleException('''Check out the pinned Test262 revision:
+    git init test262
+    git -C test262 fetch --depth 1 https://github.com/tc39/test262.git "$(cat test262.rev)"
+    git -C test262 checkout --detach FETCH_HEAD''')
         }
     }
 }
@@ -276,6 +280,13 @@ def previousFork = tasks.named('benchmark')
 }
 tasks.named('benchmark') { maxHeapSize = '512m' }
 tasks.register('benchmarks') { dependsOn previousFork }
+
+// Fresh JVMs per engine and fork; prints the README performance table.
+tasks.register('compareEngines', JavaExec) {
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'ie.gaus.rocksteady.EngineComparison'
+    systemProperty 'forks', providers.gradleProperty('forks').getOrElse('3')
+}
 
 def artifacts = allprojects.collectEntries { [(it.name): it.tasks.named('jar')] }
 def installations = [
