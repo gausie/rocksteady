@@ -1,10 +1,10 @@
-package rocksteady;
+package ie.gaus.rocksteady;
 
 // Also compile against revisions with a nested Realm.
+import ie.gaus.rocksteady.Engine.*;
 import java.lang.management.ManagementFactory;
 import java.util.*;
 import java.util.function.Supplier;
-import rocksteady.Engine.*;
 
 /** Standalone probe for tools/compare-library. Keep setup out of hot samples. */
 public final class LibraryBench {

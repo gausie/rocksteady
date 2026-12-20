@@ -1,3 +1,6 @@
+import ie.gaus.rocksteady.CompiledScript;
+import ie.gaus.rocksteady.Engine;
+import ie.gaus.rocksteady.Realm;
 import java.lang.management.*;
 import java.lang.ref.Reference;
 import java.lang.ref.WeakReference;
@@ -6,9 +9,6 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import org.mozilla.javascript.Context;
-import rocksteady.CompiledScript;
-import rocksteady.Engine;
-import rocksteady.Realm;
 
 /** One workload per process. The runner records fresh JVM times and class unloading separately. */
 public final class CompilationBench {

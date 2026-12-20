@@ -1,7 +1,7 @@
+import ie.gaus.rocksteady.Engine;
+import ie.gaus.rocksteady.ModuleResolver;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import rocksteady.Engine;
-import rocksteady.ModuleResolver;
 
 /** Execute both files using only Rocksteady's public embedding API. */
 class Review {

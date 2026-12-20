@@ -1,16 +1,16 @@
 package embedding;
 
+import ie.gaus.rocksteady.Engine;
+import ie.gaus.rocksteady.ExecutionMode;
+import ie.gaus.rocksteady.ModuleCache;
+import ie.gaus.rocksteady.Realm;
+import ie.gaus.rocksteady.nativeapi.NativeContext;
+import ie.gaus.rocksteady.nativeapi.NativeModule;
+import ie.gaus.rocksteady.nativeapi.NativeObject;
+import ie.gaus.rocksteady.nativeapi.NativeType;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import rocksteady.Engine;
-import rocksteady.ExecutionMode;
-import rocksteady.ModuleCache;
-import rocksteady.Realm;
-import rocksteady.nativeapi.NativeContext;
-import rocksteady.nativeapi.NativeModule;
-import rocksteady.nativeapi.NativeObject;
-import rocksteady.nativeapi.NativeType;
 
 /** Also compiled in separate consumer builds against only the resolved public artifacts. */
 public final class Installation {
@@ -120,7 +120,7 @@ public final class Installation {
       try {
         instance.entryPoint(instance.loadCommonJS("entry"), "main").call();
         throw new AssertionError("missed " + action);
-      } catch (rocksteady.JsException e) {
+      } catch (ie.gaus.rocksteady.JsException e) {
         if (action.equals("stop"))
           check(e.kind.equals("Aborted") && e.detail().equals("done"), "nested host abort");
         else
@@ -144,7 +144,7 @@ public final class Installation {
           """,
           "budget.js");
       throw new AssertionError("missed budget exhaustion");
-    } catch (rocksteady.JsException e) {
+    } catch (ie.gaus.rocksteady.JsException e) {
       check(e.kind.equals("Cancelled"), "nested budget exhaustion");
     }
     check(cleanup.equals(List.of("inner", "outer")), "bounded cleanup");

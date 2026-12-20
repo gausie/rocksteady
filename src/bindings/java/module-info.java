@@ -1,8 +1,8 @@
-module org.rocksteady.bindings {
+module ie.gaus.rocksteady.bindings {
   requires java.compiler;
 
-  exports rocksteady.bindings;
+  exports ie.gaus.rocksteady.bindings;
 
   provides javax.annotation.processing.Processor with
-      rocksteady.bindings.internal.BindingProcessor;
+      ie.gaus.rocksteady.bindings.internal.BindingProcessor;
 }

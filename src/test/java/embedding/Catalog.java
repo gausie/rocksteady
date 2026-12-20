@@ -1,8 +1,8 @@
 package embedding;
 
-import rocksteady.bindings.*;
-import rocksteady.nativeapi.NativeContext;
-import rocksteady.nativeapi.NativeObject;
+import ie.gaus.rocksteady.bindings.*;
+import ie.gaus.rocksteady.nativeapi.NativeContext;
+import ie.gaus.rocksteady.nativeapi.NativeObject;
 
 /** A small host API used by the compiler, distribution and runtime tests. */
 @JsModule("catalog")

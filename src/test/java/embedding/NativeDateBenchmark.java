@@ -1,10 +1,10 @@
 package embedding;
 
 import com.sun.management.ThreadMXBean;
+import ie.gaus.rocksteady.Engine;
+import ie.gaus.rocksteady.Realm;
+import ie.gaus.rocksteady.nativeapi.NativeModule;
 import java.lang.management.ManagementFactory;
-import rocksteady.Engine;
-import rocksteady.Realm;
-import rocksteady.nativeapi.NativeModule;
 
 /** Compare the same JS call sites in separate JVMs using only public embedding interfaces. */
 public final class NativeDateBenchmark {

@@ -1,6 +1,6 @@
+import ie.gaus.rocksteady.Engine;
+import ie.gaus.rocksteady.Realm;
 import java.util.Map;
-import rocksteady.Engine;
-import rocksteady.Realm;
 
 class Embed {
   public static void main(String[] args) {

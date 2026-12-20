@@ -54,8 +54,8 @@ def build(tmp, revision, rhino, snapshot):
     bench = tmp / "CompilationBench.java"
     text = (HERE / bench.name).read_text()
     if not (engine.parent / "Realm.java").exists():
-        text = (text.replace("import rocksteady.Realm;", "import rocksteady.Engine.Realm;")
-                .replace("import rocksteady.CompiledScript;", "import rocksteady.Engine.Script;")
+        text = (text.replace("import ie.gaus.rocksteady.Realm;", "import ie.gaus.rocksteady.Engine.Realm;")
+                .replace("import ie.gaus.rocksteady.CompiledScript;", "import ie.gaus.rocksteady.Engine.Script;")
                 .replace("final CompiledScript ", "final Script "))
     bench.write_text(text.replace("import rocksteady.", f"import {package}."))
     subprocess.run(["javac", "-cp", rhino, "-d", classes, *files, bench], cwd=tmp, check=True)

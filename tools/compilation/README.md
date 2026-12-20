@@ -99,7 +99,7 @@ within the specialised call. The first numeric call after every pattern
 used specialised code again. Each class log showed one numeric class in
 tiered and eager mode and none in baseline. We found no sustained slowdown
 after returning to numbers. See
-[SpecializationChecks](../../src/test/java/rocksteady/SpecializationChecks.java)
+[SpecializationChecks](../../src/test/java/ie/gaus/rocksteady/SpecializationChecks.java)
 for the checks on null assertions, reassignment, exceptions and return types.
 
 ## What stays alive?

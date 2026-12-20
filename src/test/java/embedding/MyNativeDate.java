@@ -1,6 +1,6 @@
 package embedding;
 
-import rocksteady.nativeapi.NativeType;
+import ie.gaus.rocksteady.nativeapi.NativeType;
 
 /** Public API fixture covering the numeric millisecond operations used in the Date probes. */
 final class MyNativeDate {

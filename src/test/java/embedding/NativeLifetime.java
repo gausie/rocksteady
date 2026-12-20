@@ -1,14 +1,14 @@
 package embedding;
 
+import ie.gaus.rocksteady.Engine;
+import ie.gaus.rocksteady.ModuleCache;
+import ie.gaus.rocksteady.Realm;
+import ie.gaus.rocksteady.nativeapi.NativeContext;
+import ie.gaus.rocksteady.nativeapi.NativeModule;
+import ie.gaus.rocksteady.nativeapi.NativeType;
 import java.lang.ref.WeakReference;
 import java.util.*;
 import java.util.function.IntFunction;
-import rocksteady.Engine;
-import rocksteady.ModuleCache;
-import rocksteady.Realm;
-import rocksteady.nativeapi.NativeContext;
-import rocksteady.nativeapi.NativeModule;
-import rocksteady.nativeapi.NativeType;
 
 /** Runs with a small heap. Only the documented embedding API is available in this package. */
 public final class NativeLifetime {

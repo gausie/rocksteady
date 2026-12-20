@@ -1,10 +1,10 @@
+import ie.gaus.rocksteady.Engine;
+import ie.gaus.rocksteady.ModuleCache;
+import ie.gaus.rocksteady.nativeapi.NativeContext;
+import ie.gaus.rocksteady.nativeapi.NativeModule;
+import ie.gaus.rocksteady.nativeapi.NativeType;
 import java.util.List;
 import java.util.Map;
-import rocksteady.Engine;
-import rocksteady.ModuleCache;
-import rocksteady.nativeapi.NativeContext;
-import rocksteady.nativeapi.NativeModule;
-import rocksteady.nativeapi.NativeType;
 
 /** Share code and native definitions across invocations. Each request has fresh guest state. */
 class ScriptHost {

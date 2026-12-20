@@ -37,7 +37,7 @@ def probe(where, package):
     if package == 'rocksteady':
         return source
     target = where / source.name
-    target.write_text(source.read_text().replace('package rocksteady;', f'package {package};')
+    target.write_text(source.read_text().replace('package ie.gaus.rocksteady;', f'package {package};')
                       .replace('import rocksteady.', f'import {package}.'))
     return target
 

@@ -1,7 +1,7 @@
 package embedding;
 
-import rocksteady.nativeapi.NativeObject;
-import rocksteady.nativeapi.NativeType;
+import ie.gaus.rocksteady.nativeapi.NativeObject;
+import ie.gaus.rocksteady.nativeapi.NativeType;
 
 /** Same JS surface and numeric operations as MyNativeDate, with the optional weak link. */
 final class LinkedDate extends NativeObject {

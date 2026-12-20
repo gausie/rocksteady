@@ -1,13 +1,13 @@
 /** Complete distribution. Use separately from the component modules. */
-module org.rocksteady {
-  exports rocksteady;
-  exports rocksteady.nativeapi;
+module ie.gaus.rocksteady {
+  exports ie.gaus.rocksteady;
+  exports ie.gaus.rocksteady.nativeapi;
 
-  uses rocksteady.internal.runtime.OptionalLibraries.LocaleFactory;
-  uses rocksteady.internal.runtime.OptionalLibraries.DateFactory;
+  uses ie.gaus.rocksteady.internal.runtime.OptionalLibraries.LocaleFactory;
+  uses ie.gaus.rocksteady.internal.runtime.OptionalLibraries.DateFactory;
 
-  provides rocksteady.internal.runtime.OptionalLibraries.LocaleFactory with
-      rocksteady.internal.intl.Intl.Factory;
-  provides rocksteady.internal.runtime.OptionalLibraries.DateFactory with
-      rocksteady.internal.temporal.Temporal.Factory;
+  provides ie.gaus.rocksteady.internal.runtime.OptionalLibraries.LocaleFactory with
+      ie.gaus.rocksteady.internal.intl.Intl.Factory;
+  provides ie.gaus.rocksteady.internal.runtime.OptionalLibraries.DateFactory with
+      ie.gaus.rocksteady.internal.temporal.Temporal.Factory;
 }

@@ -2,7 +2,7 @@
 
 An experimental JavaScript engine written in Java 25. All guest code runs through generated JVM bytecode. The runtime has no third-party dependencies.
 
-The [Java source guide](src/main/java/rocksteady/README.md) traces a script from parsing to execution and points to the built-in implementations.
+The [Java source guide](src/main/java/ie/gaus/rocksteady/README.md) traces a script from parsing to execution and points to the built-in implementations.
 
 ## Execution policy
 
@@ -27,10 +27,10 @@ The counter prints 41, 42 and 43. The CLI prints the final script value unless i
 Both invoice examples print 108. No TypeScript toolchain, Node installation or generated bindings are required. File execution is also available in Java.
 
 ```java
-var realm = new rocksteady.Realm();
+var realm = new ie.gaus.rocksteady.Realm();
 realm.export("print", values -> {
-    System.out.println(rocksteady.Engine.display(values[0]));
-    return rocksteady.Engine.UNDEFINED;
+    System.out.println(ie.gaus.rocksteady.Engine.display(values[0]));
+    return ie.gaus.rocksteady.Engine.UNDEFINED;
 });
 realm.run(java.nio.file.Path.of("examples/invoice.ts"));
 realm.drainJobs();
@@ -54,7 +54,7 @@ For repeated short CLI runs from a trusted checkout, run `tools/train-aot` with 
 
 ## Choose a distribution
 
-For the complete engine use `org.rocksteady:rocksteady:0.1.0-preview`.
+For the complete engine use `ie.gaus:rocksteady:0.1.0-preview`.
 This is the same standalone JAR used by the CLI, ZIP and startup cache.
 Run `./gradlew jar` and then
 `java -jar build/libs/rocksteady-0.1.0-preview.jar examples/invoice.ts`
@@ -66,8 +66,8 @@ Point the flag at this checkout. Gradle assembles the engine JAR from the
 component projects without publishing it first.
 
 **Upgrading an earlier preview** requires recompiling Java callers. Update
-imports to `rocksteady`, `rocksteady.nativeapi` and `rocksteady.bindings` as
-needed. Switch dependencies and module declarations to the names below,
+imports to `ie.gaus.rocksteady`, `ie.gaus.rocksteady.nativeapi` and
+`ie.gaus.rocksteady.bindings` as needed. Switch dependencies and module declarations to the names below,
 regenerate binding adapters and update JVM options to use `-Drocksteady.*`.
 The CLI is now `rocksteady`. Retrain any optional JDK startup cache.
 
@@ -91,29 +91,29 @@ both optional libraries are present. Run `./gradlew jarSizes` to refresh
 
 ### Using the Java module path
 
-For the complete JAR, add `requires org.rocksteady;` to your application's
+For the complete JAR, add `requires ie.gaus.rocksteady;` to your application's
 `module-info.java`. To use components, start with this declaration instead.
 
 ```java
 module my.application {
-    requires org.rocksteady.core;
+    requires ie.gaus.rocksteady.core;
 }
 ```
 
 Put core on the module path, then add the desired provider JARs
-(`org.rocksteady.intl` and/or `org.rocksteady.temporal`) and their shared
-dependency `org.rocksteady.time` at runtime. The Java launcher binds the
+(`ie.gaus.rocksteady.intl` and/or `ie.gaus.rocksteady.temporal`) and their shared
+dependency `ie.gaus.rocksteady.time` at runtime. The Java launcher binds the
 available providers through `ServiceLoader`. An application can also require
 a specific provider explicitly to make its presence mandatory.
 
-The exported packages are `rocksteady` for embedding and `rocksteady.nativeapi`
+The exported packages are `rocksteady` for embedding and `ie.gaus.rocksteady.nativeapi`
 for host bindings. The module path enforces internal package boundaries.
 The classpath keeps the same supported API by convention.
 
 To run the modular CLI after `./gradlew jar`, use the Java launcher.
 
 ```sh
-java --module-path build/libs --module org.rocksteady/rocksteady.cli.Main examples/invoice.ts
+java --module-path build/libs --module ie.gaus.rocksteady/rocksteady.cli.Main examples/invoice.ts
 ```
 
 ### Local Gradle and Maven consumers
@@ -130,7 +130,7 @@ repositories {
     maven { url = uri('/absolute/path/to/rocksteady/build/repository') }
 }
 dependencies {
-    implementation 'org.rocksteady:rocksteady-intl:0.1.0-preview'
+    implementation 'ie.gaus:rocksteady-intl:0.1.0-preview'
 }
 ```
 
@@ -145,7 +145,7 @@ The equivalent Maven project uses the generated POM.
 </repositories>
 <dependencies>
   <dependency>
-    <groupId>org.rocksteady</groupId>
+    <groupId>ie.gaus</groupId>
     <artifactId>rocksteady-intl</artifactId>
     <version>0.1.0-preview</version>
   </dependency>
@@ -172,19 +172,19 @@ creates its own built-ins on first access.
 
 The pre-release API now uses top-level types in `rocksteady`. Recompile callers
 with `Realm`, `CompiledScript`, `CompiledModule`, `JsException`, `ExecutionMode`, `HostFunction`,
-`ModuleResolver` and `Undefined`. Import native bindings from `rocksteady.nativeapi`. Callbacks receive
+`ModuleResolver` and `Undefined`. Import native bindings from `ie.gaus.rocksteady.nativeapi`. Callbacks receive
 `NativeContext` and `NativeArguments`. For the optional weak link, extend `NativeObject`.
 
 Treat the public Java and generated binding APIs as provisional through
 alpha. Pin the runtime and binding generator to the same version. When
 upgrading, regenerate bindings, recompile the host and run its scripts
 against the new artifacts. The public packages are `rocksteady`,
-`rocksteady.nativeapi` and the optional `rocksteady.bindings`. Internal
+`ie.gaus.rocksteady.nativeapi` and the optional `ie.gaus.rocksteady.bindings`. Internal
 packages and generated JVM classes are implementation details.
 
 ```java
-import rocksteady.Engine;
-import rocksteady.Realm;
+import ie.gaus.rocksteady.Engine;
+import ie.gaus.rocksteady.Realm;
 
 var compiled = Engine.compile("""
     function counter(n) {
@@ -366,9 +366,9 @@ can be shared across realms without retaining their methods or captured values.
 ### Explicit native bindings
 
 ```java
-import rocksteady.Realm;
-import rocksteady.nativeapi.NativeModule;
-import rocksteady.nativeapi.NativeType;
+import ie.gaus.rocksteady.Realm;
+import ie.gaus.rocksteady.nativeapi.NativeModule;
+import ie.gaus.rocksteady.nativeapi.NativeType;
 
 var count = NativeType.<java.util.concurrent.atomic.AtomicInteger>builder("Count")
     .constructor(1, (ctx, args) -> new java.util.concurrent.atomic.AtomicInteger(args.getInt(0)))
@@ -509,7 +509,7 @@ instances while preserving registered setters.
 
 The identity cache holds weak references. Keeping only the Java payload allows the wrapper to be collected. For example, if JS sets `counter.label = "cart"` and drops its last reference, a later export of that Java counter can have the same count but no `label`. Keep the wrapper itself reachable if JS-added properties must survive, or store persistent state on the Java object. A JS `WeakRef` follows the usual job rules. Call `realm.drainJobs()` at job boundaries to finish the checkpoint. Ordinary native instances require no explicit release.
 
-**Frequent construction.** If you control the Java class, it can extend [`NativeObject`](src/main/java/rocksteady/nativeapi/NativeObject.java). This adds one field for a weak link to the first wrapper, avoiding the identity hash and table lookup when constructing new instances. Additional realms and registrations can use the ordinary identity index. The constructor, methods, `ctx.wrap` and lifetime rules stay the same. Classes with another superclass and Java records can use the regular API unchanged. Compare [LinkedDate](src/test/java/embedding/LinkedDate.java) and [MyNativeDate](src/test/java/embedding/MyNativeDate.java).
+**Frequent construction.** If you control the Java class, it can extend [`NativeObject`](src/main/java/ie/gaus/rocksteady/nativeapi/NativeObject.java). This adds one field for a weak link to the first wrapper, avoiding the identity hash and table lookup when constructing new instances. Additional realms and registrations can use the ordinary identity index. The constructor, methods, `ctx.wrap` and lifetime rules stay the same. Classes with another superclass and Java records can use the regular API unchanged. Compare [LinkedDate](src/test/java/embedding/LinkedDate.java) and [MyNativeDate](src/test/java/embedding/MyNativeDate.java).
 
 
 Typed readers reject incompatible values, including fractional or out-of-range integers. Use `throw ctx.typeError(message)` for a public diagnostic. Other Java exceptions become a generic guest error. Exported values are read-only, and a property is writable only when its setter is registered. Callbacks determine which operations are available. No Java reflection bridge is installed.
@@ -522,18 +522,18 @@ Gradle dependencies alongside any of the five runtime installations.
 
 ```groovy
 dependencies {
-    compileOnly 'org.rocksteady:rocksteady-bindings:0.1.0-preview'
-    annotationProcessor 'org.rocksteady:rocksteady-bindings:0.1.0-preview'
+    compileOnly 'ie.gaus:rocksteady-bindings:0.1.0-preview'
+    annotationProcessor 'ie.gaus:rocksteady-bindings:0.1.0-preview'
 }
 ```
 
-Named modules add `requires static org.rocksteady.bindings;`. With javac,
+Named modules add `requires static ie.gaus.rocksteady.bindings;`. With javac,
 put the tool JAR on the compilation path and on `--processor-path` or
 `--processor-module-path`. It has no runtime role. The annotations have
 source retention and generated adapters call Java directly.
 
 ```java
-import rocksteady.bindings.*;
+import ie.gaus.rocksteady.bindings.*;
 
 @JsModule("catalog")
 public final class Catalog {
@@ -611,7 +611,7 @@ The preview supports optional chaining, nullish coalescing, logical assignment, 
 
 The preview also handles destructuring, templates, async generators, derived classes, resource disposal, static and dynamic imports, and top-level await in modules. Library support includes iterator helpers, proxies, JSON, regular expressions, dates, buffers and typed arrays.
 
-Temporal supports ISO calendar operations and a subset of non-ISO calendars including Gregorian, Hebrew, Coptic, Persian, Japanese and Islamic variants. The Umm al-Qura implementation uses JDK dates for years 1300–1600 and tabular arithmetic outside that range. The Persian calendar uses an arithmetic cycle. Chinese and Dangi month tables come from ICU4C 79.1 and cover lunar years 1600–2399. The generator uses Hong Kong Observatory tables to correct the [1987 leap month](https://www.hko.gov.hk/en/gts/time/calendar/pdf/files/1987e.pdf) and New Year dates for [2027](https://www.hko.gov.hk/en/gts/time/calendar/pdf/files/2027e.pdf) and [2030](https://www.hko.gov.hk/en/gts/time/calendar/pdf/files/2030e.pdf). Other years repeat this 800-year block as an approximation. The Java runtime reads the generated data without requiring ICU. Temporal and Intl preserve named zone identifiers and compare their primary names using IANA tzdb 2026b metadata. Transition rules come from the installed JDK. Regenerate the table with `python3 tools/time-zones.py <tzdata-directory> > src/time/resources/rocksteady/internal/time/zones.txt` using `tzdata.zi` and `zone.tab` from the same release. Intl uses JDK locale data with partial formatting and locale negotiation. Some formats use English rules, and results can vary with the JDK and system locale. Regular expressions use a subset of Java Pattern with JavaScript-specific handling and Unicode 17 character properties and simple case folding generated by `tools/unicode-properties` from UCD.zip. The `v` flag supports nested set operations and string alternatives. Regenerate the Unicode 17 emoji tables with `tools/unicode-sequences <emoji-data-directory> > src/main/resources/rocksteady/sequences17.tsv` using the [Unicode sequence files](https://www.unicode.org/Public/17.0.0/emoji/). Shared memory operations run on a single owner thread. Unsupported programs may fail or produce incorrect results.
+Temporal supports ISO calendar operations and a subset of non-ISO calendars including Gregorian, Hebrew, Coptic, Persian, Japanese and Islamic variants. The Umm al-Qura implementation uses JDK dates for years 1300–1600 and tabular arithmetic outside that range. The Persian calendar uses an arithmetic cycle. Chinese and Dangi month tables come from ICU4C 79.1 and cover lunar years 1600–2399. The generator uses Hong Kong Observatory tables to correct the [1987 leap month](https://www.hko.gov.hk/en/gts/time/calendar/pdf/files/1987e.pdf) and New Year dates for [2027](https://www.hko.gov.hk/en/gts/time/calendar/pdf/files/2027e.pdf) and [2030](https://www.hko.gov.hk/en/gts/time/calendar/pdf/files/2030e.pdf). Other years repeat this 800-year block as an approximation. The Java runtime reads the generated data without requiring ICU. Temporal and Intl preserve named zone identifiers and compare their primary names using IANA tzdb 2026b metadata. Transition rules come from the installed JDK. Regenerate the table with `python3 tools/time-zones.py <tzdata-directory> > src/time/resources/ie/gaus/rocksteady/internal/time/zones.txt` using `tzdata.zi` and `zone.tab` from the same release. Intl uses JDK locale data with partial formatting and locale negotiation. Some formats use English rules, and results can vary with the JDK and system locale. Regular expressions use a subset of Java Pattern with JavaScript-specific handling and Unicode 17 character properties and simple case folding generated by `tools/unicode-properties` from UCD.zip. The `v` flag supports nested set operations and string alternatives. Regenerate the Unicode 17 emoji tables with `tools/unicode-sequences <emoji-data-directory> > src/main/resources/ie/gaus/rocksteady/sequences17.tsv` using the [Unicode sequence files](https://www.unicode.org/Public/17.0.0/emoji/). Shared memory operations run on a single owner thread.. Unsupported programs may fail or produce incorrect results.
 
 Intl uses JDK collation with partial tailoring for European Latin ordering and individual emoji. Emoji sequences may sort differently from ICU. Regenerate those tables, plural rules, locale aliases and localized calendar names using ICU4C 79.1 on macOS with Homebrew.
 
@@ -620,7 +620,7 @@ dir=$(brew --prefix icu4c@79)
 for table in eor emoji-order plural plural-ranges locale-aliases calendar-names
 do
   clang++ -std=c++20 -I"$dir/include" -L"$dir/lib" "tools/$table.cpp" -licui18n -licuuc -o "/tmp/$table" &&
-    "/tmp/$table" > "src/intl/resources/rocksteady/internal/locale/$table.txt"
+    "/tmp/$table" > "src/intl/resources/ie/gaus/rocksteady/internal/locale/$table.txt"
 done
 ```
 

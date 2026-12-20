@@ -1,10 +1,10 @@
 import com.sun.management.ThreadMXBean;
+import ie.gaus.rocksteady.CompiledScript;
+import ie.gaus.rocksteady.Engine;
+import ie.gaus.rocksteady.ExecutionMode;
+import ie.gaus.rocksteady.Realm;
 import java.lang.management.ManagementFactory;
 import java.util.function.DoubleBinaryOperator;
-import rocksteady.CompiledScript;
-import rocksteady.Engine;
-import rocksteady.ExecutionMode;
-import rocksteady.Realm;
 
 /** Time a changed argument or callback result without replacing the function or its binding. */
 public final class TypeChanges {

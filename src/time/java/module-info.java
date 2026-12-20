@@ -1,5 +1,5 @@
-module org.rocksteady.time {
-  exports rocksteady.internal.time to
-      org.rocksteady.intl,
-      org.rocksteady.temporal;
+module ie.gaus.rocksteady.time {
+  exports ie.gaus.rocksteady.internal.time to
+      ie.gaus.rocksteady.intl,
+      ie.gaus.rocksteady.temporal;
 }

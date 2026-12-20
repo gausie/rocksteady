@@ -10,7 +10,7 @@ import zipfile
 
 root = Path(__file__).resolve().parents[1]
 repository = root / 'build/repository'
-group = repository / 'org/rocksteady'
+group = repository / 'ie/gaus'
 size_file = root / 'build/jar-sizes.json'
 if not size_file.exists() or not (group / 'rocksteady').is_dir():
     raise SystemExit('Run ./gradlew localPreviewRepository jarSizes before checking the local repository.')
@@ -79,15 +79,15 @@ def inspect():
             require('Implementation-Title: ' + name in manifest and
                     'Implementation-Version: ' + release in manifest, 'Mismatched manifest in ' + name)
             if part in ('standalone', 'core'):
-                require('Main-Class: rocksteady.cli.Main' in manifest, 'Missing CLI entry point in ' + name)
+                require('Main-Class: ie.gaus.rocksteady.cli.Main' in manifest, 'Missing CLI entry point in ' + name)
             service = 'META-INF/services/javax.annotation.processing.Processor'
             if part == 'bindings':
                 require('META-INF/rocksteady/components' not in z.namelist() and
-                        z.read(service).decode().strip() == 'rocksteady.bindings.internal.BindingProcessor',
+                        z.read(service).decode().strip() == 'ie.gaus.rocksteady.bindings.internal.BindingProcessor',
                         'Invalid compiler service in ' + name)
             else:
                 require(service not in z.namelist() and
-                        not any(p.startswith('rocksteady/bindings/') for p in z.namelist()),
+                        not any(p.startswith('ie/gaus/rocksteady/bindings/') for p in z.namelist()),
                         'Compiler tool bundled with ' + name)
                 require(z.read('META-INF/rocksteady/components').decode().strip() == f'{part} {release}',
                         'Mismatched descriptor in ' + name)
@@ -105,14 +105,14 @@ def inspect():
         for path, contents in entries[part].items():
             require(path not in merged, 'Repeated component entry ' + path)
             merged[path] = contents
-            if path.startswith(('rocksteady/internal/intl/', 'rocksteady/internal/locale/',
-                                'META-INF/services/rocksteady.internal.runtime.OptionalLibraries$LocaleFactory')):
+            if path.startswith(('ie/gaus/rocksteady/internal/intl/', 'ie/gaus/rocksteady/internal/locale/',
+                                'META-INF/services/ie.gaus.rocksteady.internal.runtime.OptionalLibraries$LocaleFactory')):
                 owner = 'intl'
-            elif path.startswith('rocksteady/internal/time/') or path in (
+            elif path.startswith('ie/gaus/rocksteady/internal/time/') or path in (
                     'rocksteady/zones.txt', 'rocksteady/lunisolar.txt'):
                 owner = 'time'
-            elif path.startswith(('rocksteady/internal/temporal/',
-                                  'META-INF/services/rocksteady.internal.runtime.OptionalLibraries$DateFactory')):
+            elif path.startswith(('ie/gaus/rocksteady/internal/temporal/',
+                                  'META-INF/services/ie.gaus.rocksteady.internal.runtime.OptionalLibraries$DateFactory')):
                 owner = 'temporal'
             elif path.endswith('.txt'):
                 owner = 'intl'
@@ -122,7 +122,7 @@ def inspect():
     require(entries['standalone'] == merged, 'Standalone contents differ from the components')
     for folder in ('main', 'intl', 'time'):
         resources = root / 'src' / folder / 'resources'
-        for source in (resources / 'rocksteady').rglob('*'):
+        for source in (resources / 'ie').rglob('*'):
             if source.is_file():
                 require(merged.get(source.relative_to(resources).as_posix()) == source.read_bytes(),
                         'Missing or stale resource ' + str(source))
@@ -139,7 +139,7 @@ def broken_installs():
 
     def reject(files, message):
         cp = os.pathsep.join(map(str, files))
-        result = subprocess.run(['java', '-cp', cp, 'rocksteady.cli.Main'], input='42;', text=True,
+        result = subprocess.run(['java', '-cp', cp, 'ie.gaus.rocksteady.cli.Main'], input='42;', text=True,
                                 capture_output=True, timeout=15)
         require(result.returncode and message in result.stderr, f'Expected {message} from {cp}\n{result.stderr}')
 

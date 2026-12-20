@@ -1,9 +1,9 @@
 package embedding;
 
-import rocksteady.Engine;
-import rocksteady.ModuleResolver;
-import rocksteady.Realm;
-import rocksteady.nativeapi.NativeModule;
+import ie.gaus.rocksteady.Engine;
+import ie.gaus.rocksteady.ModuleResolver;
+import ie.gaus.rocksteady.Realm;
+import ie.gaus.rocksteady.nativeapi.NativeModule;
 
 /** Also run by external consumers without the build tool on the runtime path. */
 public final class BindingChecks {

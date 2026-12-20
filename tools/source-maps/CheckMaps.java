@@ -1,11 +1,11 @@
+import ie.gaus.rocksteady.Engine;
+import ie.gaus.rocksteady.ExecutionMode;
+import ie.gaus.rocksteady.JsException;
+import ie.gaus.rocksteady.JsFrame;
+import ie.gaus.rocksteady.ModuleResolver;
+import ie.gaus.rocksteady.SourceMaps;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import rocksteady.Engine;
-import rocksteady.ExecutionMode;
-import rocksteady.JsException;
-import rocksteady.JsFrame;
-import rocksteady.ModuleResolver;
-import rocksteady.SourceMaps;
 
 /** Check positions from real bundlers against an independent source map reader. */
 public class CheckMaps {

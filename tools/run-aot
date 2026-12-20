@@ -1,4 +1,4 @@
 #!/bin/sh
 set -eu
 root=$(cd "$(dirname "$0")/../build/aot" && pwd)
-exec java "-XX:AOTCache=$root/app.aot" -cp "$root/rocksteady.jar" rocksteady.cli.Main "$@"
+exec java "-XX:AOTCache=$root/app.aot" -cp "$root/rocksteady.jar" ie.gaus.rocksteady.cli.Main "$@"

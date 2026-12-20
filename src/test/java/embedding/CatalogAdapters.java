@@ -1,11 +1,11 @@
 package embedding;
 
 import embedding.Catalog.Item;
+import ie.gaus.rocksteady.Engine;
+import ie.gaus.rocksteady.nativeapi.NativeModule;
+import ie.gaus.rocksteady.nativeapi.NativeType;
 import java.util.List;
 import java.util.Objects;
-import rocksteady.Engine;
-import rocksteady.nativeapi.NativeModule;
-import rocksteady.nativeapi.NativeType;
 
 /** One Java catalog registered three ways. Only the selected implementation initializes. */
 final class CatalogAdapters {

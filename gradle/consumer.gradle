@@ -28,9 +28,9 @@ subprojects {
         }
     }
     dependencies {
-        requested.each { implementation "org.rocksteady:${it}:${release}" }
-        compileOnly "org.rocksteady:rocksteady-bindings:${release}"
-        annotationProcessor "org.rocksteady:rocksteady-bindings:${release}"
+        requested.each { implementation "ie.gaus:${it}:${release}" }
+        compileOnly "ie.gaus:rocksteady-bindings:${release}"
+        annotationProcessor "ie.gaus:rocksteady-bindings:${release}"
     }
 
     def full = name == 'standalone'

@@ -28,7 +28,7 @@ tasks.register('preCommit') {
 allprojects {
     apply plugin: 'java-library'
     apply plugin: 'maven-publish'
-    group = 'org.rocksteady'
+    group = 'ie.gaus'
     version = '0.1.0-preview'
     java { toolchain { languageVersion = JavaLanguageVersion.of(25) } }
 
@@ -45,7 +45,7 @@ allprojects {
         }
         from(rootProject.file('LICENSE')) { into 'META-INF' }
         manifest.attributes('Implementation-Title': project.name, 'Implementation-Version': release)
-        if (part in ['standalone', 'core']) manifest.attributes('Main-Class': 'rocksteady.cli.Main')
+        if (part in ['standalone', 'core']) manifest.attributes('Main-Class': 'ie.gaus.rocksteady.cli.Main')
         if (part in ['time', 'intl']) from(rootProject.file('src/main/resources/UNICODE-LICENSE.txt'))
     }
     publishing {
@@ -129,14 +129,14 @@ tasks.register('compileStandaloneDescriptor', JavaCompile) {
     classpath = files()
     inputs.files(mergedClasses)
     destinationDirectory = layout.buildDirectory.dir('standalone-module')
-    options.compilerArgs += ['--patch-module', "org.rocksteady=${mergedClasses.get().destinationDir}".toString()]
+    options.compilerArgs += ['--patch-module', "ie.gaus.rocksteady=${mergedClasses.get().destinationDir}".toString()]
 }
 tasks.jar {
     from(parts) { exclude 'module-info.class' }
     from(tasks.named('compileStandaloneDescriptor')) { include 'module-info.class' }
     duplicatesStrategy = DuplicatesStrategy.FAIL
 }
-application { mainClass = 'rocksteady.cli.Main' }
+application { mainClass = 'ie.gaus.rocksteady.cli.Main' }
 repositories { mavenCentral() }
 dependencies {
     testImplementation files(tasks.jar)
@@ -164,7 +164,7 @@ tasks.register('stageAotJar', Copy) {
 ['verifyEngine','benchmark','conformance'].each { taskName ->
     tasks.register(taskName, JavaExec) {
         classpath = sourceSets.test.runtimeClasspath
-        mainClass = 'rocksteady.Checks'
+        mainClass = 'ie.gaus.rocksteady.Checks'
         args taskName
     }
 }
@@ -186,7 +186,7 @@ run { standardInput = System.in }
 dependencies { testImplementation 'org.yaml:snakeyaml:2.5' }
 tasks.register('suite', JavaExec) {
     classpath = sourceSets.test.runtimeClasspath
-    mainClass = 'rocksteady.Suite'
+    mainClass = 'ie.gaus.rocksteady.Suite'
     maxHeapSize = '768m'
     doFirst { logger.quiet('Test262 · standalone (tiered)') }
 }
@@ -202,7 +202,7 @@ def candidate = providers.gradleProperty('test262Candidate')
 tasks.register('candidateSuite', JavaExec) {
     dependsOn verifyTest262
     classpath = sourceSets.test.runtimeClasspath
-    mainClass = 'rocksteady.Suite'
+    mainClass = 'ie.gaus.rocksteady.Suite'
     maxHeapSize = '768m'
     args 'candidate.tsv'
     doFirst {
@@ -231,7 +231,7 @@ def previousFork = tasks.named('benchmark')
     previousFork = tasks.register("benchmarkFork${index}", JavaExec) {
         dependsOn predecessor
         classpath = sourceSets.test.runtimeClasspath
-        mainClass = 'rocksteady.Checks'
+        mainClass = 'ie.gaus.rocksteady.Checks'
         args 'benchmark'
         maxHeapSize = '512m'
     }
@@ -252,7 +252,7 @@ def installations = [
 def checks = installations.collect { name, jars ->
     tasks.register("verify${name.capitalize()}Installation", JavaExec) {
         classpath = files(sourceSets.test.output, jars.collect { artifacts[it] })
-        mainClass = 'rocksteady.InstallationChecks'
+        mainClass = 'ie.gaus.rocksteady.InstallationChecks'
         args name == 'standalone' || jars.contains('rocksteady-intl'),
              name == 'standalone' || jars.contains('rocksteady-temporal')
     }
@@ -324,7 +324,7 @@ def suiteClasspath = { name ->
     def label = mode.toLowerCase(Locale.ROOT)
     tasks.register("verify${mode}", JavaExec) {
         dependsOn suite
-        mainClass = 'rocksteady.Suite'
+        mainClass = 'ie.gaus.rocksteady.Suite'
         maxHeapSize = '768m'
         if (mode == 'Components') {
             classpath = suiteClasspath('both')
@@ -349,7 +349,7 @@ def suiteClasspath = { name ->
 def reducedSuites = ['core', 'intl', 'temporal'].collect { name ->
     tasks.register("suite${name.capitalize()}", JavaExec) {
         dependsOn suite
-        mainClass = 'rocksteady.Suite'
+        mainClass = 'ie.gaus.rocksteady.Suite'
         maxHeapSize = '768m'
         classpath = suiteClasspath(name)
         args "${name}.tsv", '--reduced'
@@ -363,13 +363,13 @@ tasks.register('verifyReduced', Exec) {
 
 tasks.register('compatibility', JavaExec) {
     classpath = sourceSets.test.runtimeClasspath
-    mainClass = 'rocksteady.Compatibility'
+    mainClass = 'ie.gaus.rocksteady.Compatibility'
 }
 check.dependsOn compatibility
 
 tasks.register('shadowDiagnostic', JavaExec) {
     classpath = sourceSets.test.runtimeClasspath
-    mainClass = 'rocksteady.Suite'
+    mainClass = 'ie.gaus.rocksteady.Suite'
     args '--shadow-diagnostic'
 }
 

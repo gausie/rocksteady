@@ -16,7 +16,7 @@ path = engine + os.pathsep + processor
 
 def reject(folder, cases):
     probe = folder / 'Bad.java'
-    code = ['import rocksteady.bindings.*;', 'public class Bad {']
+    code = ['import ie.gaus.rocksteady.bindings.*;', 'public class Bad {']
     for i, (annotation, body, _) in enumerate(cases):
         code.append(f'{annotation} public static class Host{i} {{ {body} }}')
     probe.write_text('\n'.join(code) + '\n}')
@@ -34,7 +34,7 @@ def reject(folder, cases):
 with tempfile.TemporaryDirectory() as tmp:
     folder = Path(tmp)
     descriptor = folder / 'module-info.java'
-    descriptor.write_text('module consumer { requires org.rocksteady; requires static org.rocksteady.bindings; }')
+    descriptor.write_text('module consumer { requires ie.gaus.rocksteady; requires static ie.gaus.rocksteady.bindings; }')
     target = folder / 'modules'
     subprocess.run(['javac', '--module-path', path, '--processor-module-path', processor,
                     '-Arocksteady.typescript=true',
@@ -50,13 +50,13 @@ with tempfile.TemporaryDirectory() as tmp:
     # A top-level record shared between two modules gets the same NativeType registration.
     shared = folder / 'Amount.java'
     shared.write_text('''package host;
-import rocksteady.bindings.*;
+import ie.gaus.rocksteady.bindings.*;
 @JsType public record Amount(@JsProperty int value) {}
 ''')
     probe = folder / 'Host.java'
     probe.write_text('''package host;
-import rocksteady.*;
-import rocksteady.bindings.*;
+import ie.gaus.rocksteady.*;
+import ie.gaus.rocksteady.bindings.*;
 @JsModule(types=Amount.class)
 public class Host {
   @JsFunction public Amount amount() throws Exception { return new Amount(42); }
