@@ -128,6 +128,19 @@ public final class LibraryBench {
     var realm = new Realm();
     var fn = realm.run(script);
     measure("call", family.equals("Math") ? 50000 : 5000, () -> realm.call(fn, input));
+    if (family.equals("String")) {
+      var matches =
+          realm.run(
+              Engine.compile(
+                  """
+                  const names = ['red fox', 'grey owl', 'blue jay'];
+                  function matches(word) { return names.some(name => name.includes(word)); }
+                  matches;
+                  """));
+      measure("predicate", 5000, () -> realm.call(matches, "jay"));
+      if (!Boolean.TRUE.equals(sink) || !Boolean.FALSE.equals(realm.call(matches, "tern")))
+        throw new AssertionError("Stale search result");
+    }
     if (family.equals("Map")) {
       var refresh =
           realm.run(

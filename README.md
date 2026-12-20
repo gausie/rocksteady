@@ -344,6 +344,14 @@ The default `ExecutionMode.TIERED` mode attempts specialization on call 64 or ea
 
 Specialization supports numeric locals, arithmetic, comparisons, branches, loops, some nonescaping literals and a single unary callback from an immutable global binding. Dynamic callback results can stay boxed until a numeric operation consumes them. Argument guards run before guest effects. The compiler declines functions with unsupported control flow, unresolved initialization, more than 256 input registers or more than 512 instructions. The general path handles other inputs and functions.
 
+In tiered and eager modes, Rocksteady also watches array callbacks that
+take a string and return a boolean. After 64 such results from the same
+function body it can call the built-in string search directly for expressions
+such as `names.some(name => name.includes(word))`. This works with
+`includes`, `startsWith` and `endsWith`. Each call checks the receiver, the
+current method and the argument before taking the shortcut. Compiled code
+can be shared across realms without retaining their methods or captured values.
+
 ### Explicit native bindings
 
 ```java

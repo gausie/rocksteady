@@ -13,12 +13,28 @@ import rocksteady.internal.objects.Symbol;
 import rocksteady.internal.regexp.RegExp;
 import rocksteady.internal.regexp.RegExpBuiltins;
 import rocksteady.internal.runtime.Functions.Builtin;
+import rocksteady.internal.runtime.Functions.NativeBody;
 import rocksteady.internal.runtime.GuestException;
 import rocksteady.internal.runtime.RuntimeRealm;
 import rocksteady.internal.runtime.RuntimeRealm.Box;
 import rocksteady.internal.runtime.Values;
 
 public final class StringBuiltins {
+  private interface TextMethod extends NativeBody {}
+
+  private static void define(RuntimeRealm realm, String name, int arity, TextMethod body) {
+    realm.method(realm.stringPrototype, name, arity, body);
+  }
+
+  private static boolean search(String name) {
+    return name.equals("includes") || name.equals("startsWith") || name.equals("endsWith");
+  }
+
+  // With two primitive strings these methods cannot call guest code.
+  public static boolean isSearch(Builtin method) {
+    return method.body instanceof TextMethod && search(method.initialName);
+  }
+
   public static Object stringMethod(RuntimeRealm realm, Object key, Object receiver) {
     strings(realm);
     return realm.stringPrototype.lookup(key, receiver);
@@ -70,8 +86,8 @@ public final class StringBuiltins {
             case "valueOf", "toString", "toUpperCase", "toLowerCase" -> 0;
             default -> 1;
           };
-      realm.method(
-          realm.stringPrototype,
+      define(
+          realm,
           name,
           arity,
           (self, args) -> {
@@ -89,8 +105,7 @@ public final class StringBuiltins {
                     : self instanceof Box b && b.value instanceof String text ? text : string(self);
             int size = s.length();
             Object first = arg(args, 0), second = arg(args, 1);
-            if ((name.equals("startsWith") || name.equals("endsWith") || name.equals("includes"))
-                && RegExp.isRegExp(realm, first))
+            if (search(name) && RegExp.isRegExp(realm, first))
               throw new GuestException("TypeError", "Invalid search string");
             return switch (name) {
               case "charAt", "charCodeAt", "codePointAt", "at" -> {

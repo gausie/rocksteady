@@ -13,12 +13,75 @@ final class SpecializationChecks {
         arguments(mode, ts);
         results(mode, ts);
         reassignment(mode, ts);
+        stringTests(mode, ts);
       }
     }
   }
 
   private static CompiledScript compile(boolean ts, String js, String typescript) {
     return ts ? Engine.compileTypeScript(typescript) : Engine.compile(js);
+  }
+
+  private static void stringTests(ExecutionMode mode, boolean ts) {
+    var script =
+        compile(
+            ts,
+            "(function(row, key) { return [row].map(x => x.includes(key))[0]; })",
+            "(function(row: string, key: string): boolean { return [row].map(x => x.includes(key))[0]; })");
+    var a = new Realm(100_000, mode);
+    var search = a.run(script);
+    for (int i = 0; i < 96; i++) {
+      eq(i % 2 == 0, a.call(search, "abc", i % 2 == 0 ? "a" : "z"));
+    }
+    eq(mode != ExecutionMode.BASELINE, a.compiledCalls() > 0);
+    long hits = a.compiledCalls();
+    var custom = a.run(Engine.compile("({tag:'ok', includes(k){return this.tag+k;}})"));
+    eq("ok!", a.call(search, custom, "!"));
+    int[] coercions = {0};
+    a.export(
+        "key",
+        args -> {
+          ++coercions[0];
+          return "b";
+        });
+    eq(true, a.call(search, "abc", a.run(Engine.compile("({toString:key})"))));
+    eq(1, coercions[0]);
+    fails("TypeError", () -> a.call(search, "abc", a.run(Engine.compile("/a/"))));
+    eq(hits, a.compiledCalls());
+
+    // The same body can have unrelated methods and captured values in another realm.
+    var b = new Realm(100_000, mode);
+    var second = b.run(script);
+    b.run(
+        Engine.compile(
+            """
+        let reads = 0;
+        Object.defineProperty(String.prototype, "includes", {
+          get() { ++reads; return function(k) { return this + ":" + k; }; }
+        });
+        """));
+    eq("abc:z", b.call(second, "abc", "z"));
+    eq(1d, b.run(Engine.compile("reads")));
+    eq(false, a.call(search, "abc", "z"));
+    a.run(Engine.compile("String.prototype.includes = () => { throw new RangeError('stop'); };"));
+    fails("RangeError", () -> a.call(search, "abc", "a"));
+
+    // A mixed array may change a method while a single walk is in progress.
+    var c = new Realm(100_000, mode);
+    var walk =
+        """
+        const words = Array(100).fill("abc");
+        const values = words.concat({
+          startsWith(x) {
+            String.prototype.startsWith = String.prototype.endsWith;
+            return x;
+          }
+        }, "abc", "ba");
+        const last = values.map(x => x.startsWith("a")).slice(-4);
+        [words.every(x => x.endsWith("c")), ...last].join();
+        """;
+    eq("true,true,a,false,true", c.run(compile(ts, walk, walk)));
+    eq(mode != ExecutionMode.BASELINE, c.compiledCalls() >= 64);
   }
 
   private static void arguments(ExecutionMode mode, boolean ts) {

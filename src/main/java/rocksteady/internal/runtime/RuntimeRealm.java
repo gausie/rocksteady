@@ -415,6 +415,44 @@ public final class RuntimeRealm {
         });
   }
 
+  public void observeStringTest(Object fn) {
+    if (execution != ExecutionMode.BASELINE && fn instanceof Closure c && c.owner == this)
+      c.code.methods().observeStringTest(c.code);
+  }
+
+  // Check the actual prototype method and binding before doing any observable work.
+  // Accessors, lazy globals and other receivers take the ordinary callback path.
+  public Object tryStringTest(Object fn, String value) {
+    if (execution == ExecutionMode.BASELINE
+        || !(fn instanceof Closure c)
+        || c.owner != this
+        || c.classConstructor) return EMPTY;
+    var test = c.code.methods().stringTest();
+    if (test == null
+        || !(stringPrototype.properties.get(test.property()) instanceof Builtin method)
+        || method.owner != this
+        || !test.property().equals(method.initialName)
+        || !StringBuiltins.isSearch(method)) return EMPTY;
+    String argument;
+    if (test.literal()) argument = test.argument();
+    else {
+      if (!(c.outer.cells instanceof HashMap)) return EMPTY;
+      var cell = c.outer.cells.get(test.argument());
+      if (cell == null || cell.getClass() != BindingCell.class || !(cell.value instanceof String s))
+        return EMPTY;
+      argument = s;
+    }
+    // Use the ordinary path if an interruption poll can occur inside the callback.
+    int steps = c.code.instructions().size() + 1;
+    if (remaining < steps) return EMPTY;
+    return boundary(
+        () -> {
+          charge(steps);
+          compiledCalls++;
+          return method.body.apply(value, new Object[] {argument});
+        });
+  }
+
   // Keep one activation on this array walk's stack. A nested walk gets its own activation,
   // even for the same function. Register-only functions cannot leak their local slots.
   public Frame arrayCallback(Object fn, Object receiver) {

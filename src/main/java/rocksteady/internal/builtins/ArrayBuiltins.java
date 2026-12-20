@@ -581,13 +581,17 @@ public final class ArrayBuiltins {
           }
         }
         default -> {
-          // Many predicates stop at the first element. Wait for a second visit before
-          // preparing a reusable activation, including on sparse receivers.
-          if (callback == null && ++calls == 2) callback = realm.arrayCallback(first, second);
-          Object answer =
-              callback == null
-                  ? realm.invokeCallback(first, second, value, Values.boxedNumber(i), source)
-                  : realm.visitArray(callback, EMPTY, value, i, source);
+          Object answer = value instanceof String text ? realm.tryStringTest(first, text) : EMPTY;
+          if (answer == EMPTY) {
+            // Many predicates stop at the first element. Prepare a frame on the second visit.
+            if (callback == null && ++calls == 2) callback = realm.arrayCallback(first, second);
+            answer =
+                callback == null
+                    ? realm.invokeCallback(first, second, value, Values.boxedNumber(i), source)
+                    : realm.visitArray(callback, EMPTY, value, i, source);
+            if (value instanceof String && answer instanceof Boolean)
+              realm.observeStringTest(first);
+          }
           switch (name) {
             case "map" -> realm.createIndex(output, i, answer);
             case "filter" -> {
