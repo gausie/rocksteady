@@ -1,17 +1,13 @@
-/** JavaScript execution and the native binding API. */
-module ie.gaus.rocksteady.core {
+/** Complete distribution. Use separately from the component modules. */
+module ie.gaus.rocksteady {
   exports ie.gaus.rocksteady;
   exports ie.gaus.rocksteady.nativeapi;
-  exports ie.gaus.rocksteady.internal.runtime to
-      ie.gaus.rocksteady.intl,
-      ie.gaus.rocksteady.temporal;
-  exports ie.gaus.rocksteady.internal.objects to
-      ie.gaus.rocksteady.intl,
-      ie.gaus.rocksteady.temporal;
-  exports ie.gaus.rocksteady.internal.builtins to
-      ie.gaus.rocksteady.intl,
-      ie.gaus.rocksteady.temporal;
 
   uses ie.gaus.rocksteady.internal.runtime.OptionalLibraries.LocaleFactory;
   uses ie.gaus.rocksteady.internal.runtime.OptionalLibraries.DateFactory;
+
+  provides ie.gaus.rocksteady.internal.runtime.OptionalLibraries.LocaleFactory with
+      ie.gaus.rocksteady.internal.intl.Intl.Factory;
+  provides ie.gaus.rocksteady.internal.runtime.OptionalLibraries.DateFactory with
+      ie.gaus.rocksteady.internal.temporal.Temporal.Factory;
 }

@@ -7,7 +7,7 @@ import tempfile
 
 paths = subprocess.check_output([
     'git', 'diff', '--cached', '--name-only', '--diff-filter=ACMRT', '-z',
-    '--', ':(glob)src/*/java/**/*.java', 'src/standalone/module-info.java',
+    '--', ':(glob)*/src/main/java/**/*.java', ':(glob)src/*/java/**/*.java',
     ':(glob)examples/**/*.java', ':(glob)tools/**/*.java',
 ])
 if not paths:

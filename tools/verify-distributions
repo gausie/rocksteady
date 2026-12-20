@@ -92,7 +92,7 @@ def inspect():
                 require(z.read('META-INF/rocksteady/components').decode().strip() == f'{part} {release}',
                         'Mismatched descriptor in ' + name)
             if part not in ('temporal', 'bindings'):
-                require(z.read('UNICODE-LICENSE.txt') == (root / 'src/main/resources/UNICODE-LICENSE.txt').read_bytes(),
+                require(z.read('UNICODE-LICENSE.txt') == (root / 'core/src/main/resources/UNICODE-LICENSE.txt').read_bytes(),
                         'Missing or stale notice in ' + name)
             require(z.read('META-INF/LICENSE') == (root / 'LICENSE').read_bytes(),
                     'Missing or stale license in ' + name)
@@ -120,8 +120,8 @@ def inspect():
                 owner = 'core'
             require(part == owner, f'{path} packaged in {part} instead of {owner}')
     require(entries['standalone'] == merged, 'Standalone contents differ from the components')
-    for folder in ('main', 'intl', 'time'):
-        resources = root / 'src' / folder / 'resources'
+    for folder in ('core', 'intl', 'time'):
+        resources = root / folder / 'src/main/resources'
         for source in (resources / 'ie').rglob('*'):
             if source.is_file():
                 require(merged.get(source.relative_to(resources).as_posix()) == source.read_bytes(),

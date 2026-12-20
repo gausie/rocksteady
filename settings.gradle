@@ -1,7 +1,6 @@
 rootProject.name = 'rocksteady'
 
-['core': 'main', 'time': 'time', 'intl': 'intl', 'temporal': 'temporal', 'bindings': 'bindings'].each { part, dir ->
-    def name = "rocksteady-${part}"
-    include(name)
-    project(":${name}").projectDir = file("src/${dir}")
+['core', 'time', 'intl', 'temporal', 'bindings'].each { part ->
+    include("rocksteady-${part}")
+    project(":rocksteady-${part}").projectDir = file(part)
 }

@@ -12,7 +12,7 @@ spotless {
         if (staged.present) {
             target fileTree(staged.get()) { include '**/*.java' }
         } else {
-            target 'src/*/java/**/*.java', 'src/standalone/module-info.java',
+            target '*/src/main/java/**/*.java', 'src/*/java/**/*.java',
                    'examples/**/*.java', 'tools/**/*.java'
         }
         googleJavaFormat('1.36.1')
@@ -46,7 +46,7 @@ allprojects {
         from(rootProject.file('LICENSE')) { into 'META-INF' }
         manifest.attributes('Implementation-Title': project.name, 'Implementation-Version': release)
         if (part in ['standalone', 'core']) manifest.attributes('Main-Class': 'ie.gaus.rocksteady.cli.Main')
-        if (part in ['time', 'intl']) from(rootProject.file('src/main/resources/UNICODE-LICENSE.txt'))
+        if (part in ['time', 'intl']) from(rootProject.file('core/src/main/resources/UNICODE-LICENSE.txt'))
     }
     publishing {
         publications {
@@ -91,10 +91,6 @@ subprojects {
     if (name in ['rocksteady-core', 'rocksteady-time']) {
         tasks.compileJava.options.compilerArgs += ['-Xlint:exports,-module', '-Werror']
     }
-    sourceSets.main {
-        java.srcDirs = ['java']
-        resources.srcDirs = ['resources']
-    }
 }
 configure([project(':rocksteady-intl'), project(':rocksteady-temporal')]) {
     dependencies {
@@ -125,7 +121,7 @@ def mergedClasses = tasks.register('mergedClasses', Sync) {
 }
 tasks.register('compileStandaloneDescriptor', JavaCompile) {
     dependsOn mergedClasses
-    source 'src/standalone/module-info.java'
+    source 'src/main/java/module-info.java'
     classpath = files()
     inputs.files(mergedClasses)
     destinationDirectory = layout.buildDirectory.dir('standalone-module')

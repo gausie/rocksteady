@@ -35,19 +35,19 @@ when adding features to [RuntimeRealm](internal/runtime/RuntimeRealm.java).
   from nested evaluation even if Java catches the exception. Synchronous
   cleanup may spend the remaining budget. `propagateAbort` retires the
   realm at the outer boundary. Keep the nesting counter, budget and pending
-  abort together. Test changes with [AbortChecks](../../../test/java/ie/gaus/rocksteady/AbortChecks.java).
+  abort together. Test changes with [AbortChecks](../../../../../../../src/test/java/ie/gaus/rocksteady/AbortChecks.java).
 - **Jobs.** Only a host outside evaluation can start a `checkpoint`.
   It queues finalizers, drains jobs in order, polls waiters, releases kept
   targets and trims wrapper caches. It detaches the current rejection list
   before reporting it. A callback can create a new rejection for the next
   checkpoint. Promise operations can evolve separately in
   [PromiseBuiltins](internal/builtins/PromiseBuiltins.java). Preserve this
-  ordering and the realm's queue in [JobChecks](../../../test/java/ie/gaus/rocksteady/JobChecks.java).
+  ordering and the realm's queue in [JobChecks](../../../../../../../src/test/java/ie/gaus/rocksteady/JobChecks.java).
 - **Globals and native definitions.** Intrinsic implementations and module
   definitions can be shared. `defer` installs lazy bindings per realm.
   Prototypes, constructors, native context data and wrapper identity must
   follow the realm where the definition was installed. Use
-  [NativeChecks](../../../test/java/ie/gaus/rocksteady/NativeChecks.java) when moving setup.
+  [NativeChecks](../../../../../../../src/test/java/ie/gaus/rocksteady/NativeChecks.java) when moving setup.
 - **Numeric calls.** `promote` resolves the current closure's binding cells
   and unshadowed host functions. [NumericCompiler](internal/bytecode/NumericCompiler.java)
   and [NumericEmitter](internal/bytecode/NumericEmitter.java) can reuse a
@@ -80,14 +80,14 @@ reads the last executed instruction and accounts for the CommonJS wrapper.
 Only immutable [JsFrame](JsFrame.java) locations escape a snapshot.
 Mapping those locations to another source belongs in diagnostic formatting,
 outside parsing, instruction dispatch and the mutable realm. See
-[GuestStackChecks](../../../test/java/ie/gaus/rocksteady/GuestStackChecks.java).
+[GuestStackChecks](../../../../../../../src/test/java/ie/gaus/rocksteady/GuestStackChecks.java).
 
 ## Changing generated calls
 
 [BytecodeLinkage](internal/bytecode/BytecodeLinkage.java) defines the JVM targets shared by the emitters.
 Use a class literal to describe a runtime type. The default opcode target is
 `RuntimeRealm.opNAME(Frame)`. List any exceptions in `operation`. Add numeric calls as
-`Numeric` targets so the [linkage checks](../../../test/java/ie/gaus/rocksteady/internal/bytecode/BytecodeLinkageChecks.java)
+`Numeric` targets so the [linkage checks](../../../../../../../src/test/java/ie/gaus/rocksteady/internal/bytecode/BytecodeLinkageChecks.java)
 resolve them during `./gradlew check`. The installation checks verify provider discovery
 on both the classpath and module path.
 
@@ -114,15 +114,15 @@ convention.
 | Access binary data and shared memory | [BinaryData](internal/binary/BinaryData.java), [ArrayBuffer](internal/binary/ArrayBuffer.java), [TypedArray](internal/binary/TypedArray.java), [DataView](internal/binary/DataView.java), [Atomics](internal/binary/Atomics.java) |
 | Handle Proxy and Reflect | [JsProxy](internal/builtins/JsProxy.java), [Reflect](internal/builtins/Reflect.java) |
 | Dispose of resources or run finalizers | [DisposableStack](internal/builtins/DisposableStack.java), [FinalizationRegistry](internal/builtins/FinalizationRegistry.java) |
-| Work with dates, time and formatting | [JsDate](internal/builtins/JsDate.java), [Temporal](../../../temporal/java/ie/gaus/rocksteady/internal/temporal/Temporal.java), [Intl](../../../intl/java/ie/gaus/rocksteady/internal/intl/Intl.java) |
-| Change optional library discovery | [OptionalLibraries](internal/runtime/OptionalLibraries.java), [Gradle build](../../../../build.gradle) |
+| Work with dates, time and formatting | [JsDate](internal/builtins/JsDate.java), [Temporal](../../../../../../../temporal/src/main/java/ie/gaus/rocksteady/internal/temporal/Temporal.java), [Intl](../../../../../../../intl/src/main/java/ie/gaus/rocksteady/internal/intl/Intl.java) |
+| Change optional library discovery | [OptionalLibraries](internal/runtime/OptionalLibraries.java), [Gradle build](../../../../../../../build.gradle) |
 
 ## Package boundaries
 
 The standalone module `ie.gaus.rocksteady` exports the embedding and native APIs.
 The component module `ie.gaus.rocksteady.core` exports the same API and grants
 the two optional providers access to specific internal packages through
-[qualified exports](../module-info.java). The [standalone descriptor](../../../standalone/module-info.java)
+[qualified exports](../../../module-info.java). The [standalone descriptor](../../../../../../../src/main/java/module-info.java)
 combines their service declarations. Keep `META-INF/services` in each provider
 in sync for classpath applications.
 
@@ -131,30 +131,30 @@ They invoke public operations inside the same module without reflective
 access or JVM command-line overrides. Run `./gradlew verifyInstallations`
 to check all five distributions and their encapsulation.
 
-The [core sources](.) and [Unicode tables](../../resources/ie/gaus/rocksteady/)
+The [core sources](.) and [Unicode tables](../../../../resources/ie/gaus/rocksteady/)
 compile independently of all three component directories. The following
 helpers and their data belong to the optional libraries.
 
-* [CalendarSystem](../../../time/java/ie/gaus/rocksteady/internal/time/CalendarSystem.java),
-  [LunisolarCalendar](../../../time/java/ie/gaus/rocksteady/internal/time/LunisolarCalendar.java),
-  [TimeZoneId](../../../time/java/ie/gaus/rocksteady/internal/time/TimeZoneId.java) and
-  [DurationMath](../../../time/java/ie/gaus/rocksteady/internal/time/DurationMath.java)
-  support Temporal and Intl. [TemporalFields](../../../time/java/ie/gaus/rocksteady/internal/time/TemporalFields.java)
+* [CalendarSystem](../../../../../../../time/src/main/java/ie/gaus/rocksteady/internal/time/CalendarSystem.java),
+  [LunisolarCalendar](../../../../../../../time/src/main/java/ie/gaus/rocksteady/internal/time/LunisolarCalendar.java),
+  [TimeZoneId](../../../../../../../time/src/main/java/ie/gaus/rocksteady/internal/time/TimeZoneId.java) and
+  [DurationMath](../../../../../../../time/src/main/java/ie/gaus/rocksteady/internal/time/DurationMath.java)
+  support Temporal and Intl. [TemporalFields](../../../../../../../time/src/main/java/ie/gaus/rocksteady/internal/time/TemporalFields.java)
   lets them exchange temporal fields without calling JS getters.
-  [Calendar and zone data](../../../time/resources/ie/gaus/rocksteady/internal/time/) live in the same component.
-* [LocaleData](../../../intl/java/ie/gaus/rocksteady/internal/locale/LocaleData.java)
-  and [PluralRules](../../../intl/java/ie/gaus/rocksteady/internal/locale/PluralRules.java) provide
-  locale preferences and plural rules. [Locale data](../../../intl/resources/ie/gaus/rocksteady/internal/locale/)
+  [Calendar and zone data](../../../../../../../time/src/main/resources/ie/gaus/rocksteady/internal/time/) live in the same component.
+* [LocaleData](../../../../../../../intl/src/main/java/ie/gaus/rocksteady/internal/locale/LocaleData.java)
+  and [PluralRules](../../../../../../../intl/src/main/java/ie/gaus/rocksteady/internal/locale/PluralRules.java) provide
+  locale preferences and plural rules. [Locale data](../../../../../../../intl/src/main/resources/ie/gaus/rocksteady/internal/locale/)
   belongs to Intl.
 
 Keep resource packages distinct across components to avoid JPMS split packages.
-The [installation checks](../../../test/java/ie/gaus/rocksteady/InstallationChecks.java)
+The [installation checks](../../../../../../../src/test/java/ie/gaus/rocksteady/InstallationChecks.java)
 exercise each set of JARs in a separate JVM.
-For regression tests, see [Checks](../../../test/java/ie/gaus/rocksteady/Checks.java),
-[LibraryChecks](../../../test/java/ie/gaus/rocksteady/LibraryChecks.java)
-and [NativeChecks](../../../test/java/ie/gaus/rocksteady/NativeChecks.java).
-[MyNativeDate](../../../test/java/embedding/MyNativeDate.java) shows a plain
-Java class. [LinkedDate](../../../test/java/embedding/LinkedDate.java) adds
+For regression tests, see [Checks](../../../../../../../src/test/java/ie/gaus/rocksteady/Checks.java),
+[LibraryChecks](../../../../../../../src/test/java/ie/gaus/rocksteady/LibraryChecks.java)
+and [NativeChecks](../../../../../../../src/test/java/ie/gaus/rocksteady/NativeChecks.java).
+[MyNativeDate](../../../../../../../src/test/java/embedding/MyNativeDate.java) shows a plain
+Java class. [LinkedDate](../../../../../../../src/test/java/embedding/LinkedDate.java) adds
 the optional weak link by extending [NativeObject](nativeapi/NativeObject.java). Both run in the
-[native lifetime test](../../../test/java/embedding/NativeLifetime.java).
-[Suite](../../../test/java/ie/gaus/rocksteady/Suite.java) runs Test262.
+[native lifetime test](../../../../../../../src/test/java/embedding/NativeLifetime.java).
+[Suite](../../../../../../../src/test/java/ie/gaus/rocksteady/Suite.java) runs Test262.
