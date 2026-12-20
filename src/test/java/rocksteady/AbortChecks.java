@@ -170,6 +170,11 @@ final class AbortChecks {
             .function("mark", (ctx, a) -> events.add(a.getString(0)))
             .function("snapshot", (ctx, a) -> ctx.elements(a.get(0)))
             .function(
+                "halt",
+                (ctx, a) -> {
+                  throw ctx.abort("stop");
+                })
+            .function(
                 "recover",
                 (ctx, a) -> {
                   try {
@@ -221,17 +226,22 @@ final class AbortChecks {
     fails("Cancelled", () -> hard.evaluate("try { for (;;) {} } finally { mark('no') }", "hard"));
     eq(List.of(), events);
 
-    // A preflight failure, a loop and a nested realm must each release the reserve just once.
+    // An early stop and ordinary exhaustion must each release the same reserve just once.
     int normal = cleanupCalls(mode, module, "for (;;) {}");
     eq(true, normal > 0);
     eq(normal, cleanupCalls(mode, module, "snapshot(Array(50000))"));
     eq(normal, cleanupCalls(mode, module, "new ShadowRealm().evaluate('for (;;) {}')"));
+    eq(normal, cleanupCalls(mode, module, "halt()"));
+    eq(normal, cleanupCalls(mode, module, "recover(halt)"));
+    eq(normal, cleanupCalls(mode, module, "requestStop()"));
   }
 
   private static int cleanupCalls(ExecutionMode mode, NativeModule module, String source) {
     var calls = new AtomicInteger();
-    var realm = Engine.realm().execution(mode).budget(20000, 1000).build();
+    var stop = new AtomicBoolean();
+    var realm = Engine.realm().execution(mode).budget(20000, 1000).interruptWhen(stop::get).build();
     realm.nativeGlobals(module);
+    realm.export("requestStop", args -> stop.getAndSet(true));
     realm.export("count", args -> calls.incrementAndGet());
     try {
       realm.evaluate("try { " + source + " } finally { for (;;) count() }", "runaway");

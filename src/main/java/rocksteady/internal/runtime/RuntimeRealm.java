@@ -151,9 +151,6 @@ public final class RuntimeRealm {
       throw new GuestException("Cancelled", "Execution limit exceeded during cleanup")
           .capture(aborting.frames());
     }
-    // A bulk charge may overshoot, and a preflight may fail with work steps left.
-    // In either case only the reserved steps can be spent on cleanup.
-    remaining = laterSlices = 0;
     throw unwindAbort(new HostAbort("Cancelled", "Execution limit exceeded", stackTrace()));
   }
 
@@ -163,12 +160,13 @@ public final class RuntimeRealm {
   }
 
   // Keep the original stop through synchronous finally blocks, including callbacks that
-  // reenter this realm. Cleanup still spends the remaining budget.
+  // reenter this realm. An explicit reserve caps cleanup even on an early host
+  // stop. Without one, host stops can use the rest of the ordinary budget.
   private HostAbort unwindAbort(HostAbort signal) {
     if (aborting == null) {
       aborting = signal;
       interrupted = null;
-      remaining += laterSlices + cleanupSteps;
+      remaining = cleanupSteps == 0 ? remaining + laterSlices : cleanupSteps;
       laterSlices = 0;
     }
     return aborting;

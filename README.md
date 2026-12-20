@@ -253,8 +253,9 @@ at the first step, about every 8,192 steps and when entering and leaving
 exported functions, native methods, constructors and accessors. Keep it
 cheap and avoid calling JavaScript from it. A native callback can also
 `throw context.abort("Stopped")`. Both paths bypass guest catch clauses
-and promise rejection handlers, run synchronous finally blocks under the
-remaining budget, and surface a `JsException` of kind `Aborted`. Replace the
+and promise rejection handlers, run synchronous finally blocks and surface
+a `JsException` of kind `Aborted` if cleanup finishes. By default a host
+stop allows cleanup to spend the remaining budget. Replace the
 realm after this exception. Polling pauses during cleanup so a `finally`
 block can still call the host. Cleanup cannot suspend or suppress the abort.
 A callback that catches a `JsException` from a nested call should rethrow
@@ -269,7 +270,8 @@ For scripts that restore host settings in `finally`, use
 `Engine.realm().budget(1_000_000, 10_000)` to reserve the last 10,000
 steps for synchronous cleanup. At 990,000 steps the engine bypasses
 guest catch clauses and rejection handlers. All cleanup, including
-nested calls, shares those 10,000 steps. The caller receives a
+nested calls, shares those 10,000 steps. This cap also applies when
+the host stops the script early. Exhausting either budget produces a
 `JsException` of kind `Cancelled` even if cleanup returns or throws.
 Cleanup can call the host and may itself run out of steps. Excessive
 call depth and thread interruption still stop execution immediately.

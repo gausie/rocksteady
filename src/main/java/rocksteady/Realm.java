@@ -38,8 +38,10 @@ public final class Realm {
     /**
      * Reserve part of the hard limit for synchronous finally blocks. Once ordinary execution spends
      * {@code steps - cleanupSteps}, an uncatchable cancellation starts. All cleanup shares the
-     * reserve, including nested calls. Exhausting it stops execution immediately. The reserve must
-     * be nonnegative and smaller than the limit. Zero disables cleanup on exhaustion.
+     * reserve, including nested calls. A positive reserve also caps cleanup after an early host
+     * abort or a stop requested by {@link #interruptWhen}. Exhausting it stops execution
+     * immediately. The reserve must be nonnegative and smaller than the limit. Zero disables
+     * cleanup on exhaustion and lets host stops use the remaining budget.
      */
     public Builder budget(long steps, long cleanupSteps) {
       budget = steps;
