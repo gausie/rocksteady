@@ -2325,6 +2325,130 @@ public final class ScriptCompiler extends Lexer {
     return value;
   }
 
+  private int arrayLiteral() {
+    int start = mark();
+    int r = emit(Op.ARRAY, builder.alloc(), 0, 0, null);
+    int length = 0;
+    boolean dynamic = false;
+    while (!take("]")) {
+      if (take(",")) {
+        if (dynamic) emit(Op.APPEND, 0, r, 0, 2);
+        else length++;
+        continue;
+      }
+      boolean spread = take("...");
+      dynamic |= spread;
+      int item = expression(1);
+      if (dynamic) emit(Op.APPEND, 0, r, item, spread ? 1 : 0);
+      else emit(Op.DEFINE, 0, r, item, Integer.toString(length++));
+      if (!take(",")) {
+        need("]");
+        break;
+      }
+    }
+    patch(start, length);
+    if (SPECIALIZE && builder == root && !dynamic) builder.arrayLiteral(start, r, length);
+    return r;
+  }
+
+  private int objectLiteral() {
+    int start = mark();
+    int r = emit(Op.OBJECT, builder.alloc(), 0, 0, null);
+    boolean proto = false;
+    while (!take("}")) {
+      if (take("...")) {
+        emit(Op.COPY, r, expression(1), 1, List.of());
+        if (!take(",")) {
+          need("}");
+          break;
+        }
+        continue;
+      }
+      int methodStart = pos;
+      boolean shorthand = identifier(token) && !reserved(token);
+      boolean accessorKeyword =
+          (token.equals("get") || token.equals("set")) && source.startsWith(token, pos);
+      boolean async = methodAsync();
+      boolean gen = take("*");
+      Object key;
+      if (take("[")) {
+        key = expression(1);
+        need("]");
+      } else key = key();
+      Op define = Op.DEFINE;
+      if (accessorKeyword
+          && !gen
+          && !async
+          && (key.equals("get") || key.equals("set"))
+          && !Set.of(":", ",", "}", "(").contains(token)) {
+        define = key.equals("get") ? Op.GETTER : Op.SETTER;
+        if (take("[")) {
+          key = expression(1);
+          need("]");
+        } else key = key();
+        if (!token.equals("(")) throw syntax("Expected accessor parameters");
+      }
+      if (key instanceof Integer k) key = emit(Op.PROPERTY_KEY, builder.alloc(), k, r, null);
+      boolean colon = take(":");
+      int v;
+      if (colon && (gen || async)) throw early("Expected method parameters");
+      if (colon) v = key.equals("__proto__") ? expression(1) : named(key);
+      else if (token.equals("(")) {
+        Code method = function(gen, async, methodStart, true, false, true);
+        if (define == Op.GETTER && !method.params().isEmpty()
+            || define == Op.SETTER
+                && (method.params().size() != 1 || method.params().getFirst().startsWith("...")))
+          throw early("Invalid accessor arity");
+        v = emit(Op.FUNCTION, builder.alloc(), r, 1, method);
+        emit(Op.NAME, v, v, define == Op.GETTER ? 1 : define == Op.SETTER ? 2 : 0, key);
+      } else {
+        if (token.equals("=")) throw early("Initialized shorthand outside assignment pattern");
+        if (identifier(token) || token.equals("[") || token.equals("*") || token.equals(";"))
+          throw early("Missing separator after shorthand property");
+        if (!shorthand || !(key instanceof String) || gen || async)
+          throw early("Invalid shorthand property");
+        v = emit(Op.GET, builder.alloc(), 0, 0, key);
+      }
+      if (colon && key.equals("__proto__")) {
+        if (proto) throw early("Duplicate prototype");
+        proto = true;
+        emit(Op.PROTO, 0, r, v, null);
+      } else emit(define, 0, r, v, key);
+      if (!take(",")) {
+        if (token.equals(";") || token.equals("++") || token.equals("--"))
+          throw early("Invalid object separator");
+        need("}");
+        break;
+      }
+    }
+    // Numeric functions have a separate scalar replacement pass for literals.
+    if (SPECIALIZE && builder == root) builder.literal(start, r);
+    return r;
+  }
+
+  private int numberValue() {
+    String literal = advance();
+    if (literal.length() > 1 && literal.charAt(0) == '0' && Character.isDigit(literal.charAt(1))) {
+      if (builder != legacyBody) throw early("Invalid leading zero");
+      if (literal.matches("[0-7]+")) literal = "0o" + literal;
+    }
+    if (literal.endsWith("n"))
+      return value(BigInt.parse(literal.substring(0, literal.length() - 1)));
+    int radix =
+        literal.length() > 2 && literal.charAt(0) == '0'
+            ? switch (literal.charAt(1)) {
+              case 'x', 'X' -> 16;
+              case 'b', 'B' -> 2;
+              case 'o', 'O' -> 8;
+              default -> 10;
+            }
+            : 10;
+    return value(
+        radix == 10
+            ? decimal(literal)
+            : new java.math.BigInteger(literal.substring(2), radix).doubleValue());
+  }
+
   private int primary(int min) {
     if (token.equals(".")) throw early("Member access requires a base expression");
     if (token.equals("++") || token.equals("--")) {
@@ -2465,102 +2589,9 @@ public final class ScriptCompiler extends Lexer {
         receiver = ref.right() > 0 ? ref.right() - 1 : ref.left();
     } else if (take("this"))
       r = emit(Op.THIS, builder.alloc(), 0, 0, builder == legacyBody ? Boolean.TRUE : null);
-    else if (take("[")) {
-      int start = mark();
-      r = emit(Op.ARRAY, builder.alloc(), 0, 0, null);
-      int length = 0;
-      boolean dynamic = false;
-      while (!take("]")) {
-        if (take(",")) {
-          if (dynamic) emit(Op.APPEND, 0, r, 0, 2);
-          else length++;
-          continue;
-        }
-        boolean spread = take("...");
-        dynamic |= spread;
-        int item = expression(1);
-        if (dynamic) emit(Op.APPEND, 0, r, item, spread ? 1 : 0);
-        else emit(Op.DEFINE, 0, r, item, Integer.toString(length++));
-        if (!take(",")) {
-          need("]");
-          break;
-        }
-      }
-      patch(start, length);
-      if (SPECIALIZE && builder == root && !dynamic) builder.arrayLiteral(start, r, length);
-    } else if (take("{")) {
-      int start = mark();
-      r = emit(Op.OBJECT, builder.alloc(), 0, 0, null);
-      boolean proto = false;
-      while (!take("}")) {
-        if (take("...")) {
-          emit(Op.COPY, r, expression(1), 1, List.of());
-          if (!take(",")) {
-            need("}");
-            break;
-          }
-          continue;
-        }
-        int methodStart = pos;
-        boolean shorthand = identifier(token) && !reserved(token);
-        boolean accessorKeyword =
-            (token.equals("get") || token.equals("set")) && source.startsWith(token, pos);
-        boolean async = methodAsync();
-        boolean gen = take("*");
-        Object key;
-        if (take("[")) {
-          key = expression(1);
-          need("]");
-        } else key = key();
-        Op define = Op.DEFINE;
-        if (accessorKeyword
-            && !gen
-            && !async
-            && (key.equals("get") || key.equals("set"))
-            && !Set.of(":", ",", "}", "(").contains(token)) {
-          define = key.equals("get") ? Op.GETTER : Op.SETTER;
-          if (take("[")) {
-            key = expression(1);
-            need("]");
-          } else key = key();
-          if (!token.equals("(")) throw syntax("Expected accessor parameters");
-        }
-        if (key instanceof Integer k) key = emit(Op.PROPERTY_KEY, builder.alloc(), k, r, null);
-        boolean colon = take(":");
-        int v;
-        if (colon && (gen || async)) throw early("Expected method parameters");
-        if (colon) v = key.equals("__proto__") ? expression(1) : named(key);
-        else if (token.equals("(")) {
-          Code method = function(gen, async, methodStart, true, false, true);
-          if (define == Op.GETTER && !method.params().isEmpty()
-              || define == Op.SETTER
-                  && (method.params().size() != 1 || method.params().getFirst().startsWith("...")))
-            throw early("Invalid accessor arity");
-          v = emit(Op.FUNCTION, builder.alloc(), r, 1, method);
-          emit(Op.NAME, v, v, define == Op.GETTER ? 1 : define == Op.SETTER ? 2 : 0, key);
-        } else {
-          if (token.equals("=")) throw early("Initialized shorthand outside assignment pattern");
-          if (identifier(token) || token.equals("[") || token.equals("*") || token.equals(";"))
-            throw early("Missing separator after shorthand property");
-          if (!shorthand || !(key instanceof String) || gen || async)
-            throw early("Invalid shorthand property");
-          v = emit(Op.GET, builder.alloc(), 0, 0, key);
-        }
-        if (colon && key.equals("__proto__")) {
-          if (proto) throw early("Duplicate prototype");
-          proto = true;
-          emit(Op.PROTO, 0, r, v, null);
-        } else emit(define, 0, r, v, key);
-        if (!take(",")) {
-          if (token.equals(";") || token.equals("++") || token.equals("--"))
-            throw early("Invalid object separator");
-          need("}");
-          break;
-        }
-      }
-      // Numeric functions have a separate scalar replacement pass for literals.
-      if (SPECIALIZE && builder == root) builder.literal(start, r);
-    } else if (token.equals("@")) r = decoratedClass(false);
+    else if (take("[")) r = arrayLiteral();
+    else if (take("{")) r = objectLiteral();
+    else if (token.equals("@")) r = decoratedClass(false);
     else if (take("class")) r = classBody(false);
     else if (builder.async && token.equals("await")) {
       if (!source.startsWith("await", pos)) throw early("Escaped await keyword");
@@ -2615,31 +2646,7 @@ public final class ScriptCompiler extends Lexer {
     } else if (!token.isEmpty()
         && (Character.isDigit(token.charAt(0))
             || token.startsWith(".") && token.length() > 1 && Character.isDigit(token.charAt(1)))) {
-      String literal = advance();
-      if (literal.length() > 1
-          && literal.charAt(0) == '0'
-          && Character.isDigit(literal.charAt(1))) {
-        if (builder != legacyBody) throw early("Invalid leading zero");
-        if (literal.matches("[0-7]+")) literal = "0o" + literal;
-      }
-      if (literal.endsWith("n"))
-        r = value(BigInt.parse(literal.substring(0, literal.length() - 1)));
-      else {
-        int radix =
-            literal.length() > 2 && literal.charAt(0) == '0'
-                ? switch (literal.charAt(1)) {
-                  case 'x', 'X' -> 16;
-                  case 'b', 'B' -> 2;
-                  case 'o', 'O' -> 8;
-                  default -> 10;
-                }
-                : 10;
-        r =
-            value(
-                radix == 10
-                    ? decimal(literal)
-                    : new java.math.BigInteger(literal.substring(2), radix).doubleValue());
-      }
+      r = numberValue();
     } else {
       if (switch (token) {
         case ";", ",", ")", "]", "}", "=", "=>", "...", "?", "??", "*", ">", "&", ":" -> true;
@@ -2653,6 +2660,10 @@ public final class ScriptCompiler extends Lexer {
       r = emitAt(site, Op.GET, builder.alloc(), 0, 0, id);
       if (!construct && min == 1 && COMPOUND.contains(token)) return compound(r, -1, id, true);
     }
+    return postfix(r, min, receiver, parent, construct);
+  }
+
+  private int postfix(int r, int min, int receiver, boolean parent, boolean construct) {
     List<Integer> guards = null;
     while (true) {
       if (token.equals("`")) {
