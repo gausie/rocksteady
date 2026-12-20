@@ -12,6 +12,8 @@ import subprocess
 import tempfile
 import zipfile
 
+from test262 import BASELINE, baseline, compare, negative_tests, read, require_pass
+
 parser = argparse.ArgumentParser()
 parser.add_argument('--preview', action='store_true', help='package and test the limited preview')
 parser.add_argument('--verify-modes', action='store_true',
@@ -30,35 +32,18 @@ if not (metrics / 'summary.json').exists():
 summary = json.loads((metrics / 'summary.json').read_text())
 if summary['commit'] != sha or summary['test262'] != git('show',sha+':test262.rev'):
     raise SystemExit('Measurements do not match HEAD')
-counts = Counter()
+variants = read(metrics / 'suite.tsv.gz')
+counts = Counter(variants.values())
 by_area = {}
-variants = {}
-with gzip.open(metrics / 'suite.tsv.gz','rt') as f:
-    for row in f:
-        path, mode, status = row.rstrip().split('\t')
-        variants[path,mode] = status
-        counts[status] += 1
-        group = '/'.join(path.split('/')[:2])
-        by_area.setdefault(group,Counter())[status] += 1
+for (path, mode), status in variants.items():
+    group = '/'.join(path.split('/')[:2])
+    by_area.setdefault(group, Counter())[status] += 1
 if counts != summary['counts'] or len(variants) != summary['variants'] or not variants:
     raise SystemExit('Inconsistent suite report')
-negative_counts = Counter()
-if 'verified_negative' in summary:
-    seen = set()
-    with gzip.open(metrics/'verified-negative.tsv.gz','rt') as evidence:
-        for line in evidence:
-            path, mode, phase, error, *detail = line.rstrip('\n').split('\t')
-            key = path, mode
-            if variants.get(key) != 'harness-pass' or key in seen:
-                raise SystemExit('Invalid negative evidence for '+str(key))
-            if detail or summary.get('negative_schema',1) >= 2:
-                origins = {'resolution': {'LINKAGE'}, 'parse': {'EARLY'}, 'runtime': {'GUEST_ERROR','UNINITIALIZED','GLOBAL_DECLARATION','UNBOUND_READ','UNBOUND_WRITE','EARLY'}}
-                if len(detail)!=2 or detail[0] not in origins.get(phase,()) or not detail[1].startswith(error+':'):
-                    raise SystemExit('Mismatched error origin for '+str(key))
-            seen.add(key)
-            negative_counts[phase]+=1
-    if negative_counts != summary['verified_negative']:
-        raise SystemExit('Inconsistent negative counts')
+verified = read(metrics / 'verified-negative.tsv.gz')
+negative_counts = Counter(row[2] for row in negative_tests(variants, verified))
+if negative_counts != summary['verified_negative']:
+    raise SystemExit('Inconsistent negative counts')
 review = git('show',sha+':COVERAGE.md')
 unresolved = sum(counts.values()) - counts['harness-pass']
 blocked = unresolved or '- [ ]' in review
@@ -105,11 +90,15 @@ report.write_text('\n'.join(lines)+'\n')
 print(lines[6], lines[8], report, flush=True)
 if not args.preview:
     raise SystemExit(1 if blocked else 0)
-if any(key.startswith('runner-') for key in counts):
-    raise SystemExit('Investigate runner errors before packaging')
 with tempfile.TemporaryDirectory() as tmp:
     subprocess.run(['tar','-xf','-','-C',tmp],input=subprocess.check_output(['git','archive',sha]),check=True)
     project = Path(tmp)
+    decisions = read(metrics / 'strict-profile.tsv.gz')
+    try:
+        require_pass(compare(summary['test262'], variants, decisions, verified,
+                             *baseline(project / BASELINE)))
+    except ValueError as error:
+        raise SystemExit(str(error))
     if args.verify_modes:
         if git('-C','test262','rev-parse','HEAD') != summary['test262'] or git('-C','test262','status','--porcelain'):
             raise SystemExit('Expected a clean Test262 checkout at ' + summary['test262'])

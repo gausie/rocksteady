@@ -14,6 +14,14 @@ module = 'org.rocksteady' if standalone else 'org.rocksteady.core'
 intl = standalone or profile in ('intl', 'both')
 temporal = standalone or profile in ('temporal', 'both')
 
+if standalone:
+    for example, expected in [('Embed', ['42']), ('ScriptHost', ['42', '7'])]:
+        output = subprocess.check_output(
+            ['java', '--module-path', path, '--add-modules', module,
+             root / 'examples' / (example + '.java')], text=True)
+        if output.splitlines() != expected:
+            raise SystemExit(f'Unexpected {example} output: {output}')
+
 with tempfile.TemporaryDirectory() as tmp:
     folder = Path(tmp)
     descriptor = folder / 'module-info.java'

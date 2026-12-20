@@ -131,6 +131,23 @@ public final class Installation {
       }
     }
     check("b2".equals(second.call()), "unaffected realm after nested abort");
+    var limited = builder.budget(10000, 1000).build().nativeGlobals(library);
+    var cleanup = new ArrayList<String>();
+    limited.export("restore", values -> cleanup.add((String) values[0]));
+    try {
+      limited.evaluate(
+          """
+          try {
+            visit(() => { try { while (true) {} } finally { restore("inner"); } });
+          } catch (e) { restore("caught"); }
+          finally { restore("outer"); }
+          """,
+          "budget.js");
+      throw new AssertionError("missed budget exhaustion");
+    } catch (rocksteady.JsException e) {
+      check(e.kind.equals("Cancelled"), "nested budget exhaustion");
+    }
+    check(cleanup.equals(List.of("inner", "outer")), "bounded cleanup");
     var fresh = builder.build().nativeGlobals(library);
     fresh.nativeContext().bind(key, "new");
     check(

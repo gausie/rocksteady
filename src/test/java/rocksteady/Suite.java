@@ -58,7 +58,8 @@ public class Suite {
     }
   }
 
-  static final Path root = Path.of("test262/test");
+  private static final Path checkout = Path.of(System.getProperty("rocksteady.test262", "test262"));
+  static final Path root = checkout.resolve("test");
   static final Yaml yaml = new Yaml(new SafeConstructor(new LoaderOptions()));
 
   private static final Map<String, Optional<CompiledScript>> harness = new ConcurrentHashMap<>();
@@ -69,7 +70,7 @@ public class Suite {
             name,
             key -> {
               try {
-                String source = Files.readString(Path.of("test262/harness", key));
+                String source = Files.readString(checkout.resolve(Path.of("harness", key)));
                 return Optional.of(Engine.compile(source));
               } catch (GuestException e) {
                 return Optional.empty();
@@ -348,7 +349,10 @@ public class Suite {
         String source,
         Map<String, Object> meta,
         List<?> flags) {
-      var original = mode.equals("strict") || mode.equals("module") ? profile.new Run(false) : null;
+      var original =
+          profile != null && (mode.equals("strict") || mode.equals("module"))
+              ? profile.new Run(false)
+              : null;
       String input = mode.equals("strict") ? "'use strict';\n" + source : source;
       String status;
       StringBuilder evidence = meta.containsKey("negative") ? new StringBuilder() : null;
@@ -359,7 +363,7 @@ public class Suite {
       }
       if (status.equals("harness-pass") && meta.get("negative") instanceof Map<?, ?> negative)
         verified.append(
-            root.relativize(file)
+            variant.path()
                 + "\t"
                 + mode
                 + "\t"
@@ -408,7 +412,8 @@ public class Suite {
         Path.of(
             "build",
             shadowDiagnostic ? "shadow-diagnostic.tsv" : args.length == 0 ? "suite.tsv" : args[0]);
-    var profile = new StrictProfile();
+    // An independent checkout has no reviewed hashes or exclusions. Run it upstream only.
+    var profile = System.getProperty("rocksteady.test262") == null ? new StrictProfile() : null;
     var pending = new ArrayDeque<FutureTask<Rows>>();
     try (var workers =
             Executors.newFixedThreadPool(Math.min(6, Runtime.getRuntime().availableProcessors()));
@@ -474,7 +479,7 @@ public class Suite {
       }
       while (!pending.isEmpty()) pending.removeFirst().get().write(out, verified, differences);
     }
-    if (!shadowDiagnostic && !profile.seen.equals(profile.exclusions.keySet()))
+    if (!shadowDiagnostic && profile != null && !profile.seen.equals(profile.exclusions.keySet()))
       throw new IllegalStateException("Review missing excluded variants");
   }
 }

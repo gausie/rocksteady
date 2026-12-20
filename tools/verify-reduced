@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Compare complete Test262 inventories, allowing only differences due to omitted libraries."""
 from pathlib import Path
+from test262 import read, strict_results
 
 build = Path('build')
 profiles = {'core': ('Core', {'Intl', 'Temporal'}),
@@ -8,29 +9,8 @@ profiles = {'core': ('Core', {'Intl', 'Temporal'}),
             'temporal': ('Core and Temporal', {'Intl'})}
 
 
-def read(name, suffix=''):
-    report = build / (name + '.tsv' + suffix)
-    rows = {}
-    with report.open() as f:
-        for line in f:
-            path, mode, result = line.rstrip('\n').split('\t', 2)
-            key = path, mode
-            if key in rows or result.startswith('runner-'):
-                raise SystemExit(f'Invalid row in {report}: {line}')
-            rows[key] = result
-    return rows
-
-
 def scores(raw, decisions):
-    strict = {key: status for key, status in raw.items() if key[1] in ('strict', 'module')}
-    for key, decision in decisions.items():
-        original, result, reason = decision.split('\t', 2)
-        if strict.get(key) != original or not reason:
-            raise SystemExit(f'Invalid compatibility evidence for {key}')
-        if result == 'excluded':
-            del strict[key]
-        else:
-            strict[key] = result
+    strict = strict_results(raw, decisions)
     language = {key: status for key, status in strict.items() if key[0].startswith('language/')}
     return [f"{sum(v == 'harness-pass' for v in group.values()):,} / {len(group):,}"
             for group in (language, strict, raw)]
@@ -48,7 +28,7 @@ def compare(name, suffix, expected, actual, optional):
 
 
 suffixes = ['', '.profile.tsv', '.negative.tsv']
-full = [read('suite', suffix) for suffix in suffixes]
+full = [read(build / ("suite.tsv" + suffix)) for suffix in suffixes]
 if not full[0]:
     raise SystemExit('Empty standalone results')
 lines = ['## Test262 by installation', '',
@@ -70,7 +50,7 @@ for name, (label, missing) in {'suite': ('Standalone', set()), **profiles}.items
                 reasons.add(reason)
         if reasons != missing:
             raise SystemExit(f'Expected {missing} to be absent from {name}, got {reasons}')
-        raw, decisions, negatives = [read(name, suffix) for suffix in suffixes]
+        raw, decisions, negatives = [read(build / (name + ".tsv" + suffix)) for suffix in suffixes]
         for suffix, expected, actual in zip(suffixes, full, [raw, decisions, negatives]):
             compare(name, suffix, expected, actual, optional)
     lines.append('| ' + ' | '.join([label, *scores(raw, decisions), f'{len(negatives):,}']) + ' |')

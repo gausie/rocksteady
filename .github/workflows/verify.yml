@@ -1,0 +1,58 @@
+name: Verify
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      compare_latest:
+        description: Also compare Test262 main against the pin
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# Verification only. Maven publication requires the user's prior explicit approval.
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Fetch pinned Test262
+        run: |
+          pin="$(cat test262.rev)"
+          [[ "$pin" =~ ^[0-9a-f]{40}$ ]]
+          git init --quiet test262
+          git -C test262 fetch --quiet --depth 1 https://github.com/tc39/test262.git "$pin"
+          git -C test262 checkout --quiet --detach FETCH_HEAD
+      - name: Check the engine, Java hosts, installations and Test262 smoke tests
+        run: ./gradlew --no-daemon check conformance
+      - name: Check every pinned Test262 variant
+        if: github.event_name != 'pull_request' && !inputs.compare_latest
+        run: ./gradlew --no-daemon verifyTest262
+      - name: Check the pin and compare upstream separately
+        if: inputs.compare_latest
+        run: |
+          git clone --quiet --depth 1 https://github.com/tc39/test262.git "$RUNNER_TEMP/test262-main"
+          ./gradlew --no-daemon compareTest262 -Ptest262Candidate="$RUNNER_TEMP/test262-main"
+      - name: Keep variant evidence even on regression
+        if: always() && github.event_name != 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test262-${{ github.sha }}
+          path: |
+            build/suite.tsv*
+            build/test262.json
+            build/candidate*.tsv
+            build/candidate.json
+          retention-days: 30
+          if-no-files-found: error

@@ -180,6 +180,39 @@ tasks.register('suite', JavaExec) {
     doFirst { logger.quiet('Test262 · standalone (tiered)') }
 }
 
+tasks.register('verifyTest262', Exec) {
+    group = 'verification'
+    description = 'Run the pinned suite and reject lost passes or incomplete evidence.'
+    dependsOn suite
+    commandLine 'python3', 'tools/test262.py'
+}
+
+def candidate = providers.gradleProperty('test262Candidate')
+tasks.register('candidateSuite', JavaExec) {
+    dependsOn verifyTest262
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'rocksteady.Suite'
+    maxHeapSize = '768m'
+    args 'candidate.tsv'
+    doFirst {
+        if (!candidate.present || !file(candidate.get() + '/test').isDirectory()) {
+            throw new GradleException('Supply -Ptest262Candidate=/path/to/another/test262')
+        }
+        systemProperty 'rocksteady.test262', file(candidate.get()).absolutePath
+    }
+}
+tasks.register('compareTest262', Exec) {
+    group = 'verification'
+    description = 'Compare another Test262 checkout with the verified pin.'
+    dependsOn candidateSuite
+    doFirst { commandLine 'python3', 'tools/test262.py', '--compare', file(candidate.get()) }
+}
+
+tasks.register('verifyTest262Checks', Exec) {
+    commandLine 'python3', 'tools/test_test262.py'
+}
+check.dependsOn verifyTest262Checks
+
 // Keep forks sequential so the engines never compete for the same cores.
 def previousFork = tasks.named('benchmark')
 [2,3].each { index ->

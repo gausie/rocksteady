@@ -888,6 +888,11 @@ git -C test262 checkout --detach FETCH_HEAD
 
 The smoke tests run upstream assert.js and sta.js. They also verify that failed assertions and wrong exception constructors fail the run.
 
+Run `./gradlew check conformance` for the pull request checks.
+`./gradlew verifyTest262` checks the full pin against the reviewed
+per-variant reference. See [Test262 regression checks](COVERAGE.md#test262-regression-checks)
+for the reports and the separate comparison with a newer checkout.
+
 ## Benchmark modes
 
 `./gradlew benchmarks` measures pricing, loops and object access. Each round checks the aggregate of 50,000 invocations. The benchmarks compare the dynamic API (Rocksteady), typed bindings (Typed), general JVM code (Baseline), Rhino and handwritten Java. Pricing uses the same Java price function. Typed pricing uses `exportDouble` and `bindBinary`. The dynamic and baseline cases use `export` and `call`.
