@@ -304,6 +304,7 @@ public class Checks {
         "ReferenceError",
         () -> eval("class A{}class B extends A{constructor(){this.x=1;super();}}new B();"));
     fails("SyntaxError", () -> eval("new.target;"));
+    systemTimeZones();
     eq("2024-02-29", eval("Temporal.PlainDate.from('2024-01-31').add({months:1}).toString();"));
     eq("1969-12-31T23:59:59.999999999Z", eval("new Temporal.Instant(-1n).toString();"));
     eq("PT1.25S", eval("Temporal.Duration.from({seconds:1,milliseconds:250}).toString();"));
@@ -1493,6 +1494,38 @@ public class Checks {
     fails("HostError", () -> orders.call(fn, 2, 1));
     eq(List.of(0d, 0d, 1d, 2d), ids);
     System.out.println("Engine checks passed");
+  }
+
+  private static void systemTimeZones() {
+    var saved = TimeZone.getDefault();
+    try {
+      for (var zone :
+          Map.of(
+                  "Etc/UTC",
+                  "UTC",
+                  "Etc/GMT",
+                  "UTC",
+                  "US/Pacific",
+                  "America/Los_Angeles",
+                  "Asia/Calcutta",
+                  "Asia/Kolkata",
+                  "GMT-03:30",
+                  "-03:30",
+                  "GMT+05:30",
+                  "+05:30")
+              .entrySet()) {
+        TimeZone.setDefault(TimeZone.getTimeZone(zone.getKey()));
+        eq(zone.getValue(), eval("new Intl.DateTimeFormat().resolvedOptions().timeZone"));
+        eq(zone.getValue(), eval("Temporal.Now.timeZoneId()"));
+        eq(zone.getValue(), eval("Temporal.Now.zonedDateTimeISO().timeZoneId"));
+      }
+      eq(
+          "Etc/UTC",
+          eval("new Intl.DateTimeFormat('en',{timeZone:'Etc/UTC'}).resolvedOptions().timeZone"));
+      eq("US/Pacific", eval("Temporal.Now.zonedDateTimeISO('US/Pacific').timeZoneId"));
+    } finally {
+      TimeZone.setDefault(saved);
+    }
   }
 
   static void sharedCodeChecks() throws Exception {

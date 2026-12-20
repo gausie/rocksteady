@@ -75,6 +75,25 @@ public record TimeZoneId(String id, String primary, ZoneId zone, int shift) {
     return Collections.unmodifiableSet(Names.primary);
   }
 
+  /** Resolve the host default to a primary name, preserving aliases requested by guests. */
+  public static String systemIdentifier() {
+    TimeZone host = TimeZone.getDefault();
+    String id = ZoneId.SHORT_IDS.getOrDefault(host.getID(), host.getID());
+    Entry entry = Names.names.get(id.toLowerCase(Locale.ROOT));
+    if (entry != null) return entry.primary;
+
+    // The current offset is all we can represent for a JVM-only zone such as
+    // GMT+05:30 or a legacy SystemV zone with no corresponding IANA rules.
+    int minutes = host.getOffset(System.currentTimeMillis()) / 60_000;
+    if (minutes == 0) return "UTC";
+    return String.format(
+        Locale.ROOT,
+        "%c%02d:%02d",
+        minutes < 0 ? '-' : '+',
+        Math.abs(minutes) / 60,
+        Math.abs(minutes) % 60);
+  }
+
   public static TimeZoneId parse(String name) {
     if (OFFSET.matcher(name).matches()) {
       String digits = name.substring(1).replace(":", "");

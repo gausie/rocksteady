@@ -55,12 +55,9 @@ final class IntlDateTimeFormat {
     formatter.settings.put("calendar", cal);
     String zone = formatter.setting("timeZone", null, null);
     formatter.explicitZone = zone != null;
-    if (!formatter.explicitZone) {
-      zone = ZoneId.systemDefault().getId();
-      formatter.settings.put("timeZone", zone);
-    }
     try {
-      formatter.settings.put("timeZone", TimeZoneId.parse(zone).id());
+      formatter.settings.put(
+          "timeZone", zone == null ? TimeZoneId.systemIdentifier() : TimeZoneId.parse(zone).id());
     } catch (DateTimeException e) {
       throw bad();
     }

@@ -803,7 +803,7 @@ public final class Temporal implements OptionalLibraries.Dates {
     JsObject now = new JsObject(r, r.objectPrototype);
     Intrinsics.define(namespace, "Now", now, PropertyAttributes.METHOD);
     tag(now, "Temporal.Now");
-    r.method(now, "timeZoneId", 0, (s, a) -> ZoneId.systemDefault().getId());
+    r.method(now, "timeZoneId", 0, (s, a) -> TimeZoneId.systemIdentifier());
     r.method(now, "instant", 0, (s, a) -> at(INS, Instant.now(), UTC));
     for (String k : List.of(DATE, DT, TIME, ZDT))
       r.method(
@@ -814,7 +814,7 @@ public final class Temporal implements OptionalLibraries.Dates {
               (s, a) -> {
                 TimeZoneId z =
                     arg(a, 0) == UNDEFINED
-                        ? TimeZoneId.parse(ZoneId.systemDefault().getId())
+                        ? TimeZoneId.parse(TimeZoneId.systemIdentifier())
                         : zone(a[0]);
                 Instant epoch = Instant.now();
                 return k.equals(ZDT) ? at(k, epoch, z) : plain(k, z.local(epoch));
