@@ -15,7 +15,7 @@ import rocksteady.internal.runtime.Values;
  */
 public final class NativeContext {
   final RuntimeRealm realm;
-  final NativeArguments emptyArguments = new NativeArguments(this, Values.NO_ARGUMENTS);
+  private final NativeArguments emptyArguments = new NativeArguments(this, Values.NO_ARGUMENTS);
   private IdentityHashMap<NativeType<?>, NativeType.Installed<?>> types;
   private IdentityHashMap<Key<?>, Object> bindings;
 
@@ -49,6 +49,10 @@ public final class NativeContext {
 
   NativeContext(RuntimeRealm realm) {
     this.realm = realm;
+  }
+
+  NativeArguments arguments(Object[] values) {
+    return values.length == 0 ? emptyArguments : new NativeArguments(this, values);
   }
 
   void trim() {

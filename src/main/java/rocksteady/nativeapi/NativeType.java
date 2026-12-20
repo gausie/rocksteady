@@ -272,7 +272,7 @@ public final class NativeType<T> implements NativeSignature.Type {
     private T construct(NativeContext ctx, Object[] args) throws Exception {
       var previous = ctx.realm.beforeCallback();
       try {
-        return type.factory.create(ctx, new NativeArguments(ctx, args));
+        return type.factory.create(ctx, ctx.arguments(args));
       } finally {
         ctx.realm.afterCallback(previous);
       }
@@ -282,7 +282,7 @@ public final class NativeType<T> implements NativeSignature.Type {
       T host = type.unwrap(ctx, self);
       var previous = ctx.realm.beforeCallback();
       try {
-        return ctx.realm.importValue(body.call(host, ctx, new NativeArguments(ctx, args)));
+        return ctx.realm.importValue(body.call(host, ctx, ctx.arguments(args)));
       } catch (Exception ex) {
         throw NativeModule.translate(ex);
       } finally {

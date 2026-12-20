@@ -6,6 +6,7 @@ import static rocksteady.Checks.fails;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.function.Supplier;
+import rocksteady.nativeapi.NativeArguments;
 import rocksteady.nativeapi.NativeModule;
 import rocksteady.nativeapi.NativeObject;
 import rocksteady.nativeapi.NativeType;
@@ -38,6 +39,7 @@ final class NativeChecks {
     identity(Linked::new);
     concurrentWrap();
     NativeValueChecks.run();
+    emptyArguments();
     properties();
     var json = Engine.compile("JSON.parse;");
     var first = new Realm();
@@ -167,6 +169,37 @@ final class NativeChecks {
     var dynamic =
         realm.runModule("importer", id -> "export const v=(await import('counter')).version;");
     eq(1d, dynamic.get("v"));
+  }
+
+  private static void emptyArguments() {
+    var seen = new ArrayList<NativeArguments>();
+    var type =
+        NativeType.<Counter>builder("Counter")
+            .constructor(
+                0,
+                (ctx, args) -> {
+                  seen.add(args);
+                  return new Counter(0);
+                })
+            .method("record", (c, ctx, args) -> seen.add(args))
+            .property("value", (c, ctx, args) -> seen.add(args))
+            .build();
+    var module = NativeModule.builder().type(type).build();
+    var script = Engine.compile("const c = new Counter(); c.record(42); c.value; c.record();");
+    NativeArguments previous = null;
+    for (int i = 0; i < 2; i++) {
+      new Realm().nativeGlobals(module).run(script);
+      if (seen.getFirst() == previous) throw new AssertionError("Arguments crossed realms");
+      previous = seen.getFirst();
+      eq(42, seen.get(1).getInt(0));
+      for (int index : List.of(0, 2, 3)) {
+        var args = seen.get(index);
+        eq(0, args.size());
+        eq(Engine.UNDEFINED, args.get(0));
+        if (args.toArray() == args.toArray()) throw new AssertionError("Shared argument copy");
+      }
+      seen.clear();
+    }
   }
 
   private static void properties() {

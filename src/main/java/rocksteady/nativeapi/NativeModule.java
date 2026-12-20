@@ -211,7 +211,7 @@ public abstract sealed class NativeModule {
       implements NativeDefinition.ModuleFunction {
     @Override
     public Object invoke(Frame caller, Object[] args) {
-      return call(caller, args.length == 0 ? ctx.emptyArguments : new NativeArguments(ctx, args));
+      return call(caller, ctx.arguments(args));
     }
 
     @Override

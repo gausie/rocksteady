@@ -3,7 +3,10 @@ package rocksteady.nativeapi;
 import static rocksteady.Engine.UNDEFINED;
 import static rocksteady.internal.runtime.Values.arg;
 
-/** Strict conversions. Missing values are undefined. Numbers are never silently truncated. */
+/**
+ * Strict conversions. Missing values are undefined. Numbers are never silently truncated. A realm
+ * can reuse its empty arguments. {@link #toArray()} always returns a separate copy.
+ */
 public final class NativeArguments {
   private final NativeContext context;
   private final Object[] values;
