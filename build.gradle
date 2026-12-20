@@ -48,10 +48,23 @@ allprojects {
         if (part in ['standalone', 'core']) manifest.attributes('Main-Class': 'ie.gaus.rocksteady.cli.Main')
         if (part in ['time', 'intl']) from(rootProject.file('core/src/main/resources/UNICODE-LICENSE.txt'))
     }
+    // Maven Central requires sources and javadoc for every artifact. Each javadoc archive carries
+    // the one public reference, since the components export no API of their own.
+    def sourcesJar = tasks.register('sourcesJar', Jar) {
+        archiveClassifier = 'sources'
+        from(rootProject.file('LICENSE')) { into 'META-INF' }
+    }
+    def javadocJar = tasks.register('javadocJar', Jar) {
+        archiveClassifier = 'javadoc'
+        from rootProject.tasks.named('apiDocs')
+        from(rootProject.file('LICENSE')) { into 'META-INF' }
+    }
     publishing {
         publications {
             mavenJava(MavenPublication) {
                 from components.java
+                artifact sourcesJar
+                artifact javadocJar
                 pom {
                     licenses {
                         license {
@@ -86,6 +99,7 @@ tasks.register('localPreviewRepository', Sync) {
 }
 
 subprojects {
+    tasks.named('sourcesJar') { from sourceSets.main.allJava }
     // Optional providers depend on core and time, so their names cannot be resolved
     // when javac compiles the upstream qualified exports.
     if (name in ['rocksteady-core', 'rocksteady-time']) {
@@ -127,6 +141,11 @@ tasks.register('compileStandaloneDescriptor', JavaCompile) {
     destinationDirectory = layout.buildDirectory.dir('standalone-module')
     options.compilerArgs += ['--patch-module', "ie.gaus.rocksteady=${mergedClasses.get().destinationDir}".toString()]
 }
+tasks.named('sourcesJar') {
+    from(runtimeParts.collect { it.sourceSets.main.allJava }) { exclude 'module-info.java' }
+    from 'src/main/java/module-info.java'
+    duplicatesStrategy = DuplicatesStrategy.FAIL
+}
 tasks.jar {
     from(parts) { exclude 'module-info.class' }
     from(tasks.named('compileStandaloneDescriptor')) { include 'module-info.class' }
@@ -141,6 +160,38 @@ dependencies {
     testAnnotationProcessor project(':rocksteady-bindings')
 }
 tasks.run { classpath = files(tasks.jar) }
+
+// The reference covers only the exported packages. They are staged without module
+// descriptors or internal packages, which stay on the classpath for type resolution.
+def apiSources = tasks.register('apiSources', Sync) {
+    from(project(':rocksteady-core').file('src/main/java')) {
+        include 'ie/gaus/rocksteady/*.java', 'ie/gaus/rocksteady/nativeapi/**'
+    }
+    from(project(':rocksteady-bindings').file('src/main/java')) {
+        include 'ie/gaus/rocksteady/bindings/*.java'
+    }
+    into layout.buildDirectory.dir('api-sources')
+}
+tasks.register('apiDocs', Javadoc) {
+    group = 'documentation'
+    description = 'Generate the public API reference, failing on any doclint warning.'
+    source = fileTree(apiSources.map { it.destinationDir })
+    dependsOn apiSources
+    classpath = files(['rocksteady-core', 'rocksteady-bindings'].collect {
+        project(":${it}").sourceSets.main.output
+    })
+    modularity.inferModulePath = false
+    destinationDir = layout.buildDirectory.dir('docs/api').get().asFile
+    title = "Rocksteady ${version}"
+    options {
+        overview = file('src/main/javadoc/overview.md').path
+        addBooleanOption('Xdoclint:all', true)
+        addBooleanOption('Werror', true)
+        addStringOption('Xmaxwarns', '10000')
+        noTimestamp = true
+    }
+}
+check.dependsOn 'apiDocs'
 
 tasks.register('stageAotJar', Copy) {
     from tasks.jar
