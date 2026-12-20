@@ -1042,7 +1042,14 @@ public class Checks {
     var obj = shapes.run(Engine.compile("let item={x:1,y:2};item;"));
     for (int k = 0; k < 4; k++) eq(1d, shapes.call(read, obj));
     eq(true, shapes.propertyCacheHits() > 0);
+    // Keep a separate guard per property read when reusing method references in one chunk.
+    var pair = shapes.run(Engine.compile("(function(o){return o.x + o.y;});"));
+    eq(3d, shapes.call(pair, obj));
+    long hits = shapes.propertyCacheHits();
+    eq(3d, shapes.call(pair, obj));
+    eq(hits + 2, shapes.propertyCacheHits());
     shapes.run(Engine.compile("item.x=3;"));
+    eq(5d, shapes.call(pair, obj));
     for (int k = 0; k < 4; k++) eq(3d, shapes.call(read, obj));
     var readY = shapes.run(Engine.compile("(function(o){return o.y;});"));
     eq(2d, shapes.call(readY, obj));

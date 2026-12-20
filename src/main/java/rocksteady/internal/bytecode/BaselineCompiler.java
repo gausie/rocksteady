@@ -4,6 +4,7 @@ import static java.lang.constant.ConstantDescs.*;
 import static rocksteady.internal.bytecode.BytecodeLinkage.*;
 
 import java.lang.classfile.*;
+import java.lang.classfile.constantpool.MethodRefEntry;
 import java.lang.classfile.instruction.SwitchCase;
 import java.lang.constant.*;
 import java.lang.invoke.*;
@@ -21,6 +22,7 @@ import rocksteady.internal.runtime.RuntimeRealm;
 public final class BaselineCompiler {
   private static final int WIDTH = 128;
   private static final MethodTypeDesc ENTRY = MethodTypeDesc.of(CD_void, REALM, FRAME, CD_int);
+  private static final MethodTypeDesc READ = MethodTypeDesc.of(CD_void, REALM, FRAME);
   private static final boolean CACHES = !Boolean.getBoolean("rocksteady.generic");
   // No guest literals, closures, or realm objects are retained in this cache.
   private static final SequencedMap<List<Op>, MethodHandle> cache =
@@ -146,55 +148,7 @@ public final class BaselineCompiler {
                         BODY,
                         c ->
                             c.withMethodBody(
-                                ENTRY_NAME,
-                                ENTRY,
-                                ClassFile.ACC_STATIC,
-                                out -> {
-                                  List<SwitchCase> cases = new ArrayList<>();
-                                  for (int k = 0; k < ops.size(); k++)
-                                    cases.add(SwitchCase.of(k, out.newLabel()));
-                                  out.iload(2).tableswitch(cases.getFirst().target(), cases);
-                                  for (int k = 0; k < ops.size(); k++) {
-                                    Op op = ops.get(k);
-
-                                    out.labelBinding(cases.get(k).target()).aload(0).aload(1);
-                                    if (CACHES && op == Op.PROPERTY)
-                                      out.invokedynamic(
-                                          DynamicCallSiteDesc.of(
-                                              LINK,
-                                              "read" + k,
-                                              MethodTypeDesc.of(CD_void, REALM, FRAME)));
-                                    else out.invokevirtual(REALM, operation(op), OP);
-                                    if (k + 1 == ops.size()) {
-                                      out.return_();
-                                      continue;
-                                    }
-                                    switch (op) {
-                                      // Accessors and guest calls can push a new frame. Direct
-                                      // reads and synchronous calls can stay in this JVM method.
-                                      case CALL, CONSTRUCT, EVAL, PROPERTY, PUT -> {
-                                        HAS_CHILD
-                                            .emit(out.aload(1))
-                                            .ifeq(cases.get(k + 1).target());
-                                        out.return_();
-                                      }
-                                      case RETURN,
-                                          YIELD,
-                                          THROW,
-                                          COMPLETE,
-                                          RESUME,
-                                          EXIT_LOOP,
-                                          NEXT,
-                                          JUMP,
-                                          OPTIONAL,
-                                          PRESENT,
-                                          TRUE,
-                                          FALSE ->
-                                          out.return_();
-                                      default -> {}
-                                    }
-                                  }
-                                })));
+                                ENTRY_NAME, ENTRY, ClassFile.ACC_STATIC, out -> emit(out, ops))));
     try {
       var lookup = MethodHandles.lookup().defineHiddenClass(bytes, true);
       return lookup.findStatic(
@@ -203,6 +157,55 @@ public final class BaselineCompiler {
           MethodType.methodType(void.class, RuntimeRealm.class, Frame.class, int.class));
     } catch (ReflectiveOperationException e) {
       throw new AssertionError(e);
+    }
+  }
+
+  private static void emit(CodeBuilder out, List<Op> ops) {
+    // Pool entries belong to this class. Resolve each runtime method once per chunk.
+    var targets = new EnumMap<Op, MethodRefEntry>(Op.class);
+    List<SwitchCase> cases = new ArrayList<>(ops.size());
+    for (int k = 0; k < ops.size(); k++) cases.add(SwitchCase.of(k, out.newLabel()));
+    out.iload(2).tableswitch(cases.getFirst().target(), cases);
+    for (int k = 0; k < ops.size(); k++) {
+      Op op = ops.get(k);
+
+      out.labelBinding(cases.get(k).target()).aload(0).aload(1);
+      if (CACHES && op == Op.PROPERTY)
+        out.invokedynamic(DynamicCallSiteDesc.of(LINK, "read" + k, READ));
+      else {
+        var target = targets.get(op);
+        if (target == null) {
+          target = out.constantPool().methodRefEntry(REALM, operation(op), OP);
+          targets.put(op, target);
+        }
+        out.invokevirtual(target);
+      }
+      if (k + 1 == ops.size()) {
+        out.return_();
+        continue;
+      }
+      switch (op) {
+        // Accessors and guest calls can push a new frame. Direct
+        // reads and synchronous calls can stay in this JVM method.
+        case CALL, CONSTRUCT, EVAL, PROPERTY, PUT -> {
+          HAS_CHILD.emit(out.aload(1)).ifeq(cases.get(k + 1).target());
+          out.return_();
+        }
+        case RETURN,
+            YIELD,
+            THROW,
+            COMPLETE,
+            RESUME,
+            EXIT_LOOP,
+            NEXT,
+            JUMP,
+            OPTIONAL,
+            PRESENT,
+            TRUE,
+            FALSE ->
+            out.return_();
+        default -> {}
+      }
     }
   }
 }
