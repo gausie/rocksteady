@@ -10,7 +10,7 @@ import rocksteady.nativeapi.NativeModule;
 public interface NativeDefinition {
   Registry createRegistry(RuntimeRealm realm);
 
-  interface Guarded extends Functions.NativeBody {
+  interface ModuleFunction extends Functions.NativeBody {
     Object invoke(Frame caller, Object[] args);
 
     Object invokeOne(Frame caller, Object arg);

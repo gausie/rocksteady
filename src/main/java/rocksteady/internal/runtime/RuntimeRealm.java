@@ -3234,8 +3234,9 @@ public final class RuntimeRealm {
         r[d] = unary.operation().applyAsDouble(x);
         return;
       }
-      if (builtin.body instanceof NativeDefinition.Guarded guarded && !(arg instanceof Spread)) {
-        r[d] = guarded.invokeOne(f, arg);
+      if (builtin.body instanceof NativeDefinition.ModuleFunction function
+          && !(arg instanceof Spread)) {
+        r[d] = function.invokeOne(f, arg);
         return;
       }
     }
@@ -3293,8 +3294,8 @@ public final class RuntimeRealm {
             || nativeFn == arrayConstructor
             || nativeFn == objectConstructor))
       r[d] =
-          i.op() == Op.CALL && nativeFn.body instanceof NativeDefinition.Guarded guarded
-              ? guarded.invoke(f, args)
+          i.op() == Op.CALL && nativeFn.body instanceof NativeDefinition.ModuleFunction function
+              ? function.invoke(f, args)
               : nativeFn.body.apply(b < 0 ? UNDEFINED : r[b], args);
     else if (r[a] instanceof ErrorConstructor ctor) {
       ErrorValue error = (ErrorValue) ctor.invoke(args);

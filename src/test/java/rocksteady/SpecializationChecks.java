@@ -93,22 +93,25 @@ final class SpecializationChecks {
     }
     var realm = new Realm().nativeGlobal("plain", original).nativeGlobal("api", builder.build());
     eq(
-        5d,
+        8d,
         realm.run(
             Engine.compile(
                 """
-        plain.read('x') + api.read('a') + api.read(null) + api.read(...[]) + api.read(...['b',1]);
+        function probe(read) { return read('a') + read(null) + read(...[]) + read(...['b',1]); }
+        probe(plain.read) + probe(api.read);
         """)));
     eq(2L, realm.specializedNativeCalls());
-    eq(5, seen.size());
-    var one = seen.get(1);
-    one.toArray()[0] = "changed";
-    eq("a", one.getString(0));
-    eq(Engine.UNDEFINED, one.get(1));
-    eq(null, seen.get(2).get(0));
-    eq(Engine.UNDEFINED, seen.get(3).get(0));
-    eq("b", seen.get(4).get(0));
-    eq(1d, seen.get(4).get(1));
+    eq(8, seen.size());
+    for (int index : new int[] {0, 4}) {
+      var one = seen.get(index);
+      one.toArray()[0] = "changed";
+      eq("a", one.getString(0));
+      eq(Engine.UNDEFINED, one.get(1));
+      eq(null, seen.get(index + 1).get(0));
+      eq(Engine.UNDEFINED, seen.get(index + 2).get(0));
+      eq("b", seen.get(index + 3).get(0));
+      eq(1d, seen.get(index + 3).get(1));
+    }
   }
 
   private static void nativeReentry() {

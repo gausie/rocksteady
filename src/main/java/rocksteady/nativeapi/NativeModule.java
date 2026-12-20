@@ -7,7 +7,6 @@ import rocksteady.internal.objects.JsObject;
 import rocksteady.internal.objects.PropertyAttributes;
 import rocksteady.internal.runtime.Frame;
 import rocksteady.internal.runtime.Functions.Builtin;
-import rocksteady.internal.runtime.Functions.NativeBody;
 import rocksteady.internal.runtime.GuestException;
 import rocksteady.internal.runtime.HostAbort;
 import rocksteady.internal.runtime.NativeDefinition;
@@ -37,6 +36,8 @@ public abstract sealed class NativeModule {
   private record Export(String key, Member member) {}
 
   private record Specialization(NativeSignature signature, Function target) {}
+
+  private static final Specialization[] NO_HINTS = {};
 
   private final Export[] exports;
   private final Factory factory;
@@ -186,18 +187,12 @@ public abstract sealed class NativeModule {
       functions.forEach(
           (name, options) -> {
             var calls = new Overloads<>(options);
-            var hints =
-                specializations.getOrDefault(name, List.of()).toArray(Specialization[]::new);
+            var hints = specializations.getOrDefault(name, List.of()).toArray(NO_HINTS);
             result.put(
                 name,
-                (ctx, key) -> {
-                  NativeBody body =
-                      hints.length == 0
-                          ? (receiver, args) ->
-                              dispatch(ctx, key, calls, new NativeArguments(ctx, args))
-                          : new GuardedFunction(ctx, key, calls, hints);
-                  return new Builtin(ctx.realm, key, calls.length(), body);
-                });
+                (ctx, key) ->
+                    new Builtin(
+                        ctx.realm, key, calls.length(), new BoundFunction(ctx, key, calls, hints)));
           });
       return Collections.unmodifiableMap(result);
     }
@@ -211,9 +206,9 @@ public abstract sealed class NativeModule {
     return new IllegalArgumentException("Duplicate member " + name);
   }
 
-  private record GuardedFunction(
+  private record BoundFunction(
       NativeContext ctx, String name, Overloads<Function> calls, Specialization[] hints)
-      implements NativeDefinition.Guarded {
+      implements NativeDefinition.ModuleFunction {
     @Override
     public Object invoke(Frame caller, Object[] args) {
       return call(caller, args.length == 0 ? ctx.emptyArguments : new NativeArguments(ctx, args));

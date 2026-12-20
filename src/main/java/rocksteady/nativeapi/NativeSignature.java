@@ -28,16 +28,16 @@ public record NativeSignature(Type result, List<Type> parameters) {
   boolean accepts(NativeContext context, NativeArguments args) {
     if (args.size() != parameters.size()) return false;
     for (int i = 0; i < args.size(); i++) {
-      Object value = args.get(i);
-      boolean matches =
-          switch (parameters.get(i)) {
-            case Primitive.NUMBER -> value instanceof Double;
-            case Primitive.BOOLEAN -> value instanceof Boolean;
-            case Primitive.STRING -> value instanceof String;
-            case NativeType<?> type -> context.isInstance(type, value);
-          };
-      if (!matches) return false;
+      if (!matches(parameters.get(i), context, args.get(i))) return false;
     }
     return true;
+  }
+
+  // A pattern switch here bootstraps dozens of classes on the first call in a fresh JVM.
+  private static boolean matches(Type type, NativeContext context, Object value) {
+    if (type == Primitive.NUMBER) return value instanceof Double;
+    if (type == Primitive.BOOLEAN) return value instanceof Boolean;
+    if (type == Primitive.STRING) return value instanceof String;
+    return type instanceof NativeType<?> nativeType && context.isInstance(nativeType, value);
   }
 }
