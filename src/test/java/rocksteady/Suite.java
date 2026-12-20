@@ -308,6 +308,10 @@ public class Suite {
   // Large numeric sweeps and combinatorial stress suites can exhaust a normal
   // evaluation budget before their assertions run. Keep host defaults unchanged.
   private static long stepBudget(Path file, Map<String, Object> meta) {
+    // SameValue checks the sign of every zero offset. In UTC the largest DST sweeps
+    // spend about 108 million steps, compared with 98 million in Los Angeles.
+    if (meta.get("includes") instanceof List<?> helpers
+        && helpers.contains("sm/non262-Date-shell.js")) return 120_000_000;
     if (file.startsWith(root.resolve("staging/sm/TypedArray"))) return 250_000_000;
     if (largeUnicodeInput(meta)
         || file.startsWith(root.resolve("built-ins/TypedArray"))

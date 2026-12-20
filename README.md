@@ -930,7 +930,7 @@ it back. Dashes indicate workloads introduced after a commit. The pricing
 workload is present across the entire history. Compare counts only
 within a single Test262 pin and review changes to the runner itself.
 
-The Test262 runner allows 20 million steps per evaluation. The SpiderMonkey extension tests get a 32 MiB ArrayBuffer limit for their large DataView checks. Normal realms retain the 16 MiB limit. Exhaustive Unicode property scans using `regExpUtils.js`, URI decoding, built-in TypedArray tests and SpiderMonkey Array and Date stress tests get 100 million. SpiderMonkey TypedArray stress tests get 250 million for large sorts and conversion sweeps. The Test262 host also exposes `$262.gc()` to request garbage collection. The default budget for embedded code remains one million steps.
+The Test262 runner allows 20 million steps per evaluation. The SpiderMonkey extension tests get a 32 MiB ArrayBuffer limit for their large DataView checks. Normal realms retain the 16 MiB limit. Exhaustive Unicode property scans using `regExpUtils.js`, URI decoding, built-in TypedArray tests and SpiderMonkey Array and Date stress tests get 100 million. The eight DST sweeps using `sm/non262-Date-shell.js` get 120 million because Test262's equality assertion does extra work for every zero offset in UTC. SpiderMonkey TypedArray stress tests get 250 million for large sorts and conversion sweeps. The Test262 host also exposes `$262.gc()` to request garbage collection. The default budget for embedded code remains one million steps.
 
 ## Strict compatibility
 
