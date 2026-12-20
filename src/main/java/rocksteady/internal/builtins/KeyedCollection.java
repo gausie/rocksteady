@@ -94,31 +94,39 @@ public final class KeyedCollection extends JsObject {
     return e.next;
   }
 
-  private final class KeyIterator extends JsObject {
+  public final class KeyIterator extends JsObject {
     private Entry position = first;
     private final String mode;
+    private final Builtin intrinsicNext;
 
-    KeyIterator(String mode, JsObject prototype) {
+    KeyIterator(String mode, JsObject prototype, Builtin intrinsicNext) {
       super(KeyedCollection.this.owner, prototype);
       this.mode = mode;
+      this.intrinsicNext = intrinsicNext;
     }
 
     boolean isMap() {
       return map;
     }
 
-    JsObject nextItem() {
+    public boolean usesIntrinsicNext(RuntimeRealm realm, Object method) {
+      return owner == realm && intrinsicNext.owner == realm && method == intrinsicNext;
+    }
+
+    public boolean exhausted() {
+      return position == null;
+    }
+
+    public Object nextValue() {
       if (position != null) position = after(position);
       Entry e = position;
-      if (e == null) return owner.iteration(UNDEFINED, true);
+      if (e == null) return UNDEFINED;
       Object value = map ? e.value : e.key;
-      return owner.iteration(
-          switch (mode) {
-            case "keys" -> e.key;
-            case "entries" -> owner.elements(new Object[] {e.key, value});
-            default -> value;
-          },
-          false);
+      return switch (mode) {
+        case "keys" -> e.key;
+        case "entries" -> owner.elements(new Object[] {e.key, value});
+        default -> value;
+      };
     }
   }
 
@@ -297,12 +305,13 @@ public final class KeyedCollection extends JsObject {
         0,
         (s, a) -> {
           if (!(s instanceof KeyIterator it) || it.isMap() != map) throw invalid();
-          return it.nextItem();
+          return it.owner.iteration(it.nextValue(), it.exhausted());
         });
+    Builtin next = (Builtin) iteratorProto.get("next");
     iteratorProto.properties.put(r.tagKey, name + " Iterator");
     iteratorProto.setAttributes(r.tagKey, PropertyAttributes.INFO);
     for (String m : List.of("entries", "values", "keys"))
-      r.method(p, m, 0, (s, a) -> require(s, map, false).new KeyIterator(m, iteratorProto));
+      r.method(p, m, 0, (s, a) -> require(s, map, false).new KeyIterator(m, iteratorProto, next));
     if (!map) p.properties.put("keys", p.get("values"));
     p.properties.put(r.iteratorKey, p.get(map ? "entries" : "values"));
     p.setAttributes(r.iteratorKey, PropertyAttributes.METHOD);

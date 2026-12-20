@@ -128,6 +128,31 @@ public final class LibraryBench {
     var realm = new Realm();
     var fn = realm.run(script);
     measure("call", family.equals("Math") ? 50000 : 5000, () -> realm.call(fn, input));
+    if (family.equals("Map")) {
+      var refresh =
+          realm.run(
+              Engine.compile(
+                  """
+                  const rooms = new Map();
+                  for (let i = 0; i < 2304; ++i) rooms.set(i, i);
+                  function refresh() {
+                    const before = new Set(rooms.keys());
+                    return [...rooms.keys()].filter(i => !before.has(i)).length;
+                  }
+                  function explicitNext() {
+                    const it = rooms.keys();
+                    let total = 0;
+                    for (let item = it.next(); !item.done; item = it.next()) total += item.value;
+                    return total;
+                  }
+                  refresh;
+                  """));
+      measure("refresh", 40, () -> realm.call(refresh));
+      if (!Double.valueOf(0).equals(sink)) throw new AssertionError(sink);
+      var explicitNext = realm.run(Engine.compile("explicitNext;"));
+      measure("next", 40, () -> realm.call(explicitNext));
+      if (!Double.valueOf(2304 * 2303 / 2).equals(sink)) throw new AssertionError(sink);
+    }
     System.out.println(output);
   }
 }

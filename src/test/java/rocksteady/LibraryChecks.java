@@ -14,6 +14,7 @@ final class LibraryChecks {
     properties("Set", "");
     properties("WeakMap", "");
     properties("WeakSet", "");
+    collectionIterators();
     properties("DisposableStack", "");
     properties("AsyncDisposableStack", "");
     properties("Temporal.PlainDate", "2024,2,29");
@@ -129,6 +130,79 @@ final class LibraryChecks {
   }
 
   // Empty instances support the same JS property operations as ordinary objects.
+  private static void collectionIterators() {
+    eq(
+        "a,c,d:1:1:true",
+        eval(
+            """
+            const map = new Map([['a',1],['b',2],['c',3]]), it = map.keys();
+            const next = it.next, seen = [];
+            let reads = 0, closed = 0;
+            Object.defineProperty(it, 'next', {get() { ++reads; return next; }});
+            for (const key of it) {
+              seen.push(key);
+              if (key === 'a') {
+                map.delete('a');
+                map.delete('b');
+                map.set('d',4);
+                seen.push(next.call(it).value);
+              } else {
+                it.return = () => { ++closed; return {}; };
+                break;
+              }
+            }
+            seen + ':' + reads + ':' + closed + ':' + next.call(it).done;
+            """));
+    eq(
+        true,
+        eval(
+            """
+            const s = new Set([undefined, null, 2]);
+            const [first,,last] = s;
+            const p = Object.getPrototypeOf(s.values()), next = p.next, results = [];
+            p.next = function() {
+              const item = next.call(this);
+              results.push(item);
+              if (!item.done) item.value = results.length;
+              return item;
+            };
+            const values = [...s];
+            first === undefined && last === 2 && values.join() === '1,2,3'
+                && results.length === 4 && results[0].value === 1 && results[3].done;
+            """));
+    eq(
+        true,
+        eval(
+            """
+            const it = new Map([[1, 2]]).entries();
+            const first = it.next(), end = it.next(), again = it.next();
+            const d = Object.getOwnPropertyDescriptor(first, "value");
+            if (Object.keys(first).join() !== "value,done" || !d.writable || !d.enumerable
+                || !d.configurable || d.value.join() !== "1,2" || first.done) throw "descriptor";
+            Object.defineProperty(first, "value", {get() { return 7; }});
+            delete first.done;
+            first.tag = 1;
+            first.value === 7 && !("done" in first) && first.tag === 1
+                && end !== again && end.value === undefined && end.done && again.done;
+            """));
+    eq(
+        "next,done,value,failed",
+        eval(
+            """
+            const log = [];
+            const source = { [Symbol.iterator]() { return this; },
+              next() {
+                log.push("next");
+                return { get done() { log.push("done"); return false; },
+                         get value() { log.push("value"); throw "failed"; } };
+              },
+              return() { log.push("close"); return {}; }
+            };
+            try { for (const x of source) log.push(x); } catch (e) { log.push(e); }
+            log.join();
+            """));
+  }
+
   private static void properties(String name, String args) {
     var realm = new Realm();
     var script =

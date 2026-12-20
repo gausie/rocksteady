@@ -1433,12 +1433,12 @@ public final class ScriptCompiler extends Lexer {
     int guard = keys ? -1 : protectIterator();
     int start = mark();
     int finish, value;
-    if (keys) {
+    if (!await) {
       finish = mark();
-      value = emit(Op.NEXT_KEY, builder.alloc(), it, 0, null);
+      value = emit(Op.NEXT, builder.alloc(), it, 0, null);
     } else {
       int result = emit(Op.PULL, builder.alloc(), it, 0, null);
-      if (await) result = emit(Op.YIELD, builder.alloc(), result, 0, "await");
+      result = emit(Op.YIELD, builder.alloc(), result, 0, "await");
       int done = emit(Op.PROPERTY, builder.alloc(), result, 0, "done");
       finish = mark();
       emit(Op.TRUE, 0, done, 0, null);

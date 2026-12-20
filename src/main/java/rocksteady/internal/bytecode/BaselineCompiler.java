@@ -184,7 +184,7 @@ public final class BaselineCompiler {
                                           COMPLETE,
                                           RESUME,
                                           EXIT_LOOP,
-                                          NEXT_KEY,
+                                          NEXT,
                                           JUMP,
                                           OPTIONAL,
                                           PRESENT,

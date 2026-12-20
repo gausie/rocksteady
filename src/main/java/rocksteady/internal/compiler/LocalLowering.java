@@ -187,7 +187,7 @@ final class LocalLowering {
     for (int i = 0; i < kept.size(); i++) {
       var ins = kept.get(i);
       switch (ins.op()) {
-        case FALSE, OPTIONAL, PRESENT, TRUE, JUMP, NEXT_KEY ->
+        case FALSE, OPTIONAL, PRESENT, TRUE, JUMP, NEXT ->
             parser.patch(i, target[(int) ins.data()]);
         default -> {}
       }

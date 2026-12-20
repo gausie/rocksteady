@@ -657,10 +657,7 @@ public final class RuntimeRealm {
       asyncGeneratorFunctionPrototype;
 
   public JsObject iteration(Object value, boolean done) {
-    JsObject result = new JsObject(this, objectPrototype);
-    result.properties.put("value", value);
-    result.properties.put("done", done);
-    return result;
+    return Literal.iteration(this, value, done);
   }
 
   private final Thread owner = Thread.currentThread();
@@ -2304,6 +2301,15 @@ public final class RuntimeRealm {
       tick();
       if (iterator != null) {
         stepping = true;
+        // With the intrinsic next captured at iterator acquisition only the cursor sees
+        // the result. Keep the actual iterator for mutation, manual next() and closing.
+        if (iterator instanceof KeyedCollection.KeyIterator it
+            && it.usesIntrinsicNext(RuntimeRealm.this, advance)) {
+          Object value = boundary(it::nextValue);
+          done = it.exhausted();
+          stepping = false;
+          return skip ? UNDEFINED : value;
+        }
         JsObject item = requireObject(invokeCallback(advance, iterator));
         done = truth(read(item, "done"));
         Object value = done || skip ? UNDEFINED : read(item, "value");
@@ -3361,16 +3367,17 @@ public final class RuntimeRealm {
     r[d] = r[a] == null || r[a] == UNDEFINED ? Collections.emptyIterator() : box(r[a]).enumerate();
   }
 
-  public void opNEXT_KEY(Frame f) {
+  public void opNEXT(Frame f) {
     var i = next(f);
-    var a = i.left();
-    var d = i.dest();
-    var data = i.data();
-    var r = f.regs;
-
-    Iterator<?> iterator = (Iterator<?>) r[a];
-    if (iterator.hasNext()) r[d] = iterator.next();
-    else f.pc = (Integer) data;
+    Object source = f.regs[i.left()];
+    if (source instanceof Cursor values) {
+      f.regs[i.dest()] = values.step(false);
+      if (values.done) f.pc = (int) i.data();
+    } else {
+      Iterator<?> keys = (Iterator<?>) source;
+      if (keys.hasNext()) f.regs[i.dest()] = keys.next();
+      else f.pc = (int) i.data();
+    }
   }
 
   public void opDELETE(Frame f) {

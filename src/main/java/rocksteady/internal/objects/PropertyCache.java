@@ -133,6 +133,13 @@ public final class PropertyCache {
   private record Hit(List<String> keys, String key, int slot) {}
 
   public static final class Literal extends JsObject {
+    private static final List<String> ITERATION_KEYS = List.of("value", "done");
+
+    // Iterator results have the same two own data properties until the guest mutates them.
+    public static Literal iteration(RuntimeRealm owner, Object value, boolean done) {
+      return new Literal(owner, new Layout(ITERATION_KEYS, new Object[] {value, done}));
+    }
+
     Layout layout;
     int reads;
 

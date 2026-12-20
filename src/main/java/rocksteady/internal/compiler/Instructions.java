@@ -52,7 +52,7 @@ public final class Instructions {
     SAVE_ENV,
     EXIT_LOOP,
     KEYS,
-    NEXT_KEY,
+    NEXT,
     DELETE,
     JUMP,
     OPTIONAL,
