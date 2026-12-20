@@ -431,12 +431,14 @@ public final class RuntimeRealm {
     return f;
   }
 
-  public Object visitArray(Frame f, Object value, long index, JsObject source) {
+  public Object visitArray(Frame f, Object accumulator, Object value, long index, JsObject source) {
     int arity = f.code.params().size();
     int base = f.code.instructions().getFirst().left();
-    if (arity >= 1) f.regs[base] = value;
-    if (arity >= 2) f.regs[base + 1] = Values.boxedNumber(index);
-    if (arity >= 3) f.regs[base + 2] = source;
+    int slot = base;
+    if (accumulator != EMPTY && arity > 0) f.regs[slot++] = accumulator;
+    if (slot < base + arity) f.regs[slot++] = value;
+    if (slot < base + arity) f.regs[slot++] = Values.boxedNumber(index);
+    if (slot < base + arity) f.regs[slot] = source;
     Object result = boundary(() -> execute(f));
     resetCall(f, base);
     return result;
@@ -2620,7 +2622,8 @@ public final class RuntimeRealm {
   }
 
   public void opLOCALS(Frame f) {
-    next(f);
+    var i = next(f);
+    if (i.right() != 0) Arrays.fill(f.regs, i.dest(), i.right(), UNDEFINED);
   }
 
   public void opRESET_LOCALS(Frame f) {
@@ -2630,15 +2633,15 @@ public final class RuntimeRealm {
 
   public void opREAD_LOCAL(Frame f) {
     var i = next(f);
-    var a = i.left();
-    var d = i.dest();
-    var data = i.data();
-    var r = f.regs;
+    f.regs[i.dest()] = localValue(f, i);
+  }
 
-    if (r[a] == EMPTY)
+  private static Object localValue(Frame f, Instruction i) {
+    Object value = f.regs[i.left()];
+    if (value == EMPTY)
       throw new GuestException(
-          "ReferenceError", "Uninitialized " + data, GuestException.Origin.UNINITIALIZED);
-    r[d] = r[a];
+          "ReferenceError", "Uninitialized " + i.data(), GuestException.Origin.UNINITIALIZED);
+    return value;
   }
 
   public void opWRITE_LOCAL(Frame f) {
@@ -2670,6 +2673,10 @@ public final class RuntimeRealm {
     var data = i.data();
     var r = f.regs;
 
+    if (i.right() != 0) {
+      r[d] = typeOf(localValue(f, i));
+      return;
+    }
     BindingCell cell = f.env.find((String) data);
     r[d] = typeOf(cell == null ? read(globalObject, data) : cell.get());
   }

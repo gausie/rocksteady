@@ -58,7 +58,7 @@ final class LocalLowering {
         || builder.usesArguments && builder.arrow
         || builder.async
         || builder.generator
-        || !builder.vars.isEmpty()) return;
+        || !builder.vars.isEmpty() && (!SPECIALIZE || parser.legacySyntax())) return;
     var code = builder.instructions;
     var bindings = (Map<String, Binding>) code.getFirst().data();
     for (var binding : bindings.values()) if (binding.function() != null) return;
@@ -84,12 +84,13 @@ final class LocalLowering {
           if (!SPECIALIZE
               || parser.legacySyntax()
               || builder.usesArguments
+              || !builder.vars.isEmpty()
               || !bindings.isEmpty()
               || !(ins.data() instanceof Code inner)
               || !ignoresParameters(inner, params)) return;
           hasFunction = true;
         }
-        case ITER, COERCE, EVAL, CLASS, TRY, DELETE, TYPE_NAME -> {
+        case ITER, COERCE, EVAL, CLASS, TRY, DELETE -> {
           return;
         }
         default -> {}
@@ -105,8 +106,17 @@ final class LocalLowering {
     int base = builder.registers;
     for (String param : params) scope.locals.put(param, new Local(builder.alloc(), null));
     if (builder.usesArguments) scope.locals.put("arguments", new Local(builder.alloc(), null));
+    // A var redeclaration shares its parameter slot. Only new names start as undefined.
+    int fromVar = 0, toVar = 0;
+    if (!builder.vars.isEmpty()) {
+      fromVar = builder.registers;
+      for (String id : builder.vars)
+        scope.locals.computeIfAbsent(id, ignored -> new Local(builder.alloc(), null));
+      toVar = builder.registers;
+    }
     scope.allocate(builder, bindings);
-    code.set(0, new Instruction(Op.LOCALS, 0, base, 0, bindings, code.getFirst().offset()));
+    code.set(
+        0, new Instruction(Op.LOCALS, fromVar, base, toVar, bindings, code.getFirst().offset()));
     for (int i = 1; i < code.size(); i++) {
       var ins = code.get(i);
       if (nested && ins.op() == Op.ENTER) {
@@ -143,6 +153,7 @@ final class LocalLowering {
                     0,
                     id,
                     ins.offset());
+            case TYPE_NAME -> new Instruction(Op.TYPE_NAME, ins.dest(), slot, 1, id, ins.offset());
             case INIT -> new Instruction(Op.MOVE, slot, ins.left(), 0, id, ins.offset());
             case SET ->
                 new Instruction(
@@ -175,7 +186,9 @@ final class LocalLowering {
         }
         case RESOLVE -> {
           // Local references always exist. Preserve TDZ and const errors at PutValue.
-          if (!params.contains(ins.data()) && !bindings.containsKey(ins.data())) kept.add(ins);
+          if (!params.contains(ins.data())
+              && !bindings.containsKey(ins.data())
+              && !parser.builder.vars.contains(ins.data())) kept.add(ins);
         }
         case RESULT, SAVE_ENV -> {}
         case EXIT_LOOP -> kept.add(new Instruction(Op.JUMP, 0, 0, 0, ins.data(), ins.offset()));

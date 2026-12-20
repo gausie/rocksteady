@@ -570,11 +570,16 @@ public final class ArrayBuiltins {
           if (joined.length() > 16_777_216)
             throw new GuestException("RangeError", "String length limit");
         }
-        case "reduce" ->
+        case "reduce" -> {
+          if (acc == EMPTY) acc = value;
+          else {
+            if (++calls == 2) callback = realm.arrayCallback(first, UNDEFINED);
             acc =
-                acc == EMPTY
-                    ? value
-                    : realm.callback(first, acc, value, Values.boxedNumber(i), source);
+                callback == null
+                    ? realm.callback(first, acc, value, Values.boxedNumber(i), source)
+                    : realm.visitArray(callback, acc, value, i, source);
+          }
+        }
         default -> {
           // Many predicates stop at the first element. Wait for a second visit before
           // preparing a reusable activation, including on sparse receivers.
@@ -582,7 +587,7 @@ public final class ArrayBuiltins {
           Object answer =
               callback == null
                   ? realm.invokeCallback(first, second, value, Values.boxedNumber(i), source)
-                  : realm.visitArray(callback, value, i, source);
+                  : realm.visitArray(callback, EMPTY, value, i, source);
           switch (name) {
             case "map" -> realm.createIndex(output, i, answer);
             case "filter" -> {

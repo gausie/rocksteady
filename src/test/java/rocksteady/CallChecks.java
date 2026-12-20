@@ -77,6 +77,57 @@ final class CallChecks {
           [1,2,3].map((x,i) => { if (i===2) return y; let y = x; return y; });
           """)));
       eq("1,2,", realm.run(Engine.compile("[1,2,3].map(x => {if(x<3)return x;}).join(',')")));
+      eq(
+          "undefined:3,undefined:2,undefined:1",
+          realm.run(
+              Engine.compile(
+                  """
+                  [3,2,1].map(function (x) {
+                    var x;
+                    const prior = typeof seen;
+                    if (x !== 1) var seen = x;
+                    return prior + ":" + x;
+                  }).join(",");
+                  """)));
+      eq(
+          176d,
+          realm.run(
+              Engine.compile(
+                  """
+                  [,1,,4,2].reduce(function (total, value, index) {
+                    if (this !== undefined || scratch !== undefined) throw "stale";
+                    var scratch = total * 10 + value;
+                    return scratch + index;
+                  });
+                  """)));
+      eq(
+          "4:0:1,4:1:2,4:2:3",
+          realm.run(
+              Engine.compile(
+                  """
+                  [1,2,3].reduce(function (total, value, index) {
+                    return total.concat(arguments.length + ":" + index + ":" + arguments[3][index]);
+                  }, []).join(",");
+                  """)));
+      var hoisted =
+          realm.run(
+              Engine.compile(
+                  """
+                  (function (x) {
+                    if (x) { var value = x; }
+                    return typeof value + ":" + typeof missing;
+                  })
+                  """));
+      eq("number:undefined", realm.call(hoisted, 42));
+      eq("undefined:undefined", realm.call(hoisted, 0));
+      fails(
+          "ReferenceError",
+          () -> realm.run(Engine.compile("(function () {return typeof x; let x;})()")));
+      eq(
+          "1,2,3",
+          realm.run(
+              Engine.compile(
+                  "[1,2,3].map(x => { var saved = x; return () => saved; }).map(f => f()).join()")));
       var proxy =
           realm.run(
               Engine.compile(
