@@ -146,15 +146,6 @@ dependencies {
 }
 tasks.run { classpath = files(tasks.jar) }
 
-// Retain the exploded classpath used by the historical cold-start benchmark.
-tasks.register('benchmarkClasses', Sync) {
-    from mergedClasses
-    from parts.collect { it.resourcesDir }
-    dependsOn runtimeParts.collect { it.tasks.named('processResources') }
-    into layout.buildDirectory.dir('benchmark-classes')
-}
-tasks.classes { dependsOn benchmarkClasses }
-
 tasks.register('stageAotJar', Copy) {
     from tasks.jar
     into layout.buildDirectory.dir('aot')

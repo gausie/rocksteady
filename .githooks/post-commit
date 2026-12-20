@@ -1,5 +1,0 @@
-#!/bin/sh
-
-if ! tools/track; then
-    echo 'Measurements missing. Run tools/track to retry.' >&2
-fi

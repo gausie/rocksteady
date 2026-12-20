@@ -54,8 +54,7 @@ when adding features to [RuntimeRealm](internal/runtime/RuntimeRealm.java).
   bytecode template across realms. Guards and captured targets stay on the
   closure. Check arity, inputs and callee identity before falling back.
   After a callback has run, consume its actual result once. Replaying the
-  function would repeat effects. See the
-  [type change benchmark](../../../../tools/compilation/README.md#when-a-number-becomes-a-string).
+  function would repeat effects.
 
 ## Where do source locations and types belong?
 
@@ -94,8 +93,7 @@ on both the classpath and module path.
 
 Bump the ABI prefix in [DiskCodeCache](internal/bytecode/DiskCodeCache.java)
 when existing cached code would reference a different class, method or calling
-convention. The generated class labels Body and Leaf are also used by
-[the compilation benchmark](../../../../tools/compilation/run) to count class unloading.
+convention.
 
 ## Where should I look?
 

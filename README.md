@@ -50,8 +50,6 @@ File runs reuse generated class bytes under `~/.rocksteady-cache` when a private
 
 For repeated short CLI runs from a trusted checkout, run `tools/train-aot` with JDK 25, then `tools/run-aot examples/invoice.ts`. Training runs the counter example once and creates a local JAR snapshot and JVM cache in `build/aot`. Retrain after changing the engine or the JDK, moving the checkout or cleaning the build. Keep the directory private. See the [JDK 25 launcher reference](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html) for AOT cache options.
 
-`tools/file-benchmarks --aot` measures the trained JAR in addition to the existing classes-directory series. It excludes training and warms the generated class cache before timing six new JVMs for each input language. The JSON report includes both sets of medians.
-
 ## Choose a distribution
 
 For the complete engine use `ie.gaus:rocksteady:0.1.0-preview`.
@@ -835,41 +833,16 @@ also works. Guest failures reach Java as `JsException`. The benchmarks measure
 repeated `requireMain` plus a pricing call and calls to the retained function
 separately.
 
-## Local preview and release gate
-
-**Maven publication requires the user's prior explicit approval.** This
-includes Maven Central, remote staging, uploads and automated publishing.
-A roadmap item, a green check or a release request without that explicit
-approval authorizes local verification only.
+## License and distribution checks
 
 Rocksteady is released under the [MIT License](LICENSE). The Unicode notice
 in the standalone, core, time and Intl JARs covers data used by the engine.
 The [third-party script fixtures](src/test/compat/README.md) and their
 licenses stay in the test tree.
 
-After measuring HEAD, run `tools/qualify --preview` to build two local ZIPs
-from that commit in `build/qualification`. The first contains the standalone
-CLI, examples, coverage checklist, measurements and Test262 evidence. The
-second contains a Maven repository with the five runtime JARs, the optional
-bindings processor, POMs and Gradle module metadata. Unzip it and use its `repository` directory in the
-[consumer examples](#local-gradle-and-maven-consumers). Both include a
-qualification report. No artifacts are uploaded.
-
-The preview checks the installed CLI, ZIP, standalone JAR and JDK startup
-cache with both JS and TS, then runs Java and stdin examples. It also runs
-`tools/verify-distributions` to inspect JARs, reject broken installations
-and build five isolated consumer projects with Gradle module metadata,
-Maven POMs and a composite build. To check the local artifacts, run
-`./gradlew localPreviewRepository jarSizes && tools/verify-distributions`.
-
-Use `tools/qualify --preview --verify-modes` with the pinned Test262 checkout
-for seven full runs. It compares four complete runtimes with the tracked
-evidence, checks each [reduced installation](#reduced-installations) and
-keeps their compressed results in `build/qualification/<commit>-installations`.
-Both preview ZIPs include the comparison table in `QUALIFICATION.md`.
-Run `tools/qualify` without options to audit the upstream release gate. It
-writes a report and exits unsuccessfully while variants or review items remain unresolved.
-A successful preview does not imply a passing release gate.
+Run `./gradlew localPreviewRepository jarSizes && tools/verify-distributions`
+to inspect the JARs, reject broken installations and build five isolated
+consumer projects with Gradle module metadata, Maven POMs and a composite build.
 
 ## Verification
 
@@ -898,16 +871,14 @@ for the reports and the separate comparison with a newer checkout.
 
 `./gradlew benchmarks` measures pricing, loops and object access. Each round checks the aggregate of 50,000 invocations. The benchmarks compare the dynamic API (Rocksteady), typed bindings (Typed), general JVM code (Baseline), Rhino and handwritten Java. Pricing uses the same Java price function. Typed pricing uses `exportDouble` and `bindBinary`. The dynamic and baseline cases use `export` and `call`.
 
-`./gradlew verifyNativeLifetime` runs two million temporary date constructions per binding in one 32 MiB JVM heap. It runs as part of `check`. Run `./gradlew benchmarkNativeDate` for the public NativeType comparison alone. The tracked benchmarks include it on every commit. The Date workloads compare construction, repeated methods and allocations for plain Java classes, `NativeObject` and core `Date`.
+`./gradlew verifyNativeLifetime` runs two million temporary date constructions per binding in one 32 MiB JVM heap. It runs as part of `check`. Run `./gradlew benchmarkNativeDate` for the public NativeType comparison alone. The Date workloads compare construction, repeated methods and allocations for plain Java classes, `NativeObject` and core `Date`.
 
-The `3x5-jvm` protocol adds the extra modes. Warm timings exclude compilation. The Git note also records one parse, run and typed bind sample per workload per fork under `bind_ns` in an already running JVM. Tiny workloads with alternating inputs are sensitive to inlining and constant folding. The embedding checks measure retained memory and application workloads separately.
-
-Run `./gradlew classes && tools/file-benchmarks` to measure the two invoice files. Each commit measures six fresh Java processes per language and cache state, including process startup, file I/O, parsing, compilation, execution, output validation and exit. The report gives medians in milliseconds. The cache can cost more than regeneration on small scripts. The benchmark uses the Java executable on PATH and the compiled class directory.
+The `3x5-jvm` protocol adds the extra modes. Warm timings exclude compilation. Tiny workloads with alternating inputs are sensitive to inlining and constant folding. The embedding checks measure retained memory and application workloads separately.
 
 ## Commit hooks
 
-After checking out Test262 as above, enable both hooks with
-`git config --local core.hooksPath .githooks`. Requires Python 3, Git, tar and JDK 25.
+Enable the pre-commit hook with `git config --local core.hooksPath .githooks`.
+Requires Python 3 and JDK 25.
 
 Before each commit, Spotless checks the staged versions of changed Java files.
 The hook leaves the index and working tree untouched and skips commits without
@@ -915,46 +886,24 @@ Java changes. Run `./gradlew preCommit` to check all Java sources or
 `./gradlew spotlessApply` to format the working tree. Review the diff and
 stage the intended edits again before committing.
 
-### Commit measurements
+### Test262 runner
 
-Each commit runs checks, the full suite inventory and all benchmarks on a clean archive of HEAD. Run `tools/track` to retry or replace the current measurement.
-On macOS, the tracker records the power source and mode reported by `pmset`
-before and after the run when available. Check the `power` field in the metrics
-note to compare timings under the same power conditions.
-Read summaries with `git log --show-notes=metrics` and inspect per-variant results with
-`gzip -dc "$(git rev-parse --git-dir)/metrics/$(git rev-parse HEAD)/suite.tsv.gz"`.
-Notes and compressed files stay local. A failed post-commit run warns without undoing the commit.
-
-ES2027 is a moving draft. We pin the complete Test262 tree including staging, Annex B and Intl, excluding fixture files. Those groups are reported separately. This is a progress indicator only. The upstream runner evaluates unmodified assert.js, sta.js and requested includes in fresh realms, except for raw cases. The upstream report uses the original harness and fixtures. The strict compatibility run is described below. A harness-pass records successful execution. Strict semantics, module support and host hooks remain incomplete. Async tests require one success signal through doneprintHandle.js. Earlier proxy runs used a Java assertion substitute. Deltas reset when the runner changes. From the error-attribution checkpoint onward, negative passes require the specified phase, error type and an identified cause. Recognized lexical and early errors, module linkage errors (missing or ambiguous exports and verified dependency syntax errors), uninitialized binding accesses and thrown guest error objects qualify. Runtime evidence also includes early errors during eval, restricted global declarations and unresolvable assignment targets captured before the right-hand side runs. For tests whose expected result depends on an absent binding, the runner checks the reviewed upstream source digest, exact identifier, final expression offset and runtime read diagnostic. Generic parser expectations, unsupported syntax and other missing globals remain unverified. The pinned switch scope test for `let` has a placeholder body, so the engine checks exercise the actual declaration separately. The full run writes `build/suite.tsv.negative.tsv` for separate review. Earlier pass totals excluded all matching negatives. Check individual cases before attributing changes to correctness. The original 1x4 timing series discarded the first round. The 3x5 series uses three sequential JVM forks with five warmup rounds and five measured rounds per workload in each fork. Run `./gradlew benchmarks` to repeat it. Notes include raw times and thread allocation bytes. Compare results only within a protocol.
+ES2027 is a moving draft. We pin the complete Test262 tree including staging, Annex B and Intl, excluding fixture files. Those groups are reported separately. This is a progress indicator only. The upstream runner evaluates unmodified assert.js, sta.js and requested includes in fresh realms, except for raw cases. The upstream report uses the original harness and fixtures. The strict compatibility run is described below. A harness-pass records successful execution. Strict semantics, module support and host hooks remain incomplete. Async tests require one success signal through doneprintHandle.js. Earlier proxy runs used a Java assertion substitute. Deltas reset when the runner changes. From the error-attribution checkpoint onward, negative passes require the specified phase, error type and an identified cause. Recognized lexical and early errors, module linkage errors (missing or ambiguous exports and verified dependency syntax errors), uninitialized binding accesses and thrown guest error objects qualify. Runtime evidence also includes early errors during eval, restricted global declarations and unresolvable assignment targets captured before the right-hand side runs. For tests whose expected result depends on an absent binding, the runner checks the reviewed upstream source digest, exact identifier, final expression offset and runtime read diagnostic. Generic parser expectations, unsupported syntax and other missing globals remain unverified. The pinned switch scope test for `let` has a placeholder body, so the engine checks exercise the actual declaration separately. The full run writes `build/suite.tsv.negative.tsv` for separate review. Earlier pass totals excluded all matching negatives. Check individual cases before attributing changes to correctness. The original 1x4 timing series discarded the first round. The 3x5 series uses three sequential JVM forks with five warmup rounds and five measured rounds per workload in each fork. Run `./gradlew benchmarks` to repeat it. Compare results only within a protocol.
 
 The dynamic call API has fixed-arity paths for one or two inputs. Eligible numeric functions use primitive calls. A frequently called synchronous JS function with small, register-only locals can keep one cleared activation between calls. Reentrant calls get independent storage. The indexed access benchmarks compare a call without a read, individual indexed reads and a loop doing 64 array reads in JS. Each measurement includes one Java-to-JS call. The object workload measures literal creation, update and read.
-
-Run `tools/history` for a chronological comparison. Each timing pair shows
-Rocksteady/Rhino median nanoseconds per invocation. The loop adds the integers
-0 through 9. The object workload creates a data property, updates it and reads
-it back. Dashes indicate workloads introduced after a commit. The pricing
-workload is present across the entire history. Compare counts only
-within a single Test262 pin and review changes to the runner itself.
 
 The Test262 runner allows 20 million steps per evaluation. The SpiderMonkey extension tests get a 32 MiB ArrayBuffer limit for their large DataView checks. Normal realms retain the 16 MiB limit. Exhaustive Unicode property scans using `regExpUtils.js`, URI decoding, built-in TypedArray tests and SpiderMonkey Array and Date stress tests get 100 million. The eight DST sweeps using `sm/non262-Date-shell.js` get 120 million because Test262's equality assertion does extra work for every zero offset in UTC. SpiderMonkey TypedArray stress tests get 250 million for large sorts and conversion sweeps. The Test262 host also exposes `$262.gc()` to request garbage collection. The default budget for embedded code remains one million steps.
 
 ## Strict compatibility
 
-The primary target is 100% **strict compatibility** for Test262 language scripts in strict mode and modules. The language score covers `language/`. The overall score also includes built-ins, staging and Intl. The archived metrics retain raw upstream scores for each commit.
+The primary target is 100% **strict compatibility** for Test262 language scripts in strict mode and modules. The language score covers `language/`. The overall score also includes built-ins, staging and Intl.
 
-- The upstream run uses untouched tests, fixtures and harness files. Its complete inventory in `build/suite.tsv` drives the release gate, including default and raw modes. Git metrics retain `strict_language` and `strict_overall` for the upstream subsets.
+- The upstream run uses untouched tests, fixtures and harness files. Its complete inventory in `build/suite.tsv` drives the release gate, including default and raw modes.
 - The compatibility run reuses unaffected results. It reruns strict scripts and modules with [reviewed dependencies](strict-profile/fixtures.tsv) or a failed result involving a dynamic function, ShadowRealm evaluation or indirect eval. Both runs read the original upstream files. Only successful reruns that failed upstream count as **additional passes**.
 - Fresh compatibility realms support a subset of non-strict semantics in dynamic functions, ShadowRealm code, indirect eval and direct eval from the pinned SpiderMonkey strictness helper. This includes simple parameter names, receiver conversion, selected binding syntax, object scopes for with statements and access to the immediate non-strict caller in the same call stack. An explicit strict directive restores strict checks. Non-strict eval can retain function and var declarations in the caller or global scope when no lexical declarations are present. ShadowRealm declaration persistence is limited to function-only and var-only bindings. Normal realms and the upstream run keep strict behavior.
-- [Explicit exclusions](strict-profile/exclusions.tsv) remove individual variants from the compatibility denominator regardless of their outcome. Limits, unsupported features and unverified negatives remain unresolved. Metrics record these scores under `compatibility.language` and `compatibility.overall`.
+- [Explicit exclusions](strict-profile/exclusions.tsv) remove individual variants from the compatibility denominator regardless of their outcome. Limits, unsupported features and unverified negatives remain unresolved.
 
-Run `./gradlew suite` to generate both reports. Each row in `build/suite.tsv.profile.tsv` gives the path, mode, original status, rerun status or exclusion, and dependency paths or reason. The commit archive and preview include this evidence in `strict-profile.tsv.gz`. See strict-only compatibility for review instructions.
-
-Run `tools/history --jars` for compressed bytes per artifact and installation.
-Each installation counts shared dependencies once. A dash indicates a missing
-measurement. Run `tools/backfill-jars` to rebuild missing historical JAR sizes.
-Rebuilds use the current packaging and Rhino dependency with each historical
-source tree. Their sizes stay in the local metrics cache, separate from the
-original Git notes.
+Run `./gradlew suite` to generate both reports. Each row in `build/suite.tsv.profile.tsv` gives the path, mode, original status, rerun status or exclusion, and dependency paths or reason. See strict-only compatibility for review instructions.
 
 For a differential check, run
 `./gradlew verifyGeneric verifyEager verifyComponents` with the pinned Test262
@@ -978,14 +927,3 @@ Inspect `build/core.tsv`, `build/intl.tsv` or `build/temporal.tsv` for
 individual results. Each has `.profile.tsv` and `.negative.tsv` evidence
 and an `.optional.tsv` list of tests that depend on a missing library.
 Run `tools/verify-reduced` to repeat just the comparison of these files.
-Commit measurements keep the complete runtime as their baseline.
-
-### Standard library performance checks
-
-Run `tools/compare-library Math HEAD^ HEAD --forks 7` from the checkout root with JDK 25 and Python 3.12+. Run `tools/compare-library --help` for the available family probes. Omit the second revision to compare against local sources. The tool alternates independent JVMs and reports median time and thread allocation for realm creation, a new realm plus namespace access, and repeated guest calls. First access uses a warmed JVM. For tracked commits the tool also reads cold file startup, compressed JAR size, benchmark and compatibility results from local tracking records.
-
-To compare packaged builds with a longer warm-up, run
-`tools/compare-library Intl BEFORE.jar AFTER.jar --warmup 32 --forks 15`.
-Use `--instances` with Date, collections, disposable stacks, Temporal or Intl
-to measure construction with and without a first property write. See the
-paired measurements for timings and allocations.
