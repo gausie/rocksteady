@@ -18,6 +18,7 @@ public final class Realm {
 
   public static final class Builder {
     private long budget = RuntimeRealm.DEFAULT_BUDGET;
+    private long cleanupSteps;
     private ExecutionMode execution = ExecutionMode.TIERED;
     private ModuleResolver modules;
     private ModuleCache moduleCache;
@@ -29,8 +30,20 @@ public final class Realm {
 
     Builder() {}
 
+    /** Set the hard step limit per outer call. Exhaustion stops execution immediately. */
     public Builder budget(long steps) {
+      return budget(steps, 0);
+    }
+
+    /**
+     * Reserve part of the hard limit for synchronous finally blocks. Once ordinary execution spends
+     * {@code steps - cleanupSteps}, an uncatchable cancellation starts. All cleanup shares the
+     * reserve, including nested calls. Exhausting it stops execution immediately. The reserve must
+     * be nonnegative and smaller than the limit. Zero disables cleanup on exhaustion.
+     */
+    public Builder budget(long steps, long cleanupSteps) {
       budget = steps;
+      this.cleanupSteps = cleanupSteps;
       return this;
     }
 
@@ -97,7 +110,12 @@ public final class Realm {
 
   private Realm(Builder builder) {
     runtime =
-        new RuntimeRealm(builder.budget, builder.execution, builder.modules, builder.reuseModules);
+        new RuntimeRealm(
+            builder.budget,
+            builder.cleanupSteps,
+            builder.execution,
+            builder.modules,
+            builder.reuseModules);
     if (builder.moduleCache != null) runtime.shareModuleCode(builder.moduleCache.store);
     if (builder.commonJS) runtime.enableCommonJS();
     runtime.unhandledRejection = builder.unhandledRejection;

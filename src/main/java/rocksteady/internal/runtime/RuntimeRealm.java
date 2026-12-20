@@ -121,7 +121,7 @@ public final class RuntimeRealm {
   public BooleanSupplier interrupted;
   // Without a host predicate the entire budget is available in one slice. Keep the normal
   // charge path identical in both cases and poll only as a slice runs out.
-  private long remaining, reserve;
+  private long remaining, laterSlices;
 
   public void charge(int count) {
     if ((remaining -= count) < 0 || retired || Thread.currentThread().isInterrupted()) refill();
@@ -130,18 +130,32 @@ public final class RuntimeRealm {
   // Reject a sparse snapshot that cannot possibly fit before invoking any indexed getters.
   // Individual reads still spend their steps normally, including cooperative interrupt polls.
   public void requireSteps(int count) {
-    if (count > remaining + reserve) cancel();
+    if (count > remaining + laterSlices) exhaustBudget();
   }
 
   private void refill() {
-    long left = remaining + reserve;
-    if (left < 0 || retired || Thread.currentThread().isInterrupted()) cancel();
+    long left = remaining + laterSlices;
+    if (left < 0) exhaustBudget();
+    if (retired || Thread.currentThread().isInterrupted()) cancel();
     remaining = Math.min(8192, left);
-    reserve = left - remaining;
+    laterSlices = left - remaining;
     pollInterrupt();
   }
 
   private HostAbort aborting;
+
+  private void exhaustBudget() {
+    if (cleanupSteps == 0 || retired || Thread.currentThread().isInterrupted()) cancel();
+    if (aborting != null) {
+      retire();
+      throw new GuestException("Cancelled", "Execution limit exceeded during cleanup")
+          .capture(aborting.frames());
+    }
+    // A bulk charge may overshoot, and a preflight may fail with work steps left.
+    // In either case only the reserved steps can be spent on cleanup.
+    remaining = laterSlices = 0;
+    throw unwindAbort(new HostAbort("Cancelled", "Execution limit exceeded", stackTrace()));
+  }
 
   private void pollInterrupt() {
     if (interrupted != null && interrupted.getAsBoolean())
@@ -154,8 +168,8 @@ public final class RuntimeRealm {
     if (aborting == null) {
       aborting = signal;
       interrupted = null;
-      remaining += reserve;
-      reserve = 0;
+      remaining += laterSlices + cleanupSteps;
+      laterSlices = 0;
     }
     return aborting;
   }
@@ -175,7 +189,12 @@ public final class RuntimeRealm {
 
   public void inheritSteps(RuntimeRealm source) {
     remaining = source.remaining;
-    reserve = source.reserve;
+    laterSlices = source.laterSlices;
+    // Crossing a realm boundary during unwinding must not release the reserve twice.
+    if (source.aborting != null) {
+      aborting = source.aborting;
+      interrupted = null;
+    }
   }
 
   public final JsObject objectPrototype = new JsObject(this, null);
@@ -1095,7 +1114,7 @@ public final class RuntimeRealm {
   }
 
   public final Environment globals = new Environment(null);
-  private final long budget;
+  private final long budget, cleanupSteps;
   public int nesting;
   private boolean retired;
 
@@ -1200,11 +1219,12 @@ public final class RuntimeRealm {
   public JsObject weakRefPrototype;
 
   public RuntimeRealm(long budget, ExecutionMode execution) {
-    this(budget, execution, null, false);
+    this(budget, 0, execution, null, false);
   }
 
   public RuntimeRealm(
       long budget,
+      long cleanupSteps,
       ExecutionMode execution,
       ModuleResolver configuredModules,
       boolean reuseModules) {
@@ -1212,8 +1232,10 @@ public final class RuntimeRealm {
         reuseModules && configuredModules == null ? id -> null : configuredModules;
     this.reuseModules = reuseModules;
     this.execution = Objects.requireNonNull(execution);
-    if (budget < 1) throw new IllegalArgumentException();
+    if (budget < 1 || cleanupSteps < 0 || cleanupSteps >= budget)
+      throw new IllegalArgumentException("Expected 0 <= cleanupSteps < budget");
     this.budget = budget;
+    this.cleanupSteps = cleanupSteps;
     defer(
         "Error ReferenceError SyntaxError TypeError RangeError EvalError URIError"
             + " SuppressedError",
@@ -1355,7 +1377,13 @@ public final class RuntimeRealm {
 
     public Shadow(RuntimeRealm parent, JsObject proto) {
       super(parent, proto);
-      child = new RuntimeRealm(parent.budget, parent.execution, parent.configuredModules, false);
+      child =
+          new RuntimeRealm(
+              parent.budget,
+              parent.cleanupSteps,
+              parent.execution,
+              parent.configuredModules,
+              false);
       child.interrupted = parent.interrupted;
       child.symbolRegistry = parent.symbolRegistry();
       var site = parent.shadowCaller == null ? null : parent.shadowCaller.env.find("@origin");
@@ -1377,7 +1405,7 @@ public final class RuntimeRealm {
 
   public JsObject createRelatedRealm() {
     check();
-    RuntimeRealm child = new RuntimeRealm(budget, execution);
+    RuntimeRealm child = new RuntimeRealm(budget, cleanupSteps, execution, null, false);
     child.legacyDynamicForTests = legacyDynamicForTests;
     child.globalEvalForTests = globalEvalForTests;
     child.indirectEvalForTests = indirectEvalForTests;
@@ -1556,10 +1584,10 @@ public final class RuntimeRealm {
   private void begin() {
     check();
     if (nesting == 0) {
-      if (interrupted == null) remaining = budget;
+      if (interrupted == null) remaining = budget - cleanupSteps;
       else {
         remaining = 0;
-        reserve = budget;
+        laterSlices = budget - cleanupSteps;
       }
     }
     if (nesting >= 48) cancel();
@@ -3665,8 +3693,8 @@ public final class RuntimeRealm {
         }
 
       } catch (GuestException | HostAbort e) {
-        if (e.kind.equals("Cancelled")) throw e;
         if (e instanceof HostAbort abort) unwindAbort(abort);
+        else if (e.kind.equals("Cancelled")) throw e;
         if (trace != null && e instanceof GuestException guest && guest.frames().isEmpty())
           guest.capture(stackTrace());
         JsException pending = e;

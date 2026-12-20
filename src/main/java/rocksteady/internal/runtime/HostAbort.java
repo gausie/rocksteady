@@ -4,12 +4,16 @@ import java.util.List;
 import rocksteady.JsException;
 import rocksteady.JsFrame;
 
-/** A host-requested abrupt completion. Never turn this into a JS value or a rejection. */
+/** A host stop or budget exhaustion. Never turn this into a JS value or a rejection. */
 public final class HostAbort extends JsException {
   private final List<JsFrame> stack;
 
   public HostAbort(String message, List<JsFrame> stack) {
-    super("Aborted", message);
+    this("Aborted", message, stack);
+  }
+
+  HostAbort(String kind, String message, List<JsFrame> stack) {
+    super(kind, message);
     this.stack = stack;
   }
 

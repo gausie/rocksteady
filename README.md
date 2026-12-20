@@ -263,8 +263,17 @@ interrupted script.
 
 Each outer run or call defaults to one million instruction steps. Set a
 positive limit with `Engine.realm().budget(steps)`. Nested callbacks share
-the remaining budget. Exhaustion, excessive call depth or thread
-interruption retires the realm. Use a fresh realm after cancellation.
+the remaining budget. By default exhaustion stops execution immediately.
+
+For scripts that restore host settings in `finally`, use
+`Engine.realm().budget(1_000_000, 10_000)` to reserve the last 10,000
+steps for synchronous cleanup. At 990,000 steps the engine bypasses
+guest catch clauses and rejection handlers. All cleanup, including
+nested calls, shares those 10,000 steps. The caller receives a
+`JsException` of kind `Cancelled` even if cleanup returns or throws.
+Cleanup can call the host and may itself run out of steps. Excessive
+call depth and thread interruption still stop execution immediately.
+Use a fresh realm after any cancellation.
 
 Only run trusted scripts. The execution budget does not bound memory,
 compilation or blocking Java code. For hard resource limits, run scripts in

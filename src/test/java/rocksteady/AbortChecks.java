@@ -15,6 +15,7 @@ final class AbortChecks {
       stopInCallback(mode);
       stopBeforeCallback(mode);
       stopInBoundNumber(mode);
+      budgetCleanup(mode);
       for (String action :
           List.of(
               "halt()",
@@ -115,6 +116,17 @@ final class AbortChecks {
       eq(true, polls.get() > 1);
       var shortByOne = Engine.realm().budget(low - 1).interruptWhen(() -> false).build();
       fails("Cancelled", () -> shortByOne.evaluate(code, "short"));
+      var reserved = Engine.realm().budget(low + 1000, 1000).build();
+      eq(7000d, reserved.evaluate(code, "exact"));
+      var over = Engine.realm().budget(low + 999, 1000).build();
+      fails("Cancelled", () -> over.evaluate(code, "short"));
+    }
+    for (long reserve : new long[] {-1, 10, 11}) {
+      try {
+        Engine.realm().budget(10, reserve).build();
+        throw new AssertionError("Invalid reserve " + reserve);
+      } catch (IllegalArgumentException expected) {
+      }
     }
     var realm = Engine.realm().budget(5000).build();
     var ctx = realm.nativeContext();
@@ -124,7 +136,112 @@ final class AbortChecks {
           throw ctx.abort("stop");
         });
     fails("Cancelled", () -> realm.run(Engine.compile("try{halt()}finally{for(;;){}}")));
+    hardStops();
     eq(42d, new Realm().evaluate("41+1", "after"));
+  }
+
+  private static void hardStops() {
+    // A reserve is only for running out of work steps. Other resource limits stay hard.
+    for (String cause : List.of("interrupt(); for(;;) {}", "function f(){ reenter(f) } f()")) {
+      var realm = Engine.realm().budget(100000, 10000).build();
+      var cleaned = new AtomicBoolean();
+      realm.export(
+          "interrupt",
+          args -> {
+            Thread.currentThread().interrupt();
+            return null;
+          });
+      realm.export("reenter", args -> realm.call(args[0]));
+      realm.export("cleanup", args -> cleaned.getAndSet(true));
+      try {
+        fails("Cancelled", () -> realm.evaluate("try {" + cause + "} finally {cleanup()}", "hard"));
+      } finally {
+        eq(cause.startsWith("interrupt"), Thread.interrupted());
+      }
+      eq(false, cleaned.get());
+      fails("Cancelled", realm::drainJobs);
+    }
+  }
+
+  private static void budgetCleanup(ExecutionMode mode) {
+    var events = new ArrayList<String>();
+    var module =
+        NativeModule.builder()
+            .function("mark", (ctx, a) -> events.add(a.getString(0)))
+            .function("snapshot", (ctx, a) -> ctx.elements(a.get(0)))
+            .function(
+                "recover",
+                (ctx, a) -> {
+                  try {
+                    return ctx.call(a.get(0));
+                  } catch (JsException ignored) {
+                    return 42;
+                  }
+                })
+            .build();
+    String body =
+        """
+          try {
+            try { %s } finally { mark('inner'); throw 'ignored' }
+          } catch (e) { mark('caught') } finally { mark('outer') }
+          mark('returned')
+          """;
+    String loop = body.formatted("for (;;) {}");
+    for (String source :
+        List.of(
+            loop,
+            body.formatted(
+                "snapshot(Object.defineProperty(Array(50000), 0, {get() { mark('read') }}))"),
+            body.formatted("recover(() => { try { for (;;) {} } finally { return 1 } })"),
+            "Promise.resolve().then(() => {" + loop + "}).catch(() => mark('rejected'))")) {
+      var realm =
+          Engine.realm()
+              .execution(mode)
+              .captureStack()
+              .budget(20000, 1000)
+              .interruptWhen(() -> false)
+              .build();
+      realm.nativeGlobals(module);
+      try {
+        realm.await(realm.evaluate(source, "limit.js"));
+        throw new AssertionError("Ignored limit " + source);
+      } catch (JsException e) {
+        eq("Cancelled", e.kind);
+        eq("Execution limit exceeded", e.detail());
+        eq(false, e.hasThrownValue());
+        eq("limit.js", e.frames().getFirst().source());
+      }
+      eq(List.of("inner", "outer"), events);
+      events.clear();
+      fails("Cancelled", realm::drainJobs);
+    }
+
+    var hard = Engine.realm().execution(mode).budget(1000, 100).budget(1000).build();
+    hard.nativeGlobals(module);
+    fails("Cancelled", () -> hard.evaluate("try { for (;;) {} } finally { mark('no') }", "hard"));
+    eq(List.of(), events);
+
+    // A preflight failure, a loop and a nested realm must each release the reserve just once.
+    int normal = cleanupCalls(mode, module, "for (;;) {}");
+    eq(true, normal > 0);
+    eq(normal, cleanupCalls(mode, module, "snapshot(Array(50000))"));
+    eq(normal, cleanupCalls(mode, module, "new ShadowRealm().evaluate('for (;;) {}')"));
+  }
+
+  private static int cleanupCalls(ExecutionMode mode, NativeModule module, String source) {
+    var calls = new AtomicInteger();
+    var realm = Engine.realm().execution(mode).budget(20000, 1000).build();
+    realm.nativeGlobals(module);
+    realm.export("count", args -> calls.incrementAndGet());
+    try {
+      realm.evaluate("try { " + source + " } finally { for (;;) count() }", "runaway");
+      throw new AssertionError("Ignored hard limit");
+    } catch (JsException e) {
+      eq("Cancelled", e.kind);
+      eq("Execution limit exceeded during cleanup", e.detail());
+    }
+    fails("Cancelled", () -> realm.evaluate("42", "retired"));
+    return calls.get();
   }
 
   private static void stopBeforeCallback(ExecutionMode mode) {
