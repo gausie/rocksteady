@@ -47,26 +47,27 @@ the native API in full.
 ## Compliance
 
 Rocksteady is tested against [Test262](https://github.com/tc39/test262), the official ECMAScript
-conformance suite. Each test counts as passing only if it passes in every mode it runs in.
+conformance suite. A test counts as passing only if it passes in every mode it runs in.
 
-| Edition | Passing |
-| --- | ---: |
-| ES5–ES2015 | 95.9% |
-| ES2016 | 100% |
-| ES2017 | 98.6% |
-| ES2018 | 99.0% |
-| ES2019 | 100% |
-| ES2020 | 92.6% |
-| ES2021 | 100% |
-| ES2022 | 99.9% |
-| ES2023 | 97.5% |
-| ES2024 | 100% |
-| ES2025 | 99.5% |
-| `Intl` (ECMA-402) | 100% |
-| `Temporal` | 100% |
+| Edition | All tests | Strict-mode tests |
+| --- | ---: | ---: |
+| ES5–ES2015 | 95.9% | 99.6% |
+| ES2016 | 100% | 100% |
+| ES2017 | 98.6% | 100% |
+| ES2018 | 99.0% | 100% |
+| ES2019 | 100% | 100% |
+| ES2020 | 92.6% | 98.7% |
+| ES2021 | 100% | 100% |
+| ES2022 | 99.9% | 100% |
+| ES2023 | 97.5% | 100% |
+| ES2024 | 100% | 100% |
+| ES2025 | 99.5% | 100% |
+| Annex B | 39.7% | 100% |
+| `Intl` (ECMA-402) | 100% | 100% |
+| `Temporal` | 100% | 100% |
 
-Code always runs in strict mode, so sloppy-mode features and most of Annex B are deliberately
-unsupported.
+Code always runs in strict mode, so sloppy-mode features are deliberately unsupported. The
+strict-mode column counts only tests that run in strict mode or as modules.
 
 ## Performance
 
