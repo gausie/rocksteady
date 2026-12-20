@@ -43,21 +43,7 @@ final class GuestStack {
           frame.pc == 0 || instructions.isEmpty()
               ? span.start()
               : instructions.get(Math.min(frame.pc, instructions.size()) - 1).offset();
-      result.add(location(id, name, span.source(), offset, wrapped));
+      result.add(span.file().location(id, name, offset, wrapped));
     }
-  }
-
-  static JsFrame location(String id, String name, String source, int offset, boolean wrapped) {
-    int line = wrapped ? 0 : 1;
-    int column = 1;
-    for (int i = 0, end = Math.min(offset, source.length()); i < end; ++i) {
-      char c = source.charAt(i);
-      if (c == '\r' || c == '\n' || c == '\u2028' || c == '\u2029') {
-        if (c == '\r' && i + 1 < end && source.charAt(i + 1) == '\n') i++;
-        line++;
-        column = 1;
-      } else column++;
-    }
-    return new JsFrame(id, name, Math.max(1, line), column);
   }
 }

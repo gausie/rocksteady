@@ -53,6 +53,7 @@ public final class ScriptCompiler extends Lexer {
   private int captureSites;
 
   final boolean ts;
+  private final SourceText file;
   public boolean moduleSyntax, dynamicImport;
 
   public ScriptCompiler(String source) {
@@ -65,6 +66,7 @@ public final class ScriptCompiler extends Lexer {
 
   public ScriptCompiler(String source, boolean ts, boolean legacyForTests) {
     super(source);
+    file = new SourceText(source);
     if (legacyForTests) legacyBody = builder;
     this.ts = ts;
     advance();
@@ -478,7 +480,7 @@ public final class ScriptCompiler extends Lexer {
 
   public Code compile() {
     block(true);
-    return finish(List.of()).withSpan(new SourceSpan(source, 0, source.length()));
+    return finish(List.of()).withSpan(new SourceSpan(file, 0, source.length()));
   }
 
   private Code finish(List<String> params) {
@@ -905,7 +907,7 @@ public final class ScriptCompiler extends Lexer {
               0,
               List.of(new Instruction(Op.ENTER, 0, 0, 0, Map.of(), pos)),
               null);
-    constructor = constructor.withSpan(new SourceSpan(source, Math.max(0, classStart), lastEnd));
+    constructor = constructor.withSpan(new SourceSpan(file, Math.max(0, classStart), lastEnd));
     int result =
         emit(
             Op.CLASS,
@@ -1278,7 +1280,7 @@ public final class ScriptCompiler extends Lexer {
             + " {\n"
             + body
             + "\n}";
-    return code.withSpan(new SourceSpan(full, 0, full.length()));
+    return code.withSpan(new SourceSpan(new SourceText(full), 0, full.length()));
   }
 
   private Code function(boolean generator, boolean async, int start) {
@@ -1328,7 +1330,7 @@ public final class ScriptCompiler extends Lexer {
     for (String param : params)
       if (bindings.get(param) instanceof Binding binding && binding.function() == null)
         throw early("Parameter redeclared");
-    var code = finish(params).withSpan(new SourceSpan(source, start, lastEnd));
+    var code = finish(params).withSpan(new SourceSpan(file, start, lastEnd));
     legacyBody = previousLegacy;
     builder = parent;
     return code;
@@ -1965,7 +1967,7 @@ public final class ScriptCompiler extends Lexer {
       emit(Op.RETURN, 0, result, 0, null);
     }
     if (builder.usesArguments) parent.usesArguments = true;
-    Code code = finish(params).withSpan(new SourceSpan(source, arrowStart, lastEnd));
+    Code code = finish(params).withSpan(new SourceSpan(file, arrowStart, lastEnd));
     builder = parent;
     return emit(Op.FUNCTION, builder.alloc(), 0, 0, code);
   }

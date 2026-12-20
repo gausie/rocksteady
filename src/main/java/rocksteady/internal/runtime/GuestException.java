@@ -4,6 +4,7 @@ import static rocksteady.Engine.display;
 
 import java.util.List;
 import rocksteady.JsFrame;
+import rocksteady.internal.compiler.SourceText;
 import rocksteady.internal.objects.JsObject;
 import rocksteady.internal.runtime.Errors.ErrorValue;
 
@@ -45,7 +46,7 @@ public final class GuestException extends rocksteady.JsException {
 
   public GuestException inSource(String id, String source, boolean commonJS) {
     if (syntaxOffset >= 0)
-      capture(List.of(GuestStack.location(id, "", source, syntaxOffset, commonJS)));
+      capture(List.of(new SourceText(source).location(id, "", syntaxOffset, commonJS)));
     return this;
   }
 

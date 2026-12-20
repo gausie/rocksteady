@@ -141,9 +141,13 @@ public final class Instructions {
     }
   }
 
-  public record SourceSpan(String source, int start, int end) {
+  public record SourceSpan(SourceText file, int start, int end) {
+    public String source() {
+      return file.text;
+    }
+
     public String text() {
-      return source.substring(start, end);
+      return source().substring(start, end);
     }
 
     @Override

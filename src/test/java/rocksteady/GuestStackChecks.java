@@ -54,8 +54,33 @@ final class GuestStackChecks {
     }
   }
 
+  private static void largeSource() {
+    // CR and LF straddle a checkpoint. The next two blocks include both Unicode separators.
+    String header = "/*" + "x".repeat(4093) + "\r\n" + "x".repeat(4094) + "\u2028\u2029\r\n\r";
+    String last = "*/'😀'; here();";
+    var script = Engine.compile(header + last);
+    var seen = new ArrayList<JsFrame>();
+    var api =
+        NativeModule.builder()
+            .function(
+                "here",
+                (c, args) -> {
+                  seen.addAll(c.stackTrace());
+                  return 1;
+                })
+            .build();
+    for (String id : List.of("first.js", "second.js")) {
+      var realm = Engine.realm().captureStack().build();
+      realm.nativeGlobals(api);
+      eq(1d, realm.run(script, id, path -> null));
+      eq(List.of(new JsFrame(id, "", 6, last.indexOf('(') + 1)), seen);
+      seen.clear();
+    }
+  }
+
   static void run() throws IOException {
     files();
+    largeSource();
     var modules =
         Map.of(
             "entry.js", "const x = require('lib.js');\nx.run();",
