@@ -10,26 +10,52 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.regex.Pattern;
 
-/**
- * Optional source map lookup for a set of scripts. Keep one instance per set of source IDs, on the
- * host thread. Only trailing sourceMappingURL references are retained. Registering the same ID
- * again replaces its previous reference.
- *
- * <p>The supplied resolver controls access to map files, independently of executable modules. No
- * map is read or decoded until the host asks for original locations. Original sources named in the
- * map are display names only and are never fetched. External requests use kind SOURCE_MAP with the
- * generated ID as importer. For an inline map, allows receives the data URL as specifier and the
- * generated ID as the target. No external resolution takes place.
- */
+/// Translates stack frames in generated JavaScript back to the original sources, using source maps.
+///
+/// Scripts announce their map with a trailing `//# sourceMappingURL=` comment. This class records
+/// those references as scripts are loaded, but reads and decodes maps only when [#original(List)]
+/// is called.
+///
+/// {@snippet :
+/// var maps = new SourceMaps(ModuleResolver.builder()
+///     .directory(root)
+///     .allow((request, id) -> id.endsWith(".map") || request.specifier().startsWith("data:"))
+///     .build());
+/// var scripts = ModuleResolver.builder().directory(root).sourceMaps(maps).build();
+/// var realm = Engine.realm().modules(scripts).captureStack().build();
+/// try {
+///   realm.run("bundle.js");
+/// } catch (JsException e) {
+///   for (var frame : maps.original(e.frames())) System.err.println("    at " + frame);
+/// }
+/// }
+///
+/// The resolver passed to the constructor reads map files, with requests of kind
+/// [ModuleResolver.Kind#SOURCE_MAP]. Its access policy applies to maps separately from the policy
+/// for modules. For an inline `data:` map, the policy is called with the data URL as specifier and
+/// the generated script's ID. The original sources named in a map are used as labels only and are
+/// never read.
+///
+/// Only version 3 maps with flat mappings are supported; index maps are not. Use an instance on one
+/// thread.
 public final class SourceMaps {
   private final ModuleResolver resolver;
   private final Map<String, String> references = new HashMap<>();
 
+  /// Creates an empty set of references.
+  ///
+  /// @param resolver reads map files and decides which may be read
   public SourceMaps(ModuleResolver resolver) {
     this.resolver = Objects.requireNonNull(resolver);
   }
 
-  /** Record the exact JavaScript being evaluated, before any CommonJS wrapper is added. */
+  /// Records the source map reference of a script supplied directly, for example to
+  /// [Realm#evaluate]. Scripts read through a resolver built with
+  /// [ModuleResolver.Builder#sourceMaps] are recorded automatically. Registering an ID again
+  /// replaces its reference.
+  ///
+  /// @param id the ID the script runs under
+  /// @param source the exact source text that runs
   public void register(String id, String source) {
     Objects.requireNonNull(id);
     String link = reference(source);
@@ -63,11 +89,14 @@ public final class SourceMaps {
         });
   }
 
-  /**
-   * Map a stack for display. Read each referenced map at most once for this call and check access
-   * again on the next call. Missing, denied, unsupported or malformed maps leave the generated
-   * positions intact. Function names are preserved.
-   */
+  /// Translates frames to positions in the original sources.
+  ///
+  /// Each map is read at most once per call, and access is checked again on every call. A frame
+  /// stays unchanged when its script has no map, or the map is missing, denied, malformed or has no
+  /// mapping for the position. Function names are kept.
+  ///
+  /// @param frames frames from [JsException#frames()] or a native context's stack trace
+  /// @return the translated frames, in the same order
   public List<JsFrame> original(List<JsFrame> frames) {
     if (frames.isEmpty() || references.isEmpty()) return List.copyOf(frames);
     var mapped = new ArrayList<>(frames);

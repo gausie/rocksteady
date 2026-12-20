@@ -5,11 +5,13 @@ import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
 import java.lang.ref.WeakReference;
 
-/**
- * Optional base class for Java objects exposed to JavaScript through {@link NativeType}. A weak
- * link to the first wrapper avoids an identity lookup on construction. Plain Java classes have the
- * same identity, realm isolation and lifetime semantics.
- */
+/// An optional base class for Java objects exposed through a [NativeType], to make wrapping them
+/// cheaper.
+///
+/// Each Java object is given one JavaScript wrapper per realm and type, found through an identity
+/// lookup. Extending this class adds a field that links an object to its first wrapper, which skips
+/// that lookup. Behaviour is otherwise identical to an ordinary class, so only extend it for
+/// objects created in large numbers.
 public abstract class NativeObject {
   private static final VarHandle PRIMARY;
 
@@ -24,6 +26,7 @@ public abstract class NativeObject {
 
   private transient volatile WeakReference<Wrapper> primary;
 
+  /// Creates the object. Subclasses need do nothing more.
   protected NativeObject() {}
 
   final WeakReference<Wrapper> primary() {

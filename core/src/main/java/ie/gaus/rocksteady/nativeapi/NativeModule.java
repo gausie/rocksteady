@@ -11,20 +11,66 @@ import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
 import java.lang.ref.Reference;
 import java.util.*;
 
-/** An immutable allow-list of exports. No Java member discovery is performed. */
+/// A set of named values implemented in Java, exposed to scripts as an importable module or as
+/// globals.
+///
+/// Only the members you register are visible: there is no reflection, and scripts cannot reach any
+/// other Java class or method.
+///
+/// {@snippet :
+/// var api = NativeModule.builder()
+///     .constant("version", 1)
+///     .function("upper", 1, (ctx, args) -> args.getString(0).toUpperCase(Locale.ROOT))
+///     .type(counterType)
+///     .build();
+/// var realm = new Realm().nativeModule("app", api);
+/// realm.runModule("main", id -> "import {upper} from 'app'; export const s = upper('hi');");
+/// }
+///
+/// A module is immutable and can be shared by any number of realms on any threads. Its values are
+/// created separately in each realm, on first use. Register it with
+/// [ie.gaus.rocksteady.Realm#nativeModule], [ie.gaus.rocksteady.Realm#nativeGlobal],
+/// [ie.gaus.rocksteady.Realm#nativeGlobals] or
+/// [ie.gaus.rocksteady.ModuleResolver.Builder#nativeModule].
+///
+/// ## Errors in callbacks
+///
+/// To throw a JavaScript error from a callback, throw one created by the context, such as
+/// [NativeContext#typeError]. Any other exception becomes a generic JavaScript `Error` with no
+/// details, so Java exception messages never reach scripts.
 public abstract sealed class NativeModule {
+  /// Creates a module for one realm. See [#perRealm].
   @FunctionalInterface
   public interface Factory {
+    /// Creates the module.
+    ///
+    /// @param context the context of the realm the module is for
+    /// @return the module
+    /// @throws Exception if the module cannot be created; the next load will try again
     NativeModule create(NativeContext context) throws Exception;
   }
 
+  /// The implementation of a native function.
   @FunctionalInterface
   public interface Function {
+    /// Runs the function on the realm's thread.
+    ///
+    /// @param context the realm's context
+    /// @param arguments the arguments
+    /// @return the result; see the [package documentation][ie.gaus.rocksteady] for the values
+    ///   JavaScript can represent
+    /// @throws Exception to fail the call; see [NativeModule] for how exceptions reach the script
     Object call(NativeContext context, NativeArguments arguments) throws Exception;
   }
 
+  /// Creates a member's value for one realm. See [Builder#value].
   @FunctionalInterface
   public interface ValueFactory {
+    /// Creates the value.
+    ///
+    /// @param context the context of the realm the value is for
+    /// @return the value
+    /// @throws Exception if the value cannot be created
     Object create(NativeContext context) throws Exception;
   }
 
@@ -50,11 +96,19 @@ public abstract sealed class NativeModule {
     exports = new Export[0];
   }
 
-  /** Lazily create one definition per realm, retrying if creation fails. */
+  /// Creates a module whose members are decided separately for each realm, the first time the realm
+  /// uses it. Use this when the members depend on per-realm state. If the factory throws, it runs
+  /// again on the next use.
+  ///
+  /// @param factory creates the module for a realm
+  /// @return a module that delegates to the factory's result
   public static NativeModule perRealm(Factory factory) {
     return new Definition(factory);
   }
 
+  /// Starts building a module.
+  ///
+  /// @return a new builder
   public static Builder builder() {
     return new Builder();
   }
@@ -84,6 +138,8 @@ public abstract sealed class NativeModule {
     }
   }
 
+  /// Builds a [NativeModule]. Each name may be used once, except that [#function(String, int,
+  /// Function)] may register several overloads with different argument counts.
   public static final class Builder {
     private Builder() {}
 
@@ -100,6 +156,13 @@ public abstract sealed class NativeModule {
         throw duplicate(name);
     }
 
+    /// Adds a constant.
+    ///
+    /// @param name the member name
+    /// @param value a [String], [Boolean], [Number], `null` or
+    ///   [ie.gaus.rocksteady.Engine#UNDEFINED]
+    /// @return this builder
+    /// @throws IllegalArgumentException if the name is taken or the value is not one of the above
     public Builder constant(String name, Object value) {
       if (value != null
           && value != Engine.UNDEFINED
@@ -109,7 +172,13 @@ public abstract sealed class NativeModule {
       return this;
     }
 
-    /** Build an object or other guest value once per realm when this module is installed. */
+    /// Adds a value computed once per realm, the first time the module is used there. Use this for
+    /// objects and other values that cannot be [#constant] values.
+    ///
+    /// @param name the member name
+    /// @param factory creates the value
+    /// @return this builder
+    /// @throws IllegalArgumentException if the name is taken
     public Builder value(String name, ValueFactory factory) {
       Objects.requireNonNull(factory);
       add(
@@ -124,15 +193,36 @@ public abstract sealed class NativeModule {
       return this;
     }
 
+    /// Adds a native type, under its name, as a constructor scripts can use with `new` (if it has a
+    /// constructor) and `instanceof`.
+    ///
+    /// @param type the type
+    /// @return this builder
+    /// @throws IllegalArgumentException if the type's name is taken
     public Builder type(NativeType<?> type) {
       add(type.name, (ctx, key) -> ctx.type(type).constructor);
       return this;
     }
 
+    /// Adds a function accepting any number of arguments.
+    ///
+    /// @param name the member name
+    /// @param body the implementation
+    /// @return this builder
+    /// @throws IllegalArgumentException if the name is taken
     public Builder function(String name, Function body) {
       return register(name, -1, body);
     }
 
+    /// Adds a function, or an overload of one, for an exact number of arguments. A call with an
+    /// argument count no overload accepts throws a `TypeError` into the script.
+    ///
+    /// @param name the member name
+    /// @param arity the number of arguments this overload accepts
+    /// @param body the implementation
+    /// @return this builder
+    /// @throws IllegalArgumentException if `arity` is negative, the name is used by another kind of
+    ///   member or by a variable-argument function, or this arity is already registered
     public Builder function(String name, int arity, Function body) {
       if (arity < 0) throw new IllegalArgumentException("Negative arity");
       return register(name, arity, body);
@@ -158,6 +248,9 @@ public abstract sealed class NativeModule {
       return Collections.unmodifiableMap(result);
     }
 
+    /// Creates the module.
+    ///
+    /// @return the module
     public NativeModule build() {
       return new Definition(this);
     }
