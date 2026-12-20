@@ -43,13 +43,24 @@ allprojects {
                 expand(part: part, release: release)
             }
         }
+        from(rootProject.file('LICENSE')) { into 'META-INF' }
         manifest.attributes('Implementation-Title': project.name, 'Implementation-Version': release)
         if (part in ['standalone', 'core']) manifest.attributes('Main-Class': 'rocksteady.cli.Main')
         if (part in ['time', 'intl']) from(rootProject.file('src/main/resources/UNICODE-LICENSE.txt'))
     }
     publishing {
         publications {
-            mavenJava(MavenPublication) { from components.java }
+            mavenJava(MavenPublication) {
+                from components.java
+                pom {
+                    licenses {
+                        license {
+                            name = 'MIT License'
+                            url = 'https://opensource.org/license/mit'
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -296,7 +307,7 @@ tasks.register('jarSizes') {
 distributions {
     main {
         contents {
-            from('README.md', 'PLAN.md', 'COVERAGE.md', 'LIBRARY_BENCHMARKS.md')
+            from('README.md', 'LICENSE')
             from('examples') { into 'examples' }
         }
     }

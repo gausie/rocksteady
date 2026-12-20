@@ -44,13 +44,15 @@ verified = read(metrics / 'verified-negative.tsv.gz')
 negative_counts = Counter(row[2] for row in negative_tests(variants, verified))
 if negative_counts != summary['verified_negative']:
     raise SystemExit('Inconsistent negative counts')
-review = git('show',sha+':COVERAGE.md')
+# The release checklist lives in the local, untracked NOTES.md; without it the gate stays blocked.
+review_path = Path('NOTES.md')
+review = review_path.read_text() if review_path.exists() else '- [ ] missing NOTES.md'
 unresolved = sum(counts.values()) - counts['harness-pass']
 blocked = unresolved or '- [ ]' in review
 lines = ['# Rocksteady qualification', '', 'Commit `'+sha+'`', '',
          'Test262 `'+summary['test262']+'`', '',
          '**Conformance gate '+('blocked' if blocked else 'ready for review')+'**', '',
-         f"{counts['harness-pass']:,} successful variants and {unresolved:,} unresolved. See COVERAGE.md for applicability and review requirements.", '',
+         f"{counts['harness-pass']:,} successful variants and {unresolved:,} unresolved. See the release checklist in NOTES.md.", '',
          '| Result | Count |','| --- | ---: |']
 lines.extend(f'| {status} | {n:,} |' for status,n in counts.most_common())
 if metric:=summary.get('strict_language'):

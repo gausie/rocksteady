@@ -94,9 +94,12 @@ def inspect():
             if part not in ('temporal', 'bindings'):
                 require(z.read('UNICODE-LICENSE.txt') == (root / 'src/main/resources/UNICODE-LICENSE.txt').read_bytes(),
                         'Missing or stale notice in ' + name)
+            require(z.read('META-INF/LICENSE') == (root / 'LICENSE').read_bytes(),
+                    'Missing or stale license in ' + name)
             require('module-info.class' in z.namelist(), 'Missing JPMS descriptor in ' + name)
             entries[part] = {k: z.read(k) for k in z.namelist() if not k.endswith('/')
-                             and k not in {'module-info.class', 'META-INF/MANIFEST.MF', 'META-INF/rocksteady/components', 'UNICODE-LICENSE.txt'}}
+                             and k not in {'module-info.class', 'META-INF/MANIFEST.MF', 'META-INF/rocksteady/components', 'UNICODE-LICENSE.txt',
+                                           'META-INF/LICENSE'}}
     merged = {}
     for part in ('core', 'intl', 'temporal', 'time'):
         for path, contents in entries[part].items():

@@ -2,7 +2,3 @@
 build/
 test262/
 __pycache__/
-
-# Optional local dashboard
-/dashboard/
-/tools/dashboard

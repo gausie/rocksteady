@@ -1,15 +1,5 @@
 #!/bin/sh
 
-update_dashboard() {
-    if [ -x tools/dashboard ]; then
-        tools/dashboard "$1" || echo 'Local dashboard update failed.' >&2
-    fi
-}
-
-update_dashboard running
-if tools/track; then
-    update_dashboard ready
-else
-    update_dashboard failed
+if ! tools/track; then
     echo 'Measurements missing. Run tools/track to retry.' >&2
 fi
