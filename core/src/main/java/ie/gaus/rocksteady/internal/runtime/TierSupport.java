@@ -12,6 +12,11 @@ public final class TierSupport {
   public static final Object EMPTY = Values.EMPTY;
   public static final Object UNDEFINED_VALUE = UNDEFINED;
 
+  // A number returned as a double, never the NaN that stands for a value passed aside.
+  public static double number(double value) {
+    return value == value ? value : Double.NaN;
+  }
+
   public static Double box(double value) {
     return Values.boxedNumber(value);
   }

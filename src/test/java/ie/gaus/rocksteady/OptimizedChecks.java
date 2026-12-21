@@ -39,6 +39,7 @@ final class OptimizedChecks {
     framelessStacks();
     framelessStops();
     framelessHandovers();
+    framelessNumbers();
   }
 
   // Runs a script in each mode and checks it gives the expected value every time.
@@ -1441,6 +1442,70 @@ final class OptimizedChecks {
         eq(true, Thread.interrupted());
       }
     }
+  }
+
+  // Numbers pass between frameless calls as doubles. Anything else a call is given or returns
+  // takes the boxed way, and the NaN that marks it is still an ordinary NaN to a script.
+  private static void framelessNumbers() {
+    recursion(
+        "610|40|7|NaN|-Infinity|-Infinity|8|1536|2|1.5625|1.5|8|number2|text|null|undefined|1|13|true|3000|a111|7|16|a|4|NaN|number|NaN|undefined|2|260.5|-3|55|numberNaN",
+        """
+        function fib(n) { return n < 2 ? n : fib(n - 1) + fib(n - 2); }
+        function down(n) { return n === 0 ? 0 : 1 + down(n - 1); }
+        function odd(n, what) { return n === 0 ? what : odd(n - 1, what); }
+        function nan(n) { return n === 0 ? 0 / 0 : nan(n - 1) + 1; }
+        function zero(n) { return n === 0 ? -0 : zero(n - 1); }
+        function inf(n) { return n === 0 ? 1 / 0 : -inf(n - 1); }
+        function mixed(o, n) { return n < 1 ? o.v : mixed(o, n - 1) + 1; }
+        function scale(x, k) { return k === 0 ? x : scale(x * 2, k - 1); }
+        function pick(n, a, b) { return n === 0 ? a : pick(n - 1, b, a); }
+        function half(n) { return n < 1 ? n : half(n / 2) + 0.25; }
+        var dv = new DataView(new ArrayBuffer(8));
+        dv.setBigUint64(0, 0x7ff8000070617373n);
+        var odd1 = dv.getFloat64(0);
+        function carry(x, n) { return n === 0 ? x : carry(x, n - 1); }
+        function sum(x, n) { return n === 0 ? x : sum(x, n - 1) + x; }
+        function keep(x, n) { return n === 0 ? x * 1 : keep(x, n - 1) * 1; }
+        function probe(x) { var r = keep(x, 3); return typeof r + String(r); }
+        var out;
+        for (var i = 0; i < 200; i++)
+          out = [fib(15), down(40), odd(5, 7), nan(3), 1 / zero(4), inf(3), mixed({ v: 2 }, 6), scale(1.5, 10), pick(3, 1, 2), half(9), carry(1.5, 3), sum(2, 3), probe(2)];
+        out.push(odd(5, 'text'), odd(4, null), String(odd(3)), odd(2, { v: 1 }).v, fib('7'), fib(true), down(3000), mixed({ v: 'a' }, 3), mixed({ get v() { return 5; } }, 2),
+          scale("2", 3), pick(2, 'a', 4), pick(3, 'a', 4), carry(odd1, 5), typeof carry(odd1, 5), sum(odd1, 4), carry(undefined, 3), carry(1n, 2) + 1n, fib(12.5), fib(-3), fib(10), probe(odd1));
+        out.map(String).join('|');
+        """);
+    // A budget runs out at the same step of the same call, with numbers passed either way.
+    String source =
+        """
+        function fib(n) { return n < 2 ? n : fib(n - 1) + fib(n - 2); }
+        function scale(x, k) { return k === 0 ? x : scale(x * 1.5, k - 1); }
+        function work() { for (let i = 0; ; i++) mark(i, fib(12) + scale(i, 9)); }
+        for (let i = 0; i < 150; i++) { fib(8); scale(i, 4); }
+        """;
+    boolean[] inside = {false};
+    for (int budget = 300_000; budget < 300_040; budget++) {
+      int limit = budget;
+      var stops =
+          each(
+              mode -> {
+                var marks = new ArrayList<Object>();
+                var realm = Realm.builder().budget(limit, 5).execution(mode).captureStack().build();
+                realm.function(
+                    "mark", (context, args) -> marks.add(args.get(0) + ":" + args.get(1)));
+                realm.run(Engine.compile(source, "numbers.js"));
+                frameless(mode, realm);
+                try {
+                  realm.run(Engine.compile("work()"));
+                  throw new AssertionError("Missing Cancelled");
+                } catch (JsException e) {
+                  eq("Cancelled", e.kind().jsName());
+                  marks.add(e.frames());
+                }
+                return marks;
+              });
+      if (((List<?>) stops.getFirst().getLast()).size() > 4) inside[0] = true;
+    }
+    eq(true, inside[0]);
   }
 
   // Instructions the frameless code leaves to a frame: scopes, closures, loops that call, and

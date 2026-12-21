@@ -5,11 +5,11 @@ import ie.gaus.rocksteady.internal.compiler.Instructions.Code;
 import ie.gaus.rocksteady.internal.runtime.Activation;
 import ie.gaus.rocksteady.internal.runtime.Frame;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
+import ie.gaus.rocksteady.internal.runtime.TierSupport;
 import java.lang.invoke.*;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.BitSet;
-import java.util.Collections;
 import java.util.List;
 
 /**
@@ -30,16 +30,21 @@ public final class OptimizedCode {
   // The frameless entry, taking this code, the callee, the realm, the caller, the caller's pc,
   // depth and nesting, the receiver and one value per parameter. Null if the body has none.
   private final MethodHandle direct;
+  // The same entry taking some parameters as doubles, returning a double, or both. Null if the
+  // code expects no numbers there.
+  private final MethodHandle typed;
 
   OptimizedCode(
       MethodHandle entry,
       MethodHandle direct,
+      MethodHandle typed,
       BitSet entries,
       boolean speculative,
       int typedParams,
       boolean readsEmpty) {
     this.entry = entry;
     this.direct = direct;
+    this.typed = typed;
     this.entries = entries;
     this.speculative = speculative;
     this.typedParams = typedParams;
@@ -76,7 +81,7 @@ public final class OptimizedCode {
     return new Site(type);
   }
 
-  private static final MethodHandle SAME, RELINK, RUN, FRAMELESS, MISS;
+  private static final MethodHandle SAME, RELINK, RUN, FRAMELESS, MISS, BOX, PASS, BOXED;
 
   static {
     try {
@@ -115,6 +120,17 @@ public final class OptimizedCode {
               FramelessSite.class,
               "miss",
               MethodType.methodType(Object.class, Object.class, RuntimeRealm.class));
+      BOX =
+          lookup
+              .findStatic(
+                  TierSupport.class, "box", MethodType.methodType(Double.class, double.class))
+              .asType(MethodType.methodType(Object.class, double.class));
+      PASS =
+          lookup.findVirtual(
+              RuntimeRealm.class, "pass", MethodType.methodType(double.class, Object.class));
+      BOXED =
+          lookup.findVirtual(
+              RuntimeRealm.class, "boxed", MethodType.methodType(Object.class, double.class));
     } catch (ReflectiveOperationException e) {
       throw new ExceptionInInitializerError(e);
     }
@@ -138,7 +154,7 @@ public final class OptimizedCode {
 
     FramelessSite(MethodType type) {
       super(type);
-      miss = fixed(MISS.bindTo(this));
+      miss = adapt(fixed(MISS.bindTo(this)));
       setTarget(miss);
     }
 
@@ -148,7 +164,40 @@ public final class OptimizedCode {
       return MethodHandles.dropArguments(target, 2, params.subList(2, params.size()));
     }
 
+    // Boxes the numbers the site passes where the target takes objects, and turns the result
+    // into what the site expects. The target takes the realm second, as the site does.
+    private MethodHandle adapt(MethodHandle target) {
+      for (int k = FRAMELESS_PREFIX; k < type().parameterCount(); k++)
+        if (type().parameterType(k) == double.class
+            && target.type().parameterType(k) != double.class)
+          target = MethodHandles.filterArguments(target, k, BOX);
+      Class<?> wanted = type().returnType();
+      if (wanted != target.type().returnType()) {
+        int count = target.type().parameterCount();
+        int[] order = new int[count + 1];
+        order[0] = 1;
+        for (int k = 0; k < count; k++) order[k + 1] = k;
+        target =
+            MethodHandles.permuteArguments(
+                MethodHandles.collectArguments(wanted == double.class ? PASS : BOXED, 1, target),
+                target.type().changeReturnType(wanted),
+                order);
+      }
+      return target.asType(type());
+    }
+
+    // The typed entry, if the site has a number for every parameter it takes as one.
+    private boolean typed(OptimizedCode code) {
+      if (code.typed == null || code.typed.type().parameterCount() - 1 != type().parameterCount())
+        return false;
+      for (int k = FRAMELESS_PREFIX; k < type().parameterCount(); k++)
+        if (code.typed.type().parameterType(k + 1) == double.class
+            && type().parameterType(k) != double.class) return false;
+      return true;
+    }
+
     private MethodHandle call(OptimizedCode code) {
+      if (typed(code)) return adapt(code.typed.bindTo(code));
       int passed = type().parameterCount() - FRAMELESS_PREFIX;
       int declared = code.direct.type().parameterCount() - FRAMELESS_PREFIX - 1;
       MethodHandle target = code.direct.bindTo(code);
@@ -162,8 +211,10 @@ public final class OptimizedCode {
             MethodHandles.dropArguments(
                 target,
                 FRAMELESS_PREFIX + declared,
-                Collections.nCopies(passed - declared, Object.class));
-      return target.asType(type());
+                type()
+                    .parameterList()
+                    .subList(FRAMELESS_PREFIX + declared, type().parameterCount()));
+      return adapt(target);
     }
 
     // Generated classes are shared between realms on different threads.
@@ -173,10 +224,11 @@ public final class OptimizedCode {
       if (code == null ? ++misses > MISSES : !callees.contains(code) && ++relinks > RELINKS) {
         // Too many callees, or never one that can run without a frame.
         setTarget(
-            MethodHandles.dropArguments(
-                MethodHandles.constant(Object.class, RuntimeRealm.DECLINED),
-                0,
-                type().parameterList()));
+            adapt(
+                MethodHandles.dropArguments(
+                    MethodHandles.constant(Object.class, RuntimeRealm.DECLINED),
+                    0,
+                    type().parameterList())));
         callees.clear();
       } else if (code != null && !callees.contains(code)) {
         if (callees.size() == KEPT) callees.removeFirst();

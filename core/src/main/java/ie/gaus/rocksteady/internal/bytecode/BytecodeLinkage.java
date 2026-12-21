@@ -103,6 +103,9 @@ final class BytecodeLinkage {
             REALM,
             "chargeBlock",
             MethodTypeDesc.of(CD_void, ACTIVATION, CD_int, CD_int));
+    static final Target PASS = realm("pass", CD_double, CD_Object);
+    static final Target TAKEN = realm("taken", CD_Object);
+    static final Target NUMBER = support("number", CD_double, CD_double);
     static final Target PAY_BLOCK =
         realm("payBlock", ACTIVATION, ACTIVATION, CLOSURE, ACTIVATION, CD_int, CD_int);
     static final Target POLL_STOP = realm("pollStop", CD_void);

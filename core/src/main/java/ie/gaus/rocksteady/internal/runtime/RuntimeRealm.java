@@ -2647,6 +2647,31 @@ public final class RuntimeRealm {
   // finish there it returns SUSPENDED, and each frameless caller in turn builds its own frame
   // and adopts its callee's, until the trampoline has the same chain a framed call leaves.
   public static final Object SUSPENDED = new Object(), DECLINED = new Object();
+  // A frameless entry that returns a double gives this NaN for any other value, which waits
+  // here for the caller to take. Nothing waiting means DECLINED, so a site that always
+  // declines stores nothing.
+  public static final long PASSED = 0x7ff8_0000_7061_7373L;
+  private static final Object PASSED_NULL = new Object();
+  private Object passed;
+
+  public double pass(Object value) {
+    if (value instanceof Double number) return TierSupport.number(number);
+    if (value != DECLINED) passed = value == null ? PASSED_NULL : value;
+    return Double.longBitsToDouble(PASSED);
+  }
+
+  public Object taken() {
+    Object value = passed;
+    if (value == null) return DECLINED;
+    passed = null;
+    return value == PASSED_NULL ? null : value;
+  }
+
+  // The result of such an entry for a caller that wants it boxed.
+  public Object boxed(double value) {
+    return Double.doubleToRawLongBits(value) == PASSED ? taken() : Values.boxedNumber(value);
+  }
+
   // The frame a frameless callee left for the trampoline, until its caller adopts it.
   private Frame handed;
 
