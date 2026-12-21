@@ -17,6 +17,23 @@ final class OptimizedChecks {
     stacks();
     redefinedCallee();
     deepRecursion();
+    shapeGuards();
+    localObjects();
+    cachedGlobals();
+    numberCalls();
+    longLoopHandover();
+  }
+
+  // Runs a script in each mode and checks it gives the expected value every time.
+  private static void script(String expected, String... sources) {
+    each(
+        mode -> {
+          var realm = realm(mode);
+          Object result = null;
+          for (String source : sources) result = realm.run(Engine.compile(source));
+          eq(expected, result);
+          return result;
+        });
   }
 
   private static Realm realm(ExecutionMode mode) {
@@ -279,5 +296,201 @@ final class OptimizedChecks {
           eq(2, outcome.size());
           return outcome;
         });
+  }
+
+  // Property sites cached on a hot shape must notice every change that makes the slot unsafe.
+  private static void shapeGuards() {
+    String reader =
+        """
+        function read(o) { return o.x; }
+        function write(o, v) { o.x = v; return o.x; }
+        const out = [];
+        function warm() { for (let i = 0; i < 300; i++) { read({x: i, y: 1}); write({x: 0, y: 1}, i); } }
+        warm();
+        """;
+    // A getter defined on a hot shape, then a setter.
+    script(
+        "1,g,s:5,8",
+        reader
+            + """
+            const o = {x: 1, y: 1};
+            out.push(read(o));
+            Object.defineProperty(o, 'x', {get() { return 'g'; }, configurable: true});
+            out.push(read(o));
+            let seen;
+            Object.defineProperty(o, 'x', {get() { return 8; }, set(v) { seen = 's:' + v; }});
+            write(o, 5);
+            out.push(seen, read(o));
+            out.join();
+            """);
+    // Deleting the property falls back to the prototype, including a getter added to it later.
+    script(
+        "1,,p,q,2",
+        reader
+            + """
+            const o = {x: 1, y: 1};
+            out.push(read(o));
+            delete o.x;
+            out.push(read(o));
+            Object.prototype.x = 'p';
+            out.push(read(o));
+            Object.defineProperty(Object.prototype, 'x', {get() { return 'q'; }, configurable: true});
+            out.push(read(o));
+            Object.defineProperty(o, 'x', {value: 2, writable: true, configurable: true});
+            out.push(read(o));
+            delete Object.prototype.x;
+            out.join();
+            """);
+    // Frozen, sealed and non-writable slots reject the cached write, which strict code reports.
+    script(
+        "TypeError:1,s2,TypeError:3,TypeError:4,TypeError:false",
+        reader
+            + """
+            function attempt(o, v) { try { return write(o, v); } catch (e) { return e.name + ':' + o.x; } }
+            const frozen = {x: 1, y: 1};
+            Object.freeze(frozen);
+            out.push(attempt(frozen, 9));
+            const sealed = {x: 1, y: 1};
+            Object.seal(sealed);
+            out.push(attempt(sealed, 's2'));
+            const fixed = {x: 3, y: 1};
+            Object.defineProperty(fixed, 'x', {writable: false});
+            out.push(attempt(fixed, 9));
+            const shut = {x: 4, y: 1};
+            Object.preventExtensions(shut);
+            write(shut, 4);
+            delete shut.x;
+            out.push(attempt(shut, 9).replace('undefined', '4'));
+            out.push(attempt(Object.freeze({x: false, y: 1}), true));
+            out.join();
+            """);
+    // Same keys in another order, and a prototype that is not Object.prototype.
+    script(
+        "1,2,3,4",
+        reader
+            + """
+            out.push(read({y: 0, x: 1}), read(Object.assign(Object.create({x: 9}), {x: 2})));
+            out.push(read(Object.create({x: 3})), read(new (class { x = 4; y = 1; })()));
+            out.join();
+            """);
+  }
+
+  // Objects kept in locals behave as real ones wherever they escape or are read through.
+  private static void localObjects() {
+    script(
+        "3,10,2,x,3,1",
+        """
+        let kept;
+        function point(i) {
+          const p = {x: i, y: i + 1, z: {w: i + 2}};
+          return p.x + p.z.w - p.y;
+        }
+        function escapes(i) {
+          const p = {x: i, y: 2};
+          if (i === 7) kept = p;
+          return p.x * p.y;
+        }
+        function proto(i) { const p = {x: i}; return p.toString === Object.prototype.toString ? p.x : -1; }
+        function shadow(i) { const p = {x: i, x: 'x'}; return p.x; }
+        function mixed(i) { const p = {x: i, y: 1}; return p.x + p.y * 1; }
+        let total = 0;
+        for (let i = 0; i < 500; i++) total = point(i) + escapes(i) + proto(i);
+        kept.y = 1;
+        [point(2), escapes(5), proto(2), shadow(1), mixed(2), kept.y].join();
+        """);
+    // A literal field that turns into a string part way through one run of the loop.
+    script(
+        "999,NaN",
+        """
+        function sum(list) {
+          let t = 0;
+          for (let i = 0; i < list.length; i++) { const p = {v: list[i], k: 1}; t = t + p.v * p.k; }
+          return t;
+        }
+        const nums = Array.from({length: 1000}, () => 1);
+        for (let i = 0; i < 20; i++) sum(nums);
+        [sum(nums.slice(1)), sum([1, 'x'].map(v => v === 'x' ? 'x' : v)) + ''].join();
+        """);
+  }
+
+  // Cached global reads follow every later change to the bindings they found. Intrinsics are
+  // global bindings that later scripts can shadow or delete.
+  private static void cachedGlobals() {
+    each(
+        mode -> {
+          var realm = realm(mode);
+          realm.run(
+              Engine.compile(
+                  """
+                  function callM() { return Math.abs(-1); }
+                  function readJ() { try { return JSON.stringify(2); } catch (e) { return e.name; } }
+                  function readLater() { try { return later; } catch (e) { return e.name; } }
+                  for (let i = 0; i < 300; i++) { callM(); readJ(); readLater(); }
+                  """));
+          var results = new ArrayList<Object>();
+          results.add(realm.run(Engine.compile("callM() + ':' + readJ()")));
+          results.add(realm.run(Engine.compile("let Math = {abs: () => 'shadow'}; callM()")));
+          results.add(realm.run(Engine.compile("delete globalThis.JSON; readJ()")));
+          results.add(
+              realm.run(Engine.compile("const before = readLater(); let later = 5; before")));
+          results.add(realm.run(Engine.compile("readLater()")));
+          results.add(realm.run(Engine.compile("globalThis.JSON = {stringify: () => 3}; readJ()")));
+          eq(List.of("1:2", "shadow", "ReferenceError", "ReferenceError", 5d, 3d), results);
+          return results;
+        });
+  }
+
+  // Unboxed arguments and results between optimized functions, and every way out of that.
+  private static void numberCalls() {
+    script(
+        "55,NaN,a,6,3,10,8,x1",
+        """
+        function add(a, b) { return a + b; }
+        function sometimes(n) { return n === 3 ? 'a' : n; }
+        function rest(a, b) { return arguments.length + a; }
+        function three(a, b, c) { return a + b + (c === undefined ? 0 : c); }
+        function bad(n) { return n > 100 ? n.x.y : n * 2; }
+        let t = 0;
+        for (let i = 0; i < 1000; i++) t = add(t, sometimes(i % 3)) % 1000;
+        const out = [];
+        let s = 0;
+        for (let i = 0; i <= 10; i++) s = add(s, i);
+        out.push(s, add(1), sometimes(3));
+        out.push(three(1, 2, 3, 4), three(1, 2), rest(8, 9, 10) - 1);
+        let caught = 0;
+        for (let i = 0; i < 300; i++) { try { bad(i); } catch (e) { caught++; } }
+        out.push(rest(5) + 2, 'x' + add(1, 0));
+        out.join();
+        """);
+  }
+
+  // Generic code that loops long enough hands over to specialized code at the loop header.
+  private static void longLoopHandover() {
+    String source =
+        """
+        function work() {
+          let x = 0, y = 1;
+          for (let i = 0; ; i++) {
+            x = (x * 3 + 1) % 11;
+            if (x > 5) y = y * 2 % 1000; else y++;
+            if (i % 500 === 0) mark(i, x, y);
+          }
+        }
+        """;
+    for (int budget = 60_000; budget < 60_040; budget++) {
+      int limit = budget;
+      each(
+          mode -> {
+            var marks = new ArrayList<Object>();
+            var realm = Realm.builder().budget(limit).execution(mode).build();
+            realm.function("mark", (context, args) -> marks.add(args.get(0) + ":" + args.get(2)));
+            realm.run(Engine.compile(source));
+            fails("Cancelled", () -> realm.run(Engine.compile("work()")));
+            return marks;
+          });
+    }
+    script(
+        "200000",
+        "function count() { let n = 0; for (let i = 0; i < 100000; i++) n = n + 2; return n; } count() + ''");
   }
 }

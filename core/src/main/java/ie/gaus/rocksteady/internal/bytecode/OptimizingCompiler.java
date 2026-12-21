@@ -29,6 +29,15 @@ import java.util.*;
 final class OptimizingCompiler {
   // Abstract values: untouched since entry, number, boolean, uninitialized, undefined, other.
   static final int INIT = 1, D = 2, B = 4, E = 8, U = 16, O = 32;
+  // Storage of a pseudo register that holds any value in an object local.
+  static final byte LOCAL = 8;
+  // Operations on an object whose fields live in pseudo registers instead of a heap object.
+  private static final int V_OBJECT = 1,
+      V_MOVE = 2,
+      V_FIELD_DEFINE = 3,
+      V_NESTED_DEFINE = 4,
+      V_FIELD_READ = 5,
+      V_NESTED_READ = 6;
 
   private enum Handling {
     NATIVE,
@@ -115,6 +124,24 @@ final class OptimizingCompiler {
           Op.REST,
           Op.PRIVATE_IN,
           Op.VALUE);
+  // Helpers that always write their destination before anything can read it, including on
+  // return from a child frame.
+  private static final Set<Op> KILLS =
+      EnumSet.of(
+          Op.GET,
+          Op.RESOLVE,
+          Op.TYPE_NAME,
+          Op.PROPERTY,
+          Op.OBJECT,
+          Op.ARRAY,
+          Op.THIS,
+          Op.FUNCTION,
+          Op.CALL,
+          Op.CONSTRUCT,
+          Op.TEMPLATE,
+          Op.REGEXP,
+          Op.NEW_TARGET,
+          Op.VALUE);
   private static final Set<String> ARITHMETIC =
       Set.of("+", "-", "*", "/", "%", "**", "&", "|", "^", "<<", ">>", ">>>");
   private static final Set<String> COMPARISON =
@@ -124,6 +151,8 @@ final class OptimizingCompiler {
   private final Code code;
   private final List<Instruction> ops;
   private final int n, registers, base;
+  // Frame registers, then one pseudo register per field of each object kept in locals.
+  private int width;
   private final long params;
   private final BitSet spec;
   private int[][] in;
@@ -131,13 +160,23 @@ final class OptimizingCompiler {
   private byte[] storage; // 0 frame, D or B
   private int[] slot;
   private final BitSet entries = new BitSet(), starts = new BitSet();
-  private int tempD, tempO;
+  private int tempD, tempO, tempF, tempC, tempL;
+  // Back edges in one run of generic code before asking for specialized code.
+  private static final int LOOP = 1000;
+  private boolean counting;
+  // Parameters an entry from a direct call may pass unboxed.
+  private int typedParams;
+  // Calls whose arguments cannot be spread markers.
+  private boolean spreads, readsEmpty;
+  private int[] nameSites;
+  private int names;
 
   OptimizingCompiler(Code code, long params, BitSet sites) {
     this.code = code;
     this.ops = code.instructions();
     this.n = ops.size();
     this.registers = code.registers();
+    this.width = registers;
     this.base = ops.getFirst().op() == Op.LOCALS ? ops.getFirst().left() : -1;
     this.params = base < 0 ? 0 : params;
     this.spec = sites;
@@ -197,9 +236,11 @@ final class OptimizingCompiler {
       var hit = compiled.get(key);
       if (hit != null) return hit;
     }
-    analyze();
-    byte[] bytes = DiskCodeCache.load(() -> key, this::generate);
-    if (bytes == null) return null;
+    // The cached form carries what the analysis found, so a hit skips the analysis too.
+    byte[] payload = DiskCodeCache.load(() -> key, this::payload);
+    var data = java.nio.ByteBuffer.wrap(payload);
+    BitSet resumes = BitSet.valueOf(Arrays.copyOfRange(payload, 9, 9 + data.getInt(5)));
+    byte[] bytes = Arrays.copyOfRange(payload, 9 + data.getInt(5), payload.length);
     MethodHandle entry;
     try {
       var lookup = MethodHandles.lookup().defineHiddenClass(bytes, true);
@@ -211,7 +252,9 @@ final class OptimizingCompiler {
     } catch (ReflectiveOperationException e) {
       throw new AssertionError(e);
     }
-    var result = new OptimizedCode(entry, entries, params != 0 || !spec.isEmpty());
+    var result =
+        new OptimizedCode(
+            entry, resumes, params != 0 || !spec.isEmpty(), data.getInt(0), payload[4] != 0);
     synchronized (compiled) {
       compiled.putIfAbsent(key, result);
       if (compiled.size() > 512) compiled.pollFirstEntry();
@@ -219,11 +262,25 @@ final class OptimizingCompiler {
     return result;
   }
 
+  // Typed parameters, whether locals can be read uninitialized, the entries, then the class.
+  private byte[] payload() {
+    analyze();
+    byte[] bytes = generate();
+    byte[] resumes = entries.toByteArray();
+    return java.nio.ByteBuffer.allocate(9 + resumes.length + bytes.length)
+        .putInt(typedParams)
+        .put((byte) (readsEmpty ? 1 : 0))
+        .putInt(resumes.length)
+        .put(resumes)
+        .put(bytes)
+        .array();
+  }
+
   // Everything that shapes the emitted bytes. Realm values and binding identities never appear,
   // so a hit cannot capture another script's globals. Strings are length-prefixed.
   private String key() {
     var key =
-        new StringBuilder("optimized/1/")
+        new StringBuilder("optimized/3/")
             .append(CACHES)
             .append('/')
             .append(registers)
@@ -284,6 +341,7 @@ final class OptimizingCompiler {
 
   private Handling handle(int pc, int[] st) {
     var i = ops.get(pc);
+    if (virtual != null && virtual[pc] != 0) return Handling.NATIVE;
     return switch (i.op()) {
       case LOCALS,
           RESET_LOCALS,
@@ -377,14 +435,8 @@ final class OptimizingCompiler {
 
   /** The state after the instruction on its fallthrough path, or null if it never falls through. */
   private int[] after(int pc, int[] st) {
-    int[][] result = new int[1][];
-    flow(
-        pc,
-        st,
-        (to, s) -> {
-          if (to == pc + 1 && result[0] == null) result[0] = s;
-        });
-    return result[0];
+    if (st != in[pc]) throw new AssertionError("State after an unsettled instruction");
+    return fallthrough[pc];
   }
 
   private void flow(int pc, int[] st, Edge edge) {
@@ -404,6 +456,16 @@ final class OptimizingCompiler {
         return;
       }
       case NATIVE -> {}
+    }
+    if (virtual != null && virtual[pc] != 0) {
+      switch (virtual[pc]) {
+        case V_FIELD_DEFINE -> out[field[pc]] = copy(st[b]);
+        case V_FIELD_READ -> out[d] = copy(st[field[pc]]);
+        case V_NESTED_DEFINE -> {}
+        default -> out[d] = O;
+      }
+      edge.to(pc + 1, out);
+      return;
     }
     switch (i.op()) {
       case LOCALS -> {
@@ -458,8 +520,218 @@ final class OptimizingCompiler {
   }
 
   private void analyze() {
+    states();
+    if (CACHES && virtualize()) states();
+    layout();
+  }
+
+  // Per instruction, how it acts on an object kept in locals, and the field it uses.
+  private int[] virtual, field;
+
+  /**
+   * Finds object literals that never leave one straight run of instructions: only their own
+   * property definitions and reads of defined properties touch them, and no frame or baseline code
+   * can see them. Their fields become pseudo registers and the objects are never built.
+   */
+  private boolean virtualize() {
+    BitSet sites = new BitSet();
+    for (int pc = 0; pc < n; pc++)
+      if (in[pc] != null && ops.get(pc).op() == Op.OBJECT && ops.get(pc).data() == null)
+        sites.set(pc);
+    if (sites.isEmpty()) return false;
+    // A run starts wherever control can arrive other than by falling through.
+    int[] preds = new int[n + 1];
+    BitSet leaders = new BitSet();
+    leaders.set(0);
+    for (int pc = 0; pc < n; pc++) {
+      if (in[pc] == null) continue;
+      for (int to : successors[pc]) {
+        preds[to]++;
+        if (to != pc + 1) leaders.set(to);
+      }
+    }
+    for (int pc = 1; pc <= n; pc++) if (preds[pc] != 1) leaders.set(pc);
+    BitSet escaped = new BitSet();
+    int[] kinds = new int[n];
+    Map<String, Integer> pseudo = new HashMap<>();
+    int[] fields = new int[n];
+    while (true) {
+      Arrays.fill(kinds, 0);
+      boolean changed = false;
+      for (int start = 0; start < n; start = leaders.nextSetBit(start + 1)) {
+        if (start < 0) break;
+        int end = leaders.nextSetBit(start + 1);
+        if (end < 0 || end > n) end = n;
+        int site = sites.nextSetBit(start);
+        if (site < 0 || site >= end) continue;
+        changed |= walk(start, end, escaped, kinds, pseudo, fields, false);
+      }
+      if (!changed) break;
+    }
+    boolean any = false;
+    for (int k : kinds) any |= k == V_OBJECT;
+    if (!any) return false;
+    pseudo.clear();
+    for (int start = 0; start < n; start = leaders.nextSetBit(start + 1)) {
+      if (start < 0) break;
+      int end = leaders.nextSetBit(start + 1);
+      if (end < 0 || end > n) end = n;
+      int site = sites.nextSetBit(start);
+      if (site < 0 || site >= end) continue;
+      walk(start, end, escaped, kinds, pseudo, fields, true);
+    }
+    virtual = kinds;
+    field = fields;
+    width = registers + pseudo.size();
+    return true;
+  }
+
+  // One straight run. Returns true if it found another object that must be real.
+  private boolean walk(
+      int start,
+      int end,
+      BitSet escaped,
+      int[] kinds,
+      Map<String, Integer> pseudo,
+      int[] fields,
+      boolean assign) {
+    Map<Integer, Integer> alias = new HashMap<>();
+    Map<Integer, Map<String, Integer>> shapes = new HashMap<>();
+    boolean[] changed = {false};
+    java.util.function.IntConsumer escape =
+        site -> {
+          if (!escaped.get(site)) {
+            escaped.set(site);
+            changed[0] = true;
+          }
+        };
+    for (int pc = start; pc < end; pc++) {
+      if (in[pc] == null) break;
+      var i = ops.get(pc);
+      int a = i.left(), b = i.right(), d = i.dest();
+      Integer source = alias.get(a);
+      switch (i.op()) {
+        case OBJECT -> {
+          alias.remove(d);
+          if (i.data() == null && !escaped.get(pc) && register(d)) {
+            alias.put(d, pc);
+            shapes.put(pc, new HashMap<>());
+            kinds[pc] = V_OBJECT;
+          }
+          continue;
+        }
+        case MOVE -> {
+          if (source != null) {
+            alias.put(d, source);
+            kinds[pc] = V_MOVE;
+            continue;
+          }
+        }
+        case DEFINE -> {
+          Integer value = alias.get(b);
+          if (source != null && i.data() instanceof String key) {
+            if (value != null && value.equals(source)) escape.accept(source);
+            else if (value != null) {
+              shapes.get(source).put(key, value);
+              kinds[pc] = V_NESTED_DEFINE;
+              continue;
+            } else {
+              shapes.get(source).put(key, -1);
+              kinds[pc] = V_FIELD_DEFINE;
+              if (assign) fields[pc] = pseudo.computeIfAbsent(source + "/" + key, k -> width());
+              continue;
+            }
+          }
+        }
+        case PROPERTY -> {
+          if (source != null
+              && b == 0
+              && i.data() instanceof String key
+              && shapes.get(source).get(key) instanceof Integer found) {
+            if (found >= 0) {
+              alias.put(d, found);
+              kinds[pc] = V_NESTED_READ;
+            } else {
+              alias.remove(d);
+              kinds[pc] = V_FIELD_READ;
+              if (assign) fields[pc] = pseudo.get(source + "/" + key);
+            }
+            continue;
+          }
+        }
+        default -> {}
+      }
+      // Anything else that sees one of these objects needs it built.
+      BitSet seen =
+          switch (handling[pc]) {
+            case HELPER -> reads(pc);
+            case NATIVE -> nativeReads(pc);
+            case EXIT -> {
+              var all = new BitSet();
+              all.set(0, registers);
+              yield all;
+            }
+          };
+      int[] st = in[pc];
+      boolean frame =
+          handling[pc] == Handling.HELPER && (CHILD.contains(i.op()) || speculated(pc, st))
+              || handling[pc] == Handling.NATIVE && speculated(pc, st);
+      if (frame && pc + 1 <= n) seen.or(live[pc + 1]);
+      for (int to : successors[pc]) if (to != pc + 1) seen.or(live[to]);
+      for (var entry : alias.entrySet())
+        if (seen.get(entry.getKey())) escape.accept(entry.getValue());
+      BitSet written = handling[pc] == Handling.NATIVE ? nativeWrites(pc) : writes(pc);
+      written.stream().forEach(alias::remove);
+    }
+    if (end <= n && end > start && in[end - 1] != null)
+      for (var entry : alias.entrySet())
+        if (live[end].get(entry.getKey())) escape.accept(entry.getValue());
+    return changed[0];
+  }
+
+  private int pseudoCount;
+
+  private int width() {
+    return registers + pseudoCount++;
+  }
+
+  private BitSet nativeReads(int pc) {
+    var i = ops.get(pc);
+    BitSet set = new BitSet();
+    int[] candidates =
+        switch (i.op()) {
+          case MOVE, READ_LOCAL, UPDATE, UNARY, TRUE, FALSE, OPTIONAL, PRESENT, RETURN, EXIT_LOOP ->
+              new int[] {i.left()};
+          case WRITE_LOCAL -> new int[] {i.left(), i.dest()};
+          case ADD, LESS, BINARY -> new int[] {i.left(), i.right()};
+          default -> new int[0];
+        };
+    for (int r : candidates) if (register(r)) set.set(r);
+    return set;
+  }
+
+  private BitSet nativeWrites(int pc) {
+    var i = ops.get(pc);
+    BitSet set = new BitSet();
+    switch (i.op()) {
+      case LOCALS -> {
+        if (i.right() != 0) set.set(i.dest(), i.right());
+      }
+      case RESET_LOCALS -> set.set(i.left(), i.right());
+      case VALUE, MOVE, READ_LOCAL, WRITE_LOCAL, ADD, LESS, BINARY, UNARY, SAVE_ENV ->
+          set.set(i.dest());
+      case UPDATE -> {
+        set.set(i.dest());
+        set.set(i.right());
+      }
+      default -> {}
+    }
+    return set;
+  }
+
+  private void states() {
     in = new int[n + 1][];
-    int[] initial = new int[registers];
+    int[] initial = new int[width];
     Arrays.fill(initial, INIT);
     // A call fills the registers after the parameters (and arguments object) with EMPTY.
     if (base >= 0) {
@@ -487,7 +759,7 @@ final class OptimizingCompiler {
               changed = true;
             } else {
               changed = false;
-              for (int r = 0; r < registers; r++) {
+              for (int r = 0; r < width; r++) {
                 int merged = in[to][r] | s[r];
                 if (merged != in[to][r]) {
                   in[to][r] = merged;
@@ -504,7 +776,9 @@ final class OptimizingCompiler {
     handling = new Handling[n];
     for (int pc = 0; pc < n; pc++) if (in[pc] != null) handling[pc] = handle(pc, in[pc]);
     liveness();
+  }
 
+  private void layout() {
     // Entries: the start, after each call that may push a frame, and each loop header.
     entries.set(0);
     for (int pc = 0; pc < n; pc++) {
@@ -524,11 +798,11 @@ final class OptimizingCompiler {
 
     // Storage: a register is unboxed if every value it holds is a number (or boolean) or a
     // constant the code can rematerialize, and wherever the frame needs it the state is exact.
-    int[] union = new int[registers];
+    int[] union = new int[width];
     for (int pc = 0; pc <= n; pc++)
-      if (in[pc] != null) for (int r = 0; r < registers; r++) union[r] |= in[pc][r];
-    storage = new byte[registers];
-    for (int r = 0; r < registers; r++) {
+      if (in[pc] != null) for (int r = 0; r < width; r++) union[r] |= in[pc][r];
+    storage = new byte[width];
+    for (int r = 0; r < width; r++) {
       if ((union[r] & ~(INIT | D | E | U)) == 0 && (union[r] & D) != 0) storage[r] = D;
       else if ((union[r] & ~(INIT | B | E | U)) == 0 && (union[r] & B) != 0) storage[r] = B;
     }
@@ -536,15 +810,35 @@ final class OptimizingCompiler {
         (r, s) -> {
           if (storage[r] != 0 && Integer.bitCount(s) > 1) storage[r] = 0;
         });
-    slot = new int[registers];
+    for (int r = registers; r < width; r++) if (storage[r] == 0) storage[r] = LOCAL;
+    slot = new int[width];
     int next = 3;
-    for (int r = 0; r < registers; r++) {
+    for (int r = 0; r < width; r++) {
       if (storage[r] == 0) continue;
       slot[r] = next;
       next += storage[r] == D ? 2 : 1;
     }
     tempD = next;
     tempO = next + 2;
+    tempF = next + 3;
+    tempC = next + 4;
+    tempL = next + 5;
+    counting = params == 0 && spec.isEmpty() && !numericUses(code).isEmpty();
+    for (int k = 0; k < 4 && base >= 0; k++) {
+      int r = base + k;
+      if ((params & (1L << k)) != 0 && register(r) && storage[r] == D && live[0].get(r))
+        typedParams |= 1 << k;
+    }
+    nameSites = new int[n];
+    for (int pc = 0; pc < n; pc++) {
+      var i = ops.get(pc);
+      if (i.op() == Op.SPREAD) spreads = true;
+      if (i.op() == Op.GET) nameSites[pc] = names++;
+    }
+    visitFrameUses(
+        (r, st) -> {
+          if ((st & E) != 0 && storage[r] == 0) readsEmpty = true;
+        });
 
     starts.set(0);
     entries.stream().forEach(starts::set);
@@ -576,14 +870,28 @@ final class OptimizingCompiler {
 
   // Registers that baseline or optimized code may read before writing them. Only these need a
   // value in the frame when control leaves, and only these are reloaded on entry.
+  // Successors of each instruction and its state on the fallthrough path, once states settle.
+  private int[][] successors;
+  private int[][] fallthrough;
+
   private void liveness() {
     live = new BitSet[n + 1];
-    List<List<Integer>> successors = new ArrayList<>();
+    successors = new int[n][];
+    fallthrough = new int[n][];
+    int[] buffer = new int[4];
     for (int pc = 0; pc < n; pc++) {
-      List<Integer> next = new ArrayList<>();
-      if (in[pc] != null) flow(pc, in[pc], (to, s) -> next.add(to));
-      successors.add(next);
       live[pc] = new BitSet();
+      if (in[pc] == null) continue;
+      int[] count = {0};
+      int from = pc;
+      flow(
+          pc,
+          in[pc],
+          (to, st) -> {
+            buffer[count[0]++] = to;
+            if (to == from + 1 && fallthrough[from] == null) fallthrough[from] = st;
+          });
+      successors[pc] = Arrays.copyOf(buffer, count[0]);
     }
     live[n] = new BitSet();
     boolean changed = true;
@@ -592,7 +900,7 @@ final class OptimizingCompiler {
       for (int pc = n - 1; pc >= 0; pc--) {
         if (in[pc] == null) continue;
         BitSet result = new BitSet();
-        for (int to : successors.get(pc)) result.or(live[to]);
+        for (int to : successors[pc]) result.or(live[to]);
         transferLive(pc, result);
         if (!result.equals(live[pc])) {
           live[pc] = result;
@@ -607,8 +915,26 @@ final class OptimizingCompiler {
     int a = i.left(), b = i.right(), d = i.dest();
     switch (handling[pc]) {
       case EXIT -> set.set(0, registers);
-      case HELPER -> set.or(reads(pc));
+      case HELPER -> {
+        if (KILLS.contains(i.op()) && register(d)) set.clear(d);
+        set.or(reads(pc));
+      }
       case NATIVE -> {
+        if (virtual != null && virtual[pc] != 0) {
+          switch (virtual[pc]) {
+            case V_FIELD_DEFINE -> {
+              set.clear(field[pc]);
+              set.set(b);
+            }
+            case V_FIELD_READ -> {
+              set.clear(d);
+              set.set(field[pc]);
+            }
+            case V_NESTED_DEFINE -> {}
+            default -> set.clear(d);
+          }
+          return;
+        }
         switch (i.op()) {
           case LOCALS -> {
             if (b != 0) set.clear(d, b);
@@ -678,6 +1004,16 @@ final class OptimizingCompiler {
           if (speculated(pc, st)) minus(live[pc + 1], d).stream().forEach(r -> use.at(r, out[r]));
         }
         case NATIVE -> {
+          if (virtual != null && virtual[pc] != 0) {
+            if (virtual[pc] == V_FIELD_DEFINE) {
+              use.at(i.right(), st[i.right()]);
+              use.at(field[pc], copy(st[i.right()]));
+            } else if (virtual[pc] == V_FIELD_READ) {
+              use.at(field[pc], st[field[pc]]);
+              use.at(d, copy(st[field[pc]]));
+            }
+            continue;
+          }
           switch (i.op()) {
             case MOVE, READ_LOCAL, WRITE_LOCAL -> {
               use.at(a, st[a]);
@@ -757,9 +1093,11 @@ final class OptimizingCompiler {
     labels = new Label[n + 1];
     Arrays.setAll(labels, k -> out.newLabel());
     out.aload(1).getfield(FRAME, "regs", CD_Object.arrayType()).astore(2);
-    for (int r = 0; r < registers; r++) {
+    out.iconst_0().istore(tempL);
+    for (int r = 0; r < width; r++) {
       if (storage[r] == D) out.dconst_0().dstore(slot[r]);
       else if (storage[r] == B) out.iconst_0().istore(slot[r]);
+      else if (storage[r] == LOCAL) out.aconst_null().astore(slot[r]);
     }
     Label refuse = out.newLabel();
     List<SwitchCase> cases = new ArrayList<>();
@@ -812,9 +1150,31 @@ final class OptimizingCompiler {
 
   // The frame holds every register on entry. Check what the code assumes and unbox.
   private void resume(int p) {
-    for (int r = live[p].nextSetBit(0); r >= 0; r = live[p].nextSetBit(r + 1)) {
+    if (p == 0 && typedParams != 0) {
+      Label boxed = out.newLabel();
+      out.aload(1).getfield(FRAME, "typedArgs", CD_int).ifeq(boxed);
+      for (int k = 0; k < 4; k++) {
+        if ((typedParams & (1 << k)) == 0) continue;
+        Label next = out.newLabel(), typed = out.newLabel();
+        out.aload(1).getfield(FRAME, "typedArgs", CD_int).loadConstant(1 << k).iand().ifne(typed);
+        resumeRegister(0, base + k);
+        out.goto_(next).labelBinding(typed);
+        out.aload(1).getfield(FRAME, "d" + k, CD_double).dstore(slot[base + k]);
+        out.labelBinding(next);
+      }
+      for (int r = live[0].nextSetBit(0); r >= 0; r = live[0].nextSetBit(r + 1))
+        if (r < base || r >= base + 4 || (typedParams & (1 << (r - base))) == 0)
+          resumeRegister(0, r);
+      out.aload(1).iconst_0().putfield(FRAME, "typedArgs", CD_int);
+      out.goto_(labels[0]).labelBinding(boxed);
+    }
+    for (int r = live[p].nextSetBit(0); r >= 0; r = live[p].nextSetBit(r + 1)) resumeRegister(p, r);
+  }
+
+  private void resumeRegister(int p, int r) {
+    {
       int s = in[p][r];
-      if (s != D && s != B) continue;
+      if (r >= registers || s != D && s != B) return;
       Label ok = out.newLabel();
       ClassDesc type = s == D ? CD_Double : CD_Boolean;
       out.aload(2).loadConstant(r).aaload().instanceOf(type).ifne(ok);
@@ -839,7 +1199,8 @@ final class OptimizingCompiler {
   }
 
   private void spill(int r, int s) {
-    if (storage[r] == 0 || s == INIT || s == 0) return;
+    // Pseudo registers are never live where the frame is needed.
+    if (r >= registers || storage[r] == 0 || storage[r] == LOCAL || s == INIT || s == 0) return;
     if (Integer.bitCount(s) != 1) throw new AssertionError("Inexact state");
     out.aload(2).loadConstant(r);
     constantOrLocal(r, s);
@@ -866,37 +1227,43 @@ final class OptimizingCompiler {
 
   private void loadObject(int r, int s) {
     if (storage[r] == 0) out.aload(2).loadConstant(r).aaload();
+    else if (storage[r] == LOCAL) out.aload(slot[r]);
     else constantOrLocal(r, s);
+  }
+
+  // A boxed register, from the frame or an object local.
+  private void loadBoxed(int r) {
+    if (storage[r] == LOCAL) out.aload(slot[r]);
+    else out.aload(2).loadConstant(r).aaload();
   }
 
   private void loadDouble(int r) {
     if (storage[r] == D) out.dload(slot[r]);
-    else
-      out.aload(2)
-          .loadConstant(r)
-          .aaload()
-          .checkcast(CD_Double)
+    else {
+      loadBoxed(r);
+      out.checkcast(CD_Double)
           .invokevirtual(CD_Double, "doubleValue", MethodTypeDesc.of(CD_double));
+    }
   }
 
   private void loadBoolean(int r) {
     if (storage[r] == B) out.iload(slot[r]);
-    else
-      out.aload(2)
-          .loadConstant(r)
-          .aaload()
-          .checkcast(CD_Boolean)
+    else {
+      loadBoxed(r);
+      out.checkcast(CD_Boolean)
           .invokevirtual(CD_Boolean, "booleanValue", MethodTypeDesc.of(CD_boolean));
+    }
   }
 
   private void storeObject(int r) {
-    if (storage[r] != 0) throw new AssertionError("Boxed value in unboxed register");
-    out.astore(tempO).aload(2).loadConstant(r).aload(tempO).aastore();
+    if (storage[r] == LOCAL) out.astore(slot[r]);
+    else if (storage[r] != 0) throw new AssertionError("Boxed value in unboxed register");
+    else out.astore(tempO).aload(2).loadConstant(r).aload(tempO).aastore();
   }
 
   private void storeDouble(int r) {
     if (storage[r] == D) out.dstore(slot[r]);
-    else if (storage[r] == 0) {
+    else if (storage[r] == 0 || storage[r] == LOCAL) {
       BOX.emit(out);
       storeObject(r);
     } else throw new AssertionError("Number in boolean register");
@@ -904,7 +1271,7 @@ final class OptimizingCompiler {
 
   private void storeBoolean(int r) {
     if (storage[r] == B) out.istore(slot[r]);
-    else if (storage[r] == 0) {
+    else if (storage[r] == 0 || storage[r] == LOCAL) {
       out.invokestatic(CD_Boolean, "valueOf", MethodTypeDesc.of(CD_Boolean, CD_boolean));
       storeObject(r);
     } else throw new AssertionError("Boolean in number register");
@@ -912,6 +1279,11 @@ final class OptimizingCompiler {
 
   // Record a constant write. Unboxed registers rematerialize it when the frame needs it.
   private void storeConstant(int r, int s) {
+    if (storage[r] == LOCAL) {
+      constantOrLocal(r, s);
+      out.astore(slot[r]);
+      return;
+    }
     if (storage[r] != 0) return;
     out.aload(2).loadConstant(r);
     constantOrLocal(r, s);
@@ -921,7 +1293,7 @@ final class OptimizingCompiler {
   // Copy a register in any exact or boxed state.
   private void copy(int from, int to, int s) {
     int v = copy(s);
-    if (storage[to] != 0 && (v == E || v == U)) return;
+    if (storage[to] != 0 && storage[to] != LOCAL && (v == E || v == U)) return;
     if (storage[to] == D) {
       loadDouble(from);
       out.dstore(slot[to]);
@@ -938,9 +1310,76 @@ final class OptimizingCompiler {
     out.aload(1).loadConstant(pc).putfield(FRAME, "pc", CD_int);
   }
 
+  private boolean direct(int pc) {
+    var i = ops.get(pc);
+    return CACHES
+        && i.op() == Op.CALL
+        && !spreads
+        && i.data() instanceof List<?> args
+        && args.size() <= 8
+        && !(!code.async()
+            && !code.generator()
+            && BaselineCompiler.returnsCall(ops, pc + 1, i.dest()));
+  }
+
+  // A plain closure runs as a JVM call with its arguments passed straight from this frame's
+  // registers, numbers unboxed where both sides allow it.
+  @SuppressWarnings("unchecked")
+  private void directCall(int pc, Label general, Label done) {
+    var i = ops.get(pc);
+    int[] st = in[pc];
+    int d = i.dest();
+    out.aload(0).aload(1);
+    loadObject(i.left(), st[i.left()]);
+    out.loadConstant(pc).loadConstant(d);
+    ENTER_CALL.emit(out).astore(tempF).aload(tempF).ifnull(general);
+    if (i.right() >= 0) {
+      out.aload(0).aload(tempF);
+      loadObject(i.right(), st[i.right()]);
+      RECEIVER.emit(out);
+    }
+    var args = (List<Integer>) i.data();
+    for (int k = 0; k < args.size(); k++) {
+      int r = args.get(k);
+      out.aload(0).aload(tempF).loadConstant(k);
+      if (st[r] == D) {
+        loadDouble(r);
+        NUMBER_ARGUMENT.emit(out);
+      } else {
+        loadObject(r, st[r]);
+        ARGUMENT.emit(out);
+      }
+    }
+    boolean number = speculated(pc, st) && storage[d] == D;
+    out.aload(0).aload(1).aload(tempF).loadConstant(number ? 1 : 0);
+    BEGIN_CALL.emit(out).astore(tempC).aload(tempC).ifnull(done);
+    out.aload(0).aload(1).aload(tempF);
+    out.aload(tempC)
+        .aload(0)
+        .aload(tempF)
+        .invokedynamic(
+            DynamicCallSiteDesc.of(
+                LINK_CALL, "run", MethodTypeDesc.of(CD_boolean, CODE, REALM, FRAME)));
+    out.loadConstant(d);
+    if (number) {
+      Label missed = out.newLabel();
+      END_NUMBER.emit(out).dstore(slot[d]);
+      out.aload(1).getfield(FRAME, "missed", CD_boolean).ifne(missed);
+      out.goto_(labels[pc + 1]).labelBinding(missed);
+      out.aload(1).iconst_0().putfield(FRAME, "missed", CD_boolean).goto_(done);
+    } else END_CALL.emit(out).goto_(done);
+  }
+
   private void helper(int pc) {
     var i = ops.get(pc);
     int[] st = in[pc];
+    Label done = null;
+    if (direct(pc)) {
+      Label general = out.newLabel();
+      done = out.newLabel();
+      directCall(pc, general, done);
+      out.labelBinding(general);
+    }
     reads(pc).stream().forEach(r -> spill(r, st[r]));
     setPc(pc);
     if (CACHES && i.op() == Op.PROPERTY)
@@ -948,12 +1387,20 @@ final class OptimizingCompiler {
           .aload(1)
           .invokedynamic(
               DynamicCallSiteDesc.of(LINK, "read" + pc, MethodTypeDesc.of(CD_void, REALM, FRAME)));
+    else if (CACHES && i.op() == Op.PUT)
+      out.aload(0)
+          .aload(1)
+          .invokedynamic(
+              DynamicCallSiteDesc.of(LINK, "write" + pc, MethodTypeDesc.of(CD_void, REALM, FRAME)));
+    else if (CACHES && i.op() == Op.GET)
+      CACHED_GET.emit(out.aload(0).aload(1).loadConstant(nameSites[pc]).loadConstant(names));
     else if (i.op() == Op.CALL) CALL_OPTIMIZED.emit(out.aload(0).aload(1));
     else out.aload(0).aload(1).invokevirtual(REALM, operation(i.op()), BytecodeLinkage.OP);
     if (i.op() == Op.THROW) {
       out.iconst_1().ireturn();
       return;
     }
+    if (done != null) out.labelBinding(done);
     int[] after = after(pc, st);
     if (CHILD.contains(i.op())) {
       Label run = out.newLabel();
@@ -986,6 +1433,11 @@ final class OptimizingCompiler {
     var i = ops.get(pc);
     int[] st = in[pc];
     int a = i.left(), b = i.right(), d = i.dest();
+    if (virtual != null && virtual[pc] != 0) {
+      if (virtual[pc] == V_FIELD_DEFINE) copy(b, field[pc], st[b]);
+      else if (virtual[pc] == V_FIELD_READ) copy(field[pc], d, st[field[pc]]);
+      return;
+    }
     if (impure(pc)) setPc(pc + 1);
     switch (i.op()) {
       case LOCALS -> {
@@ -1071,7 +1523,21 @@ final class OptimizingCompiler {
         if (i.op() == Op.TRUE) out.ifne(labels[target(i)]);
         else out.ifeq(labels[target(i)]);
       }
-      case JUMP -> out.goto_(labels[target(i)]);
+      case JUMP -> {
+        int t = target(i);
+        if (t <= pc && counting) {
+          // A loop in generic code that runs long enough is worth specializing now, rather
+          // than after enough calls. Hand the frame over at the loop header if that worked.
+          Label go = out.newLabel();
+          out.iinc(tempL, 1).iload(tempL).loadConstant(LOOP).if_icmplt(go);
+          spillAll(in[t], live[t]);
+          setPc(t);
+          out.aload(0).aload(1);
+          LOOP_HOT.emit(out).ifeq(go).iconst_1().ireturn();
+          out.labelBinding(go);
+        }
+        out.goto_(labels[t]);
+      }
       case OPTIONAL, PRESENT -> {
         Label nullish = out.newLabel();
         loadObject(a, st[a]);
@@ -1086,6 +1552,18 @@ final class OptimizingCompiler {
         } else out.goto_(labels[target(i)]).labelBinding(nullish);
       }
       case RETURN -> {
+        if (st[a] == D) {
+          // A direct caller that keeps numbers unboxed takes the result as it is.
+          Label boxed = out.newLabel();
+          out.aload(1).getfield(FRAME, "typedReturn", CD_boolean).ifeq(boxed);
+          out.aload(1);
+          loadDouble(a);
+          out.putfield(FRAME, "dresult", CD_double);
+          out.aload(1).iconst_1().putfield(FRAME, "numeric", CD_boolean);
+          out.aload(1);
+          FINISH.emit(out).iconst_1().ireturn();
+          out.labelBinding(boxed);
+        }
         out.aload(1);
         loadObject(a, st[a]);
         COMPLETE.emit(out).iconst_1().ireturn();

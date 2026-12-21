@@ -64,6 +64,35 @@ public final class CompiledBody {
   private int heat, attempts;
   private final BitSet failed = new BitSet();
 
+  // Optimized code can call a body directly if it starts with its parameters in registers.
+  // The first register of the parameters (or -1) and the number of parameters, packed so that
+  // other threads see both or neither.
+  private volatile long direct = Long.MIN_VALUE;
+
+  private long direct(Code code) {
+    long packed = direct;
+    if (packed != Long.MIN_VALUE) return packed;
+    var first = code.instructions().getFirst();
+    int base =
+        first.op() == Op.LOCALS && !code.usesArguments() && !code.async() && !code.generator()
+            ? first.left()
+            : -1;
+    return direct = ((long) base << 32) | code.params().size();
+  }
+
+  public int directBase(Code code) {
+    return (int) (direct(code) >> 32);
+  }
+
+  public int arity(Code code) {
+    return (int) direct(code);
+  }
+
+  /** Specialized code that is ready to run, without counting a call or compiling anything. */
+  public OptimizedCode ready() {
+    return speculative;
+  }
+
   public OptimizedCode optimized(Code code, Object[] regs, boolean eager) {
     if (unoptimizable) return null;
     var ready = speculative;
@@ -79,6 +108,15 @@ public final class CompiledBody {
     synchronized (this) {
       if (generic == null && !unoptimizable) generic = build(code, 0, new BitSet());
       return generic;
+    }
+  }
+
+  /** Specialized code now, for a long loop in generic code. Null if there is none to be had. */
+  public OptimizedCode hot(Code code, Object[] regs) {
+    if (unoptimizable || settled) return null;
+    synchronized (this) {
+      if (speculative == null && !settled) speculate(code, regs);
+      return speculative;
     }
   }
 

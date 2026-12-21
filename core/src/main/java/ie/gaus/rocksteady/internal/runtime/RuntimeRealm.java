@@ -104,7 +104,6 @@ public final class RuntimeRealm {
   private final ExecutionMode execution;
   public long compiledCalls, cacheHits;
   long optimizedRuns, deoptimizations, exits;
-  public final LinkedHashMap<List<String>, List<String>> shapes = new LinkedHashMap<>();
 
   public long propertyCacheHits() {
     check();
@@ -1285,6 +1284,7 @@ public final class RuntimeRealm {
     BindingCell evalCell = new BindingCell(false, evalFunction);
     evalCell.intrinsic = evalCell.variable = true;
     globals.cells.put("eval", evalCell);
+    bindingsChanged();
     globalObject.properties.put("eval", evalCell);
     globalObject.setAttributes("eval", PropertyAttributes.METHOD);
     bind("globalThis", globalObject);
@@ -1532,6 +1532,7 @@ public final class RuntimeRealm {
   private void installGlobal(String name, Object value) {
     var binding = new BindingCell(true, value);
     globals.cells.put(name, binding);
+    bindingsChanged();
     globalObject.putOwn(name, binding);
     globalObject.setAttributes(name, PropertyAttributes.FIXED);
   }
@@ -1583,6 +1584,7 @@ public final class RuntimeRealm {
     BindingCell cell = new BindingCell(false, new HostNamespace(Map.copyOf(entries)));
     cell.variable = true;
     if (globals.cells.putIfAbsent(name, cell) != null) throw new IllegalArgumentException(name);
+    bindingsChanged();
     globalObject.properties.put(name, cell);
   }
 
@@ -1597,6 +1599,7 @@ public final class RuntimeRealm {
     cell.intrinsic = cell.variable = intrinsic;
     if (intrinsic) globalObject.setAttributes(name, PropertyAttributes.METHOD);
     if (globals.cells.putIfAbsent(name, cell) != null) throw new IllegalArgumentException(name);
+    bindingsChanged();
     globalObject.properties.put(name, globals.cells.get(name));
   }
 
@@ -1649,7 +1652,9 @@ public final class RuntimeRealm {
     boolean instantiateVars =
         (parameterBody || f.pc == 1 && instruction.right() == 0) && !f.code.vars().isEmpty();
     if (bindings.isEmpty() && !instantiateVars) return;
+    // Bindings added to an environment that already exists can shadow cached lookups.
     if (f.pc != 1) f.env = new Environment(f.env);
+    else bindingsChanged();
     boolean global = f.env.cells == globals.cells;
     for (var entry : bindings.entrySet()) {
       String name = entry.getKey();
@@ -2032,6 +2037,8 @@ public final class RuntimeRealm {
     f.pc = 0;
     f.result = UNDEFINED;
     f.env = f.callee.outer;
+    f.typedArgs = 0;
+    f.typedReturn = f.numeric = false;
   }
 
   private NumericCompiler linkedNumeric(Object function, int arity, Object x, Object y) {
@@ -2304,15 +2311,8 @@ public final class RuntimeRealm {
     called.nesting = f.nesting + 1;
     called.program = CompiledBody.baseline(called.code);
     if (trace != null) trace.active = called;
-    if (called.opt.run(this, called)) optimizedRuns++;
-    else called.opt = null;
-    if (called.child != null || called.pc != called.code.instructions().size()) {
-      f.child = called;
-      return;
-    }
-    tick();
-    if (trace != null) trace.active = f;
-    if (dest != Frame.DISCARD) f.regs[dest] = called.result;
+    if (finished(f, called, called.opt.run(this, called)) && dest != Frame.DISCARD)
+      f.regs[dest] = called.result;
   }
 
   // Optimized code calls a plain closure without the generic dispatch in invoke. Every other
@@ -2355,6 +2355,127 @@ public final class RuntimeRealm {
       }
     }
     opEVAL(f);
+  }
+
+  // Direct calls from optimized code: enterCall builds the callee's frame, the caller passes
+  // each argument, then beginCall, the callee's own code and endCall or endNumber run it. A null
+  // frame from enterCall means the caller takes the general CALL path, which has not charged a
+  // step yet.
+  public Frame enterCall(Frame f, Object fn, int pc, int dest) {
+    if (!(fn instanceof Closure c)
+        || c.owner != this
+        || !c.attempted
+        || c.compiled != null
+        || c.classConstructor
+        || shadowPrototype != null
+        || f.nesting >= DIRECT_NESTING
+        || f.depth >= 4096) return null;
+    Code code = c.code;
+    int base = code.methods().directBase(code);
+    if (base < 0) return null;
+    f.pc = pc;
+    tick();
+    f.pc = pc + 1;
+    Frame called = new Frame(code, c.outer, dest);
+    int arity = code.methods().arity(code);
+    // Generic code may be compiled only once the arguments are in place, since speculation
+    // looks at them. Specialized code that already exists can take numbers unboxed.
+    var ready = execution == ExecutionMode.BASELINE ? null : code.methods().ready();
+    called.opt = ready;
+    Object[] regs = called.regs;
+    for (int k = base; k < base + arity; k++) regs[k] = UNDEFINED;
+    if (ready == null || ready.readsEmpty) Arrays.fill(regs, base + arity, regs.length, EMPTY);
+    if (code.arrow()) {
+      called.receiver = c.lexicalThis;
+      called.newTarget = c.lexicalTarget;
+    } else called.newTarget = UNDEFINED;
+    called.callee = c;
+    return called;
+  }
+
+  public void receiver(Frame called, Object value) {
+    if (!called.code.arrow()) called.receiver = value;
+  }
+
+  public void argument(Frame called, int k, Object value) {
+    var methods = called.code.methods();
+    if (k < methods.arity(called.code)) called.regs[methods.directBase(called.code) + k] = value;
+  }
+
+  public void numberArgument(Frame called, int k, double value) {
+    if (k >= called.code.methods().arity(called.code)) return;
+    if (called.opt != null && called.opt.typedParam(k)) {
+      called.typedArgs |= 1 << k;
+      switch (k) {
+        case 0 -> called.d0 = value;
+        case 1 -> called.d1 = value;
+        case 2 -> called.d2 = value;
+        default -> called.d3 = value;
+      }
+    } else
+      called.regs[called.code.methods().directBase(called.code) + k] = Values.boxedNumber(value);
+  }
+
+  // Anything other than the optimized code's own entry reads parameters from registers.
+  private static void boxArguments(Frame called) {
+    int typed = called.typedArgs;
+    if (typed == 0) return;
+    called.typedArgs = 0;
+    int base = called.code.methods().directBase(called.code);
+    double[] values = {called.d0, called.d1, called.d2, called.d3};
+    for (int k = 0; k < 4; k++)
+      if ((typed & (1 << k)) != 0) called.regs[base + k] = Values.boxedNumber(values[k]);
+  }
+
+  // The caller runs the callee's code itself, through a call site that can inline it. A null
+  // result means the callee could not be optimized and is now the caller's child frame.
+  public OptimizedCode beginCall(Frame f, Frame called, boolean number) {
+    if (called.opt == null) called.opt = optimized(called.code, called.regs);
+    called.caller = f;
+    if (called.opt == null) {
+      f.child = called;
+      return null;
+    }
+    called.depth = f.depth + 1;
+    called.nesting = f.nesting + 1;
+    called.program = CompiledBody.baseline(called.code);
+    called.typedReturn = number;
+    if (trace != null) trace.active = called;
+    return called.opt;
+  }
+
+  // After the callee's code ran or refused to start. Anything but a completed call leaves the
+  // callee as the caller's child frame for the trampoline.
+  private boolean finished(Frame f, Frame called, boolean ran) {
+    if (ran) optimizedRuns++;
+    else called.opt = null;
+    boxArguments(called);
+    if (called.child != null || called.pc != called.code.instructions().size()) {
+      called.typedReturn = false;
+      f.child = called;
+      return false;
+    }
+    tick();
+    if (trace != null) trace.active = f;
+    return true;
+  }
+
+  public void endCall(Frame f, Frame called, boolean ran, int dest) {
+    if (finished(f, called, ran)) f.regs[dest] = called.result;
+  }
+
+  // As endCall, for a caller that keeps the result unboxed. Anything but a completed call with
+  // a number result sets f.missed, and the caller then takes its general path.
+  public double endNumber(Frame f, Frame called, boolean ran, int dest) {
+    if (!finished(f, called, ran)) {
+      f.missed = true;
+      return 0;
+    }
+    if (called.numeric) return called.dresult;
+    if (called.result instanceof Double d) return d;
+    f.regs[dest] = called.result;
+    f.missed = true;
+    return 0;
   }
 
   public boolean unwind(Frame f, Object returned, GuestException error) {
@@ -2756,8 +2877,10 @@ public final class RuntimeRealm {
 
   public void opENTER(Frame f) {
     Instruction i = next(f);
-    if (i.left() < 0) f.env = new Environment(f.env, objectScope(box(f.regs[i.right()])));
-    else enter(f, i);
+    if (i.left() < 0) {
+      f.env = new Environment(f.env, objectScope(box(f.regs[i.right()])));
+      f.env.dynamic = true;
+    } else enter(f, i);
   }
 
   public void opREGEXP(Frame f) {
@@ -2900,6 +3023,61 @@ public final class RuntimeRealm {
           "ReferenceError",
           "Unknown " + data + " at offset " + i.offset(),
           GuestException.Origin.UNBOUND_READ);
+  }
+
+  // Bumped whenever an environment that code may already have searched gains or loses a
+  // binding. A cached lookup is valid while the epoch and the starting environment match.
+  private long bindingEpoch;
+
+  public void bindingsChanged() {
+    bindingEpoch++;
+  }
+
+  private static final class NameHit {
+    Environment env;
+    BindingCell cell;
+    long epoch;
+    int misses;
+  }
+
+  // GET from optimized code. A closure caches the binding each site found, so later calls
+  // from the same scope skip the search. The cache lives on the closure, so it never keeps
+  // another realm alive through shared code.
+  public void cachedGet(Frame f, int site, int sites) {
+    Closure c = f.callee;
+    Object[] cache = c == null ? null : c.names;
+    if (cache != null && cache[site] instanceof NameHit hit) {
+      if (hit.env == f.env && hit.epoch == bindingEpoch) {
+        Object value = hit.cell.value;
+        if (value != EMPTY && !(value instanceof LazyBinding)) {
+          tick();
+          f.regs[f.code.instructions().get(f.pc++).dest()] = value;
+          return;
+        }
+      } else if (++hit.misses > 8) {
+        opGET(f);
+        return;
+      }
+    }
+    var i = f.code.instructions().get(f.pc);
+    opGET(f);
+    if (c == null) return;
+    // Only bindings found in ordinary environments; global object properties and object
+    // scopes can change without an environment changing.
+    String name = (String) i.data();
+    for (Environment e = f.env; e != null; e = e.parent) {
+      if (e.dynamic) return;
+      BindingCell cell = e.cells.get(name);
+      if (cell == null) continue;
+      if (cell.getClass() != BindingCell.class) return;
+      if (c.names == null) c.names = new Object[sites];
+      NameHit hit = c.names[site] instanceof NameHit old ? old : new NameHit();
+      hit.env = f.env;
+      hit.cell = cell;
+      hit.epoch = bindingEpoch;
+      c.names[site] = hit;
+      return;
+    }
   }
 
   public void opRESOLVE(Frame f) {
@@ -3063,7 +3241,6 @@ public final class RuntimeRealm {
     var data = i.data();
     var r = f.regs;
 
-    if (r[a] instanceof Literal obj) obj.invalidate();
     if (data instanceof Integer slot) data = propertyKey(r[slot]);
     var props = ((JsObject) r[a]).properties;
     PropertyAccessor prior =
@@ -3578,6 +3755,7 @@ public final class RuntimeRealm {
         return;
       }
       globals.cells.remove(data);
+      bindingsChanged();
       globalObject.remove(data);
       r[d] = true;
       return;
@@ -3614,7 +3792,10 @@ public final class RuntimeRealm {
               && !c.intrinsic) {
         throw new GuestException("TypeError", "Cannot delete property");
       } else {
-        if (target == globalObject) globals.cells.remove(key);
+        if (target == globalObject) {
+          globals.cells.remove(key);
+          bindingsChanged();
+        }
         target.remove(key);
         r[d] = true;
       }
@@ -3725,6 +3906,15 @@ public final class RuntimeRealm {
     f.loops = 0;
     var code = optimized(f.code, f.regs);
     if (code != null && code.enters(f.pc)) f.opt = code;
+  }
+
+  // Generic optimized code at a loop header with every live register in the frame.
+  public boolean loopHot(Frame f) {
+    if (f.active != null || f.yieldSlot >= 0) return false;
+    var code = f.code.methods().hot(f.code, f.regs);
+    if (code == null || code == f.opt || !code.enters(f.pc)) return false;
+    f.opt = code;
+    return true;
   }
 
   private static boolean canTailCall(Frame f) {

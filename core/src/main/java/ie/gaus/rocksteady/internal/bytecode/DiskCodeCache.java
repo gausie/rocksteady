@@ -69,7 +69,7 @@ public final class DiskCodeCache {
     if (id.length > LIMIT) return generate.get();
     CRC32C crc = new CRC32C();
     crc.update(id);
-    Path file = dir.resolve((crc.getValue() & 1023) + ".bin");
+    Path file = dir.resolve((crc.getValue() & 4095) + ".bin");
     int header = 8 + id.length;
     try {
       if (Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)

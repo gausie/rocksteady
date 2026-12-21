@@ -121,6 +121,8 @@ public final class Functions {
     final Environment outer;
     NumericCompiler compiled;
     Frame idleCall;
+    // Name lookups from optimized code, by site. See RuntimeRealm.cachedGet.
+    Object[] names;
     boolean attempted;
     int calls;
 

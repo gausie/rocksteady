@@ -9,6 +9,8 @@ public final class Environment {
   public Set<String> imports = Set.of();
   final Environment parent;
   public final Map<String, BindingCell> cells;
+  // Bindings come from an object, so they can change without any environment changing.
+  boolean dynamic;
 
   public Environment(Environment parent) {
     this(parent, new HashMap<>());

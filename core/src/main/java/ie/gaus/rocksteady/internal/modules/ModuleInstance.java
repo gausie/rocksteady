@@ -68,6 +68,7 @@ public final class ModuleInstance {
                 (cell == null ? "Unresolved" : "Ambiguous") + " export " + ref.name(),
                 GuestException.Origin.LINKAGE);
           env.cells.put(local, cell);
+          realm.bindingsChanged();
         });
     Set<String> names = new HashSet<>(source.exports().keySet());
     if (!stars.isEmpty()) collectNames(names, new HashSet<>());

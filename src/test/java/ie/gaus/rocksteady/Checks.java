@@ -40,7 +40,7 @@ public class Checks {
           eq(
               true,
               args[3].equals("hit")
-                  ? realm.runtime.diskCacheHits() > 0
+                  ? realm.runtime.diskCacheHits() > 0 && realm.runtime.diskCacheMisses() == 0
                   : realm.runtime.diskCacheMisses() > 0);
         }
       }
@@ -1625,10 +1625,19 @@ public class Checks {
     Path cache = dir.resolve("cache"), file = dir.resolve("input.ts");
     try {
       System.setProperty("rocksteady.cacheDir", cache.toString());
-      Files.writeString(file, "function price(x:number){return x*3;} price(4);");
+      // A loop around a call: the cached form must restore every resume point.
+      Files.writeString(
+          file,
+          "function step(i:number){return i+1;}"
+              + " function price(x:number){let t=0;for(let i=0;i<x;i++)t=t+step(i);return t+2;}"
+              + " price(4);");
       freshFile(file, cache, "12", "miss");
       freshFile(file, cache, "12", "hit");
-      Files.writeString(file, "function price(x:number){return x*5;} price(4);");
+      Files.writeString(
+          file,
+          "function step(i:number){return i+1;}"
+              + " function price(x:number){let t=0;for(let i=0;i<x;i++)t=t+step(i);return t*2;}"
+              + " price(4);");
       freshFile(file, cache, "20", "miss");
       if (Files.isDirectory(cache)) {
         try (var entries = Files.list(cache)) {

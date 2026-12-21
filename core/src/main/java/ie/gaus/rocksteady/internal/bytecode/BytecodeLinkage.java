@@ -102,6 +102,24 @@ final class BytecodeLinkage {
             MethodTypeDesc.of(CD_void, FRAME, CD_int, CD_int));
     static final Target CALL_OPTIMIZED =
         new Target(Opcode.INVOKEVIRTUAL, REALM, "callOptimized", OP);
+    static final Target ENTER_CALL = realm("enterCall", FRAME, FRAME, CD_Object, CD_int, CD_int);
+    static final Target LOOP_HOT = realm("loopHot", CD_boolean, FRAME);
+    static final Target CACHED_GET = realm("cachedGet", CD_void, FRAME, CD_int, CD_int);
+    static final Target RECEIVER = realm("receiver", CD_void, FRAME, CD_Object);
+    static final Target ARGUMENT = realm("argument", CD_void, FRAME, CD_int, CD_Object);
+    static final Target NUMBER_ARGUMENT =
+        realm("numberArgument", CD_void, FRAME, CD_int, CD_double);
+    static final ClassDesc CODE = descriptor(OptimizedCode.class);
+    static final Target BEGIN_CALL = realm("beginCall", CODE, FRAME, FRAME, CD_boolean);
+    static final Target END_CALL = realm("endCall", CD_void, FRAME, FRAME, CD_boolean, CD_int);
+    static final Target END_NUMBER =
+        realm("endNumber", CD_double, FRAME, FRAME, CD_boolean, CD_int);
+    static final DirectMethodHandleDesc LINK_CALL =
+        MethodHandleDesc.ofMethod(
+            DirectMethodHandleDesc.Kind.STATIC,
+            CODE,
+            "link",
+            MethodTypeDesc.of(CD_CallSite, CD_MethodHandles_Lookup, CD_String, CD_MethodType));
     static final Target EXIT = support("exit", CD_void, REALM, FRAME, CD_int);
     static final Target FINISH = support("finish", CD_void, FRAME);
     static final Target DEOPTIMIZE = support("deoptimize", CD_void, REALM, FRAME, CD_int, CD_int);
@@ -125,6 +143,10 @@ final class BytecodeLinkage {
     static final Target SHL = support("shl", CD_double, CD_double, CD_double);
     static final Target SAR = support("sar", CD_double, CD_double, CD_double);
     static final Target SHR = support("shr", CD_double, CD_double, CD_double);
+
+    private static Target realm(String name, ClassDesc result, ClassDesc... params) {
+      return new Target(Opcode.INVOKEVIRTUAL, REALM, name, MethodTypeDesc.of(result, params));
+    }
 
     private static Target support(String name, ClassDesc result, ClassDesc... params) {
       return new Target(Opcode.INVOKESTATIC, SUPPORT, name, MethodTypeDesc.of(result, params));

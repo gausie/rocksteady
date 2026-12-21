@@ -19,7 +19,6 @@ import ie.gaus.rocksteady.internal.binary.BinaryData;
 import ie.gaus.rocksteady.internal.objects.JsObject;
 import ie.gaus.rocksteady.internal.objects.PropertyAccessor;
 import ie.gaus.rocksteady.internal.objects.PropertyAttributes;
-import ie.gaus.rocksteady.internal.objects.PropertyCache.Literal;
 import ie.gaus.rocksteady.internal.objects.Symbol;
 import ie.gaus.rocksteady.internal.runtime.Frame;
 import ie.gaus.rocksteady.internal.runtime.Functions.Builtin;
@@ -499,7 +498,6 @@ public final class ArrayBuiltins {
       }
       String key = Values.integerString(--length);
       Object last = realm.read(source, key);
-      if (source instanceof Literal obj) obj.invalidate();
       realm.removeIndex(source, length);
       ObjectBuiltins.assign(realm, source, "length", (double) length);
       return last;

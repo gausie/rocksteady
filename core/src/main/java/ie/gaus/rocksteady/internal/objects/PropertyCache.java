@@ -8,10 +8,37 @@ import ie.gaus.rocksteady.internal.runtime.Values;
 import java.lang.invoke.*;
 import java.util.*;
 
-// Only literal objects participate. A shape describes ordered own string keys.
-// The per-site cache retains no object, property value or realm.
+// Plain objects keep their own properties in shaped slots. A site remembers the slot of its
+// key for the last shape it saw. The per-site cache retains no object, property value or realm.
 public final class PropertyCache {
-  public record Layout(List<String> keys, Object[] values) {
+  public static final class Layout {
+    private final List<String> keys;
+    private final Object[] values;
+    private Shape shape;
+    private boolean unshaped;
+
+    public Layout(List<String> keys, Object[] values) {
+      this.keys = keys;
+      this.values = values;
+    }
+
+    public List<String> keys() {
+      return keys;
+    }
+
+    public Object[] values() {
+      return values;
+    }
+
+    // Racing threads compute the same shape.
+    Shape shape() {
+      Shape s = shape;
+      if (s != null || unshaped) return s;
+      s = Shape.of(keys);
+      if (s == null) unshaped = true;
+      return shape = s;
+    }
+
     public Literal instantiate(RuntimeRealm realm) {
       realm.charge(2 * keys.size());
       return new Literal(realm, this);
@@ -130,65 +157,91 @@ public final class PropertyCache {
     }
   }
 
-  private record Hit(List<String> keys, String key, int slot) {}
+  // Generated classes, and so their sites, are shared by code with the same instructions but
+  // different property names, so a hit names its key.
+  private record Hit(Shape shape, String key, int slot) {}
 
+  /** An object from a literal. Its own properties are shaped from the start. */
   public static final class Literal extends JsObject {
-    private static final List<String> ITERATION_KEYS = List.of("value", "done");
+    private static final Layout ITERATION = new Layout(List.of("value", "done"), new Object[0]);
 
     // Iterator results have the same two own data properties until the guest mutates them.
     public static Literal iteration(RuntimeRealm owner, Object value, boolean done) {
-      return new Literal(owner, new Layout(ITERATION_KEYS, new Object[] {value, done}));
-    }
-
-    Layout layout;
-    int reads;
-
-    public void invalidate() {
-      layout = null;
-      reads = 0;
+      return new Literal(owner, ITERATION, new Object[] {value, done});
     }
 
     public Literal(RuntimeRealm owner) {
-      super(owner, owner.objectPrototype);
+      super(owner, owner.objectPrototype, new ShapedMap());
     }
 
     private Literal(RuntimeRealm owner, Layout initial) {
-      super(owner, owner.objectPrototype, new Fields(initial));
+      this(owner, initial, initial.values);
     }
 
-    Layout layout() {
-      if (properties instanceof Fields fields && fields.initial != null) return fields.initial;
-      if (layout != null) return layout;
-      // A single lookup costs less than materializing the ordered slots.
-      if (properties.size() > 16 || reads > 2) return null;
-      if (reads++ < 2) return null;
-      List<String> names = new ArrayList<>();
-      for (Object k : properties.keySet()) {
-        if (!(k instanceof String name) || name.length() > 128) return null;
-        names.add(name);
-      }
-      var keys = owner.shapes.computeIfAbsent(List.copyOf(names), x -> x);
-      if (owner.shapes.size() > 256) owner.shapes.pollFirstEntry();
-      return layout = new Layout(keys, properties.values().toArray());
+    private Literal(RuntimeRealm owner, Layout initial, Object[] values) {
+      super(
+          owner,
+          owner.objectPrototype,
+          initial.shape() != null
+              ? new ShapedMap(initial.shape(), values)
+              : new Fields(new Layout(initial.keys, values)));
     }
+  }
 
-    @Override
-    public void write(Object key, Object value) {
-      invalidate();
-      super.write(key, value);
-    }
+  // Ordinary objects whose own properties are plain data in shaped slots. Other kinds of
+  // object can intercept reads and writes.
+  private static ShapedMap shaped(Object receiver) {
+    return receiver instanceof JsObject obj
+            && (obj instanceof Literal || obj.getClass() == JsObject.class)
+            && obj.properties instanceof ShapedMap map
+            && map.shape != null
+        ? map
+        : null;
+  }
 
-    @Override
-    public void remove(Object key) {
-      invalidate();
-      super.remove(key);
-    }
+  private static boolean plain(Object value) {
+    return !(value instanceof PropertyAccessor || value instanceof BindingCell);
   }
 
   public static CallSite linkRead(MethodHandles.Lookup ignored, String name, MethodType type)
       throws ReflectiveOperationException {
+    if (name.startsWith("write")) {
+      var target = MethodHandles.lookup().findVirtual(WriteSite.class, "write", type);
+      return new ConstantCallSite(target.bindTo(new WriteSite()));
+    }
     var target = MethodHandles.lookup().findVirtual(ReadSite.class, "read", type);
     return new ConstantCallSite(target.bindTo(new ReadSite()));
+  }
+
+  // An assignment to an existing own data property that every attribute allows.
+  private static final class WriteSite {
+    private volatile Hit last;
+
+    void write(RuntimeRealm realm, Frame f) {
+      var i = f.code.instructions().get(f.pc);
+      if (i.dest() == 0 && i.data() instanceof String key) {
+        Object receiver = f.regs[i.left()];
+        ShapedMap map = shaped(receiver);
+        if (map != null && ((JsObject) receiver).flags == null) {
+          Shape shape = map.shape;
+          Hit hit = last;
+          int slot;
+          if (hit != null && hit.shape == shape && hit.key.equals(key)) {
+            slot = hit.slot;
+            realm.cacheHits++;
+          } else {
+            slot = shape.index(key);
+            last = new Hit(shape, key, slot);
+          }
+          if (slot >= 0 && plain(map.slots[slot])) {
+            realm.next(f);
+            map.setSlot(slot, f.regs[i.right()]);
+            return;
+          }
+        }
+      }
+      realm.opPUT(f);
+    }
   }
 
   private static final class SmallKeys {
@@ -247,23 +300,23 @@ public final class PropertyCache {
           return;
         }
       }
-      if (i.data() instanceof String key && receiver instanceof Literal obj) {
-        Layout layout = obj.layout();
-        if (layout != null) {
+      if (i.data() instanceof String key && i.right() == 0) {
+        ShapedMap map = shaped(receiver);
+        if (map != null) {
+          Shape shape = map.shape;
           Hit hit = last;
           int slot;
-          if (hit != null && hit.keys == layout.keys && hit.key.equals(key)) {
+          if (hit != null && hit.shape == shape && hit.key.equals(key)) {
             slot = hit.slot;
             realm.cacheHits++;
           } else {
-            slot = layout.keys.indexOf(key);
-            if (slot >= 0) last = new Hit(layout.keys, key, slot);
+            slot = shape.index(key);
+            last = new Hit(shape, key, slot);
           }
-          if (slot >= 0
-              && !(layout.values[slot] instanceof PropertyAccessor
-                  || layout.values[slot] instanceof BindingCell)) {
+          Object value;
+          if (slot >= 0 && plain(value = map.slots[slot])) {
             realm.next(f);
-            f.regs[i.dest()] = layout.values[slot];
+            f.regs[i.dest()] = value;
             return;
           }
         }

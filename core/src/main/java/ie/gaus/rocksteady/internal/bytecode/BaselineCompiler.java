@@ -38,7 +38,7 @@ public final class BaselineCompiler {
 
   // Follow the result through the moves and forward jumps at conditional
   // and logical expression joins. No other observable work may follow.
-  private static boolean returnsCall(List<Instructions.Instruction> code, int pc, int result) {
+  static boolean returnsCall(List<Instructions.Instruction> code, int pc, int result) {
     while (pc < code.size()) {
       var next = code.get(pc);
       switch (next.op()) {

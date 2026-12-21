@@ -1,0 +1,182 @@
+package ie.gaus.rocksteady.internal.objects;
+
+import java.util.*;
+
+/**
+ * Own properties of an ordinary object: values in slots, keys in a shared {@link Shape}. A key the
+ * shape cannot hold, or any removal, moves the properties to an ordinary hash table for good.
+ * Iteration follows insertion order either way.
+ */
+public final class ShapedMap extends AbstractMap<Object, Object> {
+  // Null once the properties live in the table instead.
+  Shape shape;
+  Object[] slots;
+  // Literals start with their compiled values. Copy them before the first write.
+  private boolean shared;
+  private LinkedHashMap<Object, Object> table;
+
+  public ShapedMap() {
+    shape = Shape.ROOT;
+    slots = EMPTY;
+  }
+
+  ShapedMap(Shape shape, Object[] values) {
+    this.shape = shape;
+    this.slots = values;
+    shared = true;
+  }
+
+  private static final Object[] EMPTY = new Object[0];
+
+  public Shape shape() {
+    return shape;
+  }
+
+  /** The value in a slot of the current shape. */
+  public Object slot(int index) {
+    return slots[index];
+  }
+
+  public void setSlot(int index, Object value) {
+    if (shared) unshare();
+    slots[index] = value;
+  }
+
+  private void unshare() {
+    slots = slots.clone();
+    shared = false;
+  }
+
+  private LinkedHashMap<Object, Object> table() {
+    if (table == null) {
+      var keys = shape.keys;
+      table = LinkedHashMap.newLinkedHashMap(Math.max(8, keys.length * 2));
+      for (int i = 0; i < keys.length; i++) table.put(keys[i], slots[i]);
+      shape = null;
+      slots = null;
+    }
+    return table;
+  }
+
+  @Override
+  public int size() {
+    return table != null ? table.size() : shape.keys.length;
+  }
+
+  @Override
+  public Object get(Object key) {
+    if (table != null) return table.get(key);
+    int i = shape.index(key);
+    return i < 0 ? null : slots[i];
+  }
+
+  @Override
+  public boolean containsKey(Object key) {
+    return table != null ? table.containsKey(key) : shape.index(key) >= 0;
+  }
+
+  @Override
+  public Object put(Object key, Object value) {
+    if (table != null) return table.put(key, value);
+    int i = shape.index(key);
+    if (i >= 0) {
+      if (shared) unshare();
+      Object old = slots[i];
+      slots[i] = value;
+      return old;
+    }
+    Shape next = key instanceof String name ? shape.with(name) : null;
+    if (next == null) return table().put(key, value);
+    int size = shape.keys.length;
+    if (shared || size == slots.length) {
+      slots = Arrays.copyOf(slots, Math.max(4, size * 2));
+      shared = false;
+    }
+    slots[size] = value;
+    shape = next;
+    return null;
+  }
+
+  @Override
+  public Object remove(Object key) {
+    if (table == null && shape.index(key) < 0) return null;
+    return table().remove(key);
+  }
+
+  @Override
+  public void clear() {
+    table = null;
+    shape = Shape.ROOT;
+    slots = EMPTY;
+    shared = false;
+  }
+
+  @Override
+  public Set<Entry<Object, Object>> entrySet() {
+    if (table != null) return table.entrySet();
+    return new AbstractSet<>() {
+      @Override
+      public int size() {
+        return ShapedMap.this.size();
+      }
+
+      @Override
+      public Iterator<Entry<Object, Object>> iterator() {
+        if (table != null) return table.entrySet().iterator();
+        // The shape cannot change underneath: a new key makes a new shape.
+        String[] keys = shape.keys;
+        return new Iterator<>() {
+          int next;
+          String last;
+
+          @Override
+          public boolean hasNext() {
+            return next < keys.length;
+          }
+
+          @Override
+          public Entry<Object, Object> next() {
+            if (next >= keys.length) throw new NoSuchElementException();
+            String key = keys[next++];
+            last = key;
+            return new Entry<>() {
+              @Override
+              public Object getKey() {
+                return key;
+              }
+
+              @Override
+              public Object getValue() {
+                return ShapedMap.this.get(key);
+              }
+
+              @Override
+              public Object setValue(Object value) {
+                return ShapedMap.this.put(key, value);
+              }
+
+              @Override
+              public boolean equals(Object o) {
+                return o instanceof Entry<?, ?> e
+                    && key.equals(e.getKey())
+                    && Objects.equals(getValue(), e.getValue());
+              }
+
+              @Override
+              public int hashCode() {
+                return key.hashCode() ^ Objects.hashCode(getValue());
+              }
+            };
+          }
+
+          @Override
+          public void remove() {
+            if (last == null) throw new IllegalStateException();
+            ShapedMap.this.remove(last);
+            last = null;
+          }
+        };
+      }
+    };
+  }
+}
