@@ -40,6 +40,7 @@ final class OptimizedChecks {
     framelessStops();
     framelessHandovers();
     framelessNumbers();
+    framelessColdPaths();
   }
 
   // Runs a script in each mode and checks it gives the expected value every time.
@@ -1578,5 +1579,115 @@ final class OptimizedChecks {
         }
         out.join('|');
         """);
+  }
+
+  // What frameless code does when a guess fails is in separate methods of the generated class:
+  // deoptimizing, handing over to a frame, adopting a suspended callee, a built-in the site
+  // calls itself, and the last block that also pays for the return. Each at several depths.
+  private static void framelessColdPaths() {
+    String source =
+        """
+        function grow(x, n, k) { return n === 0 ? x : grow(n === k ? String(x) : x, n - 1, k) + 1; }
+        function twice(o, n) { return n === 0 ? o.v : twice(o, n - 1) * 2; }
+        function shut(n, k) { if (n === 0) return 0; if (n === k) { const f = () => n; return f() + shut(n - 1, k); } return n + shut(n - 1, k); }
+        function gen(n, k) { if (n === 0) return 0; if (n === k) { let s = 0; for (const v of [1, 2]) s += v; return s + gen(n - 1, k); } return 1 + gen(n - 1, k); }
+        function same(a, b, n) { return n === 0 ? (a === b) + '' + (a !== b) : same(a, b, n - 1); }
+        function abs(x, n) { return n === 0 ? Math.abs(x) : abs(x, n - 1) + Math.abs(-1); }
+        var o = { v: 3 };
+        """;
+    recursion(
+        "7|96|21|6|truefalse|truefalse|falsetrue|6|7|x|21|6|1111111|2|21|8|1111111|24|21|8|1111111|384|21|8|2501|3126250|2502|2.1430172143725346e+301|falsetrue|falsetrue|falsetrue|truefalse|truefalse|8|m-2m-1m-1m-1|TypeError",
+        source
+            + """
+            var out;
+            for (var i = 0; i < 200; i++)
+              out = [grow(1, 6, -1), twice(o, 5), shut(6, -1), gen(6, -1), same(o, o, 3), same('a', 'a', 2), same(1, '1', 2), abs(-2, 4)];
+            for (var k of [0, 1, 3, 6])
+              out.push(grow(1, 6, k), twice({ v: k === 0 ? 'x' : String(k) }, k), shut(6, k), gen(6, k));
+            out.push(String(grow(1, 2500, 1200)).length, shut(2500, 2000), gen(2500, 1700), twice({ v: '2' }, 1000));
+            out.push(same(o, { v: 3 }, 3), same(null, undefined, 4), same(NaN, NaN, 1), same(-0, 0, 2), same(1n, 1n, 2), abs('-5', 3));
+            Math.abs = function (x) { return 'm' + x; };
+            out.push(abs(-2, 3));
+            Math.abs = 4;
+            try { abs(1, 3); } catch (e) { out.push(e.constructor.name); }
+            out.map(String).join('|');
+            """);
+    // A stop lands on the same step whichever of those paths it is in.
+    String work =
+        source
+            + """
+            function work() {
+              let r = 0;
+              for (let i = 0; ; i++) {
+                const k = i % 5;
+                r = r + grow(1, 6, k) + shut(5, k) + gen(4, k) + twice({ v: k === 2 ? '2' : 2 }, 3) + abs(-k, 2) + same(o, k === 1 ? o : null, 2);
+                mark(i, String(r).length);
+              }
+            }
+            for (let i = 0; i < 150; i++) { grow(1, 6, -1); shut(5, -1); gen(4, -1); twice(o, 3); abs(-1, 2); same(o, o, 2); }
+            """;
+    boolean[] inside = {false};
+    for (int budget = 200_000; budget < 200_120; budget++) {
+      int limit = budget;
+      var stops =
+          each(
+              mode -> {
+                var marks = new ArrayList<Object>();
+                var realm = Realm.builder().budget(limit, 5).execution(mode).captureStack().build();
+                realm.function(
+                    "mark", (context, args) -> marks.add(args.get(0) + ":" + args.get(1)));
+                realm.run(Engine.compile(work, "cold.js"));
+                frameless(mode, realm);
+                try {
+                  realm.run(Engine.compile("work()"));
+                  throw new AssertionError("Missing Cancelled");
+                } catch (JsException e) {
+                  eq("Cancelled", e.kind().jsName());
+                  marks.add(e.frames());
+                }
+                return marks;
+              });
+      if (((List<?>) stops.getFirst().getLast()).size() > 4) inside[0] = true;
+    }
+    eq(true, inside[0]);
+    // Stacks through calls that handed over or deoptimized part way down.
+    String stacks =
+        """
+        function deep(n, k, what) {
+          if (n === 0) return what === 'throw' ? fail() : what === 'here' ? here() : new Error('made').stack;
+          if (n === k) (() => 1)();
+          return deep(n === k + 1 ? String(n - 1) * 1 : n - 1, k, what) + '';
+        }
+        function fail() { throw new TypeError('thrown'); }
+        """;
+    each(
+        mode -> {
+          var traces = new ArrayList<Object>();
+          var realm = Realm.builder().budget(10_000_000).execution(mode).captureStack().build();
+          realm.function(
+              "here",
+              (context, args) -> {
+                traces.add(context.stackTrace());
+                return "seen";
+              });
+          realm.run(Engine.compile(stacks, "cold.js"));
+          Object deep = realm.run(Engine.compile("deep"));
+          for (int i = 0; i < 100; i++) realm.call(deep, 5, -1, "here");
+          traces.clear();
+          for (int k : new int[] {-1, 0, 2, 4}) {
+            realm.call(deep, 6, k, "here");
+            traces.add(realm.call(deep, 6, k, "stack"));
+            try {
+              realm.call(deep, 6, k, "throw");
+              throw new AssertionError("Expected TypeError");
+            } catch (JsException e) {
+              traces.add(e.frames());
+            }
+          }
+          frameless(mode, realm);
+          eq(7, ((List<?>) traces.getFirst()).size());
+          eq(7, ((List<?>) traces.get(2)).size());
+          return traces;
+        });
   }
 }

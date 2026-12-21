@@ -27,8 +27,9 @@ public final class OptimizedCode {
   // If not, a direct call need not mark its locals uninitialized.
   public final boolean readsEmpty;
 
-  // The frameless entry, taking this code, the callee, the realm, the caller, the caller's pc,
-  // depth and nesting, the receiver and one value per parameter. Null if the body has none.
+  // The frameless entry, taking the callee, the realm, the caller, the caller's pc, the call's
+  // depth and nesting, the receiver, this code and one value per parameter. Null if the body has
+  // none.
   private final MethodHandle direct;
   // The same entry taking some parameters as doubles, returning a double, or both. Null if the
   // code expects no numbers there.
@@ -81,7 +82,16 @@ public final class OptimizedCode {
     return new Site(type);
   }
 
-  private static final MethodHandle SAME, RELINK, RUN, FRAMELESS, MISS, BOX, PASS, BOXED;
+  private static final MethodHandle SAME,
+      RELINK,
+      RUN,
+      FRAMELESS,
+      MISS,
+      HOST,
+      NEXT,
+      BOX,
+      PASS,
+      BOXED;
 
   static {
     try {
@@ -119,7 +129,24 @@ public final class OptimizedCode {
           lookup.findVirtual(
               FramelessSite.class,
               "miss",
-              MethodType.methodType(Object.class, Object.class, RuntimeRealm.class));
+              MethodType.methodType(void.class, Object.class, RuntimeRealm.class));
+      HOST =
+          lookup.findStatic(
+              OptimizedCode.class,
+              "host",
+              MethodType.methodType(
+                  Object.class,
+                  Object.class,
+                  RuntimeRealm.class,
+                  Activation.class,
+                  int.class,
+                  int.class,
+                  int.class,
+                  Object.class,
+                  Object.class));
+      NEXT =
+          lookup.findStatic(
+              OptimizedCode.class, "next", MethodType.methodType(int.class, int.class));
       BOX =
           lookup
               .findStatic(
@@ -144,17 +171,44 @@ public final class OptimizedCode {
     return new FramelessSite(type);
   }
 
-  // A call site that runs its last few callees without a frame. It answers DECLINED, before
-  // anything has happened, for a callee the caller must call the usual way.
+  private static int next(int level) {
+    return level + 1;
+  }
+
+  // A built-in taking one argument, called as the caller would call it with a frame.
+  private static Object host(
+      Object fn,
+      RuntimeRealm realm,
+      Activation caller,
+      int pc,
+      int depth,
+      int nesting,
+      Object receiver,
+      Object arg) {
+    return realm.hostCall(caller, fn, receiver, arg, pc);
+  }
+
+  // A call site that runs its last few callees without a frame, or a built-in if it takes one
+  // argument. It answers DECLINED, before anything has happened, for a callee the caller must
+  // call the usual way.
   private static final class FramelessSite extends MutableCallSite {
     private static final int KEPT = 4, RELINKS = 16, MISSES = 1024;
     private final List<OptimizedCode> callees = new ArrayList<>();
-    private final MethodHandle miss;
+    private final MethodHandle miss, decline;
     private int relinks, misses;
 
     FramelessSite(MethodType type) {
       super(type);
-      miss = adapt(fixed(MISS.bindTo(this)));
+      // Doing the built-in here keeps that path out of the caller's code.
+      decline =
+          adapt(
+              type.parameterCount() == FRAMELESS_PREFIX + 1
+                  ? HOST
+                  : MethodHandles.dropArguments(
+                      MethodHandles.constant(Object.class, RuntimeRealm.DECLINED),
+                      0,
+                      type.parameterList()));
+      miss = MethodHandles.foldArguments(decline, fixed(MISS.bindTo(this)));
       setTarget(miss);
     }
 
@@ -186,6 +240,12 @@ public final class OptimizedCode {
       return target.asType(type());
     }
 
+    // An entry of the code, taking the caller's depth and nesting and adding the call.
+    private static MethodHandle own(MethodHandle entry, OptimizedCode code) {
+      entry = MethodHandles.insertArguments(entry, FRAMELESS_PREFIX, code);
+      return MethodHandles.filterArguments(entry, 4, NEXT, NEXT);
+    }
+
     // The typed entry, if the site has a number for every parameter it takes as one.
     private boolean typed(OptimizedCode code) {
       if (code.typed == null || code.typed.type().parameterCount() - 1 != type().parameterCount())
@@ -197,10 +257,10 @@ public final class OptimizedCode {
     }
 
     private MethodHandle call(OptimizedCode code) {
-      if (typed(code)) return adapt(code.typed.bindTo(code));
+      if (typed(code)) return adapt(own(code.typed, code));
       int passed = type().parameterCount() - FRAMELESS_PREFIX;
       int declared = code.direct.type().parameterCount() - FRAMELESS_PREFIX - 1;
-      MethodHandle target = code.direct.bindTo(code);
+      MethodHandle target = own(code.direct, code);
       // Missing arguments are undefined. Extra ones were evaluated and are not passed.
       if (passed < declared) {
         Object[] missing = new Object[declared - passed];
@@ -218,17 +278,12 @@ public final class OptimizedCode {
     }
 
     // Generated classes are shared between realms on different threads.
-    private synchronized Object miss(Object fn, RuntimeRealm realm) {
+    private synchronized void miss(Object fn, RuntimeRealm realm) {
       var code = realm.framelessTarget(fn);
       // A callee already linked got here because the call is too deep for now.
       if (code == null ? ++misses > MISSES : !callees.contains(code) && ++relinks > RELINKS) {
         // Too many callees, or never one that can run without a frame.
-        setTarget(
-            adapt(
-                MethodHandles.dropArguments(
-                    MethodHandles.constant(Object.class, RuntimeRealm.DECLINED),
-                    0,
-                    type().parameterList())));
+        setTarget(decline);
         callees.clear();
       } else if (code != null && !callees.contains(code)) {
         if (callees.size() == KEPT) callees.removeFirst();
@@ -238,7 +293,6 @@ public final class OptimizedCode {
           target = MethodHandles.guardWithTest(FRAMELESS.bindTo(callee), call(callee), target);
         setTarget(target);
       }
-      return RuntimeRealm.DECLINED;
     }
   }
 

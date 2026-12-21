@@ -108,14 +108,14 @@ final class BytecodeLinkage {
     static final Target NUMBER = support("number", CD_double, CD_double);
     static final Target PAY_BLOCK =
         realm("payBlock", ACTIVATION, ACTIVATION, CLOSURE, ACTIVATION, CD_int, CD_int);
+    static final Target PAY_RETURN =
+        realm("payReturn", CD_void, ACTIVATION, CLOSURE, ACTIVATION, CD_int, CD_int);
     static final Target POLL_STOP = realm("pollStop", CD_void);
     static final Target CHARGE_WHOLE = realm("chargeWhole", CD_boolean, CD_int);
     static final Target CALL_OPTIMIZED =
         new Target(Opcode.INVOKEVIRTUAL, REALM, "callOptimized", OP);
     static final Target ENTER_CALL = realm("enterCall", FRAME, FRAME, CD_Object, CD_int, CD_int);
     static final Target LOOP_HOT = realm("loopHot", CD_boolean, FRAME);
-    static final Target CALL_HOST =
-        realm("callHost", CD_boolean, FRAME, CD_Object, CD_Object, CD_Object, CD_int, CD_int);
     static final ClassDesc JS_EXCEPTION = descriptor(ie.gaus.rocksteady.JsException.class);
     static final Target CAUGHT = realm("caught", CD_void, FRAME, JS_EXCEPTION);
     static final Target CACHED_GET = realm("cachedGet", CD_void, FRAME, CD_int, CD_int);
@@ -144,8 +144,6 @@ final class BytecodeLinkage {
         realm("framelessGet", CD_Object, ACTIVATION, CLOSURE, CD_int, CD_int);
     static final Target FRAMELESS_THIS =
         realm("framelessThis", CD_Object, ACTIVATION, CD_Object, CD_boolean, CD_int);
-    static final Target HOST_CALL =
-        realm("hostCall", CD_Object, ACTIVATION, CD_Object, CD_Object, CD_Object, CD_int);
     static final Target FRAMELESS_LITERAL =
         realm("framelessLiteral", CD_Object, ACTIVATION, CD_int);
     static final Target FRAMELESS_DEFINE =
@@ -158,6 +156,7 @@ final class BytecodeLinkage {
     static final Target SUSPEND = realm("suspend", CD_Object, FRAME);
     static final Target ADOPT = realm("adopt", CD_void, FRAME, CD_int);
     static final Target ADOPT_FRAMELESS = realm("adoptFrameless", CD_Object, FRAME, CD_int);
+    static final ClassDesc MARKER = descriptor(RuntimeRealm.Marker.class);
     static final DirectMethodHandleDesc LINK_FRAMELESS =
         MethodHandleDesc.ofMethod(
             DirectMethodHandleDesc.Kind.STATIC,
@@ -177,6 +176,7 @@ final class BytecodeLinkage {
     static final Target TRUTH = support("truth", CD_boolean, CD_Object);
     static final Target TRUTH_NUMBER = support("truth", CD_boolean, CD_double);
     static final Target ADD_VALUES = support("add", CD_Object, CD_Object, CD_Object);
+    static final Target STRICT_EQUALS = support("strictEquals", CD_boolean, CD_Object, CD_Object);
     static final Target LESS_VALUES = support("less", CD_Object, CD_Object, CD_Object);
     static final Target BINARY_VALUES =
         support("binary", CD_Object, CD_Object, CD_Object, CD_String);

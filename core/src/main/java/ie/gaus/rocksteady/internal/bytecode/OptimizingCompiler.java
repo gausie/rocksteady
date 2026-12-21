@@ -13,7 +13,7 @@ import ie.gaus.rocksteady.internal.runtime.Frame;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
 import java.lang.classfile.*;
 import java.lang.classfile.attribute.CodeAttribute;
-import java.lang.classfile.instruction.SwitchCase;
+import java.lang.classfile.instruction.*;
 import java.lang.constant.*;
 import java.lang.invoke.*;
 import java.util.*;
@@ -324,7 +324,7 @@ final class OptimizingCompiler {
   // so a hit cannot capture another script's globals. Strings are length-prefixed.
   private String key() {
     var key =
-        new StringBuilder("optimized/10/")
+        new StringBuilder("optimized/11/")
             .append(CACHES)
             .append('/')
             .append(code.async())
@@ -394,6 +394,16 @@ final class OptimizingCompiler {
     return st[i.left()] == D
         && st[i.right()] == D
         && (ARITHMETIC.contains(i.data()) || COMPARISON.contains(i.data()));
+  }
+
+  // Strict equality of values that are not both numbers: no conversion, so it cannot throw or
+  // run guest code.
+  private boolean strictEquality(int pc, int[] st) {
+    var i = ops.get(pc);
+    return i.op() == Op.BINARY
+        && ("===".equals(i.data()) || "!==".equals(i.data()))
+        && !nativeBinary(pc, st)
+        && !spec.get(pc);
   }
 
   private Handling handle(int pc, int[] st) {
@@ -600,6 +610,7 @@ final class OptimizingCompiler {
       }
       case ADD, LESS, BINARY -> {
         if (nativeBinary(pc, st)) out[d] = ARITHMETIC.contains(i.data()) ? D : B;
+        else if (strictEquality(pc, st)) out[d] = B;
         else out[d] = speculated(pc, st) ? D : O;
       }
       case UPDATE -> {
@@ -1263,7 +1274,7 @@ final class OptimizingCompiler {
     return switch (i.op()) {
       case READ_LOCAL -> maybeEmpty(st[i.left()]);
       case WRITE_LOCAL -> i.right() != 0 || maybeEmpty(st[i.dest()]);
-      case ADD, LESS, BINARY -> !nativeBinary(pc, st);
+      case ADD, LESS, BINARY -> !nativeBinary(pc, st) && !strictEquality(pc, st);
       default -> false;
     };
   }
@@ -1273,24 +1284,15 @@ final class OptimizingCompiler {
   private byte[] generate() {
     byte[] bytes;
     try {
+      if (frameless != null) entryInits();
       bytes =
           ClassFile.of()
               .build(
                   OPTIMIZED,
                   c -> {
                     c.withMethodBody(ENTRY_NAME, ENTRY, ClassFile.ACC_STATIC, this::emit);
-                    if (frameless != null)
-                      c.withMethodBody(
-                          FRAMELESS_NAME,
-                          framelessType(arity),
-                          ClassFile.ACC_STATIC,
-                          this::emitFrameless);
-                    if (typedEntry)
-                      c.withMethodBody(
-                          TYPED_NAME,
-                          typedType(arity, typedDoubles, typedReturn),
-                          ClassFile.ACC_STATIC,
-                          this::emitTyped);
+                    if (frameless != null) framelessEntry(c, false);
+                    if (typedEntry) framelessEntry(c, true);
                   });
     } catch (IllegalArgumentException e) {
       // The JVM's own 64 KiB method limit.
@@ -1500,6 +1502,9 @@ final class OptimizingCompiler {
 
   private void loadObject(int r, int s) {
     if (storage[r] == 0) out.aload(2).loadConstant(r).aaload();
+    else if (storage[r] == LOCAL
+        && emittingFrameless
+        && (s == INIT && !parameter(r) && r < registers || s == E)) entryValue(r, s);
     else if (storage[r] == LOCAL) out.aload(slot[r]);
     else constantOrLocal(r, s);
   }
@@ -1665,20 +1670,6 @@ final class OptimizingCompiler {
     } else END_CALL.emit(out).goto_(done);
   }
 
-  // A host function with one argument, after the direct call has declined.
-  private void hostCall(int pc, Label done) {
-    var i = ops.get(pc);
-    int[] st = in[pc];
-    int arg = (Integer) ((List<?>) i.data()).getFirst();
-    out.aload(0).aload(1);
-    loadObject(i.left(), st[i.left()]);
-    if (i.right() >= 0) loadObject(i.right(), st[i.right()]);
-    else out.getstatic(SUPPORT, "UNDEFINED_VALUE", CD_Object);
-    loadObject(arg, st[arg]);
-    out.loadConstant(pc).loadConstant(i.dest());
-    CALL_HOST.emit(out).ifne(done);
-  }
-
   private void helper(int pc) {
     var i = ops.get(pc);
     int[] st = in[pc];
@@ -1688,7 +1679,6 @@ final class OptimizingCompiler {
       done = out.newLabel();
       directCall(pc, general, done);
       out.labelBinding(general);
-      if (((List<?>) i.data()).size() == 1) hostCall(pc, done);
     }
     reads(pc).stream().forEach(r -> spill(r, st[r]));
     setPc(pc);
@@ -1877,9 +1867,14 @@ final class OptimizingCompiler {
       }
       case RETURN -> {
         if (emittingTyped && typedReturn) {
-          leaveFrameless();
+          if (!paidReturns.get(pc)) leaveFrameless();
           loadDouble(a);
           NUMBER.emit(out).dreturn();
+          return;
+        }
+        if (emittingFrameless && paidReturns.get(pc)) {
+          loadObject(a, st[a]);
+          out.areturn();
           return;
         }
         if (emittingFrameless) {
@@ -1998,6 +1993,12 @@ final class OptimizingCompiler {
     }
     loadObject(a, st[a]);
     loadObject(b, st[b]);
+    if (strictEquality(pc, st)) {
+      STRICT_EQUALS.emit(out);
+      if ("!==".equals(op)) out.iconst_1().ixor();
+      storeBoolean(d);
+      return;
+    }
     switch (i.op()) {
       case ADD -> ADD_VALUES.emit(out);
       case LESS -> LESS_VALUES.emit(out);
@@ -2011,14 +2012,20 @@ final class OptimizingCompiler {
       return;
     }
     Label ok = out.newLabel();
-    out.astore(tempO).aload(tempO).instanceOf(CD_Double).ifne(ok);
-    if (emittingFrameless) deoptimizeAfter(pc);
-    else {
-      out.aload(2).loadConstant(d).aload(tempO).aastore();
-      spillAll(after(pc, st), minus(live[pc + 1], d));
-      out.aload(0).aload(1).loadConstant(pc + 1).loadConstant(pc);
-      DEOPTIMIZE.emit(out).iconst_1().ireturn();
+    if (emittingFrameless) {
+      out.dup().instanceOf(CD_Double).ifne(ok);
+      callStub("result" + pc, true, deoptimizeReads(pc), () -> deoptimizeAfter(pc));
+      out.labelBinding(ok);
+      out.checkcast(CD_Double)
+          .invokevirtual(CD_Double, "doubleValue", MethodTypeDesc.of(CD_double));
+      storeDouble(d);
+      return;
     }
+    out.astore(tempO).aload(tempO).instanceOf(CD_Double).ifne(ok);
+    out.aload(2).loadConstant(d).aload(tempO).aastore();
+    spillAll(after(pc, st), minus(live[pc + 1], d));
+    out.aload(0).aload(1).loadConstant(pc + 1).loadConstant(pc);
+    DEOPTIMIZE.emit(out).iconst_1().ireturn();
     out.labelBinding(ok);
     out.aload(tempO)
         .checkcast(CD_Double)
@@ -2034,14 +2041,17 @@ final class OptimizingCompiler {
   // frame, stores the live registers and continues in the first method at that instruction, so
   // only the common path has two implementations.
   static final String FRAMELESS_NAME = "call";
-  private static final int F_CODE = 0,
-      F_CALLEE = 1,
-      F_REALM = 2,
-      F_CALLER = 3,
-      F_PC = 4,
-      F_DEPTH = 5,
-      F_NESTING = 6,
-      F_RECEIVER = 7,
+  // The call site passes the depth and nesting this call has as its own. What the hot path uses
+  // most comes first, where loading it takes one byte, and the caller's pc gives way to the
+  // call's Activation once read.
+  private static final int F_CALLEE = 0,
+      F_REALM = 1,
+      F_CALLER = 2,
+      F_PC = 3,
+      F_DEPTH = 4,
+      F_NESTING = 5,
+      F_RECEIVER = 6,
+      F_CODE = 7,
       F_ARGS = 8;
   private static final int MAX_FRAMELESS_ARITY = 8;
   private int arity;
@@ -2055,7 +2065,7 @@ final class OptimizingCompiler {
   static MethodTypeDesc framelessType(int arity) {
     var types =
         new ArrayList<>(
-            List.of(CODE, CLOSURE, REALM, ACTIVATION, CD_int, CD_int, CD_int, CD_Object));
+            List.of(CLOSURE, REALM, ACTIVATION, CD_int, CD_int, CD_int, CD_Object, CODE));
     types.addAll(Collections.nCopies(arity, CD_Object));
     return MethodTypeDesc.of(CD_Object, types);
   }
@@ -2150,6 +2160,24 @@ final class OptimizingCompiler {
   // nothing. A result that is not a number comes back through RuntimeRealm.pass.
   private int typedDoubles;
   private boolean typedEntry, typedReturn, emittingTyped, falls;
+  // Returns whose block has already paid for leaving the call.
+  private final BitSet paidReturns = new BitSet();
+  // Registers a frameless entry sets on entry. It reads a register untouched since then as a
+  // constant, so only one that some path may have written, and that is read where it may not
+  // have been, needs a value before that.
+  private final BitSet initial = new BitSet();
+
+  private void entryInits() {
+    for (int pc = 0; pc <= n; pc++) {
+      if (in[pc] == null || live[pc] == null) continue;
+      // What is read here, or kept for a catch, after the instruction before or this one.
+      BitSet used = (BitSet) live[pc].clone();
+      if (pc < n && guards[pc] != null) used.or(reach(guards[pc]));
+      if (pc > 0 && guards[pc - 1] != null) used.or(reach(guards[pc - 1]));
+      for (int r = used.nextSetBit(0); r >= 0 && r < width; r = used.nextSetBit(r + 1))
+        if ((in[pc][r] & (INIT | E)) != 0 && Integer.bitCount(in[pc][r]) > 1) initial.set(r);
+    }
+  }
 
   private void planTyped() {
     for (int r = live[0].nextSetBit(0); r >= 0; r = live[0].nextSetBit(r + 1)) {
@@ -2169,7 +2197,7 @@ final class OptimizingCompiler {
   static MethodTypeDesc typedType(int arity, int doubles, boolean number) {
     var types =
         new ArrayList<>(
-            List.of(CODE, CLOSURE, REALM, ACTIVATION, CD_int, CD_int, CD_int, CD_Object));
+            List.of(CLOSURE, REALM, ACTIVATION, CD_int, CD_int, CD_int, CD_Object, CODE));
     for (int k = 0; k < arity; k++) types.add((doubles & 1 << k) != 0 ? CD_double : CD_Object);
     return MethodTypeDesc.of(number ? CD_double : CD_Object, types);
   }
@@ -2183,6 +2211,11 @@ final class OptimizingCompiler {
 
   private boolean typedParameter(int r) {
     return emittingTyped && parameter(r) && (typedDoubles & 1 << r - base) != 0;
+  }
+
+  // The result of a frameless entry: a double from a typed entry that returns numbers.
+  private ClassDesc entryResult() {
+    return emittingTyped && typedReturn ? CD_double : CD_Object;
   }
 
   // Return the value on the stack from a frameless entry.
@@ -2214,6 +2247,7 @@ final class OptimizingCompiler {
   }
 
   // Leaves the callee's result on the stack, or SUSPENDED, or DECLINED before anything happened.
+  // A call that wants a number gets a double instead, which a frameless caller checks itself.
   @SuppressWarnings("unchecked")
   private void framelessCall(int pc) {
     var i = ops.get(pc);
@@ -2245,14 +2279,14 @@ final class OptimizingCompiler {
     out.invokedynamic(
         DynamicCallSiteDesc.of(
             LINK_FRAMELESS, "call", MethodTypeDesc.of(number ? CD_double : CD_Object, types)));
-    if (!number) return;
+    if (!number || emittingFrameless) return;
     // Anything but a number comes back as one particular NaN, with the value left in the realm.
     Label passed = out.newLabel();
     out.dstore(tempD).dload(tempD);
     out.invokestatic(CD_Double, "doubleToRawLongBits", MethodTypeDesc.of(CD_long, CD_double));
     out.loadConstant(RuntimeRealm.PASSED).lcmp().ifeq(passed);
     out.dload(tempD).dstore(slot[d]).goto_(labels[pc + 1]).labelBinding(passed);
-    out.aload(emittingFrameless ? F_REALM : 0);
+    out.aload(0);
     TAKEN.emit(out);
   }
 
@@ -2275,10 +2309,18 @@ final class OptimizingCompiler {
                 if (Integer.bitCount(s) != 1) throw new AssertionError("Inexact state");
               }
               out.aload(tempR).loadConstant(r);
-              if (storage[r] == LOCAL) out.aload(slot[r]);
+              if (storage[r] == LOCAL && (s == INIT && !parameter(r) || s == E)) entryValue(r, s);
+              else if (storage[r] == LOCAL) out.aload(slot[r]);
               else constantOrLocal(r, s);
               out.aastore();
             });
+  }
+
+  // What a register untouched since entry, or known to be uninitialized, holds, without reading
+  // a local that may be unset.
+  private void entryValue(int r, int s) {
+    if (s == E || r >= base + arity && r < registers) out.getstatic(SUPPORT, "EMPTY", CD_Object);
+    else out.aconst_null();
   }
 
   // Continue in the first method, in a frame, from an instruction this one does not do.
@@ -2302,26 +2344,177 @@ final class OptimizingCompiler {
     framelessReturn();
   }
 
-  private void emitTyped(CodeBuilder out) {
-    emittingTyped = true;
-    try {
-      emitFrameless(out);
-    } finally {
-      emittingTyped = false;
-    }
+  // The callee left a frame for the trampoline, so this call needs one too, to resume in after
+  // the call.
+  private void adoptAfter(int pc) {
+    materialize(pc + 1, after(pc, in[pc]), suspended(pc));
+    out.aload(F_REALM).aload(tempF).loadConstant(ops.get(pc).dest());
+    ADOPT_FRAMELESS.emit(out);
+    framelessReturn();
   }
 
-  private void emitFrameless(CodeBuilder out) {
-    this.out = out;
+  // An argument of the wrong type for what the code assumes goes to baseline as it would from a
+  // frame.
+  private void deoptimizeEntry(int r) {
+    materialize(0, in[0], new BitSet());
+    for (int p = live[0].nextSetBit(0); p >= 0; p = live[0].nextSetBit(p + 1))
+      if (parameter(p)) out.aload(tempR).loadConstant(p).aload(argument(p)).aastore();
+    out.aload(F_REALM).aload(tempF).iconst_0().loadConstant(site(0, r));
+    DEOPTIMIZE.emit(out);
+    out.aload(F_REALM).aload(tempF);
+    SUSPEND.emit(out);
+    framelessReturn();
+  }
+
+  // An operation's result, in tempO, that is not what the frameless code expects: DECLINED
+  // hands over, SUSPENDED adopts, and anything else where a number was speculated deoptimizes.
+  // A typed call left any result but a number in the realm.
+  private void unexpected(int pc, boolean typed) {
+    var i = ops.get(pc);
+    boolean call = i.op() == Op.CALL, spec = speculated(pc, in[pc]);
+    if (typed) {
+      out.aload(F_REALM);
+      TAKEN.emit(out).astore(tempO);
+    }
+    // The last possibility needs no test.
+    Label next = out.newLabel();
+    if (call || spec) out.aload(tempO).getstatic(REALM, "DECLINED", CD_Object).if_acmpne(next);
+    handOver(pc);
+    out.labelBinding(next);
+    if (call) {
+      next = out.newLabel();
+      if (spec) out.aload(tempO).getstatic(REALM, "SUSPENDED", CD_Object).if_acmpne(next);
+      adoptAfter(pc);
+      out.labelBinding(next);
+    }
+    if (spec) deoptimizeAfter(pc);
+  }
+
+  // ------------------------------------------------------------ cold paths
+  //
+  // HotSpot inlines a hot callee only if its bytecode is small, so what a frameless entry does
+  // when its guesses fail lives in private static methods of the same class. Each takes the
+  // locals it reads, in order of their slots, after the value on the stack if it takes one, and
+  // returns what the entry returns.
+
+  private record Stub(
+      String name, MethodTypeDesc type, int[] inputs, int[] map, boolean onStack, Runnable body) {}
+
+  private Map<String, Stub> stubs;
+  // The JVM type of each slot of the entry being emitted.
+  private ClassDesc[] slotTypes;
+  // A slot past the entry's locals, standing for the value on the stack.
+  private int stacked;
+
+  // Finish the call on the cold path with the given key.
+  private void callStub(String key, boolean onStack, BitSet reads, Runnable body) {
+    String name = (emittingTyped ? "typed" : "call") + "$" + key;
+    Stub stub = stubs.computeIfAbsent(name, k -> stub(k, onStack, reads, body));
+    for (int s : stub.inputs()) out.loadLocal(TypeKind.from(slotTypes[s]), s);
+    out.invokestatic(OPTIMIZED, stub.name(), stub.type());
+    if (entryResult() == CD_double) out.dreturn();
+    else out.areturn();
+  }
+
+  // A stub takes the locals its body reads, then has the temporaries it writes.
+  private Stub stub(String name, boolean onStack, BitSet reads, Runnable body) {
+    List<ClassDesc> params = new ArrayList<>();
+    int[] map = new int[stacked + 1];
+    Arrays.fill(map, -1);
+    int next = 0;
+    if (onStack) {
+      params.add(CD_Object);
+      map[stacked] = next++;
+    }
+    int[] inputs = reads.stream().toArray();
+    for (int s : inputs) {
+      params.add(slotTypes[s]);
+      map[s] = next;
+      next += TypeKind.from(slotTypes[s]).slotSize();
+    }
+    for (int s : new int[] {tempO, tempF, tempR}) if (map[s] < 0) map[s] = next++;
+    return new Stub(name, MethodTypeDesc.of(entryResult(), params), inputs, map, onStack, body);
+  }
+
+  // The entry's locals that materialize reads for these registers in these states, and those
+  // every cold path reads.
+  private BitSet materialReads(int[] st, BitSet registers) {
+    BitSet reads = new BitSet();
+    reads.set(0, F_ARGS);
+    registers.stream()
+        .forEach(
+            r -> {
+              int s = st[r];
+              if (r >= this.registers || s == 0) return;
+              if (storage[r] == LOCAL) {
+                if (!(s == INIT && !parameter(r) || s == E)) reads.set(slot[r]);
+              } else if (s == D || s == B) reads.set(slot[r]);
+              else if (s == INIT && parameter(r)) reads.set(argument(r));
+            });
+    return reads;
+  }
+
+  private BitSet handOverReads(int pc) {
+    return materialReads(in[pc], live[pc]);
+  }
+
+  private BitSet deoptimizeReads(int pc) {
+    return materialReads(after(pc, in[pc]), minus(live[pc + 1], ops.get(pc).dest()));
+  }
+
+  private BitSet entryReads() {
+    BitSet reads = materialReads(in[0], new BitSet());
+    for (int p = live[0].nextSetBit(0); p >= 0; p = live[0].nextSetBit(p + 1))
+      if (parameter(p)) reads.set(argument(p));
+    return reads;
+  }
+
+  private BitSet unexpectedReads(int pc) {
+    BitSet reads = handOverReads(pc);
+    if (ops.get(pc).op() == Op.CALL) reads.or(materialReads(after(pc, in[pc]), suspended(pc)));
+    if (speculated(pc, in[pc])) reads.or(deoptimizeReads(pc));
+    return reads;
+  }
+
+  private static int mapped(int[] map, int slot) {
+    if (slot >= map.length || map[slot] < 0)
+      throw new AssertionError("Stub reads an unplanned local");
+    return map[slot];
+  }
+
+  private void stubBody(CodeBuilder b, boolean onStack, Runnable body) {
+    out = b;
+    if (onStack) out.aload(stacked).astore(tempO);
+    body.run();
+  }
+
+  private void emitStub(CodeBuilder b, Stub stub) {
+    int[] map = stub.map();
+    CodeTransform remap =
+        (c, e) -> {
+          if (e instanceof LoadInstruction l) c.loadLocal(l.typeKind(), mapped(map, l.slot()));
+          else if (e instanceof StoreInstruction s)
+            c.storeLocal(s.typeKind(), mapped(map, s.slot()));
+          else if (e instanceof IncrementInstruction i) c.iinc(mapped(map, i.slot()), i.constant());
+          else c.with(e);
+        };
+    b.transforming(remap, inner -> stubBody(inner, stub.onStack(), stub.body()));
+  }
+
+  // ------------------------------------------------------------ frameless emission
+
+  private void framelessEntry(ClassBuilder c, boolean typed) {
     byte[] frameStorage = storage;
     int[] frameSlot = slot;
     int[] temps = {tempD, tempO, tempF, tempC, tempL, tempX};
     emittingFrameless = true;
+    emittingTyped = typed;
+    stubs = new LinkedHashMap<>();
     try {
       storage = frameStorage.clone();
       slot = new int[width];
       int next = argument(base + arity);
-      act = next++;
+      act = F_PC;
       for (int r = 0; r < width; r++) {
         if (storage[r] == 0) storage[r] = LOCAL;
         // A boxed parameter stays in its argument, and so does one that arrives as a double.
@@ -2335,9 +2528,41 @@ final class OptimizingCompiler {
       tempO = next + 2;
       tempF = next + 3;
       tempR = next + 4;
-      framelessBody();
+      stacked = next + 5;
+      slotTypes = new ClassDesc[stacked + 1];
+      var type = typed ? typedType(arity, typedDoubles, typedReturn) : framelessType(arity);
+      for (int k = 0; k < type.parameterCount(); k++) {
+        int at = k < F_ARGS ? k : argument(base + k - F_ARGS);
+        slotTypes[at] = type.parameterType(k);
+      }
+      slotTypes[act] = ACTIVATION;
+      for (int r = 0; r < width; r++)
+        if (!(storage[r] == LOCAL && parameter(r) || typedParameter(r)))
+          slotTypes[slot[r]] =
+              storage[r] == D ? CD_double : storage[r] == B ? CD_boolean : CD_Object;
+      slotTypes[tempD] = CD_double;
+      slotTypes[tempO] = CD_Object;
+      slotTypes[tempF] = FRAME;
+      slotTypes[tempR] = CD_Object.arrayType();
+      slotTypes[stacked] = CD_Object;
+      c.withMethodBody(
+          typed ? TYPED_NAME : FRAMELESS_NAME,
+          type,
+          ClassFile.ACC_STATIC,
+          b -> {
+            out = b;
+            framelessBody();
+          });
+      for (var stub : stubs.values())
+        c.withMethodBody(
+            stub.name(),
+            stub.type(),
+            ClassFile.ACC_PRIVATE | ClassFile.ACC_STATIC,
+            b -> emitStub(b, stub));
     } finally {
       emittingFrameless = false;
+      emittingTyped = false;
+      stubs = null;
       storage = frameStorage;
       slot = frameSlot;
       tempD = temps[0];
@@ -2354,9 +2579,7 @@ final class OptimizingCompiler {
     Arrays.setAll(labels, k -> out.newLabel());
     out.aload(F_REALM).aload(F_CALLEE).aload(F_CALLER).iload(F_PC);
     ENTER_FRAMELESS.emit(out).astore(act);
-    // From here they are this call's own, as a frame's would be.
-    out.iinc(F_DEPTH, 1).iinc(F_NESTING, 1);
-    for (int r = 0; r < width; r++) {
+    for (int r = initial.nextSetBit(0); r >= 0 && r < width; r = initial.nextSetBit(r + 1)) {
       if (typedParameter(r)) continue;
       if (storage[r] == D) out.dconst_0().dstore(slot[r]);
       else if (storage[r] == B) out.iconst_0().istore(slot[r]);
@@ -2368,19 +2591,12 @@ final class OptimizingCompiler {
     for (int r = live[0].nextSetBit(0); r >= 0; r = live[0].nextSetBit(r + 1)) {
       int s = in[0][r];
       if (r >= registers || s != D && s != B || emittingTyped) continue;
-      // Only a parameter can be typed on entry. A wrong guess goes to baseline as it would
-      // from a frame.
+      // Only a parameter can be typed on entry.
       ClassDesc type = s == D ? CD_Double : CD_Boolean;
       Label ok = out.newLabel();
       out.aload(argument(r)).instanceOf(type).ifne(ok);
-      materialize(0, in[0], new BitSet());
-      for (int p = live[0].nextSetBit(0); p >= 0; p = live[0].nextSetBit(p + 1))
-        if (parameter(p)) out.aload(tempR).loadConstant(p).aload(argument(p)).aastore();
-      out.aload(F_REALM).aload(tempF).iconst_0().loadConstant(site(0, r));
-      DEOPTIMIZE.emit(out);
-      out.aload(F_REALM).aload(tempF);
-      SUSPEND.emit(out);
-      framelessReturn();
+      int guarded = r;
+      callStub("entry" + r, false, entryReads(), () -> deoptimizeEntry(guarded));
       out.labelBinding(ok);
       if (storage[r] == D)
         out.aload(argument(r))
@@ -2393,12 +2609,15 @@ final class OptimizingCompiler {
             .invokevirtual(CD_Boolean, "booleanValue", MethodTypeDesc.of(CD_boolean))
             .istore(slot[r]);
     }
-    Map<Integer, Label> declined = new TreeMap<>(), suspended = new TreeMap<>();
+    paidReturns.clear();
+    // Labels for results that need a cold path, and whether that result is a double.
+    Map<Integer, Label> declined = new TreeMap<>(), unexpected = new TreeMap<>();
+    BitSet passed = new BitSet();
     for (int pc = 0; pc < n; pc++) {
       out.labelBinding(labels[pc]);
       if (in[pc] == null) continue;
       if (!frameless.get(pc)) {
-        if (handovers.get(pc)) handOver(pc);
+        if (handovers.get(pc)) handOverStub(pc);
         continue;
       }
       if (loops.get(pc)) {
@@ -2407,9 +2626,14 @@ final class OptimizingCompiler {
       }
       if (handling[pc] == Handling.NATIVE) {
         if (starts.get(pc)) {
+          int length = blockLength(pc), last = pc + length - 1;
           out.aload(F_REALM).aload(act).aload(F_CALLEE).aload(F_CALLER);
-          out.loadConstant(pc).loadConstant(blockLength(pc));
-          PAY_BLOCK.emit(out).astore(act);
+          out.loadConstant(pc).loadConstant(length);
+          // A block that returns pays for leaving too, as nothing after its start can throw.
+          if (ops.get(last).op() == Op.RETURN && frameless.get(last)) {
+            PAY_RETURN.emit(out);
+            paidReturns.set(last);
+          } else PAY_BLOCK.emit(out).astore(act);
         }
         nativeOp(pc);
         continue;
@@ -2490,61 +2714,51 @@ final class OptimizingCompiler {
         }
         default -> {
           framelessCall(pc);
-          if (((List<?>) i.data()).size() == 1) {
-            // As with a frame: a closure first, then a built-in taking one argument.
-            Label called = out.newLabel();
-            out.dup().getstatic(REALM, "DECLINED", CD_Object).if_acmpne(called).pop();
-            int arg = (Integer) ((List<?>) i.data()).getFirst();
-            activation(out.aload(F_REALM));
-            loadObject(i.left(), st[i.left()]);
-            if (i.right() >= 0) loadObject(i.right(), st[i.right()]);
-            else out.getstatic(SUPPORT, "UNDEFINED_VALUE", CD_Object);
-            loadObject(arg, st[arg]);
-            out.loadConstant(pc);
-            HOST_CALL.emit(out).labelBinding(called);
+          if (speculated(pc, st) && storage[d] == D) {
+            // A number, or the NaN that says the value is waiting in the realm.
+            out.dup2()
+                .invokestatic(
+                    CD_Double, "doubleToRawLongBits", MethodTypeDesc.of(CD_long, CD_double));
+            out.loadConstant(RuntimeRealm.PASSED).lcmp();
+            out.ifeq(unexpected.computeIfAbsent(pc, k -> out.newLabel()));
+            out.dstore(slot[d]);
+            passed.set(pc);
+            continue;
           }
         }
       }
-      out.astore(tempO).aload(tempO).getstatic(REALM, "DECLINED", CD_Object);
-      out.if_acmpeq(declined.computeIfAbsent(pc, k -> out.newLabel()));
-      if (i.op() == Op.CALL) {
-        out.aload(tempO).getstatic(REALM, "SUSPENDED", CD_Object);
-        out.if_acmpeq(suspended.computeIfAbsent(pc, k -> out.newLabel()));
-      }
-      if (speculated(pc, st)) {
-        Label ok = out.newLabel();
-        out.aload(tempO).instanceOf(CD_Double).ifne(ok);
-        deoptimizeAfter(pc);
-        out.labelBinding(ok);
-      }
+      Label cold = unexpected.computeIfAbsent(pc, k -> out.newLabel());
+      out.dup();
+      if (speculated(pc, st)) out.instanceOf(CD_Double).ifeq(cold);
+      else if (i.op() == Op.CALL) out.instanceOf(MARKER).ifne(cold);
+      else out.getstatic(REALM, "DECLINED", CD_Object).if_acmpeq(cold);
       if (storage[d] == D)
-        out.aload(tempO)
-            .checkcast(CD_Double)
+        out.checkcast(CD_Double)
             .invokevirtual(CD_Double, "doubleValue", MethodTypeDesc.of(CD_double))
             .dstore(slot[d]);
-      else {
-        out.aload(tempO);
-        storeObject(d);
-      }
+      else storeObject(d);
     }
     out.labelBinding(labels[n]);
-    leaveFrameless();
-    out.getstatic(SUPPORT, "UNDEFINED_VALUE", CD_Object);
-    framelessReturn();
+    if (falls) {
+      leaveFrameless();
+      out.getstatic(SUPPORT, "UNDEFINED_VALUE", CD_Object);
+      framelessReturn();
+    }
     declined.forEach(
         (pc, label) -> {
           out.labelBinding(label);
-          handOver(pc);
+          handOverStub(pc);
         });
-    // The callee left a frame for the trampoline, so this call needs one too, to resume in
-    // after the call.
-    suspended.forEach(
+    unexpected.forEach(
         (pc, label) -> {
           out.labelBinding(label);
-          materialize(pc + 1, after(pc, in[pc]), suspended(pc));
-          out.aload(F_REALM).aload(tempF).loadConstant(ops.get(pc).dest());
-          ADOPT_FRAMELESS.emit(out);
-          framelessReturn();
+          boolean typed = passed.get(pc);
+          if (typed) out.pop2();
+          callStub("result" + pc, !typed, unexpectedReads(pc), () -> unexpected(pc, typed));
         });
+  }
+
+  private void handOverStub(int pc) {
+    callStub("at" + pc, false, handOverReads(pc), () -> handOver(pc));
   }
 }

@@ -178,6 +178,23 @@ public final class RuntimeRealm {
     return f;
   }
 
+  // The same for the last block of a frameless call and the step of leaving it, at the end of
+  // the body, which leaveFrameless would take next. The block cannot throw or call anything, so
+  // nothing can tell that the call leaves the guest stack before it runs.
+  public void payReturn(Activation f, Closure callee, Activation caller, int start, int count) {
+    if (remaining > count) remaining -= count + 1;
+    else {
+      f = activation(f, callee, caller);
+      for (int k = 0; k < count; k++) {
+        f.pc = start + k;
+        pay();
+      }
+      f.pc = callee.code.instructions().size();
+      pay();
+    }
+    if (trace != null) trace.active = f.caller;
+  }
+
   // A step at pc of a call that may have no Activation yet. False, having done nothing, if it
   // has none and the step could stop there.
   public boolean payAt(Activation f, int pc) {
@@ -2494,16 +2511,8 @@ public final class RuntimeRealm {
   }
 
   // A one-argument call from optimized code to a built-in of this realm, taking the same branch
-  // as invoke with the same steps and frame position. False if the callee is anything else.
-  public boolean callHost(Frame f, Object fn, Object receiver, Object arg, int pc, int dest) {
-    Object result = hostCall(f, fn, receiver, arg, pc);
-    if (result == DECLINED) return false;
-    f.regs[dest] = result;
-    return true;
-  }
-
-  // The same call for a caller with or without a frame. DECLINED before anything has happened
-  // if the callee is not such a built-in.
+  // as invoke with the same steps and frame position, for a caller with or without a frame.
+  // DECLINED before anything has happened if the callee is not such a built-in.
   public Object hostCall(Activation f, Object fn, Object receiver, Object arg, int pc) {
     if (!(fn instanceof Builtin builtin)
         || builtin.owner != this
@@ -2646,7 +2655,13 @@ public final class RuntimeRealm {
   // for an instruction that needs one, and then carries on in its ordinary code. When it cannot
   // finish there it returns SUSPENDED, and each frameless caller in turn builds its own frame
   // and adopts its callee's, until the trampoline has the same chain a framed call leaves.
-  public static final Object SUSPENDED = new Object(), DECLINED = new Object();
+  public static final Object SUSPENDED = new Marker(), DECLINED = new Marker();
+
+  // So frameless code can tell either from a result with one instanceof.
+  public static final class Marker {
+    private Marker() {}
+  }
+
   // A frameless entry that returns a double gives this NaN for any other value, which waits
   // here for the caller to take. Nothing waiting means DECLINED, so a site that always
   // declines stores nothing.

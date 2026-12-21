@@ -35,6 +35,10 @@ public final class TierSupport {
     return Values.binary(op, x, y);
   }
 
+  public static boolean strictEquals(Object x, Object y) {
+    return Values.strictEqual(x, y);
+  }
+
   public static boolean truth(Object value) {
     return Values.truth(value);
   }
