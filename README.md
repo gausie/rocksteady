@@ -75,23 +75,27 @@ strict-mode column counts only tests that run in strict mode or as modules.
 
 ## Performance
 
-| Workload | Rocksteady | Rhino | Nashorn |
-| --- | ---: | ---: | ---: |
-| Recursive calls (`fib(24)`) | 11.5 ms | 0.50 ms | 0.31 ms |
-| Arithmetic loop | 127 ms | 22.4 ms | 22.5 ms |
-| Object allocation | 12.4 ms | 4.05 ms | 0.55 ms |
-| String building | 2.57 ms | 0.54 ms | 0.44 ms |
-| JSON round trip | 1.12 ms | 0.55 ms | 0.64 ms |
-| Array sort | 8.38 ms | 2.30 ms | 1.55 ms |
-| Calls into Java | 9.30 ms | 0.93 ms | 230 ms |
-| Cold start | 307 ms | 269 ms | 710 ms |
+| Workload | Rocksteady | Rhino | Rhino (interpreted) | Nashorn |
+| --- | ---: | ---: | ---: | ---: |
+| Recursive calls (`fib(24)`) | 2.60 ms | 0.50 ms | 18.8 ms | 0.31 ms |
+| Arithmetic loop | 22.8 ms | 22.6 ms | 68.2 ms | 22.8 ms |
+| Object allocation | 0.40 ms | 4.09 ms | 12.2 ms | 0.49 ms |
+| String building | 0.72 ms | 0.52 ms | 1.33 ms | 0.46 ms |
+| JSON round trip | 0.66 ms | 0.58 ms | 0.76 ms | 0.67 ms |
+| Array sort | 2.03 ms | 2.18 ms | 8.48 ms | 1.63 ms |
+| Calls into Java | 1.95 ms | 1.19 ms | 8.10 ms | 236 ms |
+| `try`/`catch` in a loop | 9.00 ms | 14.7 ms | 53.3 ms | 3.13 ms |
+| Generators | 5.49 ms | 10.4 ms | 22.2 ms | n/a |
+| `async`/`await` chain | 1.82 ms | n/a | n/a | n/a |
+| Cold start | 276 ms | 353 ms | 382 ms | 777 ms |
 
-Median time per run of [each workload](src/test/compare/workloads.js) after warmup, against Rhino
-1.9.3 (compiled mode) and Nashorn 15.7, over three fresh JVMs per engine on an Apple M5 Pro.
-Lower is better. Rerun with `./gradlew compareEngines`.
+Median time per run of each workload ([ES5](src/test/compare/workloads.js),
+[later syntax](src/test/compare/workloads-es2017.js)) after warmup, against Rhino 1.9.3 and
+Nashorn 15.7, over three fresh JVMs per engine on an Apple M5 Pro. Lower is better; n/a means the
+engine can't run that workload. Rerun with `./gradlew compareEngines`.
 
-Rhino and Nashorn are faster on general code today; Rocksteady has so far prioritised standards
-coverage and host isolation over raw speed.
+Every function is compiled to JVM bytecode on its first call, so Rocksteady is in the same range as
+Rhino's compiled mode on most code. Deep recursion is still several times slower.
 
 ## License
 
