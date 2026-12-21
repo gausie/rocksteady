@@ -2,7 +2,9 @@ package embedding;
 
 import ie.gaus.rocksteady.Engine;
 import ie.gaus.rocksteady.ExecutionMode;
+import ie.gaus.rocksteady.JsException;
 import ie.gaus.rocksteady.ModuleCache;
+import ie.gaus.rocksteady.ModuleResolver;
 import ie.gaus.rocksteady.Realm;
 import ie.gaus.rocksteady.nativeapi.NativeContext;
 import ie.gaus.rocksteady.nativeapi.NativeModule;
@@ -45,7 +47,7 @@ public final class Installation {
             .staticFunction("count", (ctx, values) -> values.size())
             .build();
     var api = NativeModule.builder().type(type).build();
-    var realm = new Realm().nativeGlobal("api", api).nativeModule("host", api);
+    var realm = new Realm().nativeGlobal("api", api);
     var context = realm.nativeContext();
     var payload = new Counter();
     var record = context.object(Map.of("item", context.wrap(type, payload)));
@@ -61,7 +63,7 @@ public final class Installation {
         realm.run(Engine.compile("new api.Counter().total(1,2) === api.Counter.count(3,4)")),
         "variable native arguments");
     var rejections = new ArrayList<>();
-    var commands = Engine.realm().captureStack().onUnhandledRejection(rejections::add).build();
+    var commands = Realm.builder().captureStack().onUnhandledRejection(rejections::add).build();
     var key = new NativeContext.Key<String>();
     commands.nativeContext().bind(key, "isolated");
     var library =
@@ -75,9 +77,9 @@ public final class Installation {
                 })
             .build();
     commands.nativeGlobals(library);
-    check(commands.evaluate("state() === 'isolated'", "command"), "native state");
+    check(commands.runCommand("state() === 'isolated'", "command"), "native state");
     var builder =
-        Engine.realm()
+        Realm.builder()
             .commonJS()
             .modules(
                 id ->
@@ -97,20 +99,20 @@ public final class Installation {
     var b = builder.build().nativeGlobals(library);
     a.nativeContext().bind(key, "a");
     b.nativeContext().bind(key, "b");
-    var first = a.entryPoint(a.loadCommonJS("entry"), "main");
-    var second = b.entryPoint(b.loadCommonJS("entry"), "main");
+    var first = a.entryPoint(a.requireMain("entry"), "main");
+    var second = b.entryPoint(b.requireMain("entry"), "main");
     check(first.isPresent() && first.isCallable(), "marked default entry");
     check(
         "a1".equals(first.call()) && "b1".equals(second.call()) && "a2".equals(first.call()),
         "per-realm entry receiver and state");
-    var callback = commands.evaluate("new Proxy(x => x + 1, {})", "command");
+    var callback = commands.runCommand("new Proxy(x => x + 1, {})", "command");
     check(commands.nativeContext().call(callback, 41).equals(42d), "callable proxy");
     var data =
         commands.nativeContext().copyToGuest(Map.of("lines", List.of(Map.of("read", callback))));
-    var read = commands.evaluate("x => x.lines[0].read(41)", "command");
+    var read = commands.runCommand("x => x.lines[0].read(41)", "command");
     check(commands.call(read, data).equals(42d), "copy nested host data with a guest callback");
     var result =
-        commands.evaluate("Promise.reject(new Error('unused')); Promise.resolve(42)", "command");
+        commands.runCommand("Promise.reject(new Error('unused')); Promise.resolve(42)", "command");
     check(commands.await(result).equals(42d), "command result");
     var stack = commands.nativeContext().stackTrace(rejections.getFirst());
     check(stack.getFirst().source().equals("command"), "guest trace");
@@ -118,11 +120,13 @@ public final class Installation {
       var instance = builder.build().nativeGlobals(library);
       instance.nativeContext().bind(key, action);
       try {
-        instance.entryPoint(instance.loadCommonJS("entry"), "main").call();
+        instance.entryPoint(instance.requireMain("entry"), "main").call();
         throw new AssertionError("missed " + action);
       } catch (ie.gaus.rocksteady.JsException e) {
         if (action.equals("stop"))
-          check(e.kind.equals("Aborted") && e.detail().equals("done"), "nested host abort");
+          check(
+              e.kind().jsName().equals("Aborted") && e.detail().equals("done"),
+              "nested host abort");
         else
           check(
               e.hasThrownValue()
@@ -133,9 +137,9 @@ public final class Installation {
     check("b2".equals(second.call()), "unaffected realm after nested abort");
     var limited = builder.budget(10000, 1000).build().nativeGlobals(library);
     var cleanup = new ArrayList<String>();
-    limited.export("restore", values -> cleanup.add((String) values[0]));
+    limited.function("restore", (ctx, values) -> cleanup.add((String) values.get(0)));
     try {
-      limited.evaluate(
+      limited.runCommand(
           """
           try {
             visit(() => { try { while (true) {} } finally { restore("inner"); } });
@@ -145,19 +149,20 @@ public final class Installation {
           "budget.js");
       throw new AssertionError("missed budget exhaustion");
     } catch (ie.gaus.rocksteady.JsException e) {
-      check(e.kind.equals("Cancelled"), "nested budget exhaustion");
+      check(e.kind() == JsException.Kind.CANCELLED, "nested budget exhaustion");
     }
     check(cleanup.equals(List.of("inner", "outer")), "bounded cleanup");
     var fresh = builder.build().nativeGlobals(library);
     fresh.nativeContext().bind(key, "new");
     check(
-        "new1".equals(fresh.entryPoint(fresh.loadCommonJS("entry"), "main").call()),
+        "new1".equals(fresh.entryPoint(fresh.requireMain("entry"), "main").call()),
         "fresh realm after nested abort");
     // Exercise hidden classes and invokedynamic from a named consumer as well as the classpath.
-    var eager = new Realm(1_000_000, ExecutionMode.EAGER);
-    eager.exportDouble("doubleIt", x -> 2 * x);
+    var eager = Realm.builder().budget(1_000_000).execution(ExecutionMode.EAGER).build();
+    eager.numericFunction("doubleIt", x -> 2 * x);
     var fn = eager.run(Engine.compile("function price(x) {return doubleIt(x) + 2;} price;"));
-    if (eager.bindUnary(fn).applyAsDouble(20) != 42 || eager.compiledCalls() == 0)
+    if (eager.bindUnary(fn).applyAsDouble(20) != 42
+        || eager.diagnostics().get("compiledCalls") == 0)
       throw new AssertionError("numeric bytecode linkage");
     check(
         eager.run(Engine.compile("const item = {value: 42}; item.value === 42;")),
@@ -171,18 +176,24 @@ public final class Installation {
                 export const ok = api.Counter === Counter && new Counter().next() === data.n;
                 """,
             "cfg", "{\"n\":1}");
-    check(realm.runModule("main", modules::get).get("ok"), "native and JSON imports");
+    var resolver =
+        ModuleResolver.builder().nativeModule("host", api).resolver(modules::get).build();
+    check(realm.runModule("main", resolver).get("ok"), "native and JSON imports");
     check(realm.run(Engine.compileTypeScript("const n: number = 4; n * 2 === 8;")), "TypeScript");
     var cache = new ModuleCache(8, 8192);
     for (int i = 0; i < 2; i++) {
       var instance =
-          Engine.realm().moduleCache(cache).modules(id -> "module.exports = 42").commonJS().build();
-      var entry = instance.loadCommonJS("entry");
+          Realm.builder()
+              .moduleCache(cache)
+              .modules(id -> "module.exports = 42")
+              .commonJS()
+              .build();
+      var entry = instance.requireMain("entry");
       check(
           entry.id().equals("entry")
               && entry.declaredNames().isEmpty()
               && entry.exports().equals(42d)
-              && instance.moduleCodeHits() == i,
+              && instance.diagnostics().get("moduleCodeHits") == i,
           "shared code");
       var object = instance.nativeContext().object(Map.of("blank", Engine.UNDEFINED));
       check(
@@ -221,7 +232,7 @@ public final class Installation {
                         .formatted(intl))),
         "array and typed array locale arguments");
     var calls = new ArrayList<Object[]>();
-    realm.export("inspectLocale", values -> calls.add(values));
+    realm.function("inspectLocale", (ctx, values) -> calls.add(values.toArray()));
     check(
         realm.run(
             Engine.compile(

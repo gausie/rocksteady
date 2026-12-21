@@ -31,12 +31,16 @@ var api = NativeModule.builder()
     })
     .build();
 
-var realm = new Realm().nativeModule("shop", api);
-var exports = realm.runModule("main.ts", id -> """
-    import {price} from 'shop';
-    const basket: string[] = ['tea', 'tea', 'scone'];
-    export const total = basket.map(item => price(item)).reduce((a, b) => a + b, 0);
-    """);
+var modules = ModuleResolver.builder()
+    .nativeModule("shop", api)
+    .resolver(id -> """
+        import {price} from 'shop';
+        const basket: string[] = ['tea', 'tea', 'scone'];
+        export const total = basket.map(item => price(item)).reduce((a, b) => a + b, 0);
+        """)
+    .build();
+
+var exports = new Realm().runModule("main.ts", modules);
 
 exports.get("total"); // 10.5
 ```

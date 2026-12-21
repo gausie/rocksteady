@@ -31,7 +31,7 @@ final class ModuleCodeChecks {
         };
     var a = realm.runModule("main", resolver);
     var b = realm.runModule("main", resolver);
-    eq(2L, realm.moduleCodeHits());
+    eq(2L, realm.diagnostics().get("moduleCodeHits"));
     eq(4, reads[0]);
     eq(1d, realm.call(a.get("next")));
     eq(2d, realm.call(a.get("next")));
@@ -42,7 +42,7 @@ final class ModuleCodeChecks {
     eq(false, site == realm.call(b.get("site")));
     sources.put("main", COUNTER);
     var c = realm.runModule("main", resolver);
-    eq(3L, realm.moduleCodeHits());
+    eq(3L, realm.diagnostics().get("moduleCodeHits"));
     eq("main", c.get("url"));
     eq("dep", a.get("url"));
     eq(false, site == realm.call(c.get("site")));
@@ -62,7 +62,7 @@ final class ModuleCodeChecks {
         export const out = () => import("input").then(m => record(m.v));
         """);
     var values = new java.util.ArrayList<Object>();
-    realm.export("record", args -> values.add(args[0]));
+    realm.function("record", (context, args) -> values.add(args.get(0)));
     var first = realm.runModule("one", compiled, id -> "export const v=1;");
     var second = realm.runModule("two", compiled, id -> "export const v=2;");
     eq(1d, first.get("x"));
@@ -104,11 +104,11 @@ final class ModuleCodeChecks {
         exports.file = () => __filename;
         """;
     var files = new HashMap<>(Map.of("a", body, "b", body, "e", COUNTER));
-    var builder = Engine.realm().modules(files::get).commonJS().moduleCache(cache);
+    var builder = Realm.builder().modules(files::get).commonJS().moduleCache(cache);
     var first = builder.build();
     var a = first.requireMain("a");
     var b = first.requireMain("b");
-    eq(1L, first.moduleCodeHits());
+    eq(1L, first.diagnostics().get("moduleCodeHits"));
     eq(1d, first.callExport(a, "next"));
     eq(1d, first.callExport(b, "next"));
     eq("a", first.callExport(a, "file"));
@@ -119,11 +119,11 @@ final class ModuleCodeChecks {
     first.clearModules();
     eq(false, site == first.callExport(first.requireMain("a"), "site"));
     eq(2d, first.callExport(a, "next"));
-    eq(1d, first.call(first.run("e").get("next")));
+    eq(1d, first.call(first.runModule("e").get("next")));
     var second = builder.build();
     eq(1d, second.callExport(second.requireMain("a"), "next"));
-    eq(1d, second.call(second.run("e").get("next")));
-    eq(2L, second.moduleCodeHits());
+    eq(1d, second.call(second.runModule("e").get("next")));
+    eq(2L, second.diagnostics().get("moduleCodeHits"));
     eq(2, cache.size());
 
     var denied =
@@ -131,33 +131,33 @@ final class ModuleCodeChecks {
             .custom(request -> ModuleResolver.Resolution.from(request.specifier(), files::get))
             .allow((request, id) -> false)
             .build();
-    var restricted = Engine.realm().modules(denied).moduleCache(cache).commonJS().build();
+    var restricted = Realm.builder().modules(denied).moduleCache(cache).commonJS().build();
     fails("ResolutionError", () -> restricted.requireMain("a"));
-    fails("ResolutionError", () -> restricted.run("e"));
-    eq(0L, restricted.moduleCodeHits());
+    fails("ResolutionError", () -> restricted.runModule("e"));
+    eq(0L, restricted.diagnostics().get("moduleCodeHits"));
     files.put("a", "module.exports = 42");
-    eq(42d, builder.build().requireMain("a"));
+    eq(42d, builder.build().requireMain("a").exports());
     files.put("a", "let =");
-    fails("SyntaxError", () -> builder.build().requireMain("a"));
+    fails("SyntaxError", () -> builder.build().requireMain("a").exports());
     eq(3, cache.size());
 
     // Identical text has different validity under each parse goal.
     String typed = "const v: number = 3; module.exports = v";
-    var modes = Engine.realm().modules(id -> typed).moduleCache(cache).commonJS().build();
-    eq(3d, modes.requireMain("typed.cts"));
+    var modes = Realm.builder().modules(id -> typed).moduleCache(cache).commonJS().build();
+    eq(3d, modes.requireMain("typed.cts").exports());
     fails("SyntaxError", () -> modes.requireMain("plain.js"));
-    var separate = Engine.realm().modules(id -> "return;").moduleCache(cache).commonJS().build();
-    separate.requireMain("cjs");
-    fails("SyntaxError", () -> separate.run("esm"));
+    var separate = Realm.builder().modules(id -> "return;").moduleCache(cache).commonJS().build();
+    separate.requireMain("cjs").exports();
+    fails("SyntaxError", () -> separate.runModule("esm"));
 
     var small = new ModuleCache(2, 20);
-    var smallBuilder = Engine.realm().modules(id -> id).commonJS().moduleCache(small);
-    smallBuilder.build().requireMain("/*123456*/");
-    smallBuilder.build().requireMain("/*234567*/");
+    var smallBuilder = Realm.builder().modules(id -> id).commonJS().moduleCache(small);
+    smallBuilder.build().requireMain("/*123456*/").exports();
+    smallBuilder.build().requireMain("/*234567*/").exports();
     eq(2, small.size());
-    smallBuilder.build().requireMain("/*3456789*/");
+    smallBuilder.build().requireMain("/*3456789*/").exports();
     eq(1, small.size());
-    smallBuilder.build().requireMain("/*this source is too large*/");
+    smallBuilder.build().requireMain("/*this source is too large*/").exports();
     eq(1, small.size());
     small.clear();
     eq(0, small.size());
@@ -171,7 +171,7 @@ final class ModuleCodeChecks {
             workers.submit(
                 () -> {
                   var realm =
-                      Engine.realm().modules(name -> body).commonJS().moduleCache(cache).build();
+                      Realm.builder().modules(name -> body).commonJS().moduleCache(cache).build();
                   String name = "other" + id;
                   var instance = realm.requireMain(name);
                   eq(name, realm.callExport(instance, "file"));
@@ -187,15 +187,15 @@ final class ModuleCodeChecks {
     String order = "export function order(i, n) { return price(i) * n; }";
     var entry = Engine.compileModule(order);
     var typed = new Realm();
-    typed.exportDouble("price", x -> x + 10);
+    typed.numericFunction("price", x -> x + 10);
     var fn = typed.runModule("order", entry, id -> null).get("order");
     eq(36d, typed.bindBinary(fn).applyAsDouble(2, 3));
-    eq(1L, typed.compiledCalls());
+    eq(1L, typed.diagnostics().get("compiledCalls"));
     var other = new Realm();
-    other.export("price", args -> (double) args[0] + 20);
+    other.function("price", (context, args) -> (double) args.get(0) + 20);
     var otherFn = other.runModule("same", entry, id -> null).get("order");
     for (int i = 0; i < 100; i++) eq(66d, other.call(otherFn, 2, 3));
-    eq(true, other.compiledCalls() > 0);
+    eq(true, other.diagnostics().get("compiledCalls") > 0);
     eq(36d, typed.call(fn, 2, 3));
     // Never bypass an import or hoisted module binding with the same name.
     var sources =
@@ -213,8 +213,8 @@ final class ModuleCodeChecks {
     var missing = new Realm();
     Object absent = missing.runModule("same", entry, id -> null).get("order");
     fails("ReferenceError", () -> missing.bindBinary(absent).applyAsDouble(2, 3));
-    var numbers = new Realm(10000, ExecutionMode.EAGER);
-    numbers.export("price", args -> args[0]);
+    var numbers = Realm.builder().budget(10000).execution(ExecutionMode.EAGER).build();
+    numbers.function("price", (context, args) -> args.get(0));
     Object identity = numbers.runModule("numbers", entry, id -> null).get("order");
     for (double n : new double[] {-0d, 0d, 255d, 256d, 1.5, Double.NaN, Double.POSITIVE_INFINITY})
       eq(n, numbers.call(identity, n, 1));

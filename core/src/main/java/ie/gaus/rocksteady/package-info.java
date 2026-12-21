@@ -4,7 +4,7 @@
 ///
 /// {@snippet :
 /// var realm = new Realm();
-/// realm.export("double", args -> (Double) args[0] * 2);
+/// realm.function("double", (context, args) -> args.getDouble(0) * 2);
 /// Object result = realm.run(Engine.compile("double(21)")); // 42.0
 /// }
 ///
@@ -22,7 +22,7 @@
 ///
 /// | JavaScript | Java |
 /// | --- | --- |
-/// | `undefined` | [Undefined#INSTANCE], also [Engine#UNDEFINED] |
+/// | `undefined` | [Engine#UNDEFINED] |
 /// | `null` | `null` |
 /// | boolean | [Boolean] |
 /// | number | [Double]; any other [Number] passed in is converted |

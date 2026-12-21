@@ -11,12 +11,12 @@ final class GuestStackChecks {
   private static void fileError(Path file, String first, String last, String token, String kind)
       throws IOException {
     Files.writeString(file, first + last);
-    var realm = Engine.realm().captureStack().build();
+    var realm = Realm.builder().captureStack().build();
     try {
-      realm.await(realm.run(file));
+      realm.await(realm.runtime.run(file));
       throw new AssertionError("Expected " + kind);
     } catch (JsException e) {
-      eq(kind, e.kind);
+      eq(kind, e.kind().jsName());
       eq(
           List.of(
               new JsFrame(
@@ -58,7 +58,6 @@ final class GuestStackChecks {
     // CR and LF straddle a checkpoint. The next two blocks include both Unicode separators.
     String header = "/*" + "x".repeat(4093) + "\r\n" + "x".repeat(4094) + "\u2028\u2029\r\n\r";
     String last = "*/'😀'; here();";
-    var script = Engine.compile(header + last);
     var seen = new ArrayList<JsFrame>();
     var api =
         NativeModule.builder()
@@ -70,9 +69,9 @@ final class GuestStackChecks {
                 })
             .build();
     for (String id : List.of("first.js", "second.js")) {
-      var realm = Engine.realm().captureStack().build();
+      var realm = Realm.builder().captureStack().build();
       realm.nativeGlobals(api);
-      eq(1d, realm.run(script, id, path -> null));
+      eq(1d, realm.run(Engine.compile(header + last, id)));
       eq(List.of(new JsFrame(id, "", 6, last.indexOf('(') + 1)), seen);
       seen.clear();
     }
@@ -90,7 +89,7 @@ final class GuestStackChecks {
             "importer.mjs", "import './broken.mts';",
             "./broken.mts", "// a dependency\nthrow\n5",
             "module.mjs", "export function go() {\n throw 5;\n}");
-    var realm = Engine.realm().captureStack().modules(modules::get).commonJS().build();
+    var realm = Realm.builder().captureStack().modules(modules::get).commonJS().build();
     var ctx = realm.nativeContext();
     var seen = new ArrayList<JsFrame>();
     var api =
@@ -104,12 +103,12 @@ final class GuestStackChecks {
             .function("reenter", (c, a) -> realm.call(a.get(0)))
             .build();
     realm.nativeGlobals(api);
-    eq(4d, realm.evaluate("const location = 4; location", "one"));
-    eq(3d, realm.evaluate("reenter(function inner(){\n location();\n return 3;\n});", "two"));
+    eq(4d, realm.runCommand("const location = 4; location", "one"));
+    eq(3d, realm.runCommand("reenter(function inner(){\n location();\n return 3;\n});", "two"));
     eq(List.of(new JsFrame("two", "inner", 2, 10), new JsFrame("two", "", 1, 8)), seen);
     eq(List.of(), ctx.stackTrace());
     try {
-      realm.requireMain("entry.js");
+      realm.requireMain("entry.js").exports();
       throw new AssertionError("missing throw");
     } catch (JsException e) {
       eq("broken", e.thrownValue());
@@ -121,7 +120,7 @@ final class GuestStackChecks {
     }
     eq(List.of(), ctx.stackTrace());
     try {
-      realm.requireMain("syntax.js");
+      realm.requireMain("syntax.js").exports();
       throw new AssertionError("missing syntax error");
     } catch (JsException e) {
       eq(true, e.detail().endsWith("at offset 16"));
@@ -129,21 +128,21 @@ final class GuestStackChecks {
       eq(2, e.frames().getFirst().line());
     }
     try {
-      realm.run("importer.mjs");
+      realm.runModule("importer.mjs");
       throw new AssertionError("missing dependency syntax error");
     } catch (JsException e) {
-      eq("SyntaxError", e.kind);
+      eq("SyntaxError", e.kind().jsName());
       eq(List.of(new JsFrame("./broken.mts", "", 3, 1)), e.frames());
     }
     try {
-      realm.callExport(realm.run("module.mjs"), "go");
+      realm.callExport(realm.runModule("module.mjs"), "go");
       throw new AssertionError("missing module error");
     } catch (JsException e) {
       eq("module.mjs", e.frames().getFirst().source());
       eq(2, e.frames().getFirst().line());
     }
     try {
-      realm.await(realm.evaluate("Promise.reject(\n new Error('broken')\n)", "async"));
+      realm.await(realm.runCommand("Promise.reject(\n new Error('broken')\n)", "async"));
       throw new AssertionError("missing rejection");
     } catch (JsException e) {
       eq("Error: broken", e.getMessage());
@@ -153,7 +152,7 @@ final class GuestStackChecks {
       eq(ctx.stackTrace(e.thrownValue()), e.frames());
     }
     var error =
-        realm.evaluate(
+        realm.runCommand(
             """
       globalThis.problem = new TypeError("x");
       globalThis.reads = 0;
@@ -166,10 +165,10 @@ final class GuestStackChecks {
             "hostile");
     eq("hostile", ctx.stackTrace(error).getFirst().source());
     eq("TypeError: x", Engine.display(error));
-    realm.evaluate("Object.defineProperty(problem, 'message', {get: unexpected})", "accessor");
+    realm.runCommand("Object.defineProperty(problem, 'message', {get: unexpected})", "accessor");
     eq("TypeError", Engine.display(error));
     try {
-      realm.evaluate("throw problem", "rethrow");
+      realm.runCommand("throw problem", "rethrow");
       throw new AssertionError("missing throw");
     } catch (JsException e) {
       eq("", e.detail());
@@ -177,8 +176,8 @@ final class GuestStackChecks {
     }
     eq(
         "[object Object]",
-        Engine.display(realm.evaluate("new Proxy(problem, {get: unexpected})", "proxy")));
-    eq(0d, realm.evaluate("reads", "checked"));
+        Engine.display(realm.runCommand("new Proxy(problem, {get: unexpected})", "proxy")));
+    eq(0d, realm.runCommand("reads", "checked"));
     eq(List.of(), ctx.stackTrace(null));
     var plain = new Realm();
     try {

@@ -22,9 +22,9 @@ import java.util.regex.Pattern;
 ///     .allow((request, id) -> id.endsWith(".map") || request.specifier().startsWith("data:"))
 ///     .build());
 /// var scripts = ModuleResolver.builder().directory(root).sourceMaps(maps).build();
-/// var realm = Engine.realm().modules(scripts).captureStack().build();
+/// var realm = Realm.builder().modules(scripts).captureStack().build();
 /// try {
-///   realm.run("bundle.js");
+///   realm.runModule("bundle.js");
 /// } catch (JsException e) {
 ///   for (var frame : maps.original(e.frames())) System.err.println("    at " + frame);
 /// }
@@ -50,7 +50,7 @@ public final class SourceMaps {
   }
 
   /// Records the source map reference of a script supplied directly, for example to
-  /// [Realm#evaluate]. Scripts read through a resolver built with
+  /// [Realm#runCommand]. Scripts read through a resolver built with
   /// [ModuleResolver.Builder#sourceMaps] are recorded automatically. Registering an ID again
   /// replaces its reference.
   ///

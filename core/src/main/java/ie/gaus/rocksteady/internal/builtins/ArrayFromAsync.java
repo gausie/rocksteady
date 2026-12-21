@@ -5,6 +5,7 @@ import static ie.gaus.rocksteady.internal.runtime.Values.arg;
 import static ie.gaus.rocksteady.internal.runtime.Values.truth;
 import static ie.gaus.rocksteady.internal.runtime.Values.typeOf;
 
+import ie.gaus.rocksteady.JsException;
 import ie.gaus.rocksteady.internal.objects.JsObject;
 import ie.gaus.rocksteady.internal.objects.PropertyDescriptors;
 import ie.gaus.rocksteady.internal.runtime.GuestException;
@@ -126,7 +127,7 @@ final class ArrayFromAsync {
   }
 
   private void fail(GuestException error) {
-    if (error.kind.equals("Cancelled")) throw error;
+    if (error.kind() == JsException.Kind.CANCELLED) throw error;
     if (iterator != null && closing) {
       closing = false;
       try {
@@ -139,7 +140,7 @@ final class ArrayFromAsync {
           return;
         }
       } catch (GuestException secondary) {
-        if (secondary.kind.equals("Cancelled")) throw secondary;
+        if (secondary.kind() == JsException.Kind.CANCELLED) throw secondary;
       }
     }
     result.resolve(error.thrown, true);

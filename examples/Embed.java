@@ -5,10 +5,10 @@ import java.util.Map;
 class Embed {
   public static void main(String[] args) {
     var realm = new Realm();
-    realm.export(
+    realm.function(
         "record",
-        values -> {
-          System.out.println(Engine.display(values[0]));
+        (context, values) -> {
+          System.out.println(Engine.display(values.get(0)));
           return Engine.UNDEFINED;
         });
     var sources =

@@ -11,12 +11,16 @@ import java.lang.annotation.*;
 ///   public double lookup(String sku) { return sku.equals("tea") ? 7 : 3; }
 /// }
 ///
-/// var realm = new Realm().nativeModule(CatalogBindings.ID, CatalogBindings.create(new Catalog()));
+/// var modules = ModuleResolver.builder()
+///     .nativeModule(CatalogBindings.ID, CatalogBindings.create(new Catalog()))
+///     .directory(scripts)
+///     .build();
+/// var realm = Realm.builder().modules(modules).build();
 /// }
 ///
 /// For a class `Catalog` the processor generates `CatalogBindings` with:
 ///
-/// - `ID`, the module ID to register it under, and
+/// - `ID`, the specifier to register it under, and
 /// - `create(Catalog)`, which builds the module around an instance. If the class only exports
 ///   static methods, `create()` takes no arguments.
 ///

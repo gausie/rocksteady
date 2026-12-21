@@ -63,7 +63,7 @@ public final class NativeArguments {
   ///
   /// @param i the zero-based position
   /// @return the string
-  /// @throws ie.gaus.rocksteady.JsException of kind `TypeError` if the argument is not a string
+  /// @throws ie.gaus.rocksteady.JsException of kind `TYPE_ERROR` if the argument is not a string
   public String getString(int i) {
     if (get(i) instanceof String v) return v;
     throw expected(i, "string");
@@ -73,7 +73,7 @@ public final class NativeArguments {
   ///
   /// @param i the zero-based position
   /// @return the number
-  /// @throws ie.gaus.rocksteady.JsException of kind `TypeError` if the argument is not a number
+  /// @throws ie.gaus.rocksteady.JsException of kind `TYPE_ERROR` if the argument is not a number
   public double getDouble(int i) {
     if (get(i) instanceof Double v) return v;
     throw expected(i, "number");
@@ -83,7 +83,7 @@ public final class NativeArguments {
   ///
   /// @param i the zero-based position
   /// @return the boolean
-  /// @throws ie.gaus.rocksteady.JsException of kind `TypeError` if the argument is not a boolean
+  /// @throws ie.gaus.rocksteady.JsException of kind `TYPE_ERROR` if the argument is not a boolean
   public boolean getBoolean(int i) {
     if (get(i) instanceof Boolean v) return v;
     throw expected(i, "boolean");
@@ -93,7 +93,7 @@ public final class NativeArguments {
   ///
   /// @param i the zero-based position
   /// @return the integer
-  /// @throws ie.gaus.rocksteady.JsException of kind `TypeError` if the argument is not a number,
+  /// @throws ie.gaus.rocksteady.JsException of kind `TYPE_ERROR` if the argument is not a number,
   ///   has a fractional part or is outside the `int` range
   public int getInt(int i) {
     double n = getDouble(i);
@@ -108,7 +108,7 @@ public final class NativeArguments {
   /// @param i the zero-based position
   /// @param type the native type registration
   /// @return the Java object
-  /// @throws ie.gaus.rocksteady.JsException of kind `TypeError` if the argument is not an instance
+  /// @throws ie.gaus.rocksteady.JsException of kind `TYPE_ERROR` if the argument is not an instance
   ///   of `type` in this realm
   public <T> T get(int i, NativeType<T> type) {
     return type.unwrap(context, get(i));

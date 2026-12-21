@@ -3,7 +3,6 @@ package ie.gaus.rocksteady.internal.runtime;
 import static ie.gaus.rocksteady.Engine.UNDEFINED;
 import static ie.gaus.rocksteady.Engine.display;
 
-import ie.gaus.rocksteady.HostFunction;
 import ie.gaus.rocksteady.internal.builtins.BigInt;
 import ie.gaus.rocksteady.internal.builtins.JsProxy;
 import ie.gaus.rocksteady.internal.builtins.JsString;
@@ -270,7 +269,7 @@ public final class Values {
         return false;
       }
       return x instanceof GuestException e
-          && (ctor.kind.equals("Error") || ctor.kind.equals(e.kind));
+          && (ctor.kind.equals("Error") || ctor.kind.equals(e.kind().jsName()));
     }
     if (!(y instanceof JsObject fn)
         || !(fn instanceof Closure

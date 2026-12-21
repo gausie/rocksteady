@@ -1,12 +1,13 @@
 package ie.gaus.rocksteady;
 
-/// The JavaScript `undefined` value.
+/// The type of the JavaScript `undefined` value.
 ///
-/// JavaScript has two empty values. `undefined` is represented by [#INSTANCE], also available as
-/// [Engine#UNDEFINED]. JavaScript `null` is represented by Java `null`.
-public enum Undefined {
-  /// The only instance.
-  INSTANCE;
+/// JavaScript has two empty values. `undefined` is represented by [Engine#UNDEFINED], the only
+/// instance of this class. JavaScript `null` is represented by Java `null`.
+public final class Undefined {
+  static final Undefined INSTANCE = new Undefined();
+
+  private Undefined() {}
 
   /// Returns `"undefined"`.
   ///

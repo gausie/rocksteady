@@ -14,7 +14,7 @@ import static ie.gaus.rocksteady.internal.runtime.Values.string;
 import static ie.gaus.rocksteady.internal.runtime.Values.truth;
 import static ie.gaus.rocksteady.internal.runtime.Values.typeOf;
 
-import ie.gaus.rocksteady.HostFunction;
+import ie.gaus.rocksteady.JsException;
 import ie.gaus.rocksteady.internal.binary.BinaryData;
 import ie.gaus.rocksteady.internal.objects.JsObject;
 import ie.gaus.rocksteady.internal.objects.PropertyAccessor;
@@ -24,6 +24,7 @@ import ie.gaus.rocksteady.internal.objects.Symbol;
 import ie.gaus.rocksteady.internal.runtime.Frame;
 import ie.gaus.rocksteady.internal.runtime.Functions.Builtin;
 import ie.gaus.rocksteady.internal.runtime.GuestException;
+import ie.gaus.rocksteady.internal.runtime.HostFunction;
 import ie.gaus.rocksteady.internal.runtime.OptionalLibraries;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm.Cursor;
@@ -70,11 +71,11 @@ public final class ArrayBuiltins {
         i++;
       }
     } catch (GuestException e) {
-      if (iterable && !cursor.stepping && !e.kind.equals("Cancelled")) {
+      if (iterable && !cursor.stepping && e.kind() != JsException.Kind.CANCELLED) {
         try {
           cursor.close();
         } catch (GuestException close) {
-          if (close.kind.equals("Cancelled")) throw close;
+          if (close.kind() == JsException.Kind.CANCELLED) throw close;
         }
       }
       throw e;

@@ -14,7 +14,7 @@ final class ModuleAccessChecks {
     var realm = new Realm();
     var seen = new ArrayList<Request>();
     var events = new ArrayList<Object>();
-    realm.export("observe", a -> events.add(a[0]));
+    realm.function("observe", (context, a) -> events.add(a.get(0)));
     var sources =
         Map.of(
             "root",
@@ -107,16 +107,23 @@ final class ModuleAccessChecks {
     restoreOrigin();
   }
 
+  // The public API takes a script's resolver from the realm. These checks need a different
+  // resolver per entry on one realm.
+  private static Object run(Realm realm, String source, String id, ModuleResolver resolver) {
+    var script = Engine.compile(source);
+    return realm.runtime.run(script.code, script.dynamicImport, id, resolver);
+  }
+
   private static void restoreOrigin() {
     var realm = new Realm();
     var events = new ArrayList<Object>();
-    realm.export("observe", args -> events.add(args[0]));
-    realm.export(
+    realm.function("observe", (context, args) -> events.add(args.get(0)));
+    realm.function(
         "nested",
-        args -> {
+        (context, args) -> {
           eq(1d, realm.runModule("inner", id -> "export const x=1;").get("x"));
           fails("Error", () -> realm.runModule("broken", id -> "throw new Error('stop');"));
-          fails("Throw", () -> realm.run(Engine.compile("throw 1;"), "script", id -> null));
+          fails("Throw", () -> run(realm, "throw 1;", "script", id -> null));
           return Engine.UNDEFINED;
         });
     var resolver =
@@ -130,8 +137,9 @@ final class ModuleAccessChecks {
             .build();
     // Unlike an import expression, this constructor reads the active Java entry's
     // resolver when no module origin is present in a lexical environment.
-    realm.run(
-        Engine.compile("nested();new ShadowRealm().importValue('dep','x').then(observe);"),
+    run(
+        realm,
+        "nested();new ShadowRealm().importValue('dep','x').then(observe);",
         "outer",
         resolver);
     realm.run(
@@ -143,7 +151,7 @@ final class ModuleAccessChecks {
   private static void deny() {
     var realm = new Realm();
     var events = new ArrayList<Object>();
-    realm.export("observe", a -> events.add(a[0]));
+    realm.function("observe", (context, a) -> events.add(a.get(0)));
     int[] reads = {0};
     ModuleResolver provider =
         id -> {
@@ -159,7 +167,7 @@ final class ModuleAccessChecks {
     fails(
         "ResolutionError",
         () -> realm.runModule("start", Engine.compileModule("observe(1);"), denyAll));
-    fails("ResolutionError", () -> realm.run(Engine.compile("observe(1);"), "start", denyAll));
+    fails("ResolutionError", () -> run(realm, "observe(1);", "start", denyAll));
     eq(0, reads[0]);
     eq(List.of(), events);
     for (String js :
@@ -202,7 +210,6 @@ final class ModuleAccessChecks {
     eq(1, reads[0]);
     eq(Collections.nCopies(4, "TypeError"), events);
     var def = NativeModule.builder().constant("x", 8).build();
-    realm.nativeModule("native", def);
     var noNative =
         ModuleResolver.builder()
             .custom(r -> Resolution.nativeModule("native", def))

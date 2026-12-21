@@ -5,6 +5,7 @@ import static ie.gaus.rocksteady.internal.runtime.Values.arg;
 import static ie.gaus.rocksteady.internal.runtime.Values.truth;
 import static ie.gaus.rocksteady.internal.runtime.Values.typeOf;
 
+import ie.gaus.rocksteady.JsException;
 import ie.gaus.rocksteady.internal.binary.TypedArray;
 import ie.gaus.rocksteady.internal.modules.ModuleNamespace;
 import ie.gaus.rocksteady.internal.objects.JsObject;
@@ -267,7 +268,7 @@ public final class JsProxy extends JsObject {
       PropertyDescriptors.define(r, o, key, d);
       return true;
     } catch (GuestException e) {
-      if (e.kind.equals("TypeError")
+      if (e.kind() == JsException.Kind.TYPE_ERROR
           && (e.getMessage().contains("Cannot redefine")
               || e.getMessage().equals("TypeError: Invalid numeric property"))) return false;
       throw e;

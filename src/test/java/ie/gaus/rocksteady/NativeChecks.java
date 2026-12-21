@@ -84,8 +84,8 @@ final class NativeChecks {
                 })
             .function("leak", (ctx, args) -> shared)
             .build();
-    var realm = new Realm().nativeModule("counter", module).nativeGlobal("host", module);
-    ModuleResolver resolver =
+    var realm = new Realm().nativeGlobal("host", module);
+    ModuleResolver sources =
         id -> {
           if (id.equals("counter")) throw new AssertionError("Native module requested as source");
           if (id.equals("bridge")) return "export * from 'counter';";
@@ -107,6 +107,8 @@ final class NativeChecks {
           export {c};
           """;
         };
+    var resolver =
+        ModuleResolver.builder().nativeModule("counter", module).resolver(sources).build();
     var exports = realm.runModule("main", resolver);
     eq(true, exports.get("ok"));
     var functions = realm.runModule("counter", resolver);
@@ -114,7 +116,7 @@ final class NativeChecks {
       throw new AssertionError("Wrapper identity");
     eq("a", realm.call(functions.get("format"), "a"));
     var calls = new ArrayList<Object[]>();
-    realm.export("capture", calls::add);
+    realm.function("capture", (context, args) -> calls.add(args.toArray()));
     realm.run(Engine.compile("capture(); capture();"));
     if (calls.size() != 2 || calls.get(0) == calls.get(1))
       throw new AssertionError("Shared Host arguments");
@@ -168,7 +170,12 @@ final class NativeChecks {
     } catch (IllegalArgumentException expected) {
     }
     var dynamic =
-        realm.runModule("importer", id -> "export const v=(await import('counter')).version;");
+        realm.runModule(
+            "importer",
+            ModuleResolver.builder()
+                .nativeModule("counter", module)
+                .resolver(id -> "export const v=(await import('counter')).version;")
+                .build());
     eq(1d, dynamic.get("v"));
   }
 
@@ -213,7 +220,7 @@ final class NativeChecks {
             record(...[]); record(...["y", 1]);
             """);
     for (var mode : ExecutionMode.values()) {
-      new Realm(100_000, mode).nativeGlobals(module).run(script);
+      Realm.builder().budget(100_000).execution(mode).build().nativeGlobals(module).run(script);
       eq(6, seen.size());
       eq(0, seen.getFirst().size());
       eq(1, seen.get(1).size());
@@ -290,7 +297,7 @@ final class NativeChecks {
             .function("other", 0, (ctx, args) -> ctx.wrap(a, create.get()))
             .function("again", 1, (ctx, args) -> ctx.wrap(a, args.get(0, a)))
             .build();
-    var first = new Realm().nativeGlobal("api", api).nativeModule("native", api);
+    var first = new Realm().nativeGlobal("api", api);
     for (String expression : List.of("api.shared().leak()", "new api.B()")) {
       eq(
           "Native callback failed",
@@ -299,8 +306,11 @@ final class NativeChecks {
     var exports =
         first.runModule(
             "entry",
-            id ->
-                """
+            ModuleResolver.builder()
+                .nativeModule("native", api)
+                .resolver(
+                    id ->
+                        """
                 import {A, B, shared, alias, other, again} from 'native';
                 export const item = new A();
                 item.note = "first";
@@ -310,7 +320,8 @@ final class NativeChecks {
                     && again(item).note === "first" && table.get(api.shared()) === 42
                     && equal !== item && again(equal) === equal && item.isShared() && !equal.isShared()
                     && alias() !== item && alias() instanceof B && !(alias() instanceof A);
-                """);
+                """)
+                .build());
     eq(true, exports.get("ok"));
     fails("TypeError", () -> first.run(Engine.compile("api.again(api.alias())")));
     fails(

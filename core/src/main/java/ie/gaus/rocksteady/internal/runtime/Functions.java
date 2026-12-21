@@ -5,7 +5,6 @@ import static ie.gaus.rocksteady.internal.runtime.Values.EMPTY;
 import static ie.gaus.rocksteady.internal.runtime.Values.arg;
 import static ie.gaus.rocksteady.internal.runtime.Values.number;
 
-import ie.gaus.rocksteady.HostFunction;
 import ie.gaus.rocksteady.internal.builtins.GeneratorBuiltins;
 import ie.gaus.rocksteady.internal.bytecode.NumericCompiler;
 import ie.gaus.rocksteady.internal.compiler.Instructions.Code;
@@ -17,7 +16,15 @@ import java.util.*;
 import java.util.function.*;
 
 public final class Functions {
-  public static final class NumericHost implements HostFunction {
+  /** Lets numeric code call a native module function with one argument. */
+  public record NativeHost(NativeDefinition.ModuleFunction body) implements HostFunction {
+    @Override
+    public Object invoke(Object... args) {
+      return body.invokeOne(args.length == 0 ? UNDEFINED : args[0]);
+    }
+  }
+
+  public static final class NumericHost implements HostFunction, NativeBody {
     private final DoubleUnaryOperator body;
 
     NumericHost(DoubleUnaryOperator body) {
@@ -28,13 +35,18 @@ public final class Functions {
       return apply(number(args.length == 0 ? UNDEFINED : args[0]));
     }
 
+    @Override
+    public Object apply(Object receiver, Object[] args) {
+      return invoke(args);
+    }
+
     public double apply(double value) {
       try {
         return body.applyAsDouble(value);
       } catch (GuestException | HostAbort e) {
         throw e;
       } catch (RuntimeException ex) {
-        throw new GuestException("HostError", ex.toString());
+        throw GuestException.callbackFailure(ex);
       }
     }
   }

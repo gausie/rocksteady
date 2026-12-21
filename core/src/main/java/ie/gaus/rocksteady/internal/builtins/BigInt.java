@@ -1,6 +1,7 @@
 package ie.gaus.rocksteady.internal.builtins;
 
 import ie.gaus.rocksteady.Engine;
+import ie.gaus.rocksteady.JsException;
 import ie.gaus.rocksteady.internal.runtime.GuestException;
 import java.math.BigDecimal;
 import java.math.BigInteger;
@@ -78,7 +79,7 @@ public final class BigInt {
     try {
       return n.compareTo(from(value, false));
     } catch (GuestException e) {
-      if (e.kind.equals("SyntaxError")) return null;
+      if (e.kind() == JsException.Kind.SYNTAX_ERROR) return null;
       throw e;
     }
   }

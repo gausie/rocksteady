@@ -34,11 +34,11 @@ public final class EngineComparison {
   static Runner start(String engine, String source) throws Exception {
     return switch (engine) {
       case "Rocksteady" -> {
-        var realm = Engine.realm().budget(Long.MAX_VALUE / 2).build();
-        realm.export("price", args -> price((Double) args[0]));
+        var realm = Realm.builder().budget(Long.MAX_VALUE / 2).build();
+        realm.function("price", (context, args) -> price((Double) args.get(0)));
         realm.run(Engine.compile(source));
         var functions = new HashMap<String, Object>();
-        for (var w : WORKLOADS) functions.put(w, realm.evaluate("bench_" + w, "lookup"));
+        for (var w : WORKLOADS) functions.put(w, realm.runCommand("bench_" + w, "lookup"));
         yield w -> (Double) realm.call(functions.get(w));
       }
       case "Rhino" -> {

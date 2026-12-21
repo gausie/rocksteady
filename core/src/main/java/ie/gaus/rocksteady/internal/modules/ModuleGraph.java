@@ -1,5 +1,6 @@
 package ie.gaus.rocksteady.internal.modules;
 
+import ie.gaus.rocksteady.JsException;
 import ie.gaus.rocksteady.ModuleResolver;
 import ie.gaus.rocksteady.ModuleResolver.Kind;
 import ie.gaus.rocksteady.ModuleResolver.Request;
@@ -59,7 +60,7 @@ public final class ModuleGraph {
         try {
           value = JSON.module(realm, text);
         } catch (GuestException e) {
-          if (!e.kind.equals("SyntaxError")) throw e;
+          if (e.kind() != JsException.Kind.SYNTAX_ERROR) throw e;
           throw new GuestException(
               "SyntaxError", "Invalid JSON module " + id, GuestException.Origin.LINKAGE);
         }
@@ -140,7 +141,7 @@ public final class ModuleGraph {
 
   /** File entries are canonicalized and authorized before the first source read. */
   void loadFile(String id) {
-    var entry = ModuleAccess.registered(realm, Resolution.from(id, resolver));
+    var entry = Resolution.from(id, resolver);
     realm.boundary(() -> evaluate(linked(entry, null)));
   }
 

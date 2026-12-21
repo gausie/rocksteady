@@ -91,11 +91,16 @@ public class Suite {
   }
 
   private static String verified(GuestException error, StringBuilder evidence) {
+    return verified(error.origin, error.getMessage(), evidence);
+  }
+
+  private static String verified(
+      GuestException.Origin origin, String message, StringBuilder evidence) {
     if (evidence != null)
       evidence
-          .append(error.origin)
+          .append(origin)
           .append('\t')
-          .append(error.getMessage().replaceAll("[\\p{Cntrl}\\p{Zl}\\p{Zp}]", " "));
+          .append(message.replaceAll("[\\p{Cntrl}\\p{Zl}\\p{Zp}]", " "));
     return "harness-pass";
   }
 
@@ -121,7 +126,7 @@ public class Suite {
         script = null;
       } else script = Engine.compile(source);
     } catch (GuestException e) {
-      if ("parse".equals(phase) && e.kind.equals(negative.get("type")))
+      if ("parse".equals(phase) && e.kind().jsName().equals(negative.get("type")))
         return e.origin == GuestException.Origin.EARLY
             ? verified(e, evidence)
             : "unverified-negative";
@@ -132,7 +137,7 @@ public class Suite {
     var signals = new ArrayList<String>();
     var execution =
         Boolean.getBoolean("rocksteady.eager") ? ExecutionMode.EAGER : ExecutionMode.TIERED;
-    var realm = new Realm(stepBudget(file, meta), execution);
+    var realm = Realm.builder().budget(stepBudget(file, meta)).execution(execution).build();
     if (file.startsWith(root.resolve("staging/sm/extensions")))
       realm.runtime.bufferLimit = 32 * 1024 * 1024;
     if (shadowDiagnostic) realm.runtime.globalEvalForTests = Suite::globalFunctionScript;
@@ -183,7 +188,7 @@ public class Suite {
                 return BinaryData.detach(a[0]);
               }),
           agents == null ? null : agents.install(realm));
-      realm.export(
+      realm.runtime.export(
           "print",
           a -> {
             if (a.length > 0 && a[0] instanceof String msg && msg.startsWith("Test262:AsyncTest"))
@@ -265,7 +270,7 @@ public class Suite {
             };
         if (profile != null) realm.runtime.legacyDynamicForTests = profile::dynamicFunction;
         if (module) realm.runModule(file.toString(), resolver);
-        else realm.run(script, file.toString(), resolver);
+        else realm.runtime.run(script.code, script.dynamicImport, file.toString(), resolver);
 
         if (async) {
           if (agents == null) realm.drainJobs();
@@ -278,20 +283,18 @@ public class Suite {
       } catch (GuestException e) {
         if (e.origin == GuestException.Origin.LINKAGE
             && "resolution".equals(phase)
-            && e.kind.equals(negative.get("type"))) return verified(e, evidence);
-        if (e.kind.equals("ResolutionError")) return "resolution-error";
+            && e.kind().jsName().equals(negative.get("type"))) return verified(e, evidence);
+        if (e.kind() == JsException.Kind.RESOLUTION) return "resolution-error";
         if ("runtime".equals(phase)
             && harnessErrorPrototype != null
-            && e.kind.equals("Throw")
+            && e.kind() == JsException.Kind.THROWN
             && e.thrown instanceof JsObject obj
             && obj.prototype == harnessErrorPrototype)
           return verified(
-              new GuestException(
-                  "Test262Error", "Harness error instance", GuestException.Origin.GUEST_ERROR),
-              evidence);
-        if (e.kind.equals("Throw")) return "fail";
-        if (e.kind.equals("Cancelled")) return "limit";
-        if (!"runtime".equals(phase) || !e.kind.equals(negative.get("type")))
+              GuestException.Origin.GUEST_ERROR, "Test262Error: Harness error instance", evidence);
+        if (e.kind() == JsException.Kind.THROWN) return "fail";
+        if (e.kind() == JsException.Kind.CANCELLED) return "limit";
+        if (!"runtime".equals(phase) || !e.kind().jsName().equals(negative.get("type")))
           return "runtime-error";
         return switch (e.origin) {
           case UNBOUND_READ ->

@@ -46,6 +46,7 @@ final class ModulePathChecks {
         """);
       var decisions = new ArrayList<String>();
       int[] factories = {0};
+      var direct = NativeModule.builder().constant("base", 23).build();
       var modules =
           ModuleResolver.builder()
               .directory(root)
@@ -53,6 +54,7 @@ final class ModulePathChecks {
               .alias("@util", "tools")
               .alias("tools", "./util.ts")
               .alias("@counter", "counter")
+              .nativeModule("direct", direct)
               .nativeModule(
                   "counter",
                   ctx -> {
@@ -68,22 +70,21 @@ final class ModulePathChecks {
                     return true;
                   })
               .build();
-      var builder = Engine.realm().modules(modules);
-      var direct = NativeModule.builder().constant("base", 23).build();
-      var a = builder.build().nativeModule("direct", direct);
-      var b = builder.build().nativeModule("direct", direct);
+      var builder = Realm.builder().modules(modules);
+      var a = builder.build();
+      var b = builder.build();
       eq(0, factories[0]);
       var observations = new ArrayList<Object>();
-      a.export("record", args -> observations.add(args[0]));
-      var first = a.run("sub/main.ts");
+      a.function("record", (context, args) -> observations.add(args.get(0)));
+      var first = a.runModule("sub/main.ts");
       eq(true, first.get("same"));
       eq(root.resolve("util.ts").toString(), first.get("path"));
       eq("café", first.get("word"));
       eq(255d, first.get("byteValue"));
       eq(42d, first.get("result"));
-      eq(43d, a.run("sub/main.ts").get("result"));
+      eq(43d, a.runModule("sub/main.ts").get("result"));
       eq(1, factories[0]);
-      eq(42d, b.run("sub/main.ts").get("result"));
+      eq(42d, b.runModule("sub/main.ts").get("result"));
       eq(2, factories[0]);
       eq(true, decisions.contains("@util=" + root.resolve("util.ts")));
       eq(true, decisions.contains("./dep.js=classpath:/shared/dep.js"));
@@ -91,7 +92,7 @@ final class ModulePathChecks {
       a.drainJobs();
       eq(List.of(true), observations);
       Files.writeString(cp.resolve("dep.js"), "export const v=11;");
-      eq(45d, a.run("sub/main.ts").get("result"));
+      eq(45d, a.runModule("sub/main.ts").get("result"));
       a.run(Engine.compile("import('lib.ts').then(m=>record(m.amount));"));
       a.drainJobs();
       eq(List.of(true, 12d), observations);
@@ -102,7 +103,7 @@ final class ModulePathChecks {
       Files.createSymbolicLink(root.resolve("dangling"), tmp.resolve("missing"));
       Files.createSymbolicLink(cp.resolve("link.js"), outside);
       var filesystem =
-          Engine.realm()
+          Realm.builder()
               .modules(
                   ModuleResolver.builder()
                       .directory(root)
@@ -120,19 +121,19 @@ final class ModulePathChecks {
               "escape/missing.js",
               "dangling",
               "sub/../../outside.js",
-              "..\\outside.js")) fails("ResolutionError", () -> filesystem.run(name));
+              "..\\outside.js")) fails("ResolutionError", () -> filesystem.runModule(name));
       var classpath =
-          Engine.realm()
+          Realm.builder()
               .modules(ModuleResolver.builder().classpath(loader, "shared").build())
               .build();
       for (String name : List.of("../outside.js", "/outside.js", "link.js", "%2e%2e/outside.js"))
-        fails("ResolutionError", () -> classpath.run(name));
+        fails("ResolutionError", () -> classpath.runModule(name));
       Files.writeString(root.resolve("escape.ts"), "import '../../outside.js';");
-      fails("ResolutionError", () -> filesystem.run("escape.ts"));
+      fails("ResolutionError", () -> filesystem.runModule("escape.ts"));
       // The policy runs after resolving the real path and before opening it.
       Path swap = Files.writeString(root.resolve("swap.js"), "export const v=1;");
       var guarded =
-          Engine.realm()
+          Realm.builder()
               .modules(
                   ModuleResolver.builder()
                       .directory(root)
@@ -148,7 +149,7 @@ final class ModulePathChecks {
                           })
                       .build())
               .build();
-      fails("ResolutionError", () -> guarded.run("swap.js"));
+      fails("ResolutionError", () -> guarded.runModule("swap.js"));
       fileEntry(root, outside);
       packed(tmp);
     } finally {
@@ -162,7 +163,7 @@ final class ModulePathChecks {
   private static void fileEntry(Path root, Path outside) throws IOException {
     var decisions = new ArrayList<String>();
     var deny =
-        Engine.realm()
+        Realm.builder()
             .modules(
                 ModuleResolver.builder()
                     .allow(
@@ -179,7 +180,7 @@ final class ModulePathChecks {
       decisions.clear();
     }
     var allow =
-        Engine.realm()
+        Realm.builder()
             .modules(
                 ModuleResolver.builder()
                     .allow(
@@ -190,21 +191,21 @@ final class ModulePathChecks {
                     .build())
             .build();
     var script = Files.writeString(root.resolve("plain.ts"), "const value: number = 42; value;");
-    eq(42d, allow.run(script));
+    eq(42d, allow.runtime.run(script));
     eq(List.of(script.toString()), decisions);
     decisions.clear();
     var entry =
         Files.writeString(root.resolve("entry.js"), "import {x} from './component.js'; record(x);");
     var dep = Files.writeString(root.resolve("component.js"), "export const x=42;");
     var events = new ArrayList<Object>();
-    allow.export("record", args -> events.add(args[0]));
-    eq(Engine.UNDEFINED, allow.run(entry));
+    allow.function("record", (context, args) -> events.add(args.get(0)));
+    eq(Engine.UNDEFINED, allow.runtime.run(entry));
     eq(List.of(42d), events);
     eq(List.of(entry.toString(), dep.toString()), decisions);
 
     for (Path replace : List.of(dep, entry)) {
       var swap =
-          Engine.realm()
+          Realm.builder()
               .modules(
                   ModuleResolver.builder()
                       .allow(
@@ -230,7 +231,7 @@ final class ModulePathChecks {
         "ResolutionError",
         () -> {
           try {
-            realm.run(path);
+            realm.runtime.run(path);
           } catch (IOException e) {
             throw new AssertionError("Read file before authorization", e);
           }
@@ -254,7 +255,7 @@ final class ModulePathChecks {
     }
     try (var loader = new URLClassLoader(new URL[] {archive.toUri().toURL()}, null)) {
       var modules = ModuleResolver.builder().classpath(loader, "src").build();
-      eq(7d, Engine.realm().modules(modules).build().run("start.mjs").get("x"));
+      eq(7d, Realm.builder().modules(modules).build().runModule("start.mjs").get("x"));
     }
   }
 
@@ -275,12 +276,12 @@ final class ModulePathChecks {
                 })
             .allow((req, id) -> !id.equals("blocked"))
             .build();
-    var realm = Engine.realm().modules(resolver).build();
-    fails("ResolutionError", () -> realm.run("blocked"));
+    var realm = Realm.builder().modules(resolver).build();
+    fails("ResolutionError", () -> realm.runModule("blocked"));
     fails("ResolutionError", () -> realm.runModule("blocked", id -> "export const v=1;"));
-    fails("Error", () -> realm.run("factory"));
-    eq(true, realm.run("factory").get("ok"));
-    eq(true, realm.run("factory").get("ok"));
+    fails("Error", () -> realm.runModule("factory"));
+    eq(true, realm.runModule("factory").get("ok"));
+    eq(true, realm.runModule("factory").get("ok"));
     eq(2, attempts[0]);
     try {
       ModuleResolver.builder().alias("x", "y").alias("y", "x").build();

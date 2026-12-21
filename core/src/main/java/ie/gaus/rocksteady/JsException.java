@@ -1,25 +1,68 @@
 package ie.gaus.rocksteady;
 
+import ie.gaus.rocksteady.internal.runtime.GuestException;
+import ie.gaus.rocksteady.internal.runtime.HostAbort;
 import java.util.List;
 
 /// An error from compiling or running JavaScript.
 ///
-/// [#kind] names the error. For JavaScript errors it is the error's name, such as `TypeError`,
-/// `RangeError` or `SyntaxError`. A thrown value that is not an `Error` has kind `Throw`. The
-/// engine also uses these kinds for conditions with no JavaScript equivalent:
+/// [#kind()] says what went wrong: a JavaScript error such as [Kind#TYPE_ERROR], a thrown value
+/// that is not an `Error`, or an engine condition such as [Kind#CANCELLED]. The message is
+/// `kind().jsName() + ": " + detail()`.
 ///
-/// | Kind | Meaning |
-/// | --- | --- |
-/// | `Cancelled` | The step budget ran out. Discard the realm. |
-/// | `Aborted` | The host stopped the script. Discard the realm. |
-/// | `PendingPromise` | [Realm#await] emptied the job queue before the promise settled. |
-/// | `ResolutionError` | A module could not be resolved, read or accessed. |
-/// | `HostError` | A Java callback threw an exception that was not a [JsException]. |
+/// Scripts cannot catch [Kind#CANCELLED] and [Kind#ABORTED]. After either, [#terminated()] is
+/// `true` and the realm must be discarded.
 ///
-/// The message is `kind + ": " + detail()`.
-public class JsException extends RuntimeException {
-  /// The error kind, such as `TypeError`. See the table above.
-  public final String kind;
+/// When a Java callback fails with an exception of its own, scripts see a generic `Error` without
+/// the Java details. If no script catches it, the original exception is the [#getCause() cause].
+public sealed class JsException extends RuntimeException permits GuestException, HostAbort {
+  /// What a [JsException] reports.
+  public enum Kind {
+    /// A JavaScript `Error`, including instances of script-defined subclasses of it.
+    ERROR("Error"),
+    /// A JavaScript `EvalError`.
+    EVAL_ERROR("EvalError"),
+    /// A JavaScript `RangeError`.
+    RANGE_ERROR("RangeError"),
+    /// A JavaScript `ReferenceError`.
+    REFERENCE_ERROR("ReferenceError"),
+    /// A JavaScript `SyntaxError`, from compilation or from code compiled while running.
+    SYNTAX_ERROR("SyntaxError"),
+    /// A JavaScript `TypeError`.
+    TYPE_ERROR("TypeError"),
+    /// A JavaScript `URIError`.
+    URI_ERROR("URIError"),
+    /// A JavaScript `AggregateError`.
+    AGGREGATE_ERROR("AggregateError"),
+    /// A JavaScript `SuppressedError`.
+    SUPPRESSED_ERROR("SuppressedError"),
+    /// A thrown value that is not an `Error`, such as a string. See [JsException#thrownValue()].
+    THROWN("Throw"),
+    /// A module could not be resolved, read or accessed.
+    RESOLUTION("ResolutionError"),
+    /// The step budget ran out. Discard the realm.
+    CANCELLED("Cancelled"),
+    /// The host stopped the script. Discard the realm.
+    ABORTED("Aborted");
+
+    private final String jsName;
+
+    Kind(String jsName) {
+      this.jsName = jsName;
+    }
+
+    /// Returns the name that starts the exception message. For JavaScript errors it is the name of
+    /// the built-in error, such as `TypeError`. The other kinds use `Throw`, `ResolutionError`,
+    /// `Cancelled` and `Aborted`.
+    ///
+    /// @return the name
+    public String jsName() {
+      return jsName;
+    }
+  }
+
+  /// The error kind.
+  private final Kind kind;
 
   /// The message without the kind.
   private final String detail;
@@ -28,10 +71,28 @@ public class JsException extends RuntimeException {
   ///
   /// @param kind the error kind
   /// @param message the detail message
-  protected JsException(String kind, String message) {
-    super(kind + ": " + message);
+  protected JsException(Kind kind, String message) {
+    super(kind.jsName() + ": " + message);
     this.kind = kind;
     this.detail = message;
+  }
+
+  /// Returns what went wrong.
+  ///
+  /// An error object reports the built-in error it was created as, whatever its `name` property
+  /// says: an instance of `class Invalid extends TypeError` has kind [Kind#TYPE_ERROR].
+  ///
+  /// @return the kind
+  public final Kind kind() {
+    return kind;
+  }
+
+  /// Tells whether the script was stopped by the engine or the host, rather than failing by itself.
+  /// Discard the realm when this is `true`.
+  ///
+  /// @return `true` for [Kind#CANCELLED] and [Kind#ABORTED]
+  public final boolean terminated() {
+    return kind == Kind.CANCELLED || kind == Kind.ABORTED;
   }
 
   /// Returns the message without the leading kind.

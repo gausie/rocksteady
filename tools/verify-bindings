@@ -65,15 +65,16 @@ public class Host {
     @JsStaticFunction static int read(Amount value) { return value.value(); }
   }
   public static void main(String... args) {
-    var realm = new Realm().nativeModule("a", HostBindings.create(new Host()))
+    var modules = ModuleResolver.builder()
+        .nativeModule("a", HostBindings.create(new Host()))
         .nativeModule("b", Host_OtherBindings.create());
-    Object ok = realm.runModule("main", id -> """
+    Object ok = new Realm().runModule("main", modules.resolver(id -> """
         import {Amount, amount} from "a";
         import {Amount as Other, read} from "b";
         let hidden = false;
         try { new Amount(1); } catch (e) { hidden = e instanceof TypeError; }
         export const ok = hidden && Amount === Other && read(amount()) === 42 && amount().value === 42;
-        """).get("ok");
+        """).build()).get("ok");
     if (!Boolean.TRUE.equals(ok)) throw new AssertionError("shared types and host-only constructors");
   }
 }

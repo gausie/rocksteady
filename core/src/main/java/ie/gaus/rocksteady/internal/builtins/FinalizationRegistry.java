@@ -4,12 +4,12 @@ import static ie.gaus.rocksteady.Engine.UNDEFINED;
 import static ie.gaus.rocksteady.internal.runtime.Values.arg;
 import static ie.gaus.rocksteady.internal.runtime.Values.typeOf;
 
-import ie.gaus.rocksteady.HostFunction;
 import ie.gaus.rocksteady.internal.objects.JsObject;
 import ie.gaus.rocksteady.internal.objects.PropertyAttributes;
 import ie.gaus.rocksteady.internal.objects.Symbol;
 import ie.gaus.rocksteady.internal.runtime.Functions.Builtin;
 import ie.gaus.rocksteady.internal.runtime.GuestException;
+import ie.gaus.rocksteady.internal.runtime.HostFunction;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
 import java.lang.ref.Reference;
 import java.lang.ref.ReferenceQueue;

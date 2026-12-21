@@ -1,13 +1,11 @@
 package ie.gaus.rocksteady;
 
-import ie.gaus.rocksteady.internal.modules.CommonJS;
 import ie.gaus.rocksteady.internal.objects.JsObject;
+import ie.gaus.rocksteady.internal.runtime.RealmAccess;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
 import ie.gaus.rocksteady.internal.runtime.Values;
 import ie.gaus.rocksteady.nativeapi.NativeContext;
 import ie.gaus.rocksteady.nativeapi.NativeModule;
-import java.io.IOException;
-import java.nio.file.Path;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.*;
@@ -17,8 +15,8 @@ import java.util.function.*;
 ///
 /// {@snippet :
 /// var realm = new Realm();
-/// realm.export("log", args -> {
-///   System.out.println(Engine.display(args[0]));
+/// realm.function("log", (context, args) -> {
+///   System.out.println(Engine.display(args.get(0)));
 ///   return Engine.UNDEFINED;
 /// });
 /// Object next = realm.run(Engine.compile("let n = 40; () => ++n"));
@@ -41,9 +39,9 @@ import java.util.function.*;
 ///
 /// Each outer call into the realm, such as [#run(CompiledScript)] or [#call(Object, Object...)],
 /// may execute a limited number of steps, one million by default; nested calls share it. Running
-/// out throws a [JsException] of kind `Cancelled`. Errors thrown by the script, including syntax
-/// errors in dynamically compiled code, surface as [JsException]. After a `Cancelled` or `Aborted`
-/// exception, discard the realm.
+/// out throws a [JsException] of kind `CANCELLED`. Errors thrown by the script, including syntax
+/// errors in dynamically compiled code, surface as [JsException]. When [JsException#terminated()]
+/// is `true`, discard the realm.
 ///
 /// The step limit does not bound memory, compilation time or blocking Java callbacks. Only run
 /// trusted code; for hard resource limits, run scripts in a separate process.
@@ -55,11 +53,22 @@ import java.util.function.*;
 public final class Realm {
   final RuntimeRealm runtime;
 
-  /// Configures a [Realm]. Create one with [Engine#realm()].
+  static {
+    RealmAccess.install(realm -> realm.runtime);
+  }
+
+  /// Starts configuring a realm. The realm belongs to the thread that calls [Builder#build].
+  ///
+  /// @return a builder with the default settings of [#Realm()]
+  public static Builder builder() {
+    return new Builder();
+  }
+
+  /// Configures a [Realm]. Create one with [Realm#builder()].
   ///
   /// {@snippet :
   /// var stop = new java.util.concurrent.atomic.AtomicBoolean();
-  /// var realm = Engine.realm()
+  /// var realm = Realm.builder()
   ///     .budget(5_000_000, 10_000)
   ///     .interruptWhen(stop::get)
   ///     .captureStack()
@@ -77,10 +86,10 @@ public final class Realm {
     private BooleanSupplier interrupted;
     private Consumer<Object> unhandledRejection;
 
-    Builder() {}
+    private Builder() {}
 
     /// Sets the number of steps each outer call may run. Running out stops execution at once,
-    /// without running `finally` blocks, and throws a [JsException] of kind `Cancelled`.
+    /// without running `finally` blocks, and throws a [JsException] of kind `CANCELLED`.
     ///
     /// @param steps the step limit, one million by default
     /// @return this builder
@@ -93,7 +102,7 @@ public final class Realm {
     /// Once ordinary execution has used `steps - cleanupSteps`, the engine starts a cancellation
     /// that `catch` clauses and rejection handlers cannot intercept. Synchronous `finally` blocks
     /// still run, sharing the reserve. When they finish, or the reserve runs out, the call throws a
-    /// [JsException] of kind `Cancelled`.
+    /// [JsException] of kind `CANCELLED`.
     ///
     /// The reserve also limits cleanup after a stop requested by [#interruptWhen] or a native
     /// abort. With no reserve, cleanup after such a stop can use whatever budget remains.
@@ -116,8 +125,10 @@ public final class Realm {
       return this;
     }
 
-    /// Sets the resolver for imports, [Realm#run(String)] and CommonJS `require`. Without one,
-    /// every module load fails with a [JsException] of kind `ResolutionError`.
+    /// Sets the resolver for imports, [Realm#runModule(String)] and CommonJS `require`. Without
+    /// one, every module load fails with a [JsException] of kind `RESOLUTION`. To make a
+    /// [NativeModule] importable, add it to the resolver with
+    /// [ModuleResolver.Builder#nativeModule(String, NativeModule)].
     ///
     /// @param resolver the module resolver
     /// @return this builder
@@ -136,7 +147,7 @@ public final class Realm {
       return this;
     }
 
-    /// Keeps loaded modules between calls to [Realm#run(String)], so a module imported by two
+    /// Keeps loaded modules between calls to [Realm#runModule(String)], so a module imported by two
     /// entries is evaluated once. Without this, each call loads a fresh module graph. Applies only
     /// to the resolver set with [#modules]. [Realm#clearModules()] starts over.
     ///
@@ -152,7 +163,7 @@ public final class Realm {
     /// steps after that, and when entering or leaving Java callbacks. Once it returns `true`, the
     /// script is aborted. `catch` clauses and rejection handlers cannot intercept the abort, but
     /// synchronous `finally` blocks run, and the call then throws a [JsException] of kind
-    /// `Aborted`. Polling pauses while those blocks run.
+    /// `ABORTED`. Polling pauses while those blocks run.
     ///
     /// Keep the check cheap, and do not call into the realm from it.
     ///
@@ -172,9 +183,8 @@ public final class Realm {
       return this;
     }
 
-    /// Enables CommonJS: [Realm#requireMain], [Realm#loadCommonJS] and `require` inside loaded
-    /// files. Modules are wrapped as strict functions and cached per realm. Resolution uses the
-    /// resolver set with [#modules].
+    /// Enables CommonJS: [Realm#requireMain] and `require` inside loaded files. Modules are wrapped
+    /// as strict functions and cached per realm. Resolution uses the resolver set with [#modules].
     ///
     /// @return this builder
     public Builder commonJS() {
@@ -215,15 +225,83 @@ public final class Realm {
     runtime.interrupted = builder.interrupted;
   }
 
+  /// Creates a realm with the default settings: a budget of one million steps,
+  /// [ExecutionMode#TIERED], and no module resolver. It belongs to the calling thread. Use
+  /// [#builder()] for other settings.
+  public Realm() {
+    runtime = new RuntimeRealm();
+  }
+
+  /// Runs a compiled script. Its top-level declarations become globals of this realm.
+  ///
+  /// Dynamic `import()` calls in the script use the resolver set with [Builder#modules], relative
+  /// to the ID the script was compiled with.
+  ///
+  /// @param script the compiled script
+  /// @return the script's completion value: the value of its last expression statement
+  /// @throws JsException if the script throws
+  public Object run(CompiledScript script) {
+    if (script.id == null && runtime.configuredModules == null) return runtime.run(script.code);
+    return runtime.run(
+        script.code,
+        script.dynamicImport,
+        script.id == null ? "<script>" : script.id,
+        runtime.modules());
+  }
+
+  /// Compiles and runs one command, as in a REPL.
+  ///
+  /// Top-level `var`, `let`, `const`, `class` and `function` declarations stay local to this
+  /// command, so one command cannot shadow globals for the next. Assignments to properties of
+  /// `globalThis` persist. Use [#run(CompiledScript)] to declare globals.
+  ///
+  /// @param source the command text
+  /// @param id the command's ID, used in stack traces and as the base for dynamic imports
+  /// @return the command's completion value
+  /// @throws JsException if compilation or evaluation fails
+  public Object runCommand(String source, String id) {
+    return runtime.evaluateCommand(Objects.requireNonNull(source), Objects.requireNonNull(id));
+  }
+
   /// Loads and evaluates an ES module through the resolver set with [Builder#modules].
   ///
   /// Evaluation, including any top-level `await`, completes before this returns.
   ///
-  /// @param entry the module ID to resolve
+  /// @param id the module ID to resolve
   /// @return the module's exports, by name, as they were when evaluation finished
   /// @throws JsException if resolution, linking or evaluation fails
-  public Map<String, Object> run(String entry) {
-    return runtime.runModule(entry, runtime.modules());
+  public Map<String, Object> runModule(String id) {
+    return runtime.runModule(id, runtime.modules());
+  }
+
+  /// Loads and evaluates an ES module in a new module graph, resolving it and its imports with
+  /// `resolver`.
+  ///
+  /// {@snippet :
+  /// var exports = realm.runModule("main", id -> switch (id) {
+  ///   case "main" -> "import {rate} from 'tax'; export const total = 100 * rate;";
+  ///   case "tax" -> "export const rate = 1.08;";
+  ///   default -> null;
+  /// });
+  /// }
+  ///
+  /// @param id the module ID to resolve
+  /// @param resolver resolves the entry and its imports
+  /// @return the module's exports, by name, as they were when evaluation finished
+  /// @throws JsException if resolution, linking or evaluation fails
+  public Map<String, Object> runModule(String id, ModuleResolver resolver) {
+    return runtime.runModule(id, resolver);
+  }
+
+  /// Links and evaluates an already compiled module in a new module graph.
+  ///
+  /// @param id the ID to give the module, used for relative imports and stack traces
+  /// @param module the compiled module
+  /// @param resolver resolves its imports
+  /// @return the module's exports, by name, as they were when evaluation finished
+  /// @throws JsException if resolution, linking or evaluation fails
+  public Map<String, Object> runModule(String id, CompiledModule module, ModuleResolver resolver) {
+    return runtime.runModule(id, module.code, resolver);
   }
 
   /// Forgets modules kept by [Builder#reuseModules()] and the CommonJS `require` cache, so the next
@@ -232,39 +310,25 @@ public final class Realm {
     runtime.clearModules();
   }
 
-  private CommonJS commonJS() {
-    runtime.check();
-    if (runtime.commonJS == null) throw new IllegalStateException("CommonJS is disabled");
-    return runtime.commonJS;
-  }
-
   /// Loads a CommonJS module as the main module, like `node entry`.
   ///
-  /// @param entry the module ID to resolve
-  /// @return the value of `module.exports`
+  /// @param id the module ID to resolve
+  /// @return the resolved ID, the value of `module.exports` and the module's top-level declarations
   /// @throws IllegalStateException if CommonJS was not enabled with [Builder#commonJS()]
   /// @throws JsException if resolution or evaluation fails
-  public Object requireMain(String entry) {
-    var loader = commonJS();
-    return runtime.boundary(() -> loader.main(entry));
-  }
-
-  /// Loads a CommonJS module as the main module and describes the result.
-  ///
-  /// @param entry the module ID to resolve
-  /// @return the resolved ID, exports and top-level declarations
-  /// @throws IllegalStateException if CommonJS was not enabled with [Builder#commonJS()]
-  /// @throws JsException if resolution or evaluation fails
-  public CommonJSModule loadCommonJS(String entry) {
-    var loader = commonJS();
-    return runtime.boundary(() -> loader.load(entry));
+  public CommonJSModule requireMain(String id) {
+    runtime.check();
+    if (runtime.commonJS == null) throw new IllegalStateException("CommonJS is disabled");
+    var loader = runtime.commonJS;
+    return runtime.boundary(() -> loader.load(id));
   }
 
   /// Finds the function a CommonJS module offers as its entry point, the way bundlers lay it out.
   ///
   /// The first match wins: a `default` export when the exports are marked `__esModule`, then the
   /// export called `name`, then `module.exports` itself if it is a function. The lookup happens
-  /// once, here. Use [#callExport] when you need exactly the export called `name`.
+  /// once, here. Use [#callExport(CommonJSModule, String, Object...)] when you need exactly the
+  /// export called `name`.
   ///
   /// @param module a module loaded by this realm
   /// @param name the export to look for
@@ -318,266 +382,40 @@ public final class Realm {
     ///
     /// @param args the arguments
     /// @return the result, which may be a promise; see [Realm#await]
-    /// @throws JsException of kind `TypeError` if the entry point is not a function, or any error
+    /// @throws JsException of kind `TYPE_ERROR` if the entry point is not a function, or any error
     ///   the function throws
     public Object call(Object... args) {
       return runtime.boundary(() -> runtime.invokeExport(target, receiver, name, args));
     }
   }
 
-  /// Calls one exported function.
+  /// Calls one function exported by an ES module.
   ///
-  /// @param exports the map returned by [#run(String)] or [#runModule], or a CommonJS exports
-  ///   object
+  /// @param exports the map returned by [#runModule(String)]
   /// @param name the export name
   /// @param args the arguments
   /// @return the result, which may be a promise; see [#await]
-  /// @throws JsException of kind `TypeError` if the export is missing or not a function, or any
+  /// @throws JsException of kind `TYPE_ERROR` if the export is missing or not a function, or any
   ///   error the function throws
-  public Object callExport(Object exports, String name, Object... args) {
+  public Object callExport(Map<String, ?> exports, String name, Object... args) {
     Objects.requireNonNull(name);
-    if (exports instanceof Map<?, ?> values) {
-      // A host-provided map can run Java code in get().
-      runtime.check();
-      return runtime.call(values.get(name), args);
-    }
-    return runtime.callExport(exports, name, args);
+    // A host-provided map can run Java code in get().
+    runtime.check();
+    return runtime.call(exports.get(name), args);
   }
 
-  /// Runs a JavaScript or TypeScript file.
+  /// Calls one function exported by a CommonJS module, with `this` set to `module.exports`.
   ///
-  /// Files ending in `.ts`, `.cts` or `.mts` are TypeScript. Files ending in `.mjs` or `.mts`, and
-  /// files containing `import` or `export` declarations, run as ES modules; others run as scripts.
-  /// Relative imports resolve to files under the entry file's directory, and must include the file
-  /// extension. Compiled code is cached on disk; see the project README.
-  ///
-  /// @param file the file to run
-  /// @return the script's completion value, or [Engine#UNDEFINED] for a module
-  /// @throws IOException if the file cannot be read
-  /// @throws JsException if compilation or evaluation fails
-  public Object run(Path file) throws IOException {
-    return runtime.run(file);
-  }
-
-  /// Counts property reads served by the engine's inline caches. For diagnostics only.
-  ///
-  /// @return the number of hits since the realm was created
-  public long propertyCacheHits() {
-    return runtime.propertyCacheHits();
-  }
-
-  /// Counts calls that ran specialized numeric code. For diagnostics only.
-  ///
-  /// @return the number of specialized calls since the realm was created
-  /// @see ExecutionMode
-  public long compiledCalls() {
-    return runtime.compiledCalls();
-  }
-
-  /// Runs queued promise reactions until none are left. Also runs `FinalizationRegistry` callbacks
-  /// for collected objects and settles due `Atomics.waitAsync` calls. It does not wait for anything
-  /// that is not already due.
-  ///
-  /// @throws IllegalStateException if called from inside a running script, such as from a callback
-  /// @throws JsException if a reaction is cancelled or aborted
-  public void drainJobs() {
-    runtime.drainJobs();
-  }
-
-  /// Runs queued jobs like [#drainJobs()], then unwraps `result` if it is a promise.
-  ///
-  /// Use this after calling a function that may be `async`. Results that are not promises are
-  /// returned unchanged; `then` methods on other objects are not called.
-  ///
-  /// @param result a value returned by this realm
-  /// @return the promise's value, or `result` itself if it is not a promise
-  /// @throws JsException carrying the rejection reason as [JsException#thrownValue()] if the
-  ///   promise was rejected, or of kind `PendingPromise` if it is still pending. A pending promise
-  ///   can be awaited again later.
-  public Object await(Object result) {
-    return runtime.await(result);
-  }
-
-  /// Creates a realm with the default settings: a budget of one million steps,
-  /// [ExecutionMode#TIERED], and no module resolver. It belongs to the calling thread. Use
-  /// [Engine#realm()] for other settings.
-  public Realm() {
-    runtime = new RuntimeRealm();
-  }
-
-  /// Creates a realm with a step budget and otherwise default settings.
-  ///
-  /// @param budget the step limit for each outer call
-  /// @see Builder#budget(long)
-  public Realm(long budget) {
-    runtime = new RuntimeRealm(budget);
-  }
-
-  /// Creates a realm with a step budget and execution mode and otherwise default settings.
-  ///
-  /// @param budget the step limit for each outer call
-  /// @param execution when to specialize numeric functions
-  public Realm(long budget, ExecutionMode execution) {
-    runtime = new RuntimeRealm(budget, execution);
-  }
-
-  /// Defines a global function implemented in Java.
-  ///
-  /// @param name the global name
-  /// @param host the implementation
-  /// @throws IllegalArgumentException if the global is already defined
-  public void export(String name, HostFunction host) {
-    runtime.export(name, host);
-  }
-
-  /// Defines a global numeric function implemented in Java. The argument is converted to a number.
-  /// Specialized numeric code can call it without boxing; see [ExecutionMode].
-  ///
-  /// @param name the global name
-  /// @param callback the implementation
-  /// @throws IllegalArgumentException if the global is already defined
-  public void exportDouble(String name, DoubleUnaryOperator callback) {
-    runtime.exportDouble(name, callback);
-  }
-
-  /// Returns the realm's native context, for creating and inspecting JavaScript values from Java.
-  /// It is the same context native callbacks receive.
-  ///
-  /// @return the realm's native context
-  public NativeContext nativeContext() {
-    return runtime.nativeBindings().context();
-  }
-
-  /// Defines each member of a native module as a read-only global. If the same module is also
-  /// registered for imports, both give the same values.
-  ///
-  /// @param module the native module
-  /// @return this realm
-  /// @throws IllegalArgumentException if any member's name is already a global; then none are
-  ///   defined
-  public Realm nativeGlobals(NativeModule module) {
-    runtime.installGlobals(Objects.requireNonNull(module));
-    return this;
-  }
-
-  /// Makes a native module importable as `id`. Native modules take precedence over the resolver, so
-  /// `import ... from 'id'` and `require('id')` load this module.
-  ///
-  /// @param id the exact module ID
-  /// @param module the native module
-  /// @return this realm
-  public Realm nativeModule(String id, NativeModule module) {
-    runtime.nativeModule(id, module);
-    return this;
-  }
-
-  /// Defines a global object whose properties are the members of a native module.
-  ///
-  /// @param name the global name
-  /// @param module the native module
-  /// @return this realm
-  /// @throws IllegalArgumentException if the global is already defined
-  public Realm nativeGlobal(String name, NativeModule module) {
-    runtime.nativeGlobal(name, module);
-    return this;
-  }
-
-  /// Defines a global object with methods implemented in Java.
-  ///
-  /// @param name the global name
-  /// @param methods the methods, by name
-  /// @throws IllegalArgumentException if the global is already defined
-  public void namespace(String name, Map<String, HostFunction> methods) {
-    runtime.namespace(name, methods);
-  }
-
-  /// Loads and evaluates an ES module in a new module graph, resolving it and its imports with
-  /// `resolver`.
-  ///
-  /// {@snippet :
-  /// var exports = realm.runModule("main", id -> switch (id) {
-  ///   case "main" -> "import {rate} from 'tax'; export const total = 100 * rate;";
-  ///   case "tax" -> "export const rate = 1.08;";
-  ///   default -> null;
-  /// });
-  /// }
-  ///
-  /// @param entry the module ID to resolve
-  /// @param resolver resolves the entry and its imports
-  /// @return the module's exports, by name, as they were when evaluation finished
-  /// @throws JsException if resolution, linking or evaluation fails
-  public Map<String, Object> runModule(String entry, ModuleResolver resolver) {
-    return runtime.runModule(entry, resolver);
-  }
-
-  /// Links and evaluates an already compiled module in a new module graph.
-  ///
-  /// @param entry the ID to give the module, used for relative imports and stack traces
-  /// @param module the compiled module
-  /// @param resolver resolves its imports
-  /// @return the module's exports, by name, as they were when evaluation finished
-  /// @throws JsException if resolution, linking or evaluation fails
-  public Map<String, Object> runModule(
-      String entry, CompiledModule module, ModuleResolver resolver) {
-    return runtime.runModule(entry, module.code, resolver);
-  }
-
-  /// Counts module loads that reused compiled code instead of compiling. For diagnostics only.
-  ///
-  /// @return the number of reused compilations since the realm was created
-  public long moduleCodeHits() {
-    return runtime.moduleCodeHits();
-  }
-
-  /// Counts generated classes [#run(Path)] loaded from the disk cache. For diagnostics only.
-  ///
-  /// @return the number of disk cache hits since the realm was created
-  public long diskCacheHits() {
-    return runtime.diskCacheHits();
-  }
-
-  /// Counts generated classes [#run(Path)] had to generate because they were not in the disk cache.
-  /// For diagnostics only.
-  ///
-  /// @return the number of disk cache misses since the realm was created
-  public long diskCacheMisses() {
-    return runtime.diskCacheMisses();
-  }
-
-  /// Runs a compiled script with an ID and a resolver for its dynamic `import()` calls.
-  ///
-  /// @param script the compiled script
-  /// @param id the script's ID, used in stack traces and as the base for relative imports
-  /// @param resolver resolves dynamic imports
-  /// @return the script's completion value
-  /// @throws JsException if the script throws
-  public Object run(CompiledScript script, String id, ModuleResolver resolver) {
-    return runtime.run(script.code, script.dynamicImport, id, resolver);
-  }
-
-  /// Compiles and runs one command, as in a REPL.
-  ///
-  /// Top-level `var`, `let`, `const`, `class` and `function` declarations stay local to this
-  /// command, so one command cannot shadow globals for the next. Assignments to properties of
-  /// `globalThis` persist. Use [#run(CompiledScript)] to declare globals.
-  ///
-  /// @param source the command text
-  /// @param id the command's ID, used in stack traces and as the base for dynamic imports
-  /// @return the command's completion value
-  /// @throws JsException if compilation or evaluation fails
-  public Object evaluate(String source, String id) {
-    return runtime.evaluateCommand(Objects.requireNonNull(source), Objects.requireNonNull(id));
-  }
-
-  /// Runs a compiled script. Its top-level declarations become globals of this realm.
-  ///
-  /// @param script the compiled script
-  /// @return the script's completion value: the value of its last expression statement
-  /// @throws JsException if the script throws
-  public Object run(CompiledScript script) {
-    if (runtime.configuredModules != null)
-      return run(script, "<script>", runtime.configuredModules);
-    return runtime.run(script.code);
+  /// @param module a module loaded by this realm
+  /// @param name the export name. `default` also matches `module.exports` itself when that is a
+  ///   function with no `default` property.
+  /// @param args the arguments
+  /// @return the result, which may be a promise; see [#await]
+  /// @throws JsException of kind `TYPE_ERROR` if the export is missing or not a function, or any
+  ///   error the function throws
+  public Object callExport(CommonJSModule module, String name, Object... args) {
+    Objects.requireNonNull(name);
+    return runtime.callExport(module.exports(), name, args);
   }
 
   /// Calls a function with one argument. Equivalent to [#call(Object, Object...)], without
@@ -586,7 +424,7 @@ public final class Realm {
   /// @param function a function from this realm
   /// @param x the argument
   /// @return the result
-  /// @throws JsException of kind `TypeError` if `function` is not callable, or any error it throws
+  /// @throws JsException of kind `TYPE_ERROR` if `function` is not callable, or any error it throws
   public Object call(Object function, Object x) {
     return runtime.call(function, x);
   }
@@ -598,7 +436,7 @@ public final class Realm {
   /// @param x the first argument
   /// @param y the second argument
   /// @return the result
-  /// @throws JsException of kind `TypeError` if `function` is not callable, or any error it throws
+  /// @throws JsException of kind `TYPE_ERROR` if `function` is not callable, or any error it throws
   public Object call(Object function, Object x, Object y) {
     return runtime.call(function, x, y);
   }
@@ -609,7 +447,7 @@ public final class Realm {
   /// @param args the arguments, in the representation described in the [package
   ///   documentation][ie.gaus.rocksteady]
   /// @return the result, which may be a promise; see [#await]
-  /// @throws JsException of kind `TypeError` if `function` is not callable, or any error it throws
+  /// @throws JsException of kind `TYPE_ERROR` if `function` is not callable, or any error it throws
   public Object call(Object function, Object... args) {
     return runtime.call(function, args);
   }
@@ -630,5 +468,114 @@ public final class Realm {
   /// @return an operator that calls the function
   public DoubleBinaryOperator bindBinary(Object function) {
     return runtime.bindBinary(function);
+  }
+
+  /// Runs queued promise reactions until none are left. Also runs `FinalizationRegistry` callbacks
+  /// for collected objects and settles due `Atomics.waitAsync` calls. It does not wait for anything
+  /// that is not already due.
+  ///
+  /// @throws IllegalStateException if called from inside a running script, such as from a callback
+  /// @throws JsException if a reaction is cancelled or aborted
+  public void drainJobs() {
+    runtime.drainJobs();
+  }
+
+  /// Runs queued jobs like [#drainJobs()], then unwraps `result` if it is a promise.
+  ///
+  /// Use this after calling a function that may be `async`. Results that are not promises are
+  /// returned unchanged; `then` methods on other objects are not called.
+  ///
+  /// A promise can still be pending once the queue is empty, for example when it waits for a
+  /// callback the host has not made yet. Check with [#isSettled] after [#drainJobs()] when that can
+  /// happen.
+  ///
+  /// @param result a value returned by this realm
+  /// @return the promise's value, or `result` itself if it is not a promise
+  /// @throws JsException carrying the rejection reason as [JsException#thrownValue()] if the
+  ///   promise was rejected
+  /// @throws IllegalStateException if the promise is still pending after the queue is empty. It can
+  ///   be awaited again later.
+  public Object await(Object result) {
+    return runtime.await(result);
+  }
+
+  /// Tells whether [#await] can unwrap a value without finding it pending. Runs no jobs.
+  ///
+  /// @param value a value returned by this realm
+  /// @return `false` for a promise that is neither fulfilled nor rejected yet, otherwise `true`
+  public boolean isSettled(Object value) {
+    return runtime.isSettled(value);
+  }
+
+  /// Defines a global function implemented in Java. Scripts cannot reassign or delete it.
+  ///
+  /// The function behaves like one registered through a [NativeModule]: see there for how
+  /// exceptions thrown by `body` reach scripts.
+  ///
+  /// @param name the global name
+  /// @param body the implementation
+  /// @return this realm
+  /// @throws IllegalArgumentException if the global is already defined
+  public Realm function(String name, NativeModule.Function body) {
+    runtime.installGlobals(NativeModule.builder().function(name, body).build());
+    return this;
+  }
+
+  /// Defines a global numeric function implemented in Java. The argument is converted to a number.
+  /// Specialized numeric code can call it without boxing; see [ExecutionMode]. Scripts cannot
+  /// reassign or delete it.
+  ///
+  /// If `body` throws, scripts see a generic `Error`, as for a [NativeModule] function.
+  ///
+  /// @param name the global name
+  /// @param body the implementation
+  /// @return this realm
+  /// @throws IllegalArgumentException if the global is already defined
+  public Realm numericFunction(String name, DoubleUnaryOperator body) {
+    runtime.numericFunction(name, body);
+    return this;
+  }
+
+  /// Defines each member of a native module as a read-only global.
+  ///
+  /// @param module the native module
+  /// @return this realm
+  /// @throws IllegalArgumentException if any member's name is already a global; then none are
+  ///   defined
+  public Realm nativeGlobals(NativeModule module) {
+    runtime.installGlobals(Objects.requireNonNull(module));
+    return this;
+  }
+
+  /// Defines a global object whose properties are the members of a native module. If the same
+  /// module is also imported through the resolver, both give the same values.
+  ///
+  /// @param name the global name
+  /// @param module the native module
+  /// @return this realm
+  /// @throws IllegalArgumentException if the global is already defined
+  public Realm nativeGlobal(String name, NativeModule module) {
+    runtime.nativeGlobal(name, module);
+    return this;
+  }
+
+  /// Returns the realm's native context, for creating and inspecting JavaScript values from Java.
+  /// It is the same context native callbacks receive.
+  ///
+  /// @return the realm's native context
+  public NativeContext nativeContext() {
+    return runtime.nativeBindings().context();
+  }
+
+  /// Returns engine counters, for diagnostics and tests of an embedding. The keys and their meaning
+  /// are not part of the API and may change in any release.
+  ///
+  /// Currently: `compiledCalls` counts calls that ran specialized numeric code, `moduleCodeHits`
+  /// counts module loads that reused compiled code instead of compiling, and `propertyCacheHits`
+  /// counts property reads served by inline caches.
+  ///
+  /// @return a snapshot of the counters since the realm was created, by name
+  public Map<String, Long> diagnostics() {
+    return runtime.diagnostics();
   }
 }

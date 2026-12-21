@@ -13,7 +13,7 @@ public final class HostAbort extends JsException {
   }
 
   HostAbort(String kind, String message, List<JsFrame> stack) {
-    super(kind, message);
+    super(GuestException.kind(kind), message);
     this.stack = stack;
   }
 

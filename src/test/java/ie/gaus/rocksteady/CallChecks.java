@@ -7,7 +7,7 @@ import static ie.gaus.rocksteady.Checks.fails;
 final class CallChecks {
   static void run() {
     for (ExecutionMode mode : ExecutionMode.values()) {
-      var realm = new Realm(10000, mode);
+      var realm = Realm.builder().budget(10000).execution(mode).build();
       // A call site can alternate between completing in the current frame and
       // suspending it for a guest accessor, constructor or function.
       eq(
@@ -157,7 +157,7 @@ final class CallChecks {
       Object right = realm.run(Engine.compile("[21,22];"));
       Object read = realm.run(Engine.compile("(function(a,i){return a[i];});"));
       for (int i = 0; i < 100; i++) eq(11d, realm.call(read, left, 0));
-      realm.export("nested", args -> realm.call(read, right, 0));
+      realm.function("nested", (context, args) -> realm.call(read, right, 0));
       Object getter =
           realm.run(Engine.compile("({get x(){return nested();},get bad(){throw 7;}});"));
       eq(21d, realm.call(read, getter, "x"));
@@ -186,9 +186,11 @@ final class CallChecks {
       eq(3d, realm.call(test, 3));
       Object identity = realm.run(Engine.compile("(function(x,y){return y;});"));
       for (int i = 0; i < 90; i++) eq(2d, realm.call(identity, left, 2));
-      long calls = realm.compiledCalls();
+      long calls = realm.diagnostics().get("compiledCalls");
       eq(1d, realm.call(identity, 2, 1));
-      eq(calls + (mode == ExecutionMode.BASELINE ? 0 : 1), realm.compiledCalls());
+      eq(
+          calls + (mode == ExecutionMode.BASELINE ? 0 : 1),
+          realm.diagnostics().get("compiledCalls"));
       eq(left, realm.call(identity, right, left));
       Object args = realm.run(Engine.compile("(function(x,y){return arguments;});"));
       for (int i = 0; i < 75; i++) realm.call(args, 1, 2);
@@ -197,7 +199,7 @@ final class CallChecks {
       eq(9d, realm.call(read, realm.call(args, 9, 10), 0));
       eq(3d, realm.call(read, prior, 0));
     }
-    var limited = new Realm(100, ExecutionMode.EAGER);
+    var limited = Realm.builder().budget(100).execution(ExecutionMode.EAGER).build();
     Object work = limited.run(Engine.compile("(function(x){while(x){} return x;});"));
     eq(false, limited.call(work, false));
     fails("Cancelled", () -> limited.call(work, true));

@@ -7,6 +7,7 @@ import static ie.gaus.rocksteady.internal.runtime.Values.arg;
 import static ie.gaus.rocksteady.internal.runtime.Values.string;
 import static ie.gaus.rocksteady.internal.runtime.Values.typeOf;
 
+import ie.gaus.rocksteady.JsException;
 import ie.gaus.rocksteady.internal.objects.JsObject;
 import ie.gaus.rocksteady.internal.objects.PropertyAccessor;
 import ie.gaus.rocksteady.internal.objects.PropertyAttributes;
@@ -140,7 +141,7 @@ public final class PromiseBuiltins {
       }
       finish.run();
     } catch (GuestException e) {
-      if (e.kind.equals("Cancelled")) throw e;
+      if (e.kind() == JsException.Kind.CANCELLED) throw e;
       if (it != null) it.closeAbrupt(e);
       realm.callback(cap.reject(), realm.reason(e));
     }

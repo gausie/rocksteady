@@ -19,7 +19,7 @@ public class Checks {
     try {
       action.run();
     } catch (JsException e) {
-      eq(kind, e.kind);
+      eq(kind, e.kind().jsName());
       return;
     }
     throw new AssertionError("Missing " + kind);
@@ -35,9 +35,13 @@ public class Checks {
       case "benchmark" -> benchmark();
       case "fileCache" -> {
         var realm = new Realm();
-        eq(Double.valueOf(args[2]), realm.run(Path.of(args[1])));
+        eq(Double.valueOf(args[2]), realm.runtime.run(Path.of(args[1])));
         if (Files.isDirectory(Path.of(System.getProperty("rocksteady.cacheDir")))) {
-          eq(true, args[3].equals("hit") ? realm.diskCacheHits() > 0 : realm.diskCacheMisses() > 0);
+          eq(
+              true,
+              args[3].equals("hit")
+                  ? realm.runtime.diskCacheHits() > 0
+                  : realm.runtime.diskCacheMisses() > 0);
         }
       }
       default -> verify();
@@ -85,7 +89,7 @@ public class Checks {
                 const count=1+1;
                 score(count,3);
                 """)));
-    eq(1L, inferred.compiledCalls());
+    eq(1L, inferred.diagnostics().get("compiledCalls"));
     eq(6d, inferred.run(Engine.compile("square=function(n){return n;}; score(2,3);")));
     eq("231", inferred.run(Engine.compile("score('2',3);")));
     var automatic = new Realm();
@@ -98,7 +102,7 @@ public class Checks {
                 function cost(n:number):number{return mul(n,3)+1;}
                 cost(4);
                 """)));
-    eq(1L, automatic.compiledCalls());
+    eq(1L, automatic.diagnostics().get("compiledCalls"));
     eq(7d, eval("function f([{v=5}={},...tail]=[{},1,2]){return v+tail.length;}f();"));
     eq(8d, eval("const {a,...rest}={a:1,b:8};rest.b;"));
     eq(7d, eval("const f=({x},...tail)=>x+tail[0];f({x:3},4);"));
@@ -751,23 +755,32 @@ public class Checks {
         2d,
         eval("function fail(){throw 1}function f(){try{return fail()}catch(e){return e+1}}f();"));
     eq(3d, eval("function g(){return 1}function f(){try{return g()}finally{return 3}}f();"));
-    fails("Cancelled", () -> new Realm(1000).run(Engine.compile("function f(){return f()} f()")));
-    var liveImports = new Realm();
+    fails(
+        "Cancelled",
+        () ->
+            Realm.builder()
+                .budget(1000)
+                .build()
+                .run(Engine.compile("function f(){return f()} f()")));
+    var liveImports =
+        Realm.builder()
+            .modules(
+                id ->
+                    "globalThis.runs=(globalThis.runs||0)+1;export let x=1;globalThis.update=()=>++x;")
+            .build();
     liveImports.run(
         Engine.compile(
-            "let seen=false;Promise.all([import('counter'),import('counter')]).then(([a,b])=>{seen=a===b&&runs===1&&a.x===1&&update()===2&&b.x===2});"),
-        "entry",
-        id -> "globalThis.runs=(globalThis.runs||0)+1;export let x=1;globalThis.update=()=>++x;");
+            "let seen=false;Promise.all([import('counter'),import('counter')]).then(([a,b])=>{seen=a===b&&runs===1&&a.x===1&&update()===2&&b.x===2});",
+            "entry"));
     liveImports.drainJobs();
     eq(true, liveImports.run(Engine.compile("seen;")));
     eq("number", eval("globalThis.added=1;added++;typeof added;"));
     fails(
         "ReferenceError", () -> eval("globalThis.removed=1;delete globalThis.removed;removed=2;"));
-    var importsRealm = new Realm();
+    var importsRealm =
+        Realm.builder().modules(id -> "export function toString(){return 'ok'}").build();
     importsRealm.run(
-        Engine.compile("var seen;eval(\"import('value')\").then(m=>seen=String(m));"),
-        "main",
-        id -> "export function toString(){return 'ok'}");
+        Engine.compile("var seen;eval(\"import('value')\").then(m=>seen=String(m));", "main"));
     importsRealm.drainJobs();
     eq("ok", importsRealm.run(Engine.compile("seen;")));
     fails("SyntaxError", () -> Engine.compile("im" + (char) 92 + "u0070ort('file')"));
@@ -948,7 +961,11 @@ public class Checks {
     fails("SyntaxError", () -> eval("new ShadowRealm().evaluate('with({}){}');"));
     fails(
         "Cancelled",
-        () -> new Realm(500).run(Engine.compile("new ShadowRealm().evaluate('while(true){}');")));
+        () ->
+            Realm.builder()
+                .budget(500)
+                .build()
+                .run(Engine.compile("new ShadowRealm().evaluate('while(true){}');")));
     var asyncArray = new Realm();
     asyncArray.run(
         Engine.compile(
@@ -1018,22 +1035,22 @@ public class Checks {
     SpecializationChecks.run();
     // Exercise a jump spanning several generated methods in both directions.
     eq(200d, eval("let total=0;while(total<200){" + "total=total+1;".repeat(100) + "}total;"));
-    var eager = new Realm(1000, ExecutionMode.EAGER);
+    var eager = Realm.builder().budget(1000).execution(ExecutionMode.EAGER).build();
     var loop =
         eager.run(Engine.compile("(function(n){let i=0;while(i<10){n=n+i;i=i+1;}return n;});"));
     eq(46d, eager.call(loop, 1));
     eq("x0123456789", eager.call(loop, "x"));
-    eq(1L, eager.compiledCalls());
-    var literals = new Realm(1000, ExecutionMode.EAGER);
+    eq(1L, eager.diagnostics().get("compiledCalls"));
+    var literals = Realm.builder().budget(1000).execution(ExecutionMode.EAGER).build();
     var local =
         literals.run(
             Engine.compile("(function(n){const a={x:n,y:3};const b=a;b.x=a.x+a.y;return a.x;});"));
     eq(7d, literals.call(local, 4));
-    eq(1L, literals.compiledCalls());
+    eq(1L, literals.diagnostics().get("compiledCalls"));
     eq("a3", literals.call(local, "a"));
     var missing = literals.run(Engine.compile("(function(n){const a={x:n};return a.y;});"));
     eq(Engine.UNDEFINED, literals.call(missing, 1));
-    eq(1L, literals.compiledCalls());
+    eq(1L, literals.diagnostics().get("compiledCalls"));
     var early = literals.run(Engine.compile("(function(n){return x;let x=n;});"));
     fails("ReferenceError", () -> literals.call(early, 1));
     var constant = literals.run(Engine.compile("(function(n){const x=n;x=2;return x;});"));
@@ -1042,13 +1059,13 @@ public class Checks {
     var read = shapes.run(Engine.compile("(function(o){return o.x;});"));
     var obj = shapes.run(Engine.compile("let item={x:1,y:2};item;"));
     for (int k = 0; k < 4; k++) eq(1d, shapes.call(read, obj));
-    eq(true, shapes.propertyCacheHits() > 0);
+    eq(true, shapes.diagnostics().get("propertyCacheHits") > 0);
     // Keep a separate guard per property read when reusing method references in one chunk.
     var pair = shapes.run(Engine.compile("(function(o){return o.x + o.y;});"));
     eq(3d, shapes.call(pair, obj));
-    long hits = shapes.propertyCacheHits();
+    long hits = shapes.diagnostics().get("propertyCacheHits");
     eq(3d, shapes.call(pair, obj));
-    eq(hits + 2, shapes.propertyCacheHits());
+    eq(hits + 2, shapes.diagnostics().get("propertyCacheHits"));
     shapes.run(Engine.compile("item.x=3;"));
     eq(5d, shapes.call(pair, obj));
     for (int k = 0; k < 4; k++) eq(3d, shapes.call(read, obj));
@@ -1063,23 +1080,23 @@ public class Checks {
     var hot = new Realm();
     var square = hot.run(Engine.compile("(function(x){return x*x;});"));
     for (int k = 0; k < 63; k++) eq(9d, hot.call(square, 3));
-    eq(0L, hot.compiledCalls());
+    eq(0L, hot.diagnostics().get("compiledCalls"));
     eq(9d, hot.call(square, 3));
-    eq(1L, hot.compiledCalls());
+    eq(1L, hot.diagnostics().get("compiledCalls"));
     var nestedCall = eager.run(Engine.compile("function twice(x){return x+x;} twice(3);"));
     eq(6d, nestedCall);
-    eq(2L, eager.compiledCalls());
+    eq(2L, eager.diagnostics().get("compiledCalls"));
     for (String op : List.of("+", "-", "*", "/", "%", "<", "<=", ">", ">=")) {
       var js = Engine.compile("(function(x,y){return x" + op + "y;});");
-      var base = new Realm(1000, ExecutionMode.BASELINE);
+      var base = Realm.builder().budget(1000).execution(ExecutionMode.BASELINE).build();
       var ref = base.run(js);
       var fast = eager.run(js);
-      long before = eager.compiledCalls();
+      long before = eager.diagnostics().get("compiledCalls");
       for (double x : new double[] {0d, -0d, Double.NaN, Double.POSITIVE_INFINITY, -2.5})
         eq(base.call(ref, x, 0), eager.call(fast, x, 0));
-      eq(before + 5, eager.compiledCalls());
+      eq(before + 5, eager.diagnostics().get("compiledCalls"));
     }
-    var limited = new Realm(50, ExecutionMode.EAGER);
+    var limited = Realm.builder().budget(50).execution(ExecutionMode.EAGER).build();
     var slow = limited.run(Engine.compile("(function(n){while(n<100){n=n+1;}return n;});"));
     fails("Cancelled", () -> limited.call(slow, 0));
     var script =
@@ -1092,10 +1109,10 @@ public class Checks {
     for (int i = 0; i < 2; i++) {
       var r = new Realm();
       var log = new ArrayList<Object>();
-      r.export(
+      r.function(
           "record",
-          a -> {
-            log.add(a[0]);
+          (context, a) -> {
+            log.add(a.get(0));
             return Engine.UNDEFINED;
           });
       var next = r.run(script);
@@ -1122,7 +1139,7 @@ public class Checks {
     eq(3d, eval("const p={set x(v){this.n=v;}};const o={__proto__:p,x:3};o.x;"));
     fails("SyntaxError", () -> eval("({get x(a){}});"));
     var nested = new Realm();
-    nested.export("reenter", a -> nested.call(a[0]));
+    nested.function("reenter", (context, a) -> nested.call(a.get(0)));
     eq(
         42d,
         nested.run(
@@ -1160,7 +1177,13 @@ public class Checks {
     eq(null, eval("try{throw null;}catch(e){e;}"));
     eq(4d, eval("try{try{throw 1;}catch(e){throw e+1;}finally{throw 4;}}catch(e){e;}"));
     eq(6d, eval("function f(){try{try{return 6;}finally{1;}}finally{2;}}f();"));
-    fails("Cancelled", () -> new Realm(60).run(Engine.compile("try{while(true){}}catch(e){1;}")));
+    fails(
+        "Cancelled",
+        () ->
+            Realm.builder()
+                .budget(60)
+                .build()
+                .run(Engine.compile("try{while(true){}}catch(e){1;}")));
     fails("SyntaxError", () -> eval("throw\n1;"));
     eq("undefined", eval("typeof absent;"));
     eq("object", eval("typeof null;"));
@@ -1241,10 +1264,10 @@ public class Checks {
     fails("TypeError", () -> eval("function* f(){it.next();} const it=f();it.next();"));
     var jobs = new Realm();
     List<Object> events = new ArrayList<>();
-    jobs.export(
+    jobs.function(
         "note",
-        a -> {
-          events.add(a[0]);
+        (context, a) -> {
+          events.add(a.get(0));
           return Engine.UNDEFINED;
         });
     jobs.run(
@@ -1301,7 +1324,10 @@ public class Checks {
     eq(6d, eval("[1,2,3].reduce(function(a,b){return a+b;});"));
     eq(3d, eval("const a=[1];a.push(2,3);a.pop();"));
     eq(2d, eval("[1].map(function(x){return x+this.n;},{n:1})[0];"));
-    fails("Cancelled", () -> new Realm(100).run(Engine.compile("new Array(1000).indexOf(0);")));
+    fails(
+        "Cancelled",
+        () ->
+            Realm.builder().budget(100).build().run(Engine.compile("new Array(1000).indexOf(0);")));
     eq(
         0d,
         eval(
@@ -1468,30 +1494,31 @@ public class Checks {
     fails("SyntaxError", () -> eval("return 3;"));
     fails("ReferenceError", () -> eval("let x=x;"));
     fails("TypeError", () -> eval("const x=1;x=2;"));
-    var r = new Realm(100);
-    r.export(
+    var r = Realm.builder().budget(100).build();
+    r.function(
         "bad",
-        a -> {
+        (context, a) -> {
           throw new IllegalStateException();
         });
-    fails("HostError", () -> r.run(Engine.compile("bad();")));
-    r.export("again", a -> r.call(a[0]));
+    fails("Error", () -> r.run(Engine.compile("bad();")));
+    r.function("again", (context, a) -> r.call(a.get(0)));
     fails("Cancelled", () -> r.run(Engine.compile("function f(){again(f);} f();")));
     fails("Cancelled", () -> r.run(Engine.compile("42;")));
-    fails("Cancelled", () -> new Realm(50).run(Engine.compile("while(true){}")));
+    fails(
+        "Cancelled", () -> Realm.builder().budget(50).build().run(Engine.compile("while(true){}")));
     var orders = new Realm();
     List<Object> ids = new ArrayList<>();
-    orders.export(
+    orders.function(
         "price",
-        a -> {
-          ids.add(a[0]);
-          return price((double) a[0]);
+        (context, a) -> {
+          ids.add(a.get(0));
+          return price((double) a.get(0));
         });
     var fn = orders.run(Engine.compile(Files.readString(Path.of("examples/order.js"))));
     eq(25d, orders.call(fn, 0, 1));
     eq(90d, orders.call(fn, 0, 4));
     eq(108d, orders.call(fn, 1, 3));
-    fails("HostError", () -> orders.call(fn, 2, 1));
+    fails("Error", () -> orders.call(fn, 2, 1));
     eq(List.of(0d, 0d, 1d, 2d), ids);
     System.out.println("Engine checks passed");
   }
@@ -1532,11 +1559,11 @@ public class Checks {
     // One shared body links to distinct typed hosts, boxed hosts and guest functions.
     var script = Engine.compile("(function(x){return price(x)*2;});");
     for (int round = 0; round < 3; round++) {
-      var typed = new Realm(10000, ExecutionMode.EAGER);
-      var boxed = new Realm(10000, ExecutionMode.EAGER);
-      var guest = new Realm(10000, ExecutionMode.EAGER);
-      typed.exportDouble("price", n -> n + 2);
-      boxed.export("price", args -> "7");
+      var typed = Realm.builder().budget(10000).execution(ExecutionMode.EAGER).build();
+      var boxed = Realm.builder().budget(10000).execution(ExecutionMode.EAGER).build();
+      var guest = Realm.builder().budget(10000).execution(ExecutionMode.EAGER).build();
+      typed.numericFunction("price", n -> n + 2);
+      boxed.function("price", (context, args) -> "7");
       guest.run(Engine.compile("function price(x){return x*3;}"));
       var a = typed.run(script);
       var b = boxed.run(script);
@@ -1544,7 +1571,7 @@ public class Checks {
       eq(10d, typed.call(a, 3));
       eq(14d, boxed.call(b, 3));
       eq(18d, guest.call(c, 3));
-      eq(1L, guest.compiledCalls());
+      eq(1L, guest.diagnostics().get("compiledCalls"));
       guest.run(Engine.compile("price=function(x,y){return y===undefined?5:9;};"));
       eq(10d, guest.call(c, 3));
       eq(10d, guest.call(guest.run(script), 3));
@@ -1553,7 +1580,7 @@ public class Checks {
       fails(
           "ReferenceError",
           () -> {
-            var empty = new Realm(10000, ExecutionMode.EAGER);
+            var empty = Realm.builder().budget(10000).execution(ExecutionMode.EAGER).build();
             empty.call(empty.run(script), 1);
           });
     }
@@ -1565,12 +1592,12 @@ public class Checks {
       for (int i = 0; i < 24; i++) results.add(workers.submit(() -> new Realm().run(source)));
       for (var result : results) eq(24d, result.get());
     }
-    var realm = new Realm(10000, ExecutionMode.EAGER);
+    var realm = Realm.builder().budget(10000).execution(ExecutionMode.EAGER).build();
     for (int i = 0; i < 300; i++) {
       var fn = realm.run(Engine.compile("(function(x){return x+" + i + ";});"));
       eq(i + 7d, realm.call(fn, 7));
     }
-    eq(300L, realm.compiledCalls());
+    eq(300L, realm.diagnostics().get("compiledCalls"));
   }
 
   // A class already present in this JVM does not exercise the persistent cache.
@@ -1609,7 +1636,7 @@ public class Checks {
         freshFile(file, cache, "20", "miss");
       }
       System.setProperty("rocksteady.cacheDir", "");
-      eq(20d, new Realm().run(file));
+      eq(20d, new Realm().runtime.run(file));
       typeStripping();
     } finally {
       if (previous == null) System.clearProperty("rocksteady.cacheDir");
@@ -1623,13 +1650,13 @@ public class Checks {
   static void typeStripping() throws Exception {
     var r = new Realm();
     List<Object> printed = new ArrayList<>();
-    r.export(
+    r.function(
         "print",
-        args -> {
-          printed.add(args[0]);
+        (context, args) -> {
+          printed.add(args.get(0));
           return Engine.UNDEFINED;
         });
-    r.run(Path.of("examples/pricing.ts"));
+    r.runtime.run(Path.of("examples/pricing.ts"));
     eq(List.of(108d), printed);
     eq(
         42d,
@@ -1664,14 +1691,14 @@ public class Checks {
           main,
           "import type {Missing} from './absent.ts'; import {type N, inc} from"
               + " './dep.ts';print(inc(41));");
-      r.run(main);
+      r.runtime.run(main);
       eq(List.of(108d, 42d), printed);
       Files.writeString(main, "import('./dep.ts').then(ns=>print(ns.inc(9)));");
-      r.run(main);
+      r.runtime.run(main);
       r.drainJobs();
       eq(List.of(108d, 42d, 10d), printed);
       Files.writeString(main, "export const result=await Promise.resolve(11);print(result);");
-      r.run(main);
+      r.runtime.run(main);
       eq(List.of(108d, 42d, 10d, 11d), printed);
     } finally {
       Files.deleteIfExists(dep);
@@ -1682,28 +1709,28 @@ public class Checks {
 
   static void typedCalls() throws Exception {
     var source = Engine.compile(Files.readString(Path.of("examples/order.js")));
-    var fast = new Realm(1000, ExecutionMode.EAGER);
+    var fast = Realm.builder().budget(1000).execution(ExecutionMode.EAGER).build();
     Object add = fast.run(Engine.compile("(function(a,b){return a+b;});"));
     eq(3d, fast.call(add, 1, 2));
     eq(4d, fast.call(add, 1d, 3));
     eq("x2", fast.call(add, "x", 2));
     eq(3d, fast.call(add, new Object[] {1, 2}));
     eq(Double.NaN, fast.call(add, 1));
-    eq(3L, fast.compiledCalls());
+    eq(3L, fast.diagnostics().get("compiledCalls"));
     fails("TypeError", () -> new Realm().call(add, 1, 2));
-    var dynamic = new Realm(1000, ExecutionMode.EAGER);
+    var dynamic = Realm.builder().budget(1000).execution(ExecutionMode.EAGER).build();
     Object[] replies = {"25", 40d, java.math.BigInteger.ONE, null};
     int[] index = {0};
-    dynamic.export("price", a -> replies[index[0]++]);
+    dynamic.function("price", (context, a) -> replies[index[0]++]);
     var priced = dynamic.run(source);
     eq(90d, dynamic.call(priced, 0, 4));
     eq(108d, dynamic.call(priced, 1, 3));
     fails("TypeError", () -> dynamic.call(priced, 1, 3));
     eq(0d, dynamic.call(priced, 1, 3));
-    eq(4L, dynamic.compiledCalls());
+    eq(4L, dynamic.diagnostics().get("compiledCalls"));
     var realm = new Realm();
     int[] calls = {0};
-    realm.exportDouble(
+    realm.numericFunction(
         "price",
         x -> {
           calls[0]++;
@@ -1713,19 +1740,19 @@ public class Checks {
     var order = realm.bindBinary(fn);
     eq(108d, order.applyAsDouble(1, 3));
     eq(90d, realm.call(fn, 0, 4));
-    eq(2L, realm.compiledCalls());
+    eq(2L, realm.diagnostics().get("compiledCalls"));
     eq(25d, realm.call(fn, "0", 1));
-    fails("HostError", () -> order.applyAsDouble(2, 3));
+    fails("Error", () -> order.applyAsDouble(2, 3));
     eq(4, calls[0]);
     var other = new Realm();
     fails("TypeError", () -> other.bindBinary(fn));
-    other.exportDouble("price", x -> 1d);
+    other.numericFunction("price", x -> 1d);
     eq(3d, other.bindBinary(other.run(source)).applyAsDouble(1, 3));
     var captured = realm.run(Engine.compile("(function(k){return function(n){return k+n;};})(3);"));
     eq(5d, realm.bindUnary(captured).applyAsDouble(2));
-    var strict = new Realm(4);
+    var strict = Realm.builder().budget(4).build();
     int[] effects = {0};
-    strict.exportDouble(
+    strict.numericFunction(
         "hit",
         x -> {
           effects[0]++;
@@ -1735,9 +1762,9 @@ public class Checks {
     fails("Cancelled", () -> call.applyAsDouble(1));
     eq(1, effects[0]);
     fails("Cancelled", () -> call.applyAsDouble(1));
-    var recursive = new Realm(80);
+    var recursive = Realm.builder().budget(80).build();
     var ref = new java.util.function.DoubleUnaryOperator[1];
-    recursive.exportDouble("again", x -> ref[0].applyAsDouble(x));
+    recursive.numericFunction("again", x -> ref[0].applyAsDouble(x));
     ref[0] = recursive.bindUnary(recursive.run(Engine.compile("(function(x){return again(x);});")));
     fails("Cancelled", () -> ref[0].applyAsDouble(1));
   }
@@ -1944,20 +1971,20 @@ public class Checks {
   static void benchmark() throws Exception {
     String source = Files.readString(Path.of("examples/order.js"));
     var realm = new Realm();
-    realm.export("price", a -> price((double) a[0]));
+    realm.function("price", (context, a) -> price((double) a.get(0)));
     var fn = realm.run(Engine.compile(source));
     measure("Rocksteady", "order", 183, i -> (double) realm.call(fn, i, 3));
-    var baseline = new Realm(1_000_000, ExecutionMode.BASELINE);
-    baseline.export("price", a -> price((double) a[0]));
+    var baseline = Realm.builder().budget(1_000_000).execution(ExecutionMode.BASELINE).build();
+    baseline.function("price", (context, a) -> price((double) a.get(0)));
     var cold = baseline.run(Engine.compile(source));
     measure("Baseline", "order", 183, i -> (double) baseline.call(cold, i, 3));
     var typed = new Realm();
-    typed.exportDouble("price", Checks::price);
+    typed.numericFunction("price", Checks::price);
     long start = System.nanoTime();
     var pricing = typed.bindBinary(typed.run(Engine.compile(source)));
     System.out.println("bind ns/order " + (System.nanoTime() - start));
     measure("Typed", "order", 183, i -> pricing.applyAsDouble(i, 3));
-    eq(500000L, typed.compiledCalls());
+    eq(500000L, typed.diagnostics().get("compiledCalls"));
     measure(
         "Java",
         "order",
@@ -2001,12 +2028,12 @@ public class Checks {
             i -> Context.toNumber(rhinoFn.call(cx, scope, scope, new Object[] {i})));
         var slow = baseline.run(Engine.compile(workload.source));
         measure("Baseline", workload.name, workload.pair, i -> (double) baseline.call(slow, i));
-        long before = typed.compiledCalls();
+        long before = typed.diagnostics().get("compiledCalls");
         start = System.nanoTime();
         var fast = typed.bindUnary(typed.run(Engine.compile(workload.source)));
         System.out.println("bind ns/" + workload.name + " " + (System.nanoTime() - start));
         measure("Typed", workload.name, workload.pair, fast::applyAsDouble);
-        eq(before + 500000L, typed.compiledCalls());
+        eq(before + 500000L, typed.diagnostics().get("compiledCalls"));
         measure(
             "Java",
             workload.name,
@@ -2035,7 +2062,7 @@ public class Checks {
   static void moduleBenchmark(String orderScript) {
     String source = "export " + orderScript;
     var realm = new Realm();
-    realm.export("price", args -> price((double) args[0]));
+    realm.function("price", (context, args) -> price((double) args.get(0)));
     String id = "order.mjs";
     ModuleResolver resolver = name -> id.equals(name) ? source : null;
     measure(
@@ -2056,26 +2083,26 @@ public class Checks {
           return (double) realm.call(exports.get("order"), i, 3);
         },
         2000);
-    eq(19999L, realm.moduleCodeHits());
+    eq(19999L, realm.diagnostics().get("moduleCodeHits"));
     Object order = realm.runModule(id, resolver).get("order");
     measure("Rocksteady", "moduleCall", 183, i -> (double) realm.call(order, i, 3));
-    var shared = Engine.realm().modules(resolver).reuseModules().build();
-    shared.export("price", args -> price((double) args[0]));
+    var shared = Realm.builder().modules(resolver).reuseModules().build();
+    shared.function("price", (context, args) -> price((double) args.get(0)));
     measure(
         "Instance",
         "moduleLoad",
         183,
-        i -> (double) shared.call(shared.run(id).get("order"), i, 3));
-    eq(0L, shared.moduleCodeHits());
+        i -> (double) shared.call(shared.runModule(id).get("order"), i, 3));
+    eq(0L, shared.diagnostics().get("moduleCodeHits"));
     String cjs = orderScript + "\nmodule.exports=order;";
-    var common = Engine.realm().modules(name -> cjs).commonJS().build();
-    common.export("price", args -> price((double) args[0]));
+    var common = Realm.builder().modules(name -> cjs).commonJS().build();
+    common.function("price", (context, args) -> price((double) args.get(0)));
     measure(
         "CommonJS",
         "moduleLoad",
         183,
-        i -> (double) common.call(common.requireMain("order.cjs"), i, 3));
-    Object required = common.requireMain("order.cjs");
+        i -> (double) common.call(common.requireMain("order.cjs").exports(), i, 3));
+    Object required = common.requireMain("order.cjs").exports();
     measure("CommonJS", "moduleCall", 183, i -> (double) common.call(required, i, 3));
   }
 

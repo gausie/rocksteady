@@ -5,6 +5,7 @@ import static ie.gaus.rocksteady.internal.objects.JsObject.EMPTY_PROPERTIES;
 import static ie.gaus.rocksteady.internal.runtime.Values.arg;
 import static ie.gaus.rocksteady.internal.runtime.Values.typeOf;
 
+import ie.gaus.rocksteady.JsException;
 import ie.gaus.rocksteady.internal.objects.JsObject;
 import ie.gaus.rocksteady.internal.objects.PropertyAccessor;
 import ie.gaus.rocksteady.internal.objects.PropertyAttributes;
@@ -66,7 +67,7 @@ public final class DisposableStack extends JsObject {
           return;
         }
       } catch (GuestException e) {
-        if (e.kind.equals("Cancelled")) throw e;
+        if (e.kind() == JsException.Kind.CANCELLED) throw e;
         previous = combine(e.thrown, previous);
       }
     }
@@ -140,7 +141,7 @@ public final class DisposableStack extends JsObject {
                 stack.drain(promise, OK);
               } else if (async) promise.resolve(UNDEFINED, false);
             } catch (GuestException e) {
-              if (!async || e.kind.equals("Cancelled")) throw e;
+              if (!async || e.kind() == JsException.Kind.CANCELLED) throw e;
               promise.resolve(e.thrown, true);
             }
             return async ? promise : UNDEFINED;

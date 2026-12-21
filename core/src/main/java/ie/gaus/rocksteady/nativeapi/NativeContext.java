@@ -149,7 +149,7 @@ public final class NativeContext {
   /// @param type the native type
   /// @param value a value from this realm
   /// @return the Java object
-  /// @throws JsException of kind `TypeError` if `value` is not an instance of `type` created in
+  /// @throws JsException of kind `TYPE_ERROR` if `value` is not an instance of `type` created in
   ///   this realm
   public <T> T unwrap(NativeType<T> type, Object value) {
     realm.check();
@@ -211,7 +211,7 @@ public final class NativeContext {
   /// @param function a function from this realm
   /// @param args the arguments
   /// @return the result
-  /// @throws JsException of kind `TypeError` if `function` is not callable, or any error it throws
+  /// @throws JsException of kind `TYPE_ERROR` if `function` is not callable, or any error it throws
   public Object call(Object function, Object... args) {
     return realm.call(function, args);
   }
@@ -231,7 +231,7 @@ public final class NativeContext {
   /// @param value an object from this realm
   /// @param name the property name
   /// @return `true` if the property exists
-  /// @throws JsException of kind `TypeError` if `value` is not an object
+  /// @throws JsException of kind `TYPE_ERROR` if `value` is not an object
   public boolean has(Object value, String name) {
     Objects.requireNonNull(name);
     return realm.boundary(() -> realm.requireObject(realm.importValue(value)).has(name));
@@ -242,7 +242,7 @@ public final class NativeContext {
   /// @param value an object from this realm
   /// @param name the property name
   /// @return the value, or [ie.gaus.rocksteady.Engine#UNDEFINED] if there is no such property
-  /// @throws JsException of kind `TypeError` if `value` is not an object, or any error a getter
+  /// @throws JsException of kind `TYPE_ERROR` if `value` is not an object, or any error a getter
   ///   throws
   public Object get(Object value, String name) {
     Objects.requireNonNull(name);
@@ -341,7 +341,7 @@ public final class NativeContext {
   ///
   /// @param value an array from this realm
   /// @return a new list of the elements
-  /// @throws JsException of kind `TypeError` if `value` is not an array, or `RangeError` if it is
+  /// @throws JsException of kind `TYPE_ERROR` if `value` is not an array, or `RANGE_ERROR` if it is
   ///   too long for a Java list
   public List<Object> elements(Object value) {
     return realm.boundary(
@@ -366,7 +366,7 @@ public final class NativeContext {
   ///
   /// @param value an object from this realm
   /// @return a new map of the properties
-  /// @throws JsException of kind `TypeError` if `value` is not an object
+  /// @throws JsException of kind `TYPE_ERROR` if `value` is not an object
   public Map<String, Object> properties(Object value) {
     return realm.boundary(
         () -> {
@@ -407,12 +407,20 @@ public final class NativeContext {
   ///
   /// The abort cannot be caught by the script. Synchronous `finally` blocks still run, within the
   /// budget's cleanup reserve if one is set, and the outer call then throws a [JsException] of kind
-  /// `Aborted`. Discard the realm afterwards.
+  /// `ABORTED`. Discard the realm afterwards.
   ///
   /// @param detail the reason, reported to the host
   /// @return the exception to throw
   public JsException abort(String detail) {
     return new HostAbort(Objects.requireNonNull(detail), stackTrace());
+  }
+
+  /// Creates a JavaScript `RangeError` for a callback to throw. Scripts can catch it.
+  ///
+  /// @param detail the message scripts see
+  /// @return the exception to throw
+  public JsException rangeError(String detail) {
+    return new GuestException("RangeError", detail);
   }
 
   /// Creates a JavaScript `TypeError` for a callback to throw. Scripts can catch it.

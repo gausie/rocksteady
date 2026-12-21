@@ -1,6 +1,5 @@
 package embedding;
 
-import ie.gaus.rocksteady.Engine;
 import ie.gaus.rocksteady.ModuleResolver;
 import ie.gaus.rocksteady.Realm;
 import ie.gaus.rocksteady.nativeapi.NativeModule;
@@ -68,8 +67,8 @@ public final class BindingChecks {
             .build();
     Object previous = null;
     for (int i = 0; i < 2; i++) {
-      Realm realm = Engine.realm().modules(resolver).commonJS().build();
-      var exports = realm.run("test.mjs");
+      Realm realm = Realm.builder().modules(resolver).commonJS().build();
+      var exports = realm.runModule("test.mjs");
       if (!Double.valueOf(42).equals(realm.callExport(exports, "total", 6))
           || exports.get("shared") == previous)
         throw new AssertionError("Java call or wrapper isolation");

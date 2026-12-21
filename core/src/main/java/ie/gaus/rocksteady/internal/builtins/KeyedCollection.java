@@ -8,7 +8,7 @@ import static ie.gaus.rocksteady.internal.runtime.Values.propertyKey;
 import static ie.gaus.rocksteady.internal.runtime.Values.truth;
 import static ie.gaus.rocksteady.internal.runtime.Values.typeOf;
 
-import ie.gaus.rocksteady.HostFunction;
+import ie.gaus.rocksteady.JsException;
 import ie.gaus.rocksteady.internal.objects.JsObject;
 import ie.gaus.rocksteady.internal.objects.PropertyAccessor;
 import ie.gaus.rocksteady.internal.objects.PropertyAttributes;
@@ -16,6 +16,7 @@ import ie.gaus.rocksteady.internal.objects.Symbol;
 import ie.gaus.rocksteady.internal.runtime.Functions.Builtin;
 import ie.gaus.rocksteady.internal.runtime.Functions.TargetConstructor;
 import ie.gaus.rocksteady.internal.runtime.GuestException;
+import ie.gaus.rocksteady.internal.runtime.HostFunction;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm.Cursor;
 import java.util.*;
@@ -216,7 +217,7 @@ public final class KeyedCollection extends JsObject {
                   try {
                     cursor.close();
                   } catch (GuestException close) {
-                    if (close.kind.equals("Cancelled")) throw close;
+                    if (close.kind() == JsException.Kind.CANCELLED) throw close;
                   }
                   throw error;
                 }

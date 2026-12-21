@@ -1,8 +1,8 @@
-import ie.gaus.rocksteady.Engine;
 import ie.gaus.rocksteady.ExecutionMode;
 import ie.gaus.rocksteady.JsException;
 import ie.gaus.rocksteady.JsFrame;
 import ie.gaus.rocksteady.ModuleResolver;
+import ie.gaus.rocksteady.Realm;
 import ie.gaus.rocksteady.SourceMaps;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -20,16 +20,16 @@ public class CheckMaps {
         String[] fields = line.split("\t");
         String script = fields[0], side = fields[1], type = fields[2];
         var realm =
-            Engine.realm().modules(modules).execution(mode).commonJS().captureStack().build();
+            Realm.builder().modules(modules).execution(mode).commonJS().captureStack().build();
         try {
-          var loaded = realm.loadCommonJS(script);
+          var loaded = realm.requireMain(script);
           var main = realm.entryPoint(loaded, "main");
           realm.await(main.call(side, type));
           throw new AssertionError("Missing failure for " + line);
         } catch (JsException e) {
           switch (type) {
             case "syntax" -> {
-              if (!e.kind.equals("SyntaxError")) throw e;
+              if (e.kind() != JsException.Kind.SYNTAX_ERROR) throw e;
             }
             case "reject" -> {
               if (!e.detail().equals("reject-" + side)) throw e;

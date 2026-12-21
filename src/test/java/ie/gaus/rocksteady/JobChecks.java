@@ -1,7 +1,6 @@
 package ie.gaus.rocksteady;
 
 import static ie.gaus.rocksteady.Checks.eq;
-import static ie.gaus.rocksteady.Checks.fails;
 
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
@@ -9,7 +8,7 @@ import java.util.concurrent.CompletableFuture;
 final class JobChecks {
   static void run() {
     var unhandled = new ArrayList<>();
-    var realm = Engine.realm().onUnhandledRejection(unhandled::add).build();
+    var realm = Realm.builder().onUnhandledRejection(unhandled::add).build();
     eq(42d, realm.await(realm.run(Engine.compile("(async () => 1 + await 41)()"))));
     eq(
         "ok",
@@ -42,8 +41,15 @@ final class JobChecks {
       }
     }
     Object pending = realm.run(Engine.compile("let done; new Promise(r => {done = r})"));
-    fails("PendingPromise", () -> realm.await(pending));
+    eq(false, realm.isSettled(pending));
+    try {
+      realm.await(pending);
+      throw new AssertionError("Awaited a pending promise");
+    } catch (IllegalStateException expected) {
+    }
     realm.run(Engine.compile("done('ready')"));
+    eq(true, realm.isSettled(pending));
+    eq(true, realm.isSettled(1d));
     eq("ready", realm.await(pending));
     eq(List.of(), unhandled);
     var other = new Realm();
@@ -53,9 +59,9 @@ final class JobChecks {
     } catch (IllegalArgumentException expected) {
       // Guest handles cannot cross realms.
     }
-    realm.export(
+    realm.function(
         "checkpoint",
-        args -> {
+        (context, args) -> {
           try {
             realm.await(null);
             throw new AssertionError("Nested checkpoint");
@@ -73,11 +79,12 @@ final class JobChecks {
   // Another command can finish before the first script has attached its catch handler.
   private static void independentRejections() {
     var reports = new ArrayList<>();
-    var first = Engine.realm().onUnhandledRejection(reports::add).build();
-    first.export(
-        "otherCommand", args -> CompletableFuture.supplyAsync(JobChecks::otherCommand).join());
+    var first = Realm.builder().onUnhandledRejection(reports::add).build();
+    first.function(
+        "otherCommand",
+        (context, args) -> CompletableFuture.supplyAsync(JobChecks::otherCommand).join());
     var result =
-        first.evaluate(
+        first.runCommand(
             """
             const pending = Promise.reject('handled');
             Promise.reject('A');
@@ -95,8 +102,8 @@ final class JobChecks {
 
   private static Object otherCommand() {
     var reports = new ArrayList<>();
-    var second = Engine.realm().onUnhandledRejection(reports::add).build();
-    var result = second.await(second.evaluate("Promise.reject('B'); 22", "b.js"));
+    var second = Realm.builder().onUnhandledRejection(reports::add).build();
+    var result = second.await(second.runCommand("Promise.reject('B'); 22", "b.js"));
     eq(List.of("B"), reports);
     return result;
   }

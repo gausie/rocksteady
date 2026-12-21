@@ -99,7 +99,7 @@ convention.
 
 | Task | Start here |
 | --- | --- |
-| Export a Java function, module or class | [HostFunction](HostFunction.java), [NativeModule](nativeapi/NativeModule.java), [NativeType](nativeapi/NativeType.java) |
+| Export a Java function, module or class | [Realm](Realm.java), [NativeModule](nativeapi/NativeModule.java), [NativeType](nativeapi/NativeType.java) |
 | Trace callback conversion and wrapper lifetime | [NativeArguments](nativeapi/NativeArguments.java), [NativeContext](nativeapi/NativeContext.java), [WrapperCache](nativeapi/WrapperCache.java) |
 | Resolve imports and link modules | [ModuleResolver](ModuleResolver.java), [ModuleLoader](internal/modules/ModuleLoader.java), [ModuleGraph](internal/modules/ModuleGraph.java), [ModuleInstance](internal/modules/ModuleInstance.java), [ModuleNamespace](internal/modules/ModuleNamespace.java) |
 | Report positions in the original source | [SourceMaps](SourceMaps.java), [SourceMap](internal/diagnostics/SourceMap.java), [GuestStack](internal/runtime/GuestStack.java) |

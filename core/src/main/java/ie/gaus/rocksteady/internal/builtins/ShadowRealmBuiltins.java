@@ -6,6 +6,7 @@ import static ie.gaus.rocksteady.internal.runtime.Values.arg;
 import static ie.gaus.rocksteady.internal.runtime.Values.string;
 import static ie.gaus.rocksteady.internal.runtime.Values.typeOf;
 
+import ie.gaus.rocksteady.JsException;
 import ie.gaus.rocksteady.ModuleResolver.Kind;
 import ie.gaus.rocksteady.ModuleResolver.Request;
 import ie.gaus.rocksteady.internal.compiler.Instructions.Code;
@@ -36,7 +37,7 @@ public final class ShadowRealmBuiltins {
     try {
       return wrapShadowValue(realm, source, value);
     } catch (GuestException e) {
-      if (e.kind.equals("Cancelled")) throw e;
+      if (e.kind() == JsException.Kind.CANCELLED) throw e;
       throw shadowType();
     }
   }
@@ -75,7 +76,7 @@ public final class ShadowRealmBuiltins {
     try {
       return other.boundary(() -> wrapShadow(realm, other, action.get()));
     } catch (GuestException e) {
-      if (e.kind.equals("Cancelled")) realm.cancel();
+      if (e.kind() == JsException.Kind.CANCELLED) realm.cancel();
 
       throw shadowType();
     } finally {
@@ -158,7 +159,7 @@ public final class ShadowRealmBuiltins {
                           });
                   result.resolve(value, false);
                 } catch (GuestException e) {
-                  if (e.kind.equals("Cancelled")) throw e;
+                  if (e.kind() == JsException.Kind.CANCELLED) throw e;
                   ErrorBuiltins.errors(realm);
                   result.resolve(
                       realm.typeErrorConstructor.invoke("ShadowRealm import failed"), true);

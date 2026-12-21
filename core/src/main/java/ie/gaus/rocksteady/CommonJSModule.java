@@ -3,7 +3,7 @@ package ie.gaus.rocksteady;
 import java.util.Objects;
 import java.util.Set;
 
-/// The result of loading a CommonJS entry with [Realm#loadCommonJS].
+/// The result of loading a CommonJS entry with [Realm#requireMain].
 ///
 /// @param id the module ID returned by the resolver
 /// @param exports the value of `module.exports` when loading finished. It may be any value, and

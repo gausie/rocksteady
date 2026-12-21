@@ -9,8 +9,8 @@ public final class Compatibility {
 
   static void common(String folder, String test, String expected) throws Exception {
     var modules = ModuleResolver.builder().directory(ROOT.resolve(folder)).build();
-    var realm = Engine.realm().modules(modules).commonJS().build();
-    Object fn = realm.requireMain("index.js");
+    var realm = Realm.builder().modules(modules).commonJS().build();
+    Object fn = realm.requireMain("index.js").exports();
     Object check = realm.run(Engine.compile("(function(fn){return " + test + "});"));
     Checks.eq(expected, Engine.display(realm.call(check, fn)));
     System.out.println("PASS " + folder);
@@ -19,13 +19,13 @@ public final class Compatibility {
   static void file(String path, String... expected) throws Exception {
     var lines = new ArrayList<String>();
     var realm = new Realm();
-    realm.export(
+    realm.function(
         "print",
-        a -> {
-          for (Object v : a) lines.add(Engine.display(v));
+        (context, a) -> {
+          for (Object v : a.toArray()) lines.add(Engine.display(v));
           return Engine.UNDEFINED;
         });
-    realm.run(ROOT.resolve(path));
+    realm.runtime.run(ROOT.resolve(path));
     realm.drainJobs();
     Checks.eq(List.of(expected), lines);
     System.out.println("PASS " + path);

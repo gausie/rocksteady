@@ -1,10 +1,10 @@
 package ie.gaus.rocksteady.internal.bytecode;
 
-import ie.gaus.rocksteady.HostFunction;
 import ie.gaus.rocksteady.internal.compiler.Instructions;
 import ie.gaus.rocksteady.internal.compiler.Instructions.Code;
 import ie.gaus.rocksteady.internal.compiler.Instructions.Op;
 import ie.gaus.rocksteady.internal.runtime.Functions;
+import ie.gaus.rocksteady.internal.runtime.HostFunction;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
 import java.lang.invoke.MethodHandle;
 import java.util.*;

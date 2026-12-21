@@ -3,9 +3,12 @@ package ie.gaus.rocksteady;
 import ie.gaus.rocksteady.internal.compiler.ScriptCompiler;
 import ie.gaus.rocksteady.internal.runtime.Errors.ErrorValue;
 import ie.gaus.rocksteady.internal.runtime.Functions.Closure;
+import ie.gaus.rocksteady.internal.runtime.GuestException;
+import ie.gaus.rocksteady.internal.runtime.HostFunction;
 import ie.gaus.rocksteady.internal.runtime.Values;
+import java.util.Objects;
 
-/// Entry points for compiling source and configuring realms.
+/// Entry points for compiling source.
 ///
 /// Compilation is independent of any realm. A [CompiledScript] or [CompiledModule] can be run in
 /// many realms, on any thread, and keeps its generated JVM code between runs.
@@ -22,33 +25,59 @@ import ie.gaus.rocksteady.internal.runtime.Values;
 public final class Engine {
   private Engine() {}
 
-  /// The JavaScript `undefined` value. The same object as [Undefined#INSTANCE].
+  /// The JavaScript `undefined` value.
   public static final Undefined UNDEFINED = Undefined.INSTANCE;
-
-  /// Starts configuring a realm. The realm belongs to the thread that calls [Realm.Builder#build].
-  ///
-  /// @return a builder with the default settings of [Realm#Realm()]
-  public static Realm.Builder realm() {
-    return new Realm.Builder();
-  }
 
   /// Compiles a JavaScript script.
   ///
   /// @param source the script text
   /// @return the compiled script
-  /// @throws JsException of kind `SyntaxError` if the source does not parse
+  /// @throws JsException of kind `SYNTAX_ERROR` if the source does not parse
   public static CompiledScript compile(String source) {
-    return new CompiledScript(new ScriptCompiler(source));
+    return new CompiledScript(new ScriptCompiler(source), null);
+  }
+
+  /// Compiles a JavaScript script and gives it an ID.
+  ///
+  /// The ID names the script in stack traces and is the base for its dynamic `import()` calls. A
+  /// syntax error reports the ID and position in [JsException#frames()].
+  ///
+  /// @param source the script text
+  /// @param id the script's ID, such as a file name
+  /// @return the compiled script
+  /// @throws JsException of kind `SYNTAX_ERROR` if the source does not parse
+  public static CompiledScript compile(String source, String id) {
+    return compile(source, Objects.requireNonNull(id), false);
   }
 
   /// Compiles a TypeScript script by erasing its types.
   ///
   /// @param source the script text
   /// @return the compiled script
-  /// @throws JsException of kind `SyntaxError` if the source does not parse or uses TypeScript
+  /// @throws JsException of kind `SYNTAX_ERROR` if the source does not parse or uses TypeScript
   ///   syntax that needs code generation
   public static CompiledScript compileTypeScript(String source) {
-    return new CompiledScript(new ScriptCompiler(source, true));
+    return new CompiledScript(new ScriptCompiler(source, true), null);
+  }
+
+  /// Compiles a TypeScript script by erasing its types, and gives it an ID. See [#compile(String,
+  /// String)].
+  ///
+  /// @param source the script text
+  /// @param id the script's ID, such as a file name
+  /// @return the compiled script
+  /// @throws JsException of kind `SYNTAX_ERROR` if the source does not parse or uses TypeScript
+  ///   syntax that needs code generation
+  public static CompiledScript compileTypeScript(String source, String id) {
+    return compile(source, Objects.requireNonNull(id), true);
+  }
+
+  private static CompiledScript compile(String source, String id, boolean typeScript) {
+    try {
+      return new CompiledScript(new ScriptCompiler(source, typeScript), id);
+    } catch (GuestException e) {
+      throw e.inSource(id, source, false);
+    }
   }
 
   /// Compiles a JavaScript ES module. Imports are resolved later, when the module is linked in a
@@ -56,7 +85,7 @@ public final class Engine {
   ///
   /// @param source the module text
   /// @return the compiled module
-  /// @throws JsException of kind `SyntaxError` if the source does not parse
+  /// @throws JsException of kind `SYNTAX_ERROR` if the source does not parse
   public static CompiledModule compileModule(String source) {
     return new CompiledModule(new ScriptCompiler(source));
   }
@@ -65,7 +94,7 @@ public final class Engine {
   ///
   /// @param source the module text
   /// @return the compiled module
-  /// @throws JsException of kind `SyntaxError` if the source does not parse or uses TypeScript
+  /// @throws JsException of kind `SYNTAX_ERROR` if the source does not parse or uses TypeScript
   ///   syntax that needs code generation
   public static CompiledModule compileTypeScriptModule(String source) {
     return new CompiledModule(new ScriptCompiler(source, true));
@@ -82,6 +111,8 @@ public final class Engine {
   /// @return a short description of the value
   public static String display(Object v) {
     if (v instanceof ErrorValue error) return error.diagnostic();
+    // An engine error a script caught has no error object. Never show its Java class.
+    if (v instanceof JsException error) return error.getMessage();
     if (v instanceof Double n) {
       if (Math.abs(n) < 1e16 && n == n.longValue()) return Values.integerString(n.longValue());
       if (Math.abs(n) == Double.MIN_VALUE) return n < 0 ? "-5e-324" : "5e-324";

@@ -1,6 +1,7 @@
 package embedding;
 
 import com.sun.management.ThreadMXBean;
+import ie.gaus.rocksteady.ModuleResolver;
 import ie.gaus.rocksteady.Realm;
 import java.lang.management.ManagementFactory;
 
@@ -60,8 +61,10 @@ public final class BindingBenchmark {
     var catalog = CatalogAdapters.create(mode, new Catalog());
     long registered = System.nanoTime();
     long registrationBytes = bean.getCurrentThreadAllocatedBytes();
-    var realm = new Realm().nativeModule("catalog", catalog);
-    var exports = realm.runModule("order.mjs", id -> MODULE);
+    var realm = new Realm();
+    var modules =
+        ModuleResolver.builder().nativeModule("catalog", catalog).resolver(id -> MODULE).build();
+    var exports = realm.runModule("order.mjs", modules);
     Object total = exports.get("total");
     long loaded = System.nanoTime();
     long loadBytes = bean.getCurrentThreadAllocatedBytes();

@@ -37,7 +37,7 @@ final class Agents implements AutoCloseable {
   }
 
   void check() {
-    if (failure != null) throw new GuestException("HostError", failure.toString());
+    if (failure != null) throw new GuestException("Error", failure.toString());
     if (closed || Thread.currentThread().isInterrupted() || System.nanoTime() - deadline >= 0)
       throw cancelled();
   }
@@ -97,7 +97,7 @@ final class Agents implements AutoCloseable {
           check();
           return reports.poll();
         });
-    r.export(
+    r.runtime.export(
         "setTimeout",
         a -> {
           timers.add(
@@ -136,7 +136,7 @@ final class Agents implements AutoCloseable {
 
     public void run() {
       try {
-        Realm realm = new Realm(100_000_000, execution);
+        Realm realm = Realm.builder().budget(100_000_000).execution(execution).build();
         JsObject agent = base(realm);
         realm.runtime.method(
             agent,

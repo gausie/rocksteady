@@ -70,7 +70,7 @@ public interface ModuleResolver {
 
   /// What caused a module request.
   enum Kind {
-    /// An ES module entry loaded from Java, by [Realm#run(String)] or [Realm#runModule].
+    /// An ES module entry loaded from Java, by [Realm#runModule].
     ENTRY,
     /// `import ... from 'x'`.
     STATIC_IMPORT,
@@ -88,7 +88,7 @@ public interface ModuleResolver {
     DYNAMIC_SOURCE_IMPORT,
     /// `ShadowRealm.prototype.importValue`.
     SHADOW_IMPORT,
-    /// A CommonJS entry loaded from Java, by [Realm#requireMain] or [Realm#loadCommonJS].
+    /// A CommonJS entry loaded from Java, by [Realm#requireMain].
     REQUIRE_MAIN,
     /// `require('x')`.
     REQUIRE,
@@ -174,7 +174,7 @@ public interface ModuleResolver {
   ///
   /// @param request the request
   /// @return the resolution, or `null` if this resolver cannot resolve the request. The load then
-  ///   fails with a [JsException] of kind `ResolutionError`.
+  ///   fails with a [JsException] of kind `RESOLUTION`.
   default Resolution resolve(Request request) {
     String id =
         request.kind() == Kind.ENTRY || request.kind() == Kind.REQUIRE_MAIN
@@ -189,8 +189,7 @@ public interface ModuleResolver {
   ///
   /// @param request the original request
   /// @param id the canonical ID it resolved to
-  /// @return `true` to allow the load; `false` fails it with a [JsException] of kind
-  ///   `ResolutionError`
+  /// @return `true` to allow the load; `false` fails it with a [JsException] of kind `RESOLUTION`
   default boolean allows(Request request, String id) {
     return true;
   }
@@ -214,8 +213,8 @@ public interface ModuleResolver {
   ///     .classpath("/shared")
   ///     .allow((request, id) -> !id.endsWith("private.ts"))
   ///     .build();
-  /// var realm = Engine.realm().modules(modules).build();
-  /// var exports = realm.run("main.ts");
+  /// var realm = Realm.builder().modules(modules).build();
+  /// var exports = realm.runModule("main.ts");
   /// }
   ///
   /// Specifiers must be exact and include file extensions: there is no `node_modules` lookup or
@@ -236,6 +235,20 @@ public interface ModuleResolver {
     public Builder custom(Function<Request, Resolution> resolver) {
       Objects.requireNonNull(resolver);
       resolvers.add((request, alias) -> resolver.apply(request));
+      return this;
+    }
+
+    /// Adds another resolver, such as a lambda from module ID to source text. If its
+    /// [ModuleResolver#resolve(Request)] returns `null`, the next source is tried.
+    ///
+    /// A resolver that only implements [ModuleResolver#source(String)] claims every request, so add
+    /// it last.
+    ///
+    /// @param resolver the resolver to consult
+    /// @return this builder
+    public Builder resolver(ModuleResolver resolver) {
+      Objects.requireNonNull(resolver);
+      resolvers.add((request, alias) -> resolver.resolve(request));
       return this;
     }
 

@@ -113,7 +113,7 @@ final class LibraryChecks {
               && fails(RangeError, () => fmt.formatRange(d, y.withCalendar("gregory")));
             """));
     var related = new Realm();
-    related.export("createRealm", args -> related.runtime.createRelatedRealm());
+    related.function("createRealm", (context, args) -> related.runtime.createRelatedRealm());
     eq(
         true,
         related.run(

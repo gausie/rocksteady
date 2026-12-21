@@ -38,26 +38,10 @@ public final class ModuleAccess {
 
   static Resolution resolve(RuntimeRealm realm, ModuleResolver resolver, Request request) {
     var result = host(() -> resolver.resolve(request));
-    if (result == null
-        && resolver == realm.configuredModules
-        && request.type() == null
-        && realm.nativeBindings != null) {
-      var registered = realm.nativeBindings.modules.get(request.specifier());
-      if (registered != null) result = Resolution.nativeModule(request.specifier(), registered);
-    }
     if (result == null)
       throw new GuestException("ResolutionError", "Unknown specifier " + request.specifier());
     String id = result.id();
     check(realm, resolver, request, id);
-    return request.type() == null ? registered(realm, result) : result;
-  }
-
-  static Resolution registered(RuntimeRealm realm, Resolution result) {
-    if (realm.nativeBindings != null) {
-      String id = result.id();
-      var registered = realm.nativeBindings.modules.get(id);
-      if (registered != null) return Resolution.nativeModule(id, registered);
-    }
     return result;
   }
 

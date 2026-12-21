@@ -2,16 +2,18 @@ package ie.gaus.rocksteady.cli;
 
 import ie.gaus.rocksteady.Engine;
 import ie.gaus.rocksteady.JsException;
+import ie.gaus.rocksteady.Realm;
+import ie.gaus.rocksteady.internal.runtime.RealmAccess;
 import java.nio.file.*;
 
 public class Main {
   public static void main(String[] args) throws Exception {
     try {
-      var realm = Engine.realm().captureStack().build();
-      realm.export(
+      var realm = Realm.builder().captureStack().build();
+      realm.function(
           "print",
-          values -> {
-            for (Object v : values) System.out.println(Engine.display(v));
+          (context, values) -> {
+            for (Object v : values.toArray()) System.out.println(Engine.display(v));
             return Engine.UNDEFINED;
           });
       Object value =
@@ -20,7 +22,7 @@ public class Main {
                   Engine.compile(
                       new String(
                           System.in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8)))
-              : realm.run(Path.of(args[0]));
+              : RealmAccess.runtime(realm).run(Path.of(args[0]));
       realm.drainJobs();
       if (value != Engine.UNDEFINED) System.out.println(Engine.display(value));
     } catch (JsException e) {

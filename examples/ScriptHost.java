@@ -1,5 +1,7 @@
 import ie.gaus.rocksteady.Engine;
 import ie.gaus.rocksteady.ModuleCache;
+import ie.gaus.rocksteady.ModuleResolver;
+import ie.gaus.rocksteady.Realm;
 import ie.gaus.rocksteady.nativeapi.NativeContext;
 import ie.gaus.rocksteady.nativeapi.NativeModule;
 import ie.gaus.rocksteady.nativeapi.NativeType;
@@ -42,12 +44,13 @@ class ScriptHost {
             return this.total;
           };
           """);
+  private static final ModuleResolver MODULES =
+      ModuleResolver.builder().nativeModule("shop", SHOP).resolver(FILES::get).build();
 
   static Object run(List<Item> items) {
-    var realm = Engine.realm().modules(FILES::get).moduleCache(CODE).commonJS().build();
+    var realm = Realm.builder().modules(MODULES).moduleCache(CODE).commonJS().build();
     realm.nativeContext().bind(CART, List.copyOf(items));
-    realm.nativeModule("shop", SHOP);
-    var module = realm.loadCommonJS("cart.cjs");
+    var module = realm.requireMain("cart.cjs");
     var main = realm.entryPoint(module, "main");
     return realm.await(main.call());
   }

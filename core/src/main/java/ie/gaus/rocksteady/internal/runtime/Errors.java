@@ -4,7 +4,6 @@ import static ie.gaus.rocksteady.Engine.UNDEFINED;
 import static ie.gaus.rocksteady.internal.runtime.Values.arg;
 import static ie.gaus.rocksteady.internal.runtime.Values.string;
 
-import ie.gaus.rocksteady.HostFunction;
 import ie.gaus.rocksteady.JsFrame;
 import ie.gaus.rocksteady.internal.objects.JsObject;
 import ie.gaus.rocksteady.internal.objects.PropertyAttributes;

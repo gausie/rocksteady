@@ -5,8 +5,8 @@ no dependencies beyond Java 25, and gives the host explicit control over what sc
 
 ```java
 var realm = new Realm();
-realm.export("log", args -> {
-    System.out.println(Engine.display(args[0]));
+realm.function("log", (context, args) -> {
+    System.out.println(Engine.display(args.get(0)));
     return Engine.UNDEFINED;
 });
 realm.run(Engine.compile("log([1, 2, 3].map(n => n * 2).join())")); // prints 2,4,6

@@ -4,6 +4,7 @@ import static ie.gaus.rocksteady.Engine.UNDEFINED;
 import static ie.gaus.rocksteady.internal.runtime.Values.arg;
 import static ie.gaus.rocksteady.internal.runtime.Values.truth;
 
+import ie.gaus.rocksteady.JsException;
 import ie.gaus.rocksteady.internal.objects.JsObject;
 import ie.gaus.rocksteady.internal.runtime.GuestException;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
@@ -43,11 +44,11 @@ final class IteratorHelper extends JsObject {
   }
 
   static void closeAfter(RuntimeRealm.Cursor it, GuestException e) {
-    if (!e.kind.equals("Cancelled"))
+    if (e.kind() != JsException.Kind.CANCELLED)
       try {
         it.close();
       } catch (GuestException other) {
-        if (other.kind.equals("Cancelled")) throw other;
+        if (other.kind() == JsException.Kind.CANCELLED) throw other;
       }
     throw e;
   }
@@ -107,14 +108,14 @@ final class IteratorHelper extends JsObject {
     }
 
     void close(GuestException failure) {
-      if (failure != null && failure.kind.equals("Cancelled")) throw failure;
+      if (failure != null && failure.kind() == JsException.Kind.CANCELLED) throw failure;
       GuestException pending = failure;
       for (RuntimeRealm.Cursor it : inputs.reversed()) {
         if (it.stepping) continue;
         try {
           it.close();
         } catch (GuestException e) {
-          if (e.kind.equals("Cancelled")) throw e;
+          if (e.kind() == JsException.Kind.CANCELLED) throw e;
           if (pending == null) pending = e;
         }
       }

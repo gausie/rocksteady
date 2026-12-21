@@ -23,15 +23,17 @@ import java.util.*;
 ///     .function("upper", 1, (ctx, args) -> args.getString(0).toUpperCase(Locale.ROOT))
 ///     .type(counterType)
 ///     .build();
-/// var realm = new Realm().nativeModule("app", api);
-/// realm.runModule("main", id -> "import {upper} from 'app'; export const s = upper('hi');");
+/// var modules = ModuleResolver.builder()
+///     .nativeModule("app", api)
+///     .resolver(id -> "import {upper} from 'app'; export const s = upper('hi');")
+///     .build();
+/// new Realm().runModule("main", modules);
 /// }
 ///
 /// A module is immutable and can be shared by any number of realms on any threads. Its values are
-/// created separately in each realm, on first use. Register it with
-/// [ie.gaus.rocksteady.Realm#nativeModule], [ie.gaus.rocksteady.Realm#nativeGlobal],
-/// [ie.gaus.rocksteady.Realm#nativeGlobals] or
-/// [ie.gaus.rocksteady.ModuleResolver.Builder#nativeModule].
+/// created separately in each realm, on first use. Make it importable with
+/// [ie.gaus.rocksteady.ModuleResolver.Builder#nativeModule], or install it as globals with
+/// [ie.gaus.rocksteady.Realm#nativeGlobal] or [ie.gaus.rocksteady.Realm#nativeGlobals].
 ///
 /// ## Errors in callbacks
 ///
@@ -293,7 +295,7 @@ public abstract sealed class NativeModule {
     if (ex instanceof HostAbort abort) throw abort;
     if (ex instanceof GuestException e) return e;
     if (ex instanceof InterruptedException) Thread.currentThread().interrupt();
-    return new GuestException("Error", "Native callback failed");
+    return GuestException.callbackFailure(ex);
   }
 
   // Only the private implementation talks to the engine's registry.

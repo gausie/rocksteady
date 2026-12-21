@@ -10,6 +10,7 @@ import static ie.gaus.rocksteady.internal.runtime.Values.string;
 import static ie.gaus.rocksteady.internal.runtime.Values.truth;
 import static ie.gaus.rocksteady.internal.runtime.Values.typeOf;
 
+import ie.gaus.rocksteady.JsException;
 import ie.gaus.rocksteady.internal.builtins.IteratorHelper.Zip;
 import ie.gaus.rocksteady.internal.objects.JsObject;
 import ie.gaus.rocksteady.internal.objects.PropertyAccessor;
@@ -201,12 +202,12 @@ public final class IteratorBuiltins {
                 }
               }
             } catch (GuestException e) {
-              if (e.kind.equals("Cancelled")) throw e;
+              if (e.kind() == JsException.Kind.CANCELLED) throw e;
               try {
                 Object close = r.read(obj, "return");
                 if (typeOf(close).equals("function")) r.invokeCallback(close, obj);
               } catch (GuestException other) {
-                if (other.kind.equals("Cancelled")) throw other;
+                if (other.kind() == JsException.Kind.CANCELLED) throw other;
               }
               throw e;
             }

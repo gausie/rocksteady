@@ -65,11 +65,18 @@ public final class GuestException extends ie.gaus.rocksteady.JsException {
     return hasThrownValue() ? thrown : super.thrownValue();
   }
 
+  // Scripts must not learn Java class names or messages. The host can read the cause.
+  public static GuestException callbackFailure(Throwable failure) {
+    var error = new GuestException("Error", "Native callback failed");
+    error.initCause(failure);
+    return error;
+  }
+
   public static GuestException guest(Object value) {
     if (value instanceof GuestException e) return e;
     GuestException error =
         new GuestException(
-            value instanceof ErrorValue v ? v.kind : "Throw",
+            value instanceof ErrorValue v ? v.kind : Kind.THROWN.jsName(),
             value instanceof ErrorValue v ? v.message() : display(value),
             value instanceof ErrorValue ? Origin.GUEST_ERROR : Origin.UNSPECIFIED);
     error.thrown = value;
@@ -80,8 +87,20 @@ public final class GuestException extends ie.gaus.rocksteady.JsException {
     this(kind, message, Origin.UNSPECIFIED);
   }
 
+  private static final java.util.Map<String, Kind> KINDS = new java.util.HashMap<>();
+
+  static {
+    for (Kind kind : Kind.values()) KINDS.put(kind.jsName(), kind);
+  }
+
+  static Kind kind(String name) {
+    Kind kind = KINDS.get(name);
+    if (kind == null) throw new IllegalArgumentException("Unknown error kind " + name);
+    return kind;
+  }
+
   public GuestException(String kind, String message, Origin origin) {
-    super(kind, message);
+    super(kind(kind), message);
     this.origin = origin;
   }
 }

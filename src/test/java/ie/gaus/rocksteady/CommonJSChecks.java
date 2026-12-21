@@ -13,7 +13,7 @@ import java.util.*;
 final class CommonJSChecks {
   static void run() throws Exception {
     try {
-      new Realm().requireMain("main");
+      new Realm().requireMain("main").exports();
       throw new AssertionError("CommonJS enabled by default");
     } catch (IllegalStateException expected) {
     }
@@ -63,15 +63,16 @@ final class CommonJSChecks {
                   return !block[0] || !id.equals("a");
                 })
             .build();
-    var realm = Engine.realm().modules(resolver).commonJS().build();
-    var a = realm.requireMain("alias");
-    eq("start-end", realm.callExport(a, "finished"));
-    eq(a, realm.requireMain("a"));
-    var description = realm.loadCommonJS("alias");
+    var realm = Realm.builder().modules(resolver).commonJS().build();
+    var aModule = realm.requireMain("alias");
+    var a = aModule.exports();
+    eq("start-end", realm.callExport(aModule, "finished"));
+    eq(a, realm.requireMain("a").exports());
+    var description = realm.requireMain("alias");
     eq("a", description.id());
     eq(a, description.exports());
     eq(Set.of("hidden", "b"), description.declaredNames());
-    eq(Set.of(), realm.loadCommonJS("data.json").declaredNames());
+    eq(Set.of(), realm.requireMain("data.json").declaredNames());
     eq(new Request(null, "alias", Kind.REQUIRE_MAIN, Map.of()), requests.getFirst());
     eq(true, requests.contains(new Request("a", "b", Kind.REQUIRE, Map.of())));
     eq(true, requests.contains(new Request("b", "a", Kind.REQUIRE, Map.of())));
@@ -87,7 +88,7 @@ final class CommonJSChecks {
     fails("TypeError", () -> realm.callExport(exported, "toString"));
     fails("TypeError", () -> realm.callExport(exported, "base"));
     eq(15d, realm.callExport(realm.requireMain("fn"), "default", 5));
-    eq(5d, realm.requireMain("json"));
+    eq(5d, realm.requireMain("json").exports());
     eq(
         true,
         realm.run(
@@ -99,14 +100,13 @@ final class CommonJSChecks {
       """)));
     block[0] = true;
     fails("ResolutionError", () -> realm.requireMain("alias"));
-    fails("ResolutionError", () -> realm.loadCommonJS("alias"));
     fails("ResolutionError", () -> realm.callExport(exported, "loaded"));
     block[0] = false;
     realm.clearModules();
-    eq(false, a == realm.requireMain("a"));
+    eq(false, a == realm.requireMain("a").exports());
     eq(a, realm.callExport(exported, "loaded"));
-    var other = Engine.realm().modules(resolver).commonJS().build();
-    eq(false, a == other.requireMain("a"));
+    var other = Realm.builder().modules(resolver).commonJS().build();
+    eq(false, a == other.requireMain("a").exports());
     files.put("strict", "with ({}) {}");
     fails("SyntaxError", () -> realm.requireMain("strict"));
     files.put("strict", "undeclared = 1;");
@@ -116,19 +116,19 @@ final class CommonJSChecks {
     files.put("strict", "exports.x=1; throw new Error('fail');");
     fails("Error", () -> realm.requireMain("strict"));
     files.put("strict", "module.exports=9;");
-    eq(9d, realm.requireMain("strict"));
-    realm.exportDouble("price", x -> x + 1);
+    eq(9d, realm.requireMain("strict").exports());
+    realm.numericFunction("price", x -> x + 1);
     String wrapped = "module.exports = (x,n)=>price(x)*n;";
     files.put("global", wrapped);
     files.put("local", "const price = x=>x+5;" + wrapped);
     files.put("nested", "const price=x=>x+10; (function(){" + wrapped + "})();");
-    eq(6d, realm.bindBinary(realm.requireMain("global")).applyAsDouble(2, 2));
-    eq(14d, realm.bindBinary(realm.requireMain("local")).applyAsDouble(2, 2));
-    eq(24d, realm.bindBinary(realm.requireMain("nested")).applyAsDouble(2, 2));
+    eq(6d, realm.bindBinary(realm.requireMain("global").exports()).applyAsDouble(2, 2));
+    eq(14d, realm.bindBinary(realm.requireMain("local").exports()).applyAsDouble(2, 2));
+    eq(24d, realm.bindBinary(realm.requireMain("nested").exports()).applyAsDouble(2, 2));
     files.put("bad", "require(7);");
     fails("TypeError", () -> realm.requireMain("bad"));
     files.put("loop", "for(;;){}");
-    var limited = Engine.realm().modules(resolver).commonJS().budget(500).build();
+    var limited = Realm.builder().modules(resolver).commonJS().budget(500).build();
     fails("Cancelled", () -> limited.requireMain("loop"));
     var untouched =
         new HashMap<String, Object>() {
@@ -184,30 +184,30 @@ final class CommonJSChecks {
                 """
             module.exports = new Proxy({n: 40, main(x){return this.n + x;}}, {});
             """);
-    var realm = Engine.realm().modules(files::get).commonJS().build();
-    var named = realm.entryPoint(realm.loadCommonJS("named"), "main");
+    var realm = Realm.builder().modules(files::get).commonJS().build();
+    var named = realm.entryPoint(realm.requireMain("named"), "main");
     eq(true, named.isCallable());
     eq(42d, named.call(1));
     eq(43d, named.call(2));
-    var marked = realm.loadCommonJS("default");
+    var marked = realm.requireMain("default");
     eq(42d, realm.entryPoint(marked, "main").call(2));
-    eq(0d, realm.callExport(marked.exports(), "main"));
-    eq(42d, realm.entryPoint(realm.loadCommonJS("direct"), "main").call(42));
-    eq(42d, realm.entryPoint(realm.loadCommonJS("proxy"), "main").call(2));
-    var present = realm.entryPoint(realm.loadCommonJS("declared"), "main");
+    eq(0d, realm.callExport(marked, "main"));
+    eq(42d, realm.entryPoint(realm.requireMain("direct"), "main").call(42));
+    eq(42d, realm.entryPoint(realm.requireMain("proxy"), "main").call(2));
+    var present = realm.entryPoint(realm.requireMain("declared"), "main");
     eq(true, present.isPresent());
     eq(false, present.isCallable());
     fails("TypeError", () -> present.call());
     for (var file : List.of("missing", "plain")) {
-      var absent = realm.entryPoint(realm.loadCommonJS(file), "main");
+      var absent = realm.entryPoint(realm.requireMain(file), "main");
       eq(false, absent.isPresent());
       eq(false, absent.isCallable());
       fails("TypeError", () -> absent.call());
     }
-    var throwing = realm.entryPoint(realm.loadCommonJS("throw"), "main");
+    var throwing = realm.entryPoint(realm.requireMain("throw"), "main");
     fails("RangeError", () -> throwing.call());
     try {
-      realm.entryPoint(realm.loadCommonJS("getter"), "main");
+      realm.entryPoint(realm.requireMain("getter"), "main");
       throw new AssertionError("swallowed a throwing export getter");
     } catch (JsException expected) {
       eq("broken", expected.thrownValue());
@@ -250,13 +250,13 @@ final class CommonJSChecks {
                 Object.defineProperty(module, "exports", {get() {return ++count;}});
                 """))
             .build();
-    var realm = Engine.realm().modules(resolver).commonJS().build();
-    eq(1d, realm.requireMain("script"));
-    eq(2d, realm.requireMain("script"));
-    var entry = realm.loadCommonJS("native");
+    var realm = Realm.builder().modules(resolver).commonJS().build();
+    eq(1d, realm.requireMain("script").exports());
+    eq(2d, realm.requireMain("script").exports());
+    var entry = realm.requireMain("native");
     eq(42d, realm.nativeContext().get(entry.exports(), "n"));
     eq(Set.of(), entry.declaredNames());
-    eq(3d, realm.requireMain("script"));
+    eq(3d, realm.requireMain("script").exports());
 
     // The host may revoke permission between two calls with the very same specifier.
     boolean[] allowed = {true};
@@ -265,13 +265,13 @@ final class CommonJSChecks {
             .custom(request -> Resolution.source(request.specifier(), "module.exports = 42"))
             .allow((request, id) -> allowed[0])
             .build();
-    var restricted = Engine.realm().modules(policy).commonJS().build();
-    eq(42d, restricted.requireMain("entry"));
+    var restricted = Realm.builder().modules(policy).commonJS().build();
+    eq(42d, restricted.requireMain("entry").exports());
     allowed[0] = false;
     fails("ResolutionError", () -> restricted.requireMain("entry"));
-    fails("ResolutionError", () -> restricted.loadCommonJS("entry"));
+    fails("ResolutionError", () -> restricted.requireMain("entry"));
     allowed[0] = true;
-    eq(42d, restricted.loadCommonJS("entry").exports());
+    eq(42d, restricted.requireMain("entry").exports());
   }
 
   private static void declarations() {
@@ -295,8 +295,8 @@ final class CommonJSChecks {
             "short", "const local = 1; module.exports = null;");
     var cache = new ModuleCache(8, 4096);
     for (int i = 0; i < 2; i++) {
-      var realm = Engine.realm().modules(files::get).moduleCache(cache).commonJS().build();
-      var entry = realm.loadCommonJS("entry.cts");
+      var realm = Realm.builder().modules(files::get).moduleCache(cache).commonJS().build();
+      var entry = realm.requireMain("entry.cts");
       eq(Set.of("main", "outer", "a", "b", "C", "first", "alias"), entry.declaredNames());
       var context = realm.nativeContext();
       eq(true, context.has(entry.exports(), "blank"));
@@ -306,9 +306,9 @@ final class CommonJSChecks {
       eq(Engine.UNDEFINED, context.get(entry.exports(), "blank"));
       eq(Engine.UNDEFINED, context.get(entry.exports(), "main"));
       fails("Error", () -> context.get(entry.exports(), "bad"));
-      eq(Set.of(), realm.loadCommonJS("esm.mjs").declaredNames());
-      eq(Set.of("local"), realm.loadCommonJS("short").declaredNames());
-      eq(null, realm.requireMain("short"));
+      eq(Set.of(), realm.requireMain("esm.mjs").declaredNames());
+      eq(Set.of("local"), realm.requireMain("short").declaredNames());
+      eq(null, realm.requireMain("short").exports());
     }
   }
 
@@ -332,18 +332,20 @@ final class CommonJSChecks {
             "late", "module.exports = require.main.exports;",
             "other", "module.exports = require.main.id;");
     var cache = new ModuleCache(8, 1024);
-    var realm = Engine.realm().modules(files::get).moduleCache(cache).commonJS().build();
-    var first = realm.requireMain("entry");
-    eq(true, realm.callExport(first, "same"));
-    eq("other", realm.requireMain("other"));
-    eq("entry", realm.callExport(first, "id"));
-    eq(true, realm.callExport(first, "late"));
+    var realm = Realm.builder().modules(files::get).moduleCache(cache).commonJS().build();
+    var firstModule = realm.requireMain("entry");
+    var first = firstModule.exports();
+    eq(true, realm.callExport(firstModule, "same"));
+    eq("other", realm.requireMain("other").exports());
+    eq("entry", realm.callExport(firstModule, "id"));
+    eq(true, realm.callExport(firstModule, "late"));
     realm.clearModules();
-    var next = realm.requireMain("entry");
+    var nextModule = realm.requireMain("entry");
+    var next = nextModule.exports();
     eq(false, first == next);
-    eq(true, realm.callExport(next, "same"));
-    eq(true, realm.callExport(next, "late"));
-    eq(true, realm.callExport(first, "late"));
+    eq(true, realm.callExport(nextModule, "same"));
+    eq(true, realm.callExport(nextModule, "late"));
+    eq(true, realm.callExport(firstModule, "late"));
   }
 
   private static void interop() {
@@ -362,21 +364,26 @@ final class CommonJSChecks {
     files.put("through.mjs", "export * from 'slow.mts';");
     files.put("load", "module.exports=()=>require('through.mjs');");
     var api = NativeModule.builder().function("id", 0, (ctx, args) -> 42).build();
-    var r = Engine.realm().modules(files::get).commonJS().build().nativeModule("host", api);
+    var r =
+        Realm.builder()
+            .modules(
+                ModuleResolver.builder().nativeModule("host", api).resolver(files::get).build())
+            .commonJS()
+            .build();
     var events = new ArrayList<Object>();
-    r.export("report", args -> events.add(args[0]));
-    var esm = r.run("module.mjs");
+    r.function("report", (context, args) -> events.add(args.get(0)));
+    var esm = r.runModule("module.mjs");
     eq(42d, r.callExport(esm, "get"));
-    eq(esm.get("api"), r.requireMain("host"));
+    eq(esm.get("api"), r.requireMain("host").exports());
     var cjs = r.requireMain("caller");
     eq(true, r.callExport(cjs, "same"));
     r.callExport(cjs, "delay");
     fails("TypeError", () -> r.requireMain("through.mjs"));
-    fails("TypeError", () -> r.call(r.requireMain("load")));
+    fails("TypeError", () -> r.call(r.requireMain("load").exports()));
     eq(List.of(), events);
     r.drainJobs();
     eq(List.of(true), events);
-    eq(1d, r.run("through.mjs").get("x"));
+    eq(1d, r.runModule("through.mjs").get("x"));
     eq(List.of(true, "side effect"), events);
   }
 
@@ -394,7 +401,7 @@ final class CommonJSChecks {
           module.exports={add, path(){return __filename+' @ '+__dirname}, escape(){return require('../../not-here');}};
           """);
       var r =
-          Engine.realm()
+          Realm.builder()
               .commonJS()
               .modules(ModuleResolver.builder().directory(dir).build())
               .build();

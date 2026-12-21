@@ -39,7 +39,7 @@ final class LiteralChecks {
     var script = Engine.compile("[{x:1,y:2,n:null},{x:3,y:4,n:null},1,true,null,'s',4,5];");
     for (int i = 0; i < 2; i++) {
       var r = new Realm();
-      r.export("original", ignored -> r.run(script));
+      r.function("original", (context, ignored) -> r.run(script));
       eq(
           true,
           r.run(
@@ -73,7 +73,9 @@ final class LiteralChecks {
     eq("0,1,2,3,4,5,6,7,length", eval("Reflect.ownKeys([1,2,3,4,5,6,7,8]).join();"));
     eq(true, eval("let xs=[1,2,3,4,5,6,7,8]; Object.freeze(xs); Object.isFrozen(xs);"));
     eq("1,2,3,4,5,6,7,8,9", eval("let xs=[1,2,3,4,5,6,7,8]; xs.push(9); xs.join();"));
-    fails("Cancelled", () -> new Realm(16).run(Engine.compile("[1,2,3,4,5,6,7,8];")));
+    fails(
+        "Cancelled",
+        () -> Realm.builder().budget(16).build().run(Engine.compile("[1,2,3,4,5,6,7,8];")));
     eq(true, eval("let o={x:null};'x' in o && o.x===null && !('y' in o);"));
     eq("3,4", eval("let o={a:1,b:4,a:3};Object.values(o).join();"));
     eq(6d, eval("let a=0;let b={x:++a,y:++a,z:++a};b.x+b.y+b.z;"));
@@ -84,6 +86,8 @@ final class LiteralChecks {
     eq(true, eval("let a={x:1};let b={...a};delete a.x;b.x===1&&!('x' in a);"));
     eq(true, eval("let a={x:1};Object.setPrototypeOf(a,{y:2});a.y===2&&a.x===1;"));
     fails("TypeError", () -> eval("let o={v:1};Object.freeze(o);o.v=3;"));
-    fails("Cancelled", () -> new Realm(6).run(Engine.compile("({a:1,b:2,c:3});")));
+    fails(
+        "Cancelled",
+        () -> Realm.builder().budget(6).build().run(Engine.compile("({a:1,b:2,c:3});")));
   }
 }

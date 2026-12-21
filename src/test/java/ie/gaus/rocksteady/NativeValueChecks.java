@@ -50,15 +50,18 @@ final class NativeValueChecks {
                   throw c.error("visible message");
                 })
             .build();
-    realm.nativeModule("host", module).nativeGlobals(module).nativeGlobal("api", module);
+    realm.nativeGlobals(module).nativeGlobal("api", module);
     eq(1, count.get());
     eq(
         true,
         realm
             .runModule(
                 "main",
-                id ->
-                    """
+                ModuleResolver.builder()
+                    .nativeModule("host", module)
+                    .resolver(
+                        id ->
+                            """
         import * as host from 'host';
         const obj = record(33, Counter.defaultValue);
         export const ok = host.record === record && host.Counter === Counter &&
@@ -66,6 +69,7 @@ final class NativeValueChecks {
           obj.item === host.Counter.defaultValue && obj.item.count === 42 &&
           obj.__proto__ === 33 && Object.getPrototypeOf(obj) === Object.prototype;
         """)
+                    .build())
             .get("ok"));
     eq("visible message", realm.run(Engine.compile("try {reject()} catch(e) {e.message}")));
     eq(
@@ -88,30 +92,27 @@ final class NativeValueChecks {
     fails("TypeError", () -> realm.run(Engine.compile("Counter.defaultValue.extra = 1")));
     eq(true, realm.run(Engine.compile("Object.isSealed(Counter.defaultValue)")));
     var body = ctx.wrap(type, initial);
-    HostFunction twice = args -> 2 * (double) args[0];
-    realm.export("twice", twice);
-    realm.exportDouble("half", x -> x / 2);
-    realm.namespace("ops", Map.of("more", args -> 1 + (double) args[0]));
+    realm.function("twice", (c, args) -> 2 * args.getDouble(0));
+    realm.numericFunction("half", x -> x / 2);
+    realm.nativeGlobal(
+        "ops", NativeModule.builder().function("more", (c, args) -> 1 + args.getDouble(0)).build());
+    Object twice = realm.run(Engine.compile("twice"));
     eq(true, ctx.isCallable(twice));
+    eq(
+        "twice,0,true,half,1,true,42",
+        realm.run(
+            Engine.compile(
+                """
+                [twice.name, twice.length, twice instanceof Function,
+                 half.name, half.length, half instanceof Function, half.call(null, '84')].join()
+                """)));
     eq(42d, realm.run(Engine.compile("visit(twice, 21)")));
     eq(42d, realm.run(Engine.compile("visit(half, 84)")));
     eq(42d, realm.run(Engine.compile("visit(ops.more, 41)")));
     eq("bad", realm.run(Engine.compile("visit(TypeError, 'bad').message")));
     eq(42d, ctx.call(twice, 21));
     fails("TypeError", () -> new Realm().call(twice, 21));
-    var foreignError = (HostFunction) new Realm().run(Engine.compile("TypeError"));
-    for (Runnable expose :
-        List.<Runnable>of(
-            () -> realm.export("bad", foreignError),
-            () -> realm.namespace("bad", Map.of("error", foreignError)))) {
-      try {
-        expose.run();
-        throw new AssertionError("Exported a foreign callback");
-      } catch (IllegalArgumentException expected) {
-        eq("undefined", realm.run(Engine.compile("typeof bad")));
-      }
-    }
-    HostFunction hidden = args -> 100d;
+    ie.gaus.rocksteady.internal.runtime.HostFunction hidden = args -> 100d;
     fails("TypeError", () -> ctx.call(hidden));
     try {
       ctx.array(List.of(hidden));
@@ -251,9 +252,9 @@ final class NativeValueChecks {
     } catch (CompletionException e) {
       if (!(e.getCause() instanceof IllegalStateException)) throw e;
     }
-    var small = new Realm(100);
+    var small = Realm.builder().budget(100).build();
     int[] reads = {0};
-    small.export("read", args -> ++reads[0]);
+    small.function("read", (context, args) -> ++reads[0]);
     var sparse =
         small.run(
             Engine.compile(
@@ -267,16 +268,16 @@ final class NativeValueChecks {
 
     // A host stop can arrive while copying a plain array with no guest accessors.
     var polls = new AtomicInteger();
-    var stopping = Engine.realm().interruptWhen(() -> polls.incrementAndGet() == 2).build();
+    var stopping = Realm.builder().interruptWhen(() -> polls.incrementAndGet() == 2).build();
     Object large = stopping.nativeContext().array(Collections.nCopies(20000, 1));
     try {
       stopping.nativeContext().elements(large);
       throw new AssertionError("Missed interrupt while copying an array");
     } catch (JsException e) {
-      eq("Aborted", e.kind);
+      eq("Aborted", e.kind().jsName());
     }
     eq(2, polls.get());
-    fails("Cancelled", () -> stopping.evaluate("0", "retired"));
+    fails("Cancelled", () -> stopping.runCommand("0", "retired"));
   }
 
   private static void copyToGuest() {
@@ -319,14 +320,14 @@ final class NativeValueChecks {
     var unwrap = realm.run(Engine.compile("x => { while(Array.isArray(x)) x=x[0]; return x; }"));
     eq(42d, realm.call(unwrap, context.copyToGuest(deep)));
     var polls = new AtomicInteger();
-    var stopping = Engine.realm().interruptWhen(() -> polls.incrementAndGet() == 2).build();
+    var stopping = Realm.builder().interruptWhen(() -> polls.incrementAndGet() == 2).build();
     try {
       stopping.nativeContext().copyToGuest(Collections.nCopies(20000, 1));
       throw new AssertionError("Missed interrupt while copying host data");
     } catch (JsException e) {
-      eq("Aborted", e.kind);
+      eq("Aborted", e.kind().jsName());
     }
     eq(2, polls.get());
-    fails("Cancelled", () -> stopping.evaluate("1", "retired"));
+    fails("Cancelled", () -> stopping.runCommand("1", "retired"));
   }
 }

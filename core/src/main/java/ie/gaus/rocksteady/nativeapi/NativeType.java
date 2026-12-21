@@ -24,7 +24,7 @@ import java.util.*;
 ///     .property("value", (c, ctx, args) -> c.get())
 ///     .method("increment", 0, (c, ctx, args) -> c.incrementAndGet())
 ///     .build();
-/// var realm = new Realm().nativeModule("counter", NativeModule.builder().type(counter).build());
+/// var realm = new Realm().nativeGlobals(NativeModule.builder().type(counter).build());
 /// }
 ///
 /// Scripts see each Java object through a wrapper. Within one realm and registration, the same Java

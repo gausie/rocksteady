@@ -199,9 +199,9 @@ final class SourceMapChecks {
               .sourceMaps(maps)
               .build();
       var realm =
-          Engine.realm().modules(scripts).moduleCache(cache).captureStack().commonJS().build();
+          Realm.builder().modules(scripts).moduleCache(cache).captureStack().commonJS().build();
       try {
-        realm.requireMain("out/min.js");
+        realm.requireMain("out/min.js").exports();
         throw new AssertionError();
       } catch (JsException error) {
         eq(0, reads.get());
@@ -212,7 +212,7 @@ final class SourceMapChecks {
         eq(1, reads.get());
         eq("out/min.js", error.frames().getFirst().source());
       }
-      eq(name.equals("one.ts") ? 0L : 1L, realm.moduleCodeHits());
+      eq(name.equals("one.ts") ? 0L : 1L, realm.diagnostics().get("moduleCodeHits"));
     }
   }
 
@@ -227,8 +227,8 @@ final class SourceMapChecks {
       var files = ModuleResolver.builder().directory(root).build();
       var maps = new SourceMaps(files);
       var modules = ModuleResolver.builder().directory(root).sourceMaps(maps).build();
-      var realm = Engine.realm().modules(modules).commonJS().captureStack().build();
-      var entry = realm.entryPoint(realm.loadCommonJS("out/run.js"), "main");
+      var realm = Realm.builder().modules(modules).commonJS().captureStack().build();
+      var entry = realm.entryPoint(realm.requireMain("out/run.js"), "main");
       try {
         entry.call();
         throw new AssertionError();
@@ -254,7 +254,13 @@ final class SourceMapChecks {
               .build();
       fails(
           "ResolutionError",
-          () -> Engine.realm().commonJS().modules(blocked).build().requireMain("out/run.js"));
+          () ->
+              Realm.builder()
+                  .commonJS()
+                  .modules(blocked)
+                  .build()
+                  .requireMain("out/run.js")
+                  .exports());
     } finally {
       try (var paths = Files.walk(root)) {
         for (var path : paths.sorted(Comparator.reverseOrder()).toList()) Files.delete(path);

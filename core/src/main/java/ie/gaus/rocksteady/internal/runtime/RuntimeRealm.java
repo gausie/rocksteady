@@ -15,7 +15,6 @@ import static ie.gaus.rocksteady.internal.runtime.Values.truth;
 import static ie.gaus.rocksteady.internal.runtime.Values.typeOf;
 
 import ie.gaus.rocksteady.ExecutionMode;
-import ie.gaus.rocksteady.HostFunction;
 import ie.gaus.rocksteady.JsException;
 import ie.gaus.rocksteady.JsFrame;
 import ie.gaus.rocksteady.ModuleResolver;
@@ -87,6 +86,7 @@ import ie.gaus.rocksteady.internal.runtime.Functions.Builtin;
 import ie.gaus.rocksteady.internal.runtime.Functions.Closure;
 import ie.gaus.rocksteady.internal.runtime.Functions.DerivedThis;
 import ie.gaus.rocksteady.internal.runtime.Functions.NativeBody;
+import ie.gaus.rocksteady.internal.runtime.Functions.NativeHost;
 import ie.gaus.rocksteady.internal.runtime.Functions.NumericHost;
 import ie.gaus.rocksteady.internal.runtime.Functions.NumericUnary;
 import ie.gaus.rocksteady.internal.runtime.Functions.TargetConstructor;
@@ -112,6 +112,15 @@ public final class RuntimeRealm {
   public long compiledCalls() {
     check();
     return compiledCalls;
+  }
+
+  public Map<String, Long> diagnostics() {
+    check();
+    var counters = new LinkedHashMap<String, Long>();
+    counters.put("compiledCalls", compiledCalls);
+    counters.put("moduleCodeHits", moduleCodeHits());
+    counters.put("propertyCacheHits", cacheHits);
+    return Collections.unmodifiableMap(counters);
   }
 
   public void tick() {
@@ -243,11 +252,15 @@ public final class RuntimeRealm {
     var promise = value instanceof Promise p ? p : null;
     checkpoint(promise);
     if (promise == null) return value;
-    if (!promise.settled)
-      throw new GuestException("PendingPromise", "Promise did not resolve or reject");
+    if (!promise.settled) throw new IllegalStateException("Promise is still pending");
     if (promise.rejected)
       throw GuestException.guest(promise.result).capture(errorStack(promise.result));
     return promise.result;
+  }
+
+  public boolean isSettled(Object value) {
+    check();
+    return !(importValue(value) instanceof Promise promise) || promise.settled;
   }
 
   /** Runs a complete FIFO microtask checkpoint on the owning thread. */
@@ -326,7 +339,7 @@ public final class RuntimeRealm {
         try {
           then = read(obj, "then");
         } catch (GuestException e) {
-          if (e.kind.equals("Cancelled")) throw e;
+          if (e.kind() == JsException.Kind.CANCELLED) throw e;
           settle(reason(e), true);
           return;
         }
@@ -361,7 +374,7 @@ public final class RuntimeRealm {
                 try {
                   invokeCallback(then, obj, yes, no);
                 } catch (GuestException e) {
-                  if (e.kind.equals("Cancelled")) throw e;
+                  if (e.kind() == JsException.Kind.CANCELLED) throw e;
                   if (!used[0]) settle(reason(e), true);
                 }
               });
@@ -398,12 +411,12 @@ public final class RuntimeRealm {
   }
 
   public Object reason(GuestException error) {
-    if (error.kind.equals("Cancelled")) throw error;
+    if (error.kind() == JsException.Kind.CANCELLED) throw error;
     if (error.thrown != error) return error.thrown;
     ErrorBuiltins.errors(this);
-    JsObject proto = errorPrototypes.get(error.kind);
+    JsObject proto = errorPrototypes.get(error.kind().jsName());
     if (proto == null) return error;
-    ErrorValue value = new ErrorValue(this, proto, error.kind);
+    ErrorValue value = new ErrorValue(this, proto, error.kind().jsName());
     value.detail("message", error.detail());
     if (trace != null) value.capture(error.frames().isEmpty() ? stackTrace() : error.frames());
     return value;
@@ -1340,8 +1353,9 @@ public final class RuntimeRealm {
     registerCallback(host);
   }
 
-  public void exportDouble(String name, DoubleUnaryOperator callback) {
-    // Specialized numeric bytecode calls NumericHost directly, bypassing invokeHost.
+  public void numericFunction(String name, DoubleUnaryOperator callback) {
+    // Specialized numeric bytecode calls NumericHost directly, bypassing the function object.
+    Objects.requireNonNull(name);
     Objects.requireNonNull(callback);
     DoubleUnaryOperator target = callback;
     if (interrupted != null)
@@ -1354,7 +1368,10 @@ public final class RuntimeRealm {
               afterCallback(previous);
             }
           };
-    export(name, new NumericHost(target));
+    check();
+    if (globals.cells.containsKey(name) || globalObject.owns(name))
+      throw new IllegalArgumentException("Already defined " + name);
+    installGlobal(name, new Builtin(this, name, 1, new NumericHost(target)));
   }
 
   public Map<String, Symbol> symbolRegistry;
@@ -1449,9 +1466,9 @@ public final class RuntimeRealm {
       if (construct) return target.boundary(() -> target.constructReflect(fn, args, newTarget));
       return target.invokeCallback(fn, receiver, args);
     } catch (GuestException e) {
-      if (e.kind.equals("Cancelled")) cancel();
+      if (e.kind() == JsException.Kind.CANCELLED) cancel();
       if (e.thrown == e && !(construct && e.failedConstructor == fn)) {
-        BindingCell cell = target.globals.cells.get(e.kind);
+        BindingCell cell = target.globals.cells.get(e.kind().jsName());
         if (cell != null && cell.get() instanceof ErrorConstructor ctor)
           e.thrown = ctor.invoke(e.getMessage());
       }
@@ -1474,14 +1491,6 @@ public final class RuntimeRealm {
     return nativeBindings().exports(module);
   }
 
-  /** Register an exact resolved module ID. Host exports are instantiated on first import. */
-  public RuntimeRealm nativeModule(String id, NativeModule module) {
-    Objects.requireNonNull(module);
-    if (nativeBindings().modules.putIfAbsent(Objects.requireNonNull(id), module) != null)
-      throw new IllegalArgumentException("Already registered " + id);
-    return this;
-  }
-
   /** Install a read-only namespace as a global without exposing any host class members. */
   public RuntimeRealm nativeGlobal(String name, NativeModule module) {
     Objects.requireNonNull(module);
@@ -1499,20 +1508,14 @@ public final class RuntimeRealm {
       if (globals.cells.containsKey(name) || globalObject.owns(name))
         throw new IllegalArgumentException("Already defined " + name);
     }
-    exports.forEach(
-        (name, value) -> {
-          var binding = new BindingCell(true, value);
-          globals.cells.put(name, binding);
-          globalObject.putOwn(name, binding);
-          globalObject.setAttributes(name, PropertyAttributes.FIXED);
-        });
+    exports.forEach(this::installGlobal);
   }
 
-  public void namespace(String name, Map<String, HostFunction> methods) {
-    var exported = Map.copyOf(methods);
-    exported.values().forEach(this::checkCallback);
-    bind(name, new HostNamespace(exported));
-    exported.values().forEach(this::registerCallback);
+  private void installGlobal(String name, Object value) {
+    var binding = new BindingCell(true, value);
+    globals.cells.put(name, binding);
+    globalObject.putOwn(name, binding);
+    globalObject.setAttributes(name, PropertyAttributes.FIXED);
   }
 
   public Builtin sourceConstructor;
@@ -1830,7 +1833,7 @@ public final class RuntimeRealm {
             } catch (GuestException e) {
               reject(
                   p,
-                  e.kind.equals("ResolutionError")
+                  e.kind() == JsException.Kind.RESOLUTION
                       ? new GuestException("TypeError", e.getMessage())
                       : e);
             } catch (java.nio.file.InvalidPathException e) {
@@ -2100,9 +2103,16 @@ public final class RuntimeRealm {
               }
               if (!unshadowedHost(c.outer, name)) return null;
               var global = globals.cells.get(name);
-              return global != null
-                      && global.constant
-                      && global.value instanceof HostFunction host
+              if (global == null || !global.constant) return null;
+              // Native functions keep their object identity for scripts. Numeric code calls
+              // the body behind it.
+              if (global.value instanceof Builtin b && b.owner == this) {
+                if (b.body instanceof NumericHost numeric) return numeric;
+                if (b.body instanceof NativeDefinition.ModuleFunction body)
+                  return new NativeHost(body);
+                return null;
+              }
+              return global.value instanceof HostFunction host
                       && !(host instanceof ErrorConstructor)
                   ? host
                   : null;
@@ -2156,7 +2166,7 @@ public final class RuntimeRealm {
   }
 
   Object invokeHost(HostFunction h, Object... args) {
-    if (h instanceof NumericHost || h instanceof ErrorConstructor)
+    if (h instanceof NumericHost || h instanceof NativeHost || h instanceof ErrorConstructor)
       return importValue(h.invoke(args));
     var previous = beforeCallback();
     try {
@@ -2164,7 +2174,7 @@ public final class RuntimeRealm {
     } catch (GuestException | HostAbort e) {
       throw e;
     } catch (RuntimeException ex) {
-      throw new GuestException("HostError", ex.toString());
+      throw GuestException.callbackFailure(ex);
     } finally {
       afterCallback(previous);
     }
@@ -2400,7 +2410,7 @@ public final class RuntimeRealm {
     }
 
     public void closeAbrupt(GuestException cause) {
-      if (stepping || cause.kind.equals("Cancelled")) return;
+      if (stepping || cause.kind() == JsException.Kind.CANCELLED) return;
       closeAfterFailure();
     }
 
@@ -2408,7 +2418,7 @@ public final class RuntimeRealm {
       try {
         close();
       } catch (GuestException e) {
-        if (e.kind.equals("Cancelled")) throw e;
+        if (e.kind() == JsException.Kind.CANCELLED) throw e;
       }
     }
 
@@ -2477,7 +2487,8 @@ public final class RuntimeRealm {
       try {
         value = resolved(raw);
       } catch (GuestException error) {
-        if (!done && !returning && !error.kind.equals("Cancelled")) it.closeAfterFailure();
+        if (!done && !returning && error.kind() != JsException.Kind.CANCELLED)
+          it.closeAfterFailure();
         reject(wrapped, error);
         f.regs[i.dest()] = wrapped;
         return;
@@ -2552,7 +2563,7 @@ public final class RuntimeRealm {
     try {
       cursor.close();
     } catch (GuestException error) {
-      if (error.kind.equals("Cancelled") || f.active.pendingError == null) throw error;
+      if (error.kind() == JsException.Kind.CANCELLED || f.active.pendingError == null) throw error;
     }
   }
 
@@ -3107,12 +3118,12 @@ public final class RuntimeRealm {
     }
     if (r[a] instanceof GuestException err) {
       if (key.equals("constructor")) {
-        var ctor = globals.cells.get(err.kind);
+        var ctor = globals.cells.get(err.kind().jsName());
         r[d] = ctor == null ? UNDEFINED : ctor.get();
         return;
       }
-      if (key.equals("name")) r[d] = err.kind;
-      else if (key.equals("message")) r[d] = err.getMessage().substring(err.kind.length() + 2);
+      if (key.equals("name")) r[d] = err.kind().jsName();
+      else if (key.equals("message")) r[d] = err.detail();
       else {
         ErrorBuiltins.errors(this);
         r[d] = baseError.proto.get(key);
@@ -3692,7 +3703,7 @@ public final class RuntimeRealm {
 
       } catch (GuestException | HostAbort e) {
         if (e instanceof HostAbort abort) unwindAbort(abort);
-        else if (e.kind.equals("Cancelled")) throw e;
+        else if (e.kind() == JsException.Kind.CANCELLED) throw e;
         if (trace != null && e instanceof GuestException guest && guest.frames().isEmpty())
           guest.capture(stackTrace());
         JsException pending = e;

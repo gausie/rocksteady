@@ -3,6 +3,7 @@ package ie.gaus.rocksteady.internal.intl;
 import static ie.gaus.rocksteady.Engine.UNDEFINED;
 import static ie.gaus.rocksteady.internal.intl.Intl.type;
 
+import ie.gaus.rocksteady.JsException;
 import ie.gaus.rocksteady.internal.objects.JsObject;
 import ie.gaus.rocksteady.internal.runtime.GuestException;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm.Cursor;
@@ -33,7 +34,7 @@ final class IntlListFormat {
         try {
           it.close();
         } catch (GuestException e) {
-          if (e.kind.equals("Cancelled")) throw e;
+          if (e.kind() == JsException.Kind.CANCELLED) throw e;
         }
         throw type();
       }

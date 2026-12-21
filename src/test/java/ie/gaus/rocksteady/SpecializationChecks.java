@@ -28,29 +28,29 @@ final class SpecializationChecks {
             ts,
             "(function(row, key) { return [row].map(x => x.includes(key))[0]; })",
             "(function(row: string, key: string): boolean { return [row].map(x => x.includes(key))[0]; })");
-    var a = new Realm(100_000, mode);
+    var a = Realm.builder().budget(100_000).execution(mode).build();
     var search = a.run(script);
     for (int i = 0; i < 96; i++) {
       eq(i % 2 == 0, a.call(search, "abc", i % 2 == 0 ? "a" : "z"));
     }
-    eq(mode != ExecutionMode.BASELINE, a.compiledCalls() > 0);
-    long hits = a.compiledCalls();
+    eq(mode != ExecutionMode.BASELINE, a.diagnostics().get("compiledCalls") > 0);
+    long hits = a.diagnostics().get("compiledCalls");
     var custom = a.run(Engine.compile("({tag:'ok', includes(k){return this.tag+k;}})"));
     eq("ok!", a.call(search, custom, "!"));
     int[] coercions = {0};
-    a.export(
+    a.function(
         "key",
-        args -> {
+        (context, args) -> {
           ++coercions[0];
           return "b";
         });
     eq(true, a.call(search, "abc", a.run(Engine.compile("({toString:key})"))));
     eq(1, coercions[0]);
     fails("TypeError", () -> a.call(search, "abc", a.run(Engine.compile("/a/"))));
-    eq(hits, a.compiledCalls());
+    eq(hits, a.diagnostics().get("compiledCalls"));
 
     // The same body can have unrelated methods and captured values in another realm.
-    var b = new Realm(100_000, mode);
+    var b = Realm.builder().budget(100_000).execution(mode).build();
     var second = b.run(script);
     b.run(
         Engine.compile(
@@ -67,7 +67,7 @@ final class SpecializationChecks {
     fails("RangeError", () -> a.call(search, "abc", "a"));
 
     // A mixed array may change a method while a single walk is in progress.
-    var c = new Realm(100_000, mode);
+    var c = Realm.builder().budget(100_000).execution(mode).build();
     var walk =
         """
         const words = Array(100).fill("abc");
@@ -81,11 +81,11 @@ final class SpecializationChecks {
         [words.every(x => x.endsWith("c")), ...last].join();
         """;
     eq("true,true,a,false,true", c.run(compile(ts, walk, walk)));
-    eq(mode != ExecutionMode.BASELINE, c.compiledCalls() >= 64);
+    eq(mode != ExecutionMode.BASELINE, c.diagnostics().get("compiledCalls") >= 64);
   }
 
   private static void arguments(ExecutionMode mode, boolean ts) {
-    var realm = new Realm(100_000, mode);
+    var realm = Realm.builder().budget(100_000).execution(mode).build();
     Object plus =
         realm.run(
             compile(
@@ -102,31 +102,31 @@ final class SpecializationChecks {
       eq(5d, realm.call(plus, 4));
       eq(5d, realm.call(sum, 3, 2));
     }
-    eq(mode != ExecutionMode.BASELINE, realm.compiledCalls() > 0);
+    eq(mode != ExecutionMode.BASELINE, realm.diagnostics().get("compiledCalls") > 0);
     var unary = realm.bindUnary(plus);
     var binary = realm.bindBinary(sum);
-    long before = realm.compiledCalls();
+    long before = realm.diagnostics().get("compiledCalls");
     eq(5d, unary.applyAsDouble(4));
     eq(5d, binary.applyAsDouble(3, 2));
     long step = mode == ExecutionMode.BASELINE ? 0 : 2;
-    eq(before + step, realm.compiledCalls());
+    eq(before + step, realm.diagnostics().get("compiledCalls"));
     eq("41", realm.call(plus, "4"));
     eq("32", realm.call(sum, 3, "2"));
     eq("32", realm.call(sum, "3", 2));
     fails("TypeError", () -> realm.call(plus, BigInteger.ONE));
-    eq(before + step, realm.compiledCalls());
+    eq(before + step, realm.diagnostics().get("compiledCalls"));
     eq(7d, unary.applyAsDouble(6));
     eq(7d, binary.applyAsDouble(4, 3));
-    eq(before + 2 * step, realm.compiledCalls());
+    eq(before + 2 * step, realm.diagnostics().get("compiledCalls"));
   }
 
   private static void results(ExecutionMode mode, boolean ts) {
-    var realm = new Realm(100_000, mode);
+    var realm = Realm.builder().budget(100_000).execution(mode).build();
     Object[] reply = {3d};
     int[] effects = {0};
-    realm.export(
+    realm.function(
         "quote",
-        args -> {
+        (context, args) -> {
           effects[0]++;
           return reply[0];
         });
@@ -147,7 +147,7 @@ final class SpecializationChecks {
     fails("TypeError", () -> multiply.applyAsDouble(1, 2));
     reply[0] = 5d;
     eq(10d, multiply.applyAsDouble(1, 2));
-    eq(mode == ExecutionMode.BASELINE ? 0L : 100L, realm.compiledCalls());
+    eq(mode == ExecutionMode.BASELINE ? 0L : 100L, realm.diagnostics().get("compiledCalls"));
     eq(101, effects[0]);
 
     // A Java primitive binding converts the result. Ordinary JS receives the actual value.
@@ -173,11 +173,11 @@ final class SpecializationChecks {
   }
 
   private static void reassignment(ExecutionMode mode, boolean ts) {
-    var realm = new Realm(100_000, mode);
+    var realm = Realm.builder().budget(100_000).execution(mode).build();
     int[] effects = {0};
-    realm.export(
+    realm.function(
         "replacement",
-        args -> {
+        (context, args) -> {
           effects[0]++;
           return "4";
         });
@@ -189,16 +189,16 @@ final class SpecializationChecks {
                 "function original(x: number): number {return x*2;} let target=original; (function(x: number): number {return target(x)+1;});"));
     var call = realm.bindUnary(fn);
     for (int i = 0; i < 96; i++) eq(7d, call.applyAsDouble(3));
-    var before = realm.compiledCalls();
+    var before = realm.diagnostics().get("compiledCalls");
     eq(mode == ExecutionMode.BASELINE ? 0L : 96L, before);
     realm.run(Engine.compile("target = replacement;"));
     eq("41", realm.call(fn, 3));
     eq(41d, call.applyAsDouble(3));
     eq(2, effects[0]);
-    eq(before, realm.compiledCalls());
+    eq(before, realm.diagnostics().get("compiledCalls"));
     realm.run(Engine.compile("target = original;"));
     eq(9d, call.applyAsDouble(4));
-    eq(before + (mode == ExecutionMode.BASELINE ? 0 : 1), realm.compiledCalls());
+    eq(before + (mode == ExecutionMode.BASELINE ? 0 : 1), realm.diagnostics().get("compiledCalls"));
     eq(2, effects[0]);
   }
 }

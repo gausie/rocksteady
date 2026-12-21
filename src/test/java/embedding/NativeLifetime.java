@@ -35,17 +35,17 @@ public final class NativeLifetime {
     }
     // Keep the graph alive through an export. Its finished frame includes
     // a temporary native value that the exported function cannot observe.
-    realm.export(
+    realm.function(
         "discard",
-        args -> {
-          discarded.add(new WeakReference<>(args[0]));
+        (context, args) -> {
+          discarded.add(new WeakReference<>(args.get(0)));
           return Engine.UNDEFINED;
         });
     String module = "discard(api.temporary(7)); export function read(x){return x;}";
     for (int i = 0; i < 128; i++) readers.add(realm.runModule("main", id -> module).get("read"));
-    var cached = Engine.realm().modules(id -> "export const value={x:1};").reuseModules().build();
+    var cached = Realm.builder().modules(id -> "export const value={x:1};").reuseModules().build();
     for (int i = 0; i < 128; i++) {
-      discarded.add(new WeakReference<>(cached.run("main").get("value")));
+      discarded.add(new WeakReference<>(cached.runModule("main").get("value")));
       cached.clearModules();
     }
     readers.add(cached);
@@ -61,7 +61,7 @@ public final class NativeLifetime {
     for (int i = 0; i < 128; i++) {
       var date = new MyNativeDate(i);
       var isolated =
-          Engine.realm()
+          Realm.builder()
               .commonJS()
               .moduleCache(code)
               .modules(id -> "const d = date(); exports.read = () => d.getTime();")
@@ -70,7 +70,9 @@ public final class NativeLifetime {
       isolated.nativeGlobals(library);
       var exports = isolated.requireMain("counter");
       check(Double.valueOf(i).equals(isolated.callExport(exports, "read")), "shared guest binding");
-      check(isolated.moduleCodeHits() == (i == 0 ? 0 : 1), "missing compiled wrapper");
+      check(
+          isolated.diagnostics().get("moduleCodeHits") == (i == 0 ? 0 : 1),
+          "missing compiled wrapper");
       discarded.add(new WeakReference<>(isolated.nativeContext()));
       discarded.add(new WeakReference<>(date));
       discarded.add(new WeakReference<>(exports));
@@ -86,7 +88,7 @@ public final class NativeLifetime {
     var payloads = new ArrayList<WeakReference<T>>();
     var hosts = new ArrayList<T>();
     for (int i = 0; i < 256; i++) hosts.add(create.apply(i));
-    var realm = new Realm(100_000_000);
+    var realm = Realm.builder().budget(100_000_000).build();
     var api =
         NativeModule.builder()
             .type(type)

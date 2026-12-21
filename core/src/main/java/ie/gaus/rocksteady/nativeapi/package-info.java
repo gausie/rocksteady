@@ -16,12 +16,15 @@
 ///     .type(counter)
 ///     .function("upper", 1, (ctx, args) -> args.getString(0).toUpperCase(Locale.ROOT))
 ///     .build();
-/// var realm = new Realm().nativeModule("app", api);
-/// var exports = realm.runModule("main", id -> """
-///     import {Counter, upper} from 'app';
-///     export const n = new Counter(41).increment();
-///     export const s = upper('ok');
-///     """);
+/// var modules = ModuleResolver.builder()
+///     .nativeModule("app", api)
+///     .resolver(id -> """
+///         import {Counter, upper} from 'app';
+///         export const n = new Counter(41).increment();
+///         export const s = upper('ok');
+///         """)
+///     .build();
+/// var exports = new Realm().runModule("main", modules);
 /// }
 ///
 /// Scripts can only reach what is registered: there is no reflection and no access to other Java
