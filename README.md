@@ -77,18 +77,18 @@ strict-mode column counts only tests that run in strict mode or as modules.
 
 | Workload | Rocksteady | Rhino | Rhino (interpreted) | Nashorn |
 | --- | ---: | ---: | ---: | ---: |
-| Recursive calls (`fib(24)`) | 1.19 ms | 0.50 ms | 19.1 ms | 0.31 ms |
-| Recursive tree walk | 0.74 ms | 0.56 ms | 4.83 ms | 0.14 ms |
-| Arithmetic loop | 22.0 ms | 21.9 ms | 66.6 ms | 22.2 ms |
-| Object allocation | 0.39 ms | 3.85 ms | 11.9 ms | 0.54 ms |
-| String building | 0.77 ms | 0.58 ms | 1.28 ms | 0.46 ms |
-| JSON round trip | 0.65 ms | 0.55 ms | 0.74 ms | 0.66 ms |
-| Array sort | 1.98 ms | 2.10 ms | 8.29 ms | 1.54 ms |
-| Calls into Java | 1.92 ms | 1.21 ms | 7.87 ms | 238 ms |
-| `try`/`catch` in a loop | 7.45 ms | 14.8 ms | 51.6 ms | 2.93 ms |
-| Generators | 5.95 ms | 10.1 ms | 21.7 ms | n/a |
-| `async`/`await` chain | 1.82 ms | n/a | n/a | n/a |
-| Cold start | 278 ms | 343 ms | 389 ms | 716 ms |
+| Recursive calls (`fib(24)`) | 0.97 ms | 0.49 ms | 19.0 ms | 0.31 ms |
+| Recursive tree walk | 0.67 ms | 0.56 ms | 4.76 ms | 0.13 ms |
+| Arithmetic loop | 21.9 ms | 21.8 ms | 66.9 ms | 21.8 ms |
+| Object allocation | 0.38 ms | 3.91 ms | 12.2 ms | 0.48 ms |
+| String building | 0.79 ms | 0.57 ms | 1.29 ms | 0.47 ms |
+| JSON round trip | 0.66 ms | 0.56 ms | 0.72 ms | 0.67 ms |
+| Array sort | 2.03 ms | 1.83 ms | 8.21 ms | 1.56 ms |
+| Calls into Java | 1.91 ms | 1.19 ms | 7.99 ms | 241 ms |
+| `try`/`catch` in a loop | 6.92 ms | 14.8 ms | 51.5 ms | 2.93 ms |
+| Generators | 5.99 ms | 10.4 ms | 23.3 ms | n/a |
+| `async`/`await` chain | 1.86 ms | n/a | n/a | n/a |
+| Cold start | 277 ms | 343 ms | 388 ms | 718 ms |
 
 Median time per run of each workload ([ES5](src/test/compare/workloads.js),
 [later syntax](src/test/compare/workloads-es2017.js)) after warmup, against Rhino 1.9.3 and
@@ -96,8 +96,8 @@ Nashorn 15.7, over three fresh JVMs per engine on an Apple M5 Pro. Lower is bett
 engine can't run that workload. Rerun with `./gradlew compareEngines`.
 
 Every function is compiled to JVM bytecode on its first call, so Rocksteady is in the same range as
-Rhino's compiled mode on most code. Tight recursion is still about twice as slow, because every
-call is charged against the step budget exactly.
+Rhino's compiled mode on most code. Tight recursion is still about twice as slow: each call checks
+its callee, passes numbers boxed and keeps enough of a record for stack traces.
 
 ## License
 

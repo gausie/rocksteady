@@ -217,8 +217,7 @@ public final class PropertyCache {
       if (!known) last = new Hit(shape, key, slot);
       if (slot < 0 || !plain(map.slots[slot])) return false;
       if (known) realm.cacheHits++;
-      f.pc = pc;
-      realm.tick();
+      if (!realm.payAt(f, pc)) return false;
       map.setSlot(slot, value);
       return true;
     }
@@ -265,22 +264,17 @@ public final class PropertyCache {
 
     // The reads below are the ones read answers without opPROPERTY, on values in JVM locals.
     // They take the same step at the same pc, or answer DECLINED having done nothing.
-    private static void step(RuntimeRealm realm, Activation f, int pc) {
-      f.pc = pc;
-      realm.tick();
-    }
-
     Object computed(RuntimeRealm realm, Activation f, Object receiver, Object raw, int pc) {
       if (raw instanceof Double n) {
         int index = n.intValue();
         if (index >= 0 && index == n) {
           if (receiver instanceof String text && index < text.length()) {
-            step(realm, f, pc);
+            if (!realm.payAt(f, pc)) return RuntimeRealm.DECLINED;
             char ch = text.charAt(index);
             return ch < 256 ? SmallKeys.characters[ch] : String.valueOf(ch);
           }
           if (receiver instanceof TypedArray typed && index < typed.count()) {
-            step(realm, f, pc);
+            if (!realm.payAt(f, pc)) return RuntimeRealm.DECLINED;
             return typed.readIndex(index);
           }
           if (receiver instanceof JsObject obj
@@ -289,7 +283,7 @@ public final class PropertyCache {
               && obj.properties instanceof ArrayMap elements
               && elements.at(index) instanceof Object item
               && plain(item)) {
-            step(realm, f, pc);
+            if (!realm.payAt(f, pc)) return RuntimeRealm.DECLINED;
             return item;
           }
           raw = Values.integerString(index);
@@ -300,7 +294,7 @@ public final class PropertyCache {
           && (obj.array && obj.getClass() == JsObject.class || obj instanceof Literal)) {
         Object item = obj.properties.get(key);
         if (item != null && plain(item)) {
-          step(realm, f, pc);
+          if (!realm.payAt(f, pc)) return RuntimeRealm.DECLINED;
           return item;
         }
       }
@@ -311,12 +305,12 @@ public final class PropertyCache {
       if (receiver instanceof JsObject obj && obj.array && obj.getClass() == JsObject.class) {
         Object item = obj.properties.get(key);
         if (item != null && plain(item)) {
-          step(realm, f, pc);
+          if (!realm.payAt(f, pc)) return RuntimeRealm.DECLINED;
           return item;
         }
       }
       if (receiver instanceof String text && "length".equals(key)) {
-        step(realm, f, pc);
+        if (!realm.payAt(f, pc)) return RuntimeRealm.DECLINED;
         return Values.boxedNumber(text.length());
       }
       ShapedMap map = shaped(receiver);
@@ -331,7 +325,7 @@ public final class PropertyCache {
           Object value = map.slots[slot];
           if (!plain(value)) return RuntimeRealm.DECLINED;
           if (known) realm.cacheHits++;
-          step(realm, f, pc);
+          if (!realm.payAt(f, pc)) return RuntimeRealm.DECLINED;
           return value;
         }
       }
@@ -352,7 +346,7 @@ public final class PropertyCache {
         break;
       }
       if (known) realm.cacheHits++;
-      step(realm, f, pc);
+      if (!realm.payAt(f, pc)) return RuntimeRealm.DECLINED;
       return found;
     }
 

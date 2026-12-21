@@ -156,6 +156,45 @@ public final class RuntimeRealm {
     }
   }
 
+  // Code that runs without a frame looks for a retired realm or an interrupted thread only as
+  // it enters a function or goes round a loop, so its other steps are a subtraction and a
+  // test. The count is the same, and so is the step at which the budget runs out.
+  public void pay() {
+    if (--remaining < 0) refill();
+  }
+
+  // Returns the activation, which the slow path needs for the position.
+  public Activation payBlock(
+      Activation f, Closure callee, Activation caller, int start, int count) {
+    if (remaining >= count) {
+      remaining -= count;
+      return f;
+    }
+    f = activation(f, callee, caller);
+    for (int k = 0; k < count; k++) {
+      f.pc = start + k;
+      pay();
+    }
+    return f;
+  }
+
+  // A step at pc of a call that may have no Activation yet. False, having done nothing, if it
+  // has none and the step could stop there.
+  public boolean payAt(Activation f, int pc) {
+    if (f == null) {
+      if (remaining <= 0) return false;
+      remaining--;
+      return true;
+    }
+    f.pc = pc;
+    pay();
+    return true;
+  }
+
+  public void pollStop() {
+    if (retired || Thread.currentThread().isInterrupted()) cancel();
+  }
+
   // Charges a block only if the slice covers all of it, with no stop or poll due.
   public boolean chargeWhole(int count) {
     if (remaining < count || retired || Thread.currentThread().isInterrupted()) return false;
@@ -2649,20 +2688,33 @@ public final class RuntimeRealm {
     tick();
     caller.pc = pc + 1;
     framelessCalls++;
+    // Without traces nothing can ask where a call is until it needs a frame, calls something
+    // or runs out of steps, so its Activation waits until then.
+    if (trace == null) return null;
     var called = new Activation(callee, caller);
-    if (trace != null) trace.active = called;
+    trace.active = called;
     return called;
   }
 
-  public void leaveFrameless(Activation called, int end) {
+  public Activation activation(Activation called, Closure callee, Activation caller) {
+    return called != null ? called : new Activation(callee, caller);
+  }
+
+  public void leaveFrameless(Activation called, Closure callee, Activation caller, int end) {
+    if (called == null) {
+      if (remaining > 0) {
+        remaining--;
+        return;
+      }
+      called = new Activation(callee, caller);
+    }
     called.pc = end;
-    tick();
+    pay();
     if (trace != null) trace.active = called.caller;
   }
 
   // A cached name lookup, or DECLINED without a step for cachedGet to do the whole thing.
-  public Object framelessGet(Activation f, int site, int pc) {
-    Closure c = f.callee;
+  public Object framelessGet(Activation f, Closure c, int site, int pc) {
     Object[] cache = c.names;
     if (cache != null
         && cache[site] instanceof NameHit hit
@@ -2671,9 +2723,7 @@ public final class RuntimeRealm {
       Object value = hit.cell.value;
       if (value != EMPTY && !(value instanceof LazyBinding)) {
         hit.misses = 0;
-        f.pc = pc;
-        tick();
-        return value;
+        return payAt(f, pc) ? value : DECLINED;
       }
     }
     return DECLINED;
@@ -2683,15 +2733,13 @@ public final class RuntimeRealm {
   public Object framelessThis(Activation f, Object receiver, boolean boxes, int pc) {
     if (receiver instanceof DerivedThis || receiver == EMPTY) return DECLINED;
     if (boxes && !(receiver instanceof JsObject)) return DECLINED;
-    f.pc = pc;
-    tick();
-    return receiver;
+    return payAt(f, pc) ? receiver : DECLINED;
   }
 
   // Instructions that take nothing from a frame but their operands and their position.
   private Instruction step(Activation f, int pc) {
     f.pc = pc;
-    tick();
+    pay();
     f.pc = pc + 1;
     return f.callee.code.instructions().get(pc);
   }

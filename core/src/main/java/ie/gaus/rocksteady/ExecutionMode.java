@@ -7,7 +7,9 @@ package ie.gaus.rocksteady;
 /// Code can also be specialized on the types it has seen, for example keeping numbers as primitive
 /// `double` values. Specialized code is guarded: if a value does not match its assumptions, the
 /// activation continues in general code from the same point with identical results. The mode
-/// changes performance, never behaviour.
+/// changes performance, never behaviour: results, step counts and the point where a budget runs out
+/// are the same. Only the instruction at which an interrupted thread is noticed can differ, as
+/// [Realm] describes.
 ///
 /// @see Realm.Builder#execution
 public enum ExecutionMode {

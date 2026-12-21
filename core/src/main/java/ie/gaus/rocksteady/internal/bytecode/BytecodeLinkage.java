@@ -103,6 +103,9 @@ final class BytecodeLinkage {
             REALM,
             "chargeBlock",
             MethodTypeDesc.of(CD_void, ACTIVATION, CD_int, CD_int));
+    static final Target PAY_BLOCK =
+        realm("payBlock", ACTIVATION, ACTIVATION, CLOSURE, ACTIVATION, CD_int, CD_int);
+    static final Target POLL_STOP = realm("pollStop", CD_void);
     static final Target CHARGE_WHOLE = realm("chargeWhole", CD_boolean, CD_int);
     static final Target CALL_OPTIMIZED =
         new Target(Opcode.INVOKEVIRTUAL, REALM, "callOptimized", OP);
@@ -130,9 +133,12 @@ final class BytecodeLinkage {
             MethodTypeDesc.of(CD_CallSite, CD_MethodHandles_Lookup, CD_String, CD_MethodType));
     static final Target ENTER_FRAMELESS =
         realm("enterFrameless", ACTIVATION, CLOSURE, ACTIVATION, CD_int);
-    static final Target LEAVE_FRAMELESS = realm("leaveFrameless", CD_void, ACTIVATION, CD_int);
+    static final Target LEAVE_FRAMELESS =
+        realm("leaveFrameless", CD_void, ACTIVATION, CLOSURE, ACTIVATION, CD_int);
+    static final Target ACTIVATION_OF =
+        realm("activation", ACTIVATION, ACTIVATION, CLOSURE, ACTIVATION);
     static final Target FRAMELESS_GET =
-        realm("framelessGet", CD_Object, ACTIVATION, CD_int, CD_int);
+        realm("framelessGet", CD_Object, ACTIVATION, CLOSURE, CD_int, CD_int);
     static final Target FRAMELESS_THIS =
         realm("framelessThis", CD_Object, ACTIVATION, CD_Object, CD_boolean, CD_int);
     static final Target HOST_CALL =

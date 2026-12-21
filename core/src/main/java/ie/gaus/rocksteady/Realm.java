@@ -43,6 +43,15 @@ import java.util.function.*;
 /// errors in dynamically compiled code, surface as [JsException]. When [JsException#terminated()]
 /// is `true`, discard the realm.
 ///
+/// Steps are counted the same way in every [ExecutionMode], so a script that runs out does so at
+/// the same point whichever mode it runs in.
+///
+/// Interrupting the realm's thread also stops the script, with a [JsException] of kind `CANCELLED`
+/// and without running `finally` blocks; the thread stays interrupted. The realm notices no later
+/// than the next function call or loop iteration, which in compiled code can be a few instructions
+/// after the interrupt. To stop a script and let its `finally` blocks run, use
+/// [Builder#interruptWhen].
+///
 /// The step limit does not bound memory, compilation time or blocking Java callbacks. Only run
 /// trusted code; for hard resource limits, run scripts in a separate process.
 ///

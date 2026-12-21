@@ -311,7 +311,7 @@ final class OptimizingCompiler {
   // so a hit cannot capture another script's globals. Strings are length-prefixed.
   private String key() {
     var key =
-        new StringBuilder("optimized/6/")
+        new StringBuilder("optimized/9/")
             .append(CACHES)
             .append('/')
             .append(code.async())
@@ -1560,7 +1560,7 @@ final class OptimizingCompiler {
   }
 
   private void setPc(int pc) {
-    if (emittingFrameless) out.aload(act).loadConstant(pc).putfield(ACTIVATION, "pc", CD_int);
+    if (emittingFrameless) activation(out).loadConstant(pc).putfield(ACTIVATION, "pc", CD_int);
     else out.aload(1).loadConstant(pc).putfield(FRAME, "pc", CD_int);
   }
 
@@ -2073,6 +2073,9 @@ final class OptimizingCompiler {
         };
   }
 
+  // Where the frameless entry looks for a stop: the instructions a backward jump goes to.
+  private final BitSet loops = new BitSet();
+
   // Worth having if some path returns without a frame.
   private void planFrameless() {
     arity = code.params().size();
@@ -2104,7 +2107,10 @@ final class OptimizingCompiler {
       // A lookup that misses or a callee that needs a frame is done again with one.
       if (declines(pc)) leave.set(pc);
       if (ops.get(pc).op() == Op.RETURN) returns = true;
-      for (int to : successors[pc]) work.add(to);
+      for (int to : successors[pc]) {
+        work.add(to);
+        if (to <= pc) loops.set(to);
+      }
     }
     if (!returns) return;
     frameless = own;
@@ -2113,8 +2119,16 @@ final class OptimizingCompiler {
   }
 
   private void leaveFrameless() {
-    out.aload(F_REALM).aload(act).loadConstant(n);
+    out.aload(F_REALM).aload(act).aload(F_CALLEE).aload(F_CALLER).loadConstant(n);
     LEAVE_FRAMELESS.emit(out);
+  }
+
+  // A call that returns without calling anything or needing its position never has an
+  // Activation. Anything that takes one makes it first.
+  private CodeBuilder activation(CodeBuilder b) {
+    b.aload(F_REALM).aload(act).aload(F_CALLEE).aload(F_CALLER);
+    ACTIVATION_OF.emit(b);
+    return b.dup().astore(act);
   }
 
   // After a call that always throws.
@@ -2131,7 +2145,7 @@ final class OptimizingCompiler {
     var args = (List<Integer>) i.data();
     loadObject(i.left(), st[i.left()]);
     if (emittingFrameless)
-      out.aload(F_REALM).aload(act).loadConstant(pc).iload(F_DEPTH).iload(F_NESTING);
+      activation(out.aload(F_REALM)).loadConstant(pc).iload(F_DEPTH).iload(F_NESTING);
     else
       out.aload(0)
           .aload(1)
@@ -2152,9 +2166,7 @@ final class OptimizingCompiler {
 
   // Build the frame at pc with the given registers stored, leaving it in tempF.
   private void materialize(int pc, int[] st, BitSet registers) {
-    out.aload(F_REALM)
-        .aload(F_CODE)
-        .aload(act)
+    activation(out.aload(F_REALM).aload(F_CODE))
         .aload(F_RECEIVER)
         .iload(F_DEPTH)
         .iload(F_NESTING)
@@ -2284,10 +2296,15 @@ final class OptimizingCompiler {
         if (handovers.get(pc)) handOver(pc);
         continue;
       }
+      if (loops.get(pc)) {
+        out.aload(F_REALM);
+        POLL_STOP.emit(out);
+      }
       if (handling[pc] == Handling.NATIVE) {
         if (starts.get(pc)) {
-          out.aload(F_REALM).aload(act).loadConstant(pc).loadConstant(blockLength(pc));
-          CHARGE_BLOCK.emit(out);
+          out.aload(F_REALM).aload(act).aload(F_CALLEE).aload(F_CALLER);
+          out.loadConstant(pc).loadConstant(blockLength(pc));
+          PAY_BLOCK.emit(out).astore(act);
         }
         nativeOp(pc);
         continue;
@@ -2297,13 +2314,13 @@ final class OptimizingCompiler {
       int d = i.dest();
       switch (i.op()) {
         case OBJECT, ARRAY -> {
-          out.aload(F_REALM).aload(act).loadConstant(pc);
+          activation(out.aload(F_REALM)).loadConstant(pc);
           FRAMELESS_LITERAL.emit(out);
           storeObject(d);
           continue;
         }
         case DEFINE -> {
-          out.aload(F_REALM).aload(act);
+          activation(out.aload(F_REALM));
           loadObject(i.left(), st[i.left()]);
           if (i.data() instanceof Integer key) loadObject(key, st[key]);
           else out.aconst_null();
@@ -2313,13 +2330,15 @@ final class OptimizingCompiler {
           continue;
         }
         case APPEND -> {
-          out.aload(F_REALM).aload(act);
+          activation(out.aload(F_REALM));
           loadObject(i.left(), st[i.left()]);
           loadObject(i.right(), st[i.right()]);
           out.loadConstant(pc);
           FRAMELESS_APPEND.emit(out);
           continue;
         }
+        // These take the activation as it is: without one they answer DECLINED if the step
+        // could need a position.
         case PUT -> {
           out.aload(F_REALM).aload(act);
           loadObject(i.left(), st[i.left()]);
@@ -2341,7 +2360,8 @@ final class OptimizingCompiler {
           FRAMELESS_THIS.emit(out);
         }
         case GET -> {
-          out.aload(F_REALM).aload(act).loadConstant(nameSites[pc]).loadConstant(pc);
+          out.aload(F_REALM).aload(act).aload(F_CALLEE);
+          out.loadConstant(nameSites[pc]).loadConstant(pc);
           FRAMELESS_GET.emit(out);
         }
         case PROPERTY -> {
@@ -2370,7 +2390,7 @@ final class OptimizingCompiler {
             Label called = out.newLabel();
             out.dup().getstatic(REALM, "DECLINED", CD_Object).if_acmpne(called).pop();
             int arg = (Integer) ((List<?>) i.data()).getFirst();
-            out.aload(F_REALM).aload(act);
+            activation(out.aload(F_REALM));
             loadObject(i.left(), st[i.left()]);
             if (i.right() >= 0) loadObject(i.right(), st[i.right()]);
             else out.getstatic(SUPPORT, "UNDEFINED_VALUE", CD_Object);

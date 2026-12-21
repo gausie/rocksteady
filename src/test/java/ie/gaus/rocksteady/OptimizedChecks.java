@@ -1257,8 +1257,8 @@ final class OptimizedChecks {
     eq(7, named.getFirst().toString().split("\n").length);
   }
 
-  // Steps and interrupt polls are those of the same calls made with frames: a stop lands on the
-  // same instruction of the same activation in every mode.
+  // Steps and the host's interrupt polls are those of the same calls made with frames: a stop
+  // lands on the same instruction of the same activation in every mode.
   private static void framelessStops() {
     String source =
         """
@@ -1344,7 +1344,7 @@ final class OptimizedChecks {
             return marks;
           });
     }
-    // An interrupted thread stops at the next step, wherever that is.
+    // An interrupted thread stops before the next call, wherever that is.
     for (int at : new int[] {1, 2, 5}) {
       each(
           mode -> {
@@ -1368,6 +1368,78 @@ final class OptimizedChecks {
             }
             return marks;
           });
+    }
+    // Code without a frame looks for an interrupt as it enters a function or goes round a loop,
+    // so nothing is called after one. A thread already interrupted on entry runs nothing.
+    String spinning =
+        """
+        var o = { v: 1 };
+        function down(n) { mark(n); return n === 0 ? 0 : 1 + down(n - 1); }
+        function loop() { for (let i = 0; ; i++) mark(i); }
+        function recurse() { for (;;) down(20); }
+        function spin(limit) { var s = 0; for (var i = 0; i !== limit; i++) s += o.v; return s; }
+        function quiet(limit) { return spin(limit) + 1; }
+        for (let i = 0; i < 150; i++) { down(20); quiet(10); }
+        """;
+    for (String entry : new String[] {"loop()", "recurse()"}) {
+      for (int at : new int[] {0, 1, 500, 9000}) {
+        var after =
+            each(
+                mode -> {
+                  int[] seen = {0, 0};
+                  boolean[] armed = {false};
+                  var realm = Realm.builder().budget(10_000_000).execution(mode).build();
+                  realm.function(
+                      "mark",
+                      (context, args) -> {
+                        if (!armed[0]) return null;
+                        if (seen[0]++ == at) Thread.currentThread().interrupt();
+                        else if (seen[0] > at) seen[1]++;
+                        return null;
+                      });
+                  realm.run(Engine.compile(spinning));
+                  frameless(mode, realm);
+                  armed[0] = true;
+                  if (at == 0) Thread.currentThread().interrupt();
+                  try {
+                    realm.run(Engine.compile(entry));
+                    throw new AssertionError("Missing stop");
+                  } catch (JsException e) {
+                    eq("Cancelled", e.kind().jsName());
+                  } finally {
+                    eq(true, Thread.interrupted());
+                  }
+                  return seen[1];
+                });
+        eq(0, after.getFirst());
+      }
+    }
+    // A loop that calls nothing is stopped too, with far more budget than it could use.
+    for (var mode : ExecutionMode.values()) {
+      var realm = Realm.builder().budget(Long.MAX_VALUE / 2).execution(mode).build();
+      realm.function("mark", (context, args) -> null);
+      realm.run(Engine.compile(spinning));
+      frameless(mode, realm);
+      Thread runner = Thread.currentThread();
+      Thread stopper =
+          new Thread(
+              () -> {
+                try {
+                  Thread.sleep(100);
+                } catch (InterruptedException e) {
+                  return;
+                }
+                runner.interrupt();
+              });
+      stopper.start();
+      try {
+        realm.run(Engine.compile("quiet(-1)"));
+        throw new AssertionError("Missing stop");
+      } catch (JsException e) {
+        eq("Cancelled", e.kind().jsName());
+      } finally {
+        eq(true, Thread.interrupted());
+      }
     }
   }
 
