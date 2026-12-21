@@ -77,18 +77,19 @@ strict-mode column counts only tests that run in strict mode or as modules.
 
 | Workload | Rocksteady | Rhino | Rhino (interpreted) | Nashorn |
 | --- | ---: | ---: | ---: | ---: |
-| Recursive calls (`fib(24)`) | 0.79 ms | 0.50 ms | 19.1 ms | 0.31 ms |
-| Recursive tree walk | 0.56 ms | 0.56 ms | 5.19 ms | 0.14 ms |
-| Arithmetic loop | 23.3 ms | 23.3 ms | 67.7 ms | 23.0 ms |
-| Object allocation | 0.39 ms | 3.91 ms | 12.2 ms | 0.50 ms |
-| String building | 0.74 ms | 0.61 ms | 1.30 ms | 0.45 ms |
-| JSON round trip | 0.68 ms | 0.55 ms | 0.74 ms | 0.68 ms |
-| Array sort | 2.17 ms | 2.20 ms | 8.59 ms | 1.65 ms |
-| Calls into Java | 1.47 ms | 1.21 ms | 8.16 ms | 246 ms |
-| `try`/`catch` in a loop | 6.55 ms | 14.6 ms | 52.7 ms | 3.04 ms |
-| Generators | 5.81 ms | 10.3 ms | 22.4 ms | n/a |
-| `async`/`await` chain | 1.70 ms | n/a | n/a | n/a |
-| Cold start | 303 ms | 359 ms | 401 ms | 786 ms |
+| Recursive calls (`fib(24)`) | 0.77 ms | 0.53 ms | 18.9 ms | 0.31 ms |
+| Recursive tree walk | 0.55 ms | 0.55 ms | 4.79 ms | 0.14 ms |
+| Arithmetic loop | 21.9 ms | 21.8 ms | 65.9 ms | 21.9 ms |
+| Small helper calls | 1.87 ms | 1.23 ms | 26.1 ms | 0.41 ms |
+| Object allocation | 0.37 ms | 3.89 ms | 12.0 ms | 0.49 ms |
+| String building | 0.70 ms | 0.58 ms | 1.26 ms | 0.46 ms |
+| JSON round trip | 0.64 ms | 0.56 ms | 0.72 ms | 0.65 ms |
+| Array sort | 2.08 ms | 1.99 ms | 8.14 ms | 1.51 ms |
+| Calls into Java | 1.46 ms | 1.19 ms | 7.79 ms | 240 ms |
+| `try`/`catch` in a loop | 6.40 ms | 14.2 ms | 51.2 ms | 2.88 ms |
+| Generators | 5.46 ms | 10.5 ms | 22.2 ms | n/a |
+| `async`/`await` chain | 1.71 ms | n/a | n/a | n/a |
+| Cold start | 308 ms | 360 ms | 416 ms | 732 ms |
 
 Median time per run of each workload ([ES5](src/test/compare/workloads.js),
 [later syntax](src/test/compare/workloads-es2017.js)) after warmup, against Rhino 1.9.3 and

@@ -41,6 +41,7 @@ final class OptimizedChecks {
     framelessHandovers();
     framelessNumbers();
     framelessColdPaths();
+    numericCallees();
   }
 
   // Runs a script in each mode and checks it gives the expected value every time.
@@ -1329,7 +1330,6 @@ final class OptimizedChecks {
             var realm =
                 Realm.builder()
                     .execution(mode)
-                    .captureStack()
                     .interruptWhen(() -> armed[0] && polls.incrementAndGet() >= after)
                     .build();
             realm.function("mark", (context, args) -> marks.add(args.get(0) + ":" + args.get(1)));
@@ -1688,6 +1688,142 @@ final class OptimizedChecks {
           eq(7, ((List<?>) traces.getFirst()).size());
           eq(7, ((List<?>) traces.get(2)).size());
           return traces;
+        });
+  }
+
+  // Optimized code calls a function the numeric tier runs through the frameless call site, with
+  // numbers unboxed, as invoke would call it: same step, same position, same fallbacks.
+  private static void numericCallees() {
+    String source =
+        """
+        function add(a, b) { return a + b; }
+        function twice(x) { return add(x, x); }
+        function sq(x) { return x * x; }
+        function none() { return 7; }
+        function loop(n, k) { var s = 0; for (var i = 0; i < n; i++) s = add(s, twice(i === k ? '1' : i)) % 1000; return s; }
+        function walk(n) { return n === 0 ? sq(3) + none() : walk(n - 1) + add(n, 0.5); }
+        """;
+    each(
+        mode -> {
+          var realm = realm(mode);
+          Object result =
+              realm.run(
+                  Engine.compile(
+                      source
+                          + """
+                          var dv = new DataView(new ArrayBuffer(8));
+                          dv.setBigUint64(0, 0x7ff8000070617373n);
+                          var odd = dv.getFloat64(0);
+                          var out;
+                          for (var i = 0; i < 300; i++) out = [loop(50, -1), walk(10), add(1, 2), twice(4), sq(-3)];
+                          out.push(loop(50, 7), loop(50, 0), add(odd, 1), typeof add(odd, 1), twice(odd), add('a', 1), add(1), add(1, 2, 3), sq(odd));
+                          var saved = add;
+                          add = function (a, b) { return a * b; };
+                          out.push(twice(5), loop(10, -1), walk(3));
+                          add = saved;
+                          out.push(twice(5), loop(10, -1), walk(3));
+                          out.map(String).join('|');
+                          """));
+          eq("450|76|3|8|9|605|461|NaN|number|NaN|a1|NaN|3|NaN|25|0|19|10|90|23.5", result);
+          eq(mode != ExecutionMode.BASELINE, realm.diagnostics().get("compiledCalls") > 0);
+          return result;
+        });
+    // A budget runs out at the same step, inside or outside the numeric code, with and without
+    // a frame around the call. Numeric code only runs where stacks are not captured, so odd
+    // budgets check the steps and even ones the frames.
+    String work =
+        source
+            + """
+            function work() { for (let i = 0; ; i++) mark(i, loop(20, i % 9) + walk(6)); }
+            for (let i = 0; i < 150; i++) { loop(20, -1); walk(6); }
+            """;
+    for (int budget = 300_000; budget < 300_060; budget++) {
+      int limit = budget;
+      each(
+          mode -> {
+            var marks = new ArrayList<Object>();
+            var builder = Realm.builder().budget(limit, 5).execution(mode);
+            if (limit % 2 == 0) builder.captureStack();
+            var realm = builder.build();
+            realm.function("mark", (context, args) -> marks.add(args.get(0) + ":" + args.get(1)));
+            realm.run(Engine.compile(work, "numeric.js"));
+            try {
+              realm.run(Engine.compile("work()"));
+              throw new AssertionError("Missing Cancelled");
+            } catch (JsException e) {
+              eq("Cancelled", e.kind().jsName());
+              marks.add(e.frames());
+            }
+            return marks;
+          });
+    }
+    // The host's predicate is asked at the same steps.
+    for (int after : new int[] {2, 5}) {
+      each(
+          mode -> {
+            var polls = new AtomicInteger();
+            boolean[] armed = {false};
+            var marks = new ArrayList<Object>();
+            var realm =
+                Realm.builder()
+                    .execution(mode)
+                    .interruptWhen(() -> armed[0] && polls.incrementAndGet() >= after)
+                    .build();
+            realm.function("mark", (context, args) -> marks.add(args.get(0) + ":" + args.get(1)));
+            realm.run(Engine.compile(work, "numeric.js"));
+            armed[0] = true;
+            try {
+              realm.run(Engine.compile("work()"));
+              throw new AssertionError("Missing Aborted");
+            } catch (JsException e) {
+              eq("Aborted", e.kind().jsName());
+              marks.add(e.frames());
+            }
+            marks.add(polls.get());
+            return marks;
+          });
+    }
+    // A numeric function calling another keeps checking that the name still refers to it.
+    each(
+        mode -> {
+          Object result =
+              realm(mode)
+                  .run(
+                      Engine.compile(
+                          """
+                          var add3 = function (a, b) { return a + b; };
+                          function thrice(x) { return add3(x, x); }
+                          for (var i = 0; i < 300; i++) thrice(i);
+                          var out = [thrice(2)];
+                          add3 = function (a, b) { return a - b; };
+                          out.push(thrice(5));
+                          add3 = 'no';
+                          try { out.push(thrice(1)); } catch (e) { out.push(e.name); }
+                          out.join('|');
+                          """));
+          eq("4|0|TypeError", result);
+          return result;
+        });
+    // Calls at the guest depth limit take the general path, which reports it.
+    each(
+        mode -> {
+          var realm = realm(mode);
+          realm.run(
+              Engine.compile(
+                  source
+                      + """
+                      function deep(n) { return n === 0 ? add(1, 2) : 1 + deep(n - 1); }
+                      for (var i = 0; i < 200; i++) deep(20);
+                      """));
+          var results = new ArrayList<Object>();
+          for (int n = 4088; n < 4098; n++) {
+            try {
+              results.add(realm.call(realm.run(Engine.compile("deep")), n));
+            } catch (JsException e) {
+              results.add(e.kind().jsName());
+            }
+          }
+          return results;
         });
   }
 }

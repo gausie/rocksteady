@@ -23,6 +23,7 @@ public final class EngineComparison {
           "fib",
           "tree",
           "loop",
+          "helpers",
           "objects",
           "strings",
           "json",

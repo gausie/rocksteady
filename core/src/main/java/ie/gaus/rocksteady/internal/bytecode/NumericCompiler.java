@@ -7,6 +7,7 @@ import ie.gaus.rocksteady.internal.runtime.Functions;
 import ie.gaus.rocksteady.internal.runtime.HostFunction;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
 import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodHandles;
 import java.util.*;
 
 /**
@@ -45,12 +46,18 @@ public final class NumericCompiler {
   public final boolean primitive;
   public final int arity;
   private final MethodHandle entry;
+  // What the generated code takes as its host: a linked callee's bound entry, so a call site
+  // that holds this compiler's bound entry as a constant also sees the callee's as one.
+  private final Object argument;
+  private final MethodHandle bound;
 
   private NumericCompiler(Template template, Object host, int arity) {
     this.primitive = template.primitive;
     this.entry = template.entry;
     this.host = host;
     this.arity = arity;
+    this.argument = host instanceof Link link ? link.target.bound : host;
+    this.bound = primitive ? MethodHandles.insertArguments(entry, 1, argument) : null;
   }
 
   public static NumericCompiler compile(
@@ -293,10 +300,14 @@ public final class NumericCompiler {
     return true;
   }
 
+  /** direct as a handle taking the realm and the two numbers, for a call site to inline. */
+  public MethodHandle bound() {
+    return bound;
+  }
+
   public double direct(RuntimeRealm realm, double x, double y) {
     try {
-      return (double)
-          entry.invokeExact(realm, host instanceof Link link ? (Object) link.target : host, x, y);
+      return (double) bound.invokeExact(realm, x, y);
     } catch (RuntimeException | Error e) {
       throw e;
     } catch (Throwable e) {

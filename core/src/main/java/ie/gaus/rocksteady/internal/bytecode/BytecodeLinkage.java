@@ -63,16 +63,9 @@ final class BytecodeLinkage {
   static final class Numeric {
     static final ClassDesc LEAF = generatedClass("Leaf");
     static final ClassDesc HOST = descriptor(HostFunction.class);
-    static final ClassDesc COMPILER = descriptor(NumericCompiler.class);
     static final ClassDesc NUMERIC_HOST = descriptor(Functions.NumericHost.class);
     static final Target CHARGE =
         new Target(Opcode.INVOKEVIRTUAL, REALM, "charge", MethodTypeDesc.of(CD_void, CD_int));
-    static final Target DIRECT_CALL =
-        new Target(
-            Opcode.INVOKEVIRTUAL,
-            COMPILER,
-            "direct",
-            MethodTypeDesc.of(CD_double, REALM, CD_double, CD_double));
     static final Target UNARY =
         new Target(
             Opcode.INVOKEVIRTUAL,

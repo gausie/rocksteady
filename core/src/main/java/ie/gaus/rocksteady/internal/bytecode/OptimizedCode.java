@@ -10,6 +10,7 @@ import java.lang.invoke.*;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.BitSet;
+import java.util.Collections;
 import java.util.List;
 
 /**
@@ -82,11 +83,14 @@ public final class OptimizedCode {
     return new Site(type);
   }
 
+  private static final MethodHandle[] NUMERIC_CALLS = new MethodHandle[3];
   private static final MethodHandle SAME,
       RELINK,
       RUN,
       FRAMELESS,
       MISS,
+      NUMERIC,
+      NUMBER_OR_PASSED,
       HOST,
       NEXT,
       BOX,
@@ -130,6 +134,41 @@ public final class OptimizedCode {
               FramelessSite.class,
               "miss",
               MethodType.methodType(void.class, Object.class, RuntimeRealm.class));
+      NUMERIC =
+          lookup.findStatic(
+              RuntimeRealm.class,
+              "numeric",
+              MethodType.methodType(
+                  boolean.class,
+                  NumericCompiler.class,
+                  Object.class,
+                  RuntimeRealm.class,
+                  Activation.class,
+                  int.class,
+                  int.class,
+                  int.class));
+      NUMBER_OR_PASSED =
+          lookup.findStatic(
+              TierSupport.class,
+              "numberOrPassed",
+              MethodType.methodType(double.class, Object.class));
+      for (int k = 0; k < NUMERIC_CALLS.length; k++) {
+        var params =
+            new ArrayList<Class<?>>(
+                List.of(
+                    MethodHandle.class,
+                    Object.class,
+                    RuntimeRealm.class,
+                    Activation.class,
+                    int.class,
+                    int.class,
+                    int.class,
+                    Object.class));
+        params.addAll(Collections.nCopies(k, double.class));
+        NUMERIC_CALLS[k] =
+            lookup.findStatic(
+                OptimizedCode.class, "numeric" + k, MethodType.methodType(double.class, params));
+      }
       HOST =
           lookup.findStatic(
               OptimizedCode.class,
@@ -175,6 +214,46 @@ public final class OptimizedCode {
     return level + 1;
   }
 
+  // A function the numeric tier runs, called as invoke would call it with these numbers.
+  private static double numeric0(
+      MethodHandle code,
+      Object fn,
+      RuntimeRealm realm,
+      Activation caller,
+      int pc,
+      int depth,
+      int nesting,
+      Object receiver) {
+    return realm.callNumeric(code, caller, pc, 0, 0);
+  }
+
+  private static double numeric1(
+      MethodHandle code,
+      Object fn,
+      RuntimeRealm realm,
+      Activation caller,
+      int pc,
+      int depth,
+      int nesting,
+      Object receiver,
+      double x) {
+    return realm.callNumeric(code, caller, pc, x, 0);
+  }
+
+  private static double numeric2(
+      MethodHandle code,
+      Object fn,
+      RuntimeRealm realm,
+      Activation caller,
+      int pc,
+      int depth,
+      int nesting,
+      Object receiver,
+      double x,
+      double y) {
+    return realm.callNumeric(code, caller, pc, x, y);
+  }
+
   // A built-in taking one argument, called as the caller would call it with a frame.
   private static Object host(
       Object fn,
@@ -188,12 +267,13 @@ public final class OptimizedCode {
     return realm.hostCall(caller, fn, receiver, arg, pc);
   }
 
-  // A call site that runs its last few callees without a frame, or a built-in if it takes one
-  // argument. It answers DECLINED, before anything has happened, for a callee the caller must
-  // call the usual way.
+  // A call site that runs its last few callees without a frame, or with the numeric tier's code
+  // as invoke would, or a built-in if it takes one argument. It answers DECLINED, before
+  // anything has happened, for a callee the caller must call the usual way.
   private static final class FramelessSite extends MutableCallSite {
     private static final int KEPT = 4, RELINKS = 16, MISSES = 1024;
-    private final List<OptimizedCode> callees = new ArrayList<>();
+    // OptimizedCode or NumericCompiler.
+    private final List<Object> callees = new ArrayList<>();
     private final MethodHandle miss, decline;
     private int relinks, misses;
 
@@ -277,9 +357,26 @@ public final class OptimizedCode {
       return adapt(target);
     }
 
+    // Numbers the site has boxed become PASSED unless they are Doubles, and the numeric code
+    // declines then.
+    private MethodHandle numeric(NumericCompiler fast) {
+      MethodHandle target =
+          NUMERIC_CALLS[type().parameterCount() - FRAMELESS_PREFIX].bindTo(fast.bound());
+      for (int k = FRAMELESS_PREFIX; k < type().parameterCount(); k++)
+        if (type().parameterType(k) != double.class)
+          target =
+              MethodHandles.filterArguments(
+                  target,
+                  k,
+                  NUMBER_OR_PASSED.asType(
+                      MethodType.methodType(double.class, type().parameterType(k))));
+      return adapt(target);
+    }
+
     // Generated classes are shared between realms on different threads.
     private synchronized void miss(Object fn, RuntimeRealm realm) {
-      var code = realm.framelessTarget(fn);
+      Object code = realm.framelessTarget(fn);
+      if (code == null) code = realm.numericTarget(fn, type().parameterCount() - FRAMELESS_PREFIX);
       // A callee already linked got here because the call is too deep for now.
       if (code == null ? ++misses > MISSES : !callees.contains(code) && ++relinks > RELINKS) {
         // Too many callees, or never one that can run without a frame.
@@ -290,7 +387,12 @@ public final class OptimizedCode {
         callees.add(code);
         MethodHandle target = miss;
         for (var callee : callees)
-          target = MethodHandles.guardWithTest(FRAMELESS.bindTo(callee), call(callee), target);
+          target =
+              callee instanceof OptimizedCode optimized
+                  ? MethodHandles.guardWithTest(
+                      FRAMELESS.bindTo(optimized), call(optimized), target)
+                  : MethodHandles.guardWithTest(
+                      NUMERIC.bindTo(callee), numeric((NumericCompiler) callee), target);
         setTarget(target);
       }
     }

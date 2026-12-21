@@ -324,7 +324,7 @@ final class OptimizingCompiler {
   // so a hit cannot capture another script's globals. Strings are length-prefixed.
   private String key() {
     var key =
-        new StringBuilder("optimized/11/")
+        new StringBuilder("optimized/12/")
             .append(CACHES)
             .append('/')
             .append(code.async())

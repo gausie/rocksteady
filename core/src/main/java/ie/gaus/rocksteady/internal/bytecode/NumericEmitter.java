@@ -69,7 +69,7 @@ record NumericEmitter(
   // are deliberately absent so a hit cannot capture another script's globals.
   private String cacheKey() {
     StringBuilder key =
-        new StringBuilder("numeric/")
+        new StringBuilder("numeric/3/")
             .append(primitive)
             .append('/')
             .append(linked())
@@ -141,12 +141,25 @@ record NumericEmitter(
         case CALL -> {
           var args = (List<?>) i.data();
           if (linked()) {
-            out.aload(1).checkcast(COMPILER).aload(0);
+            out.aload(1).checkcast(CD_MethodHandle).aload(0);
             for (int k = 0; k < 2; k++) {
               if (k < args.size()) out.dload(slot((int) args.get(k)));
               else out.dconst_0();
             }
-            DIRECT_CALL.emit(out).dstore(d);
+            out.invokevirtual(
+                CD_MethodHandle,
+                "invokeExact",
+                MethodTypeDesc.of(CD_double, REALM, CD_double, CD_double));
+            // Baseline replaces this frame with the callee's, so what is left of this one,
+            // its return included, takes no steps.
+            if (BaselineCompiler.returnsCall(ops, pc + 1, i.dest())) {
+              if (primitive) out.dreturn();
+              else
+                out.invokestatic(CD_Double, "valueOf", MethodTypeDesc.of(CD_Double, CD_double))
+                    .areturn();
+              break;
+            }
+            out.dstore(d);
             break;
           }
           int arg = (int) args.getFirst();

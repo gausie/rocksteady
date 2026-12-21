@@ -96,6 +96,7 @@ import ie.gaus.rocksteady.internal.runtime.Functions.TargetConstructor;
 import ie.gaus.rocksteady.internal.runtime.Values.SmallIntegers;
 import ie.gaus.rocksteady.nativeapi.NativeModule;
 import java.io.IOException;
+import java.lang.invoke.MethodHandle;
 import java.math.BigInteger;
 import java.nio.file.*;
 import java.util.*;
@@ -2196,7 +2197,8 @@ public final class RuntimeRealm {
 
   private NumericCompiler linkedNumeric(Object function, int arity, Object x, Object y) {
     check();
-    if (!(function instanceof Closure c) || c.owner != this || c.classConstructor) return null;
+    if (!(function instanceof Closure c) || c.owner != this || c.classConstructor || trace != null)
+      return null;
     NumericCompiler fast = c.compiled;
     if (fast == null || !fast.primitive || fast.arity != arity || !fast.valid()) return null;
     if (!(x instanceof Integer || x instanceof Double)) return null;
@@ -2208,7 +2210,7 @@ public final class RuntimeRealm {
     return boundary(
         () -> {
           if (function instanceof Closure c && c.owner == this && !c.classConstructor) {
-            Object value = specialized(c, args);
+            Object value = specialized(c, args, null);
             if (value != EMPTY) return value;
           }
           if (function instanceof Builtin b && b.owner == this
@@ -2277,8 +2279,7 @@ public final class RuntimeRealm {
                     && target.compiled.primitive
                     && target.compiled.leaf()) {
                   return new NumericCompiler.Link(
-                      target.compiled,
-                      () -> c.outer.cells.get(name) == cell && cell.value == target);
+                      target.compiled, new LinkCheck(c.outer, name, cell, target));
                 }
               }
               if (!unshadowedHost(c.outer, name)) return null;
@@ -2306,6 +2307,7 @@ public final class RuntimeRealm {
       throw new GuestException("TypeError", "Expected local function");
     if (execution == ExecutionMode.BASELINE || c.code.params().size() != arity) return null;
     if (!c.attempted) promote(c);
+    if (trace != null) return null;
     return c.compiled != null && c.compiled.primitive && !c.compiled.linked() ? c.compiled : null;
   }
 
@@ -2335,12 +2337,18 @@ public final class RuntimeRealm {
     }
   }
 
-  private Object specialized(Closure c, Object[] args) {
+  // Numeric code does not run for a tail call or where stacks are captured, for the reasons
+  // given in invoke, but the closure is still promoted so other tiers see the same decision.
+  private Object specialized(Closure c, Object[] args, Frame caller) {
     if (execution == ExecutionMode.BASELINE) return EMPTY;
     if (!c.attempted && (execution == ExecutionMode.EAGER || ++c.calls >= 64)) {
       promote(c);
     }
-    if (c.compiled == null || !c.compiled.valid() || !c.compiled.accepts(args)) return EMPTY;
+    if (c.compiled == null
+        || trace != null
+        || caller != null && canTailCall(caller)
+        || !c.compiled.valid()
+        || !c.compiled.accepts(args)) return EMPTY;
     compiledCalls++;
     return c.compiled.run(this, args);
   }
@@ -2508,6 +2516,61 @@ public final class RuntimeRealm {
       }
     }
     opEVAL(f);
+  }
+
+  /**
+   * The numeric tier's code invoke would run for a call to this function with this many numbers.
+   */
+  public NumericCompiler numericTarget(Object fn, int argc) {
+    if (!(fn instanceof Closure c)
+        || c.owner != this
+        || c.classConstructor
+        || !c.attempted
+        || shadowPrototype != null
+        || trace != null
+        || argc > 2
+        || argc != c.code.params().size()) return null;
+    NumericCompiler fast = c.compiled;
+    return fast != null && fast.primitive && fast.valid() ? fast : null;
+  }
+
+  // The test in front of a numeric callee at a frameless call site: invoke's conditions for
+  // its numeric branch, other than that the arguments are numbers.
+  public static boolean numeric(
+      NumericCompiler expected,
+      Object fn,
+      RuntimeRealm realm,
+      Activation caller,
+      int pc,
+      int depth,
+      int nesting) {
+    return fn instanceof Closure c
+        && c.compiled == expected
+        && c.owner == realm
+        && c.attempted
+        && !c.classConstructor
+        && realm.shadowPrototype == null
+        && depth < 4095
+        && expected.valid();
+  }
+
+  // invoke's numeric branch, for a caller that has the arguments unboxed: the CALL's step, then
+  // the numeric tier's code. An argument that was not a number comes as PASSED, as does a
+  // number with those bits, and then nothing happens and the result is PASSED.
+  public double callNumeric(MethodHandle code, Activation caller, int pc, double x, double y) {
+    if (Double.doubleToRawLongBits(x) == PASSED || Double.doubleToRawLongBits(y) == PASSED)
+      return Double.longBitsToDouble(PASSED);
+    caller.pc = pc;
+    tick();
+    caller.pc = pc + 1;
+    compiledCalls++;
+    try {
+      return TierSupport.number((double) code.invokeExact(this, x, y));
+    } catch (RuntimeException | Error e) {
+      throw e;
+    } catch (Throwable e) {
+      throw new AssertionError(e);
+    }
   }
 
   // A one-argument call from optimized code to a built-in of this realm, taking the same branch
@@ -3422,6 +3485,32 @@ public final class RuntimeRealm {
     bindingEpoch++;
   }
 
+  // Whether a linked numeric callee is still what the name refers to. The lookup is only
+  // repeated after some binding has changed, as the name caches do.
+  private final class LinkCheck implements BooleanSupplier {
+    private final Environment scope;
+    private final String name;
+    private final BindingCell cell;
+    private final Closure target;
+    private long epoch = -1;
+
+    LinkCheck(Environment scope, String name, BindingCell cell, Closure target) {
+      this.scope = scope;
+      this.name = name;
+      this.cell = cell;
+      this.target = target;
+    }
+
+    @Override
+    public boolean getAsBoolean() {
+      if (epoch != bindingEpoch) {
+        if (scope.cells.get(name) != cell) return false;
+        epoch = bindingEpoch;
+      }
+      return cell.value == target;
+    }
+  }
+
   private static final class NameHit {
     Environment env;
     BindingCell cell;
@@ -3945,7 +4034,10 @@ public final class RuntimeRealm {
                 || fn.calls >= 63
                 || f.program.numericCall(f.pc - 1))) promote(fn);
         NumericCompiler fast = fn.compiled;
-        if (fast != null && fast.primitive && fast.valid()) {
+        // A tail call takes the general path, where the callee replaces this frame and its
+        // remaining steps are never taken. Numeric code has no activations, so it does not
+        // run where stacks are captured.
+        if (fast != null && fast.primitive && fast.valid() && trace == null && !canTailCall(f)) {
           compiledCalls++;
           r[d] = fast.direct(this, left, right);
           return;
@@ -4042,7 +4134,7 @@ public final class RuntimeRealm {
       r[d] = invokeHost(h, args);
     } else {
       if (r[a] instanceof Closure fn && fn.owner == this && f.depth < 4095) {
-        Object v = specialized(fn, args);
+        Object v = specialized(fn, args, f);
         if (v != EMPTY) {
           r[d] = v;
           return;

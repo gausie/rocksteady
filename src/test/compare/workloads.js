@@ -35,6 +35,21 @@ function bench_loop() {
   return s;
 }
 
+// Small numeric helpers called from a loop.
+function add(a, b) {
+  return a + b;
+}
+
+function twice(x) {
+  return add(x, x);
+}
+
+function bench_helpers() {
+  var s = 0;
+  for (var i = 0; i < 100000; i++) s = add(s, twice(i)) % 1000003;
+  return s;
+}
+
 function bench_objects() {
   var total = 0;
   for (var i = 0; i < 50000; i++) {
