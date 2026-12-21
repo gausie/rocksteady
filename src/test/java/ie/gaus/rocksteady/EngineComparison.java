@@ -20,7 +20,8 @@ import org.openjdk.nashorn.api.scripting.NashornScriptEngineFactory;
 public final class EngineComparison {
   static final List<String> WORKLOADS =
       List.of("fib", "loop", "objects", "strings", "json", "sort", "host");
-  static final List<String> ENGINES = List.of("Rocksteady", "Rhino", "Nashorn");
+  static final List<String> ENGINES =
+      List.of("Rocksteady", "Rhino", "Rhino (interpreted)", "Nashorn");
 
   /** One engine with the workload script loaded. */
   interface Runner {
@@ -41,10 +42,10 @@ public final class EngineComparison {
         for (var w : WORKLOADS) functions.put(w, realm.runCommand("bench_" + w, "lookup"));
         yield w -> (Double) realm.call(functions.get(w));
       }
-      case "Rhino" -> {
+      case "Rhino", "Rhino (interpreted)" -> {
         var cx = Context.enter();
         cx.setLanguageVersion(Context.VERSION_ES6);
-        cx.setInterpretedMode(false);
+        cx.setInterpretedMode(engine.endsWith("(interpreted)"));
         var scope = cx.initStandardObjects();
         scope.put(
             "price",
@@ -142,7 +143,11 @@ public final class EngineComparison {
       }
     }
     Supplier<String> header =
-        () -> "| Workload | " + String.join(" | ", ENGINES) + " |\n|---|" + "---:|".repeat(3);
+        () ->
+            "| Workload | "
+                + String.join(" | ", ENGINES)
+                + " |\n|---|"
+                + "---:|".repeat(ENGINES.size());
     System.out.println(header.get());
     for (var w : WORKLOADS) {
       var row = new StringBuilder("| " + w + " |");
