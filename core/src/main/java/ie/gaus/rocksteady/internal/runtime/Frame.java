@@ -3,6 +3,7 @@ package ie.gaus.rocksteady.internal.runtime;
 import static ie.gaus.rocksteady.Engine.UNDEFINED;
 
 import ie.gaus.rocksteady.internal.bytecode.BaselineCompiler;
+import ie.gaus.rocksteady.internal.bytecode.OptimizedCode;
 import ie.gaus.rocksteady.internal.compiler.Instructions.Code;
 import ie.gaus.rocksteady.internal.compiler.Instructions.Instruction;
 import ie.gaus.rocksteady.internal.objects.JsObject;
@@ -12,6 +13,11 @@ import ie.gaus.rocksteady.internal.runtime.Functions.Closure;
 public final class Frame {
   Frame caller, child;
   BaselineCompiler program;
+  // Optimized code for this activation until it deoptimizes or exits to baseline.
+  OptimizedCode opt;
+  // Nested JVM calls between optimized activations since the last trampoline frame.
+  int nesting;
+  int loops;
 
   public boolean hasChild() {
     return child != null;

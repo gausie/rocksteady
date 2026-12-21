@@ -8,6 +8,7 @@ import ie.gaus.rocksteady.internal.runtime.Frame;
 import ie.gaus.rocksteady.internal.runtime.Functions;
 import ie.gaus.rocksteady.internal.runtime.HostFunction;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
+import ie.gaus.rocksteady.internal.runtime.TierSupport;
 import ie.gaus.rocksteady.internal.runtime.Values;
 import java.lang.classfile.CodeBuilder;
 import java.lang.classfile.Opcode;
@@ -86,5 +87,47 @@ final class BytecodeLinkage {
             descriptor(Values.class),
             "hostArithmetic",
             MethodTypeDesc.of(CD_double, CD_Object, CD_double, CD_String));
+  }
+
+  // Contracts of the optimizing tier. Its classes are never shared with the numeric tier.
+  static final class Optimized {
+    static final ClassDesc OPTIMIZED = generatedClass("Optimized");
+    static final ClassDesc SUPPORT = descriptor(TierSupport.class);
+    static final MethodTypeDesc ENTRY = MethodTypeDesc.of(CD_boolean, REALM, FRAME);
+    static final Target CHARGE_BLOCK =
+        new Target(
+            Opcode.INVOKEVIRTUAL,
+            REALM,
+            "chargeBlock",
+            MethodTypeDesc.of(CD_void, FRAME, CD_int, CD_int));
+    static final Target CALL_OPTIMIZED =
+        new Target(Opcode.INVOKEVIRTUAL, REALM, "callOptimized", OP);
+    static final Target EXIT = support("exit", CD_void, REALM, FRAME, CD_int);
+    static final Target FINISH = support("finish", CD_void, FRAME);
+    static final Target DEOPTIMIZE = support("deoptimize", CD_void, REALM, FRAME, CD_int, CD_int);
+    static final Target COMPLETE = support("complete", CD_void, FRAME, CD_Object);
+    static final Target ENVIRONMENT = support("environment", CD_Object, FRAME);
+    static final Target LEAVE_SCOPE = support("leave", CD_void, FRAME);
+    static final Target EXIT_SCOPE = support("exitLoop", CD_void, FRAME, CD_Object);
+    static final Target BOX = support("box", CD_Double, CD_double);
+    static final Target UNINITIALIZED = support("uninitialized", CD_void, CD_String);
+    static final Target CONSTANT = support("constant", CD_void, CD_String);
+    static final Target TRUTH = support("truth", CD_boolean, CD_Object);
+    static final Target TRUTH_NUMBER = support("truth", CD_boolean, CD_double);
+    static final Target ADD_VALUES = support("add", CD_Object, CD_Object, CD_Object);
+    static final Target LESS_VALUES = support("less", CD_Object, CD_Object, CD_Object);
+    static final Target BINARY_VALUES =
+        support("binary", CD_Object, CD_Object, CD_Object, CD_String);
+    static final Target POW = support("pow", CD_double, CD_double, CD_double);
+    static final Target AND = support("and", CD_double, CD_double, CD_double);
+    static final Target OR = support("or", CD_double, CD_double, CD_double);
+    static final Target XOR = support("xor", CD_double, CD_double, CD_double);
+    static final Target SHL = support("shl", CD_double, CD_double, CD_double);
+    static final Target SAR = support("sar", CD_double, CD_double, CD_double);
+    static final Target SHR = support("shr", CD_double, CD_double, CD_double);
+
+    private static Target support(String name, ClassDesc result, ClassDesc... params) {
+      return new Target(Opcode.INVOKESTATIC, SUPPORT, name, MethodTypeDesc.of(result, params));
+    }
   }
 }

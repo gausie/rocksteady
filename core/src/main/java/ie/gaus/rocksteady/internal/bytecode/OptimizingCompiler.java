@@ -1,0 +1,1210 @@
+package ie.gaus.rocksteady.internal.bytecode;
+
+import static ie.gaus.rocksteady.internal.bytecode.BytecodeLinkage.*;
+import static ie.gaus.rocksteady.internal.bytecode.BytecodeLinkage.Optimized.*;
+import static java.lang.constant.ConstantDescs.*;
+
+import ie.gaus.rocksteady.Engine;
+import ie.gaus.rocksteady.internal.compiler.Instructions.Code;
+import ie.gaus.rocksteady.internal.compiler.Instructions.Instruction;
+import ie.gaus.rocksteady.internal.compiler.Instructions.Op;
+import ie.gaus.rocksteady.internal.runtime.Frame;
+import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
+import java.lang.classfile.*;
+import java.lang.classfile.attribute.CodeAttribute;
+import java.lang.classfile.instruction.SwitchCase;
+import java.lang.constant.*;
+import java.lang.invoke.*;
+import java.util.*;
+
+/**
+ * Compiles a whole body to one method. Registers whose values are provably or speculatively always
+ * numbers or booleans live in JVM locals; every other register stays in the frame, so the runtime
+ * operations shared with baseline code see exactly the state they expect.
+ *
+ * <p>An abstract state per register and program counter drives everything: which operations run
+ * inline, which registers can be unboxed, and what to write back to the frame before an operation
+ * reads it, a call suspends, a guard fails or an unsupported instruction hands over to baseline.
+ */
+final class OptimizingCompiler {
+  // Abstract values: untouched since entry, number, boolean, uninitialized, undefined, other.
+  static final int INIT = 1, D = 2, B = 4, E = 8, U = 16, O = 32;
+
+  private enum Handling {
+    NATIVE,
+    HELPER,
+    EXIT
+  }
+
+  private static final boolean CACHES = !Boolean.getBoolean("rocksteady.generic");
+  private static final int MAX_CODE = 7900;
+  private static final SequencedMap<String, OptimizedCode> compiled =
+      new LinkedHashMap<>(256, .75f, true);
+
+  // Operations run through the same runtime method as baseline. Others hand over to baseline.
+  private static final Set<Op> HELPERS =
+      EnumSet.of(
+          Op.GET,
+          Op.SET,
+          Op.INIT,
+          Op.RESOLVE,
+          Op.TYPE_NAME,
+          Op.PROPERTY,
+          Op.PUT,
+          Op.DEFINE,
+          Op.OBJECT,
+          Op.ARRAY,
+          Op.THIS,
+          Op.FUNCTION,
+          Op.CALL,
+          Op.CONSTRUCT,
+          Op.UPDATE,
+          Op.UNARY,
+          Op.THROW,
+          Op.TEMPLATE,
+          Op.APPEND,
+          Op.SPREAD,
+          Op.ITER,
+          Op.STEP,
+          Op.KEYS,
+          Op.NEXT,
+          Op.REGEXP,
+          Op.PROPERTY_KEY,
+          Op.COERCE,
+          Op.COPY,
+          Op.DELETE,
+          Op.NEW_TARGET,
+          Op.PROTO,
+          Op.GETTER,
+          Op.SETTER,
+          Op.NAME,
+          Op.REST,
+          Op.ITER_READY,
+          Op.PRIVATE_IN,
+          Op.ENTER,
+          Op.REBIND,
+          Op.RESULT,
+          Op.VALUE);
+  // Only these can push a guest frame for the trampoline.
+  private static final Set<Op> CHILD = EnumSet.of(Op.CALL, Op.CONSTRUCT, Op.PROPERTY, Op.PUT);
+  private static final Set<Op> WRITES_DEST =
+      EnumSet.of(
+          Op.GET,
+          Op.RESOLVE,
+          Op.TYPE_NAME,
+          Op.PROPERTY,
+          Op.OBJECT,
+          Op.ARRAY,
+          Op.THIS,
+          Op.FUNCTION,
+          Op.CALL,
+          Op.CONSTRUCT,
+          Op.UNARY,
+          Op.UPDATE,
+          Op.TEMPLATE,
+          Op.SPREAD,
+          Op.ITER,
+          Op.STEP,
+          Op.KEYS,
+          Op.NEXT,
+          Op.REGEXP,
+          Op.PROPERTY_KEY,
+          Op.COPY,
+          Op.DELETE,
+          Op.NEW_TARGET,
+          Op.REST,
+          Op.PRIVATE_IN,
+          Op.VALUE);
+  private static final Set<String> ARITHMETIC =
+      Set.of("+", "-", "*", "/", "%", "**", "&", "|", "^", "<<", ">>", ">>>");
+  private static final Set<String> COMPARISON =
+      Set.of("<", "<=", ">", ">=", "==", "!=", "===", "!==");
+  private static final Set<Op> SPECULABLE = EnumSet.of(Op.GET, Op.PROPERTY, Op.CALL);
+
+  private final Code code;
+  private final List<Instruction> ops;
+  private final int n, registers, base;
+  private final long params;
+  private final BitSet spec;
+  private int[][] in;
+  private Handling[] handling;
+  private byte[] storage; // 0 frame, D or B
+  private int[] slot;
+  private final BitSet entries = new BitSet(), starts = new BitSet();
+  private int tempD, tempO;
+
+  OptimizingCompiler(Code code, long params, BitSet sites) {
+    this.code = code;
+    this.ops = code.instructions();
+    this.n = ops.size();
+    this.registers = code.registers();
+    this.base = ops.getFirst().op() == Op.LOCALS ? ops.getFirst().left() : -1;
+    this.params = base < 0 ? 0 : params;
+    this.spec = sites;
+  }
+
+  // Registers that flow into arithmetic or comparisons. Only their sources are worth a guard.
+  static BitSet numericUses(Code code) {
+    var ops = code.instructions();
+    BitSet wanted = new BitSet();
+    for (var i : ops) {
+      switch (i.op()) {
+        case ADD, LESS, BINARY -> {
+          if (ARITHMETIC.contains(i.data()) || COMPARISON.contains(i.data())) {
+            wanted.set(i.left());
+            wanted.set(i.right());
+          }
+        }
+        case UPDATE -> wanted.set(i.left());
+        case UNARY -> {
+          if ("-".equals(i.data())) wanted.set(i.left());
+        }
+        default -> {}
+      }
+    }
+    boolean changed = true;
+    while (changed) {
+      changed = false;
+      for (var i : ops)
+        if ((i.op() == Op.MOVE || i.op() == Op.READ_LOCAL || i.op() == Op.WRITE_LOCAL)
+            && i.left() >= 0
+            && wanted.get(i.dest())
+            && !wanted.get(i.left())) {
+          wanted.set(i.left());
+          changed = true;
+        }
+    }
+    return wanted;
+  }
+
+  /** Definitions whose result is worth speculating on, given the registers that want numbers. */
+  static BitSet speculable(Code code, BitSet wanted) {
+    BitSet sites = new BitSet();
+    var ops = code.instructions();
+    for (int pc = 0; pc < ops.size(); pc++) {
+      var i = ops.get(pc);
+      if (!wanted.get(i.dest())) continue;
+      if (SPECULABLE.contains(i.op())
+          || (i.op() == Op.ADD || i.op() == Op.BINARY)
+              && Set.of("+", "-", "*", "/", "%").contains(i.data())) sites.set(pc);
+    }
+    return sites;
+  }
+
+  OptimizedCode compile() {
+    String key = key();
+    synchronized (compiled) {
+      var hit = compiled.get(key);
+      if (hit != null) return hit;
+    }
+    analyze();
+    byte[] bytes = DiskCodeCache.load(() -> key, this::generate);
+    if (bytes == null) return null;
+    MethodHandle entry;
+    try {
+      var lookup = MethodHandles.lookup().defineHiddenClass(bytes, true);
+      entry =
+          lookup.findStatic(
+              lookup.lookupClass(),
+              ENTRY_NAME,
+              MethodType.methodType(boolean.class, RuntimeRealm.class, Frame.class));
+    } catch (ReflectiveOperationException e) {
+      throw new AssertionError(e);
+    }
+    var result = new OptimizedCode(entry, entries, params != 0 || !spec.isEmpty());
+    synchronized (compiled) {
+      compiled.putIfAbsent(key, result);
+      if (compiled.size() > 512) compiled.pollFirstEntry();
+    }
+    return result;
+  }
+
+  // Everything that shapes the emitted bytes. Realm values and binding identities never appear,
+  // so a hit cannot capture another script's globals. Strings are length-prefixed.
+  private String key() {
+    var key =
+        new StringBuilder("optimized/1/")
+            .append(CACHES)
+            .append('/')
+            .append(registers)
+            .append('/')
+            .append(code.vars().isEmpty())
+            .append('/')
+            .append(params)
+            .append('/')
+            .append(spec);
+    for (var i : ops) {
+      key.append(';')
+          .append(i.op().ordinal())
+          .append(',')
+          .append(i.dest())
+          .append(',')
+          .append(i.left())
+          .append(',')
+          .append(i.right())
+          .append(',');
+      Object data = i.data();
+      switch (data) {
+        case null -> key.append('n');
+        case String s -> key.append('s').append(s.length()).append(':').append(s);
+        case Double x -> key.append('d').append(Double.doubleToRawLongBits(x));
+        case Integer x -> key.append('i').append(x);
+        case Boolean x -> key.append('b').append(x);
+        case Map<?, ?> m -> key.append('m').append(m.isEmpty());
+        default -> key.append(data == Engine.UNDEFINED ? "u" : "o" + data.getClass().getName());
+      }
+    }
+    return key.toString();
+  }
+
+  // ---------------------------------------------------------------- analysis
+
+  private static boolean nativeConstant(Object data) {
+    return data == null
+        || data instanceof Double
+        || data instanceof String
+        || data instanceof Boolean
+        || data == Engine.UNDEFINED;
+  }
+
+  private boolean trivialEnter(int pc) {
+    var i = ops.get(pc);
+    if (i.left() < 0 || !(i.data() instanceof Map<?, ?> bindings) || !bindings.isEmpty())
+      return false;
+    boolean vars = (i.left() != 0 || pc == 0 && i.right() == 0) && !code.vars().isEmpty();
+    return !vars;
+  }
+
+  private boolean nativeBinary(int pc, int[] st) {
+    var i = ops.get(pc);
+    return st[i.left()] == D
+        && st[i.right()] == D
+        && (ARITHMETIC.contains(i.data()) || COMPARISON.contains(i.data()));
+  }
+
+  private Handling handle(int pc, int[] st) {
+    var i = ops.get(pc);
+    return switch (i.op()) {
+      case LOCALS,
+          RESET_LOCALS,
+          MOVE,
+          READ_LOCAL,
+          WRITE_LOCAL,
+          ADD,
+          LESS,
+          BINARY,
+          TRUE,
+          FALSE,
+          JUMP,
+          OPTIONAL,
+          PRESENT,
+          RETURN,
+          SAVE_ENV,
+          LEAVE ->
+          Handling.NATIVE;
+      case VALUE -> nativeConstant(i.data()) ? Handling.NATIVE : Handling.HELPER;
+      case UPDATE -> st[i.left()] == D ? Handling.NATIVE : Handling.HELPER;
+      case UNARY ->
+          "!".equals(i.data()) || "-".equals(i.data()) && st[i.left()] == D
+              ? Handling.NATIVE
+              : Handling.HELPER;
+      case ENTER -> trivialEnter(pc) ? Handling.NATIVE : Handling.HELPER;
+      case EXIT_LOOP -> i.right() == 0 ? Handling.NATIVE : Handling.EXIT;
+      default -> HELPERS.contains(i.op()) ? Handling.HELPER : Handling.EXIT;
+    };
+  }
+
+  private boolean register(int r) {
+    return r >= 0 && r < registers;
+  }
+
+  // An over-approximation: spilling a register that is not read only costs a store.
+  private BitSet reads(int pc) {
+    var i = ops.get(pc);
+    BitSet set = new BitSet();
+    int[] candidates =
+        switch (i.op()) {
+          // Exact operands of the common operations, from their runtime methods.
+          case GET, OBJECT, ARRAY, THIS, TEMPLATE, NEW_TARGET, REGEXP -> new int[0];
+          case FUNCTION -> new int[] {i.right() != 0 ? i.left() : -1};
+          case CALL, CONSTRUCT -> new int[] {i.left(), i.right()};
+          case SET -> new int[] {i.left(), i.right() - 1};
+          case PROPERTY -> new int[] {i.left(), i.right() > 0 ? i.right() - 1 : -1};
+          case PUT -> new int[] {i.left(), i.right(), i.dest() > 0 ? i.dest() - 1 : -1};
+          case DEFINE -> new int[] {i.left(), i.right()};
+          case UPDATE, UNARY, KEYS, ITER, STEP, NEXT, SPREAD, REST, THROW -> new int[] {i.left()};
+          default -> new int[] {i.left(), i.right(), i.dest(), i.right() - 1, i.dest() - 1};
+        };
+    for (int r : candidates) if (register(r)) set.set(r);
+    if (i.data() instanceof Integer r && register(r)) set.set(r);
+    if (i.data() instanceof List<?> list)
+      for (Object v : list) if (v instanceof Integer r && register(r)) set.set(r);
+    return set;
+  }
+
+  private BitSet writes(int pc) {
+    var i = ops.get(pc);
+    BitSet set = new BitSet();
+    if (WRITES_DEST.contains(i.op()) && register(i.dest())) set.set(i.dest());
+    if (i.op() == Op.UPDATE && register(i.right())) set.set(i.right());
+    return set;
+  }
+
+  private boolean speculated(int pc, int[] st) {
+    if (!spec.get(pc)) return false;
+    var i = ops.get(pc);
+    return switch (handle(pc, st)) {
+      case HELPER -> SPECULABLE.contains(i.op());
+      case NATIVE ->
+          (i.op() == Op.ADD || i.op() == Op.BINARY)
+              && Set.of("+", "-", "*", "/", "%").contains(i.data())
+              && !nativeBinary(pc, st);
+      case EXIT -> false;
+    };
+  }
+
+  private static int copy(int s) {
+    return (s & INIT) != 0 ? (s & ~INIT) | O : s;
+  }
+
+  private static int target(Instruction i) {
+    return (Integer) i.data();
+  }
+
+  private interface Edge {
+    void to(int pc, int[] state);
+  }
+
+  /** The state after the instruction on its fallthrough path, or null if it never falls through. */
+  private int[] after(int pc, int[] st) {
+    int[][] result = new int[1][];
+    flow(
+        pc,
+        st,
+        (to, s) -> {
+          if (to == pc + 1 && result[0] == null) result[0] = s;
+        });
+    return result[0];
+  }
+
+  private void flow(int pc, int[] st, Edge edge) {
+    var i = ops.get(pc);
+    int a = i.left(), b = i.right(), d = i.dest();
+    int[] out = st.clone();
+    switch (handle(pc, st)) {
+      case EXIT -> {
+        return;
+      }
+      case HELPER -> {
+        writes(pc).stream().forEach(r -> out[r] = O);
+        if (speculated(pc, st)) out[d] = D;
+        if (i.op() == Op.THROW) return;
+        edge.to(pc + 1, out);
+        if (i.op() == Op.NEXT) edge.to(target(i), out);
+        return;
+      }
+      case NATIVE -> {}
+    }
+    switch (i.op()) {
+      case LOCALS -> {
+        if (b != 0) for (int r = d; r < b; r++) out[r] = U;
+      }
+      case RESET_LOCALS -> {
+        for (int r = a; r < b; r++) out[r] = E;
+      }
+      case VALUE -> out[d] = i.data() instanceof Double ? D : i.data() == Engine.UNDEFINED ? U : O;
+      case MOVE -> out[d] = copy(st[a]);
+      case READ_LOCAL -> {
+        int v = st[a] == E ? 0 : st[a] & ~E;
+        if (v == 0) return;
+        out[d] = copy(v);
+      }
+      case WRITE_LOCAL -> {
+        if (b != 0 || st[d] == E) return;
+        out[d] = copy(st[a]);
+      }
+      case ADD, LESS, BINARY -> {
+        if (nativeBinary(pc, st)) out[d] = ARITHMETIC.contains(i.data()) ? D : B;
+        else out[d] = speculated(pc, st) ? D : O;
+      }
+      case UPDATE -> {
+        out[b] = D;
+        out[d] = D;
+      }
+      case UNARY -> out[d] = "!".equals(i.data()) ? B : D;
+      case TRUE, FALSE, PRESENT -> {
+        edge.to(pc + 1, out);
+        edge.to(target(i), out);
+        return;
+      }
+      case OPTIONAL -> {
+        edge.to(pc + 1, out);
+        int[] jump = out.clone();
+        jump[d] = O;
+        edge.to(target(i), jump);
+        return;
+      }
+      case JUMP, EXIT_LOOP -> {
+        edge.to(target(i), out);
+        return;
+      }
+      case RETURN -> {
+        return;
+      }
+      case SAVE_ENV -> out[d] = O;
+      default -> {}
+    }
+    edge.to(pc + 1, out);
+  }
+
+  private void analyze() {
+    in = new int[n + 1][];
+    int[] initial = new int[registers];
+    Arrays.fill(initial, INIT);
+    // A call fills the registers after the parameters (and arguments object) with EMPTY.
+    if (base >= 0) {
+      int locals = base + code.params().size() + (code.usesArguments() ? 1 : 0);
+      for (int r = locals; r < registers; r++) initial[r] = E;
+    }
+    for (int k = 0; k < 64 && base >= 0 && base + k < registers; k++)
+      if ((params & (1L << k)) != 0) initial[base + k] = D;
+    in[0] = initial;
+    ArrayDeque<Integer> work = new ArrayDeque<>();
+    BitSet queued = new BitSet();
+    work.add(0);
+    queued.set(0);
+    while (!work.isEmpty()) {
+      int pc = work.poll();
+      queued.clear(pc);
+      if (pc == n) continue;
+      flow(
+          pc,
+          in[pc],
+          (to, s) -> {
+            boolean changed;
+            if (in[to] == null) {
+              in[to] = s.clone();
+              changed = true;
+            } else {
+              changed = false;
+              for (int r = 0; r < registers; r++) {
+                int merged = in[to][r] | s[r];
+                if (merged != in[to][r]) {
+                  in[to][r] = merged;
+                  changed = true;
+                }
+              }
+            }
+            if (changed && !queued.get(to)) {
+              queued.set(to);
+              work.add(to);
+            }
+          });
+    }
+    handling = new Handling[n];
+    for (int pc = 0; pc < n; pc++) if (in[pc] != null) handling[pc] = handle(pc, in[pc]);
+    liveness();
+
+    // Entries: the start, after each call that may push a frame, and each loop header.
+    entries.set(0);
+    for (int pc = 0; pc < n; pc++) {
+      if (in[pc] == null) continue;
+      var i = ops.get(pc);
+      if (handling[pc] == Handling.HELPER && CHILD.contains(i.op()) && in[pc + 1] != null)
+        entries.set(pc + 1);
+      if (handling[pc] == Handling.NATIVE
+          && switch (i.op()) {
+            case JUMP, TRUE, FALSE, OPTIONAL, PRESENT, EXIT_LOOP -> true;
+            default -> false;
+          }
+          && target(i) <= pc
+          && in[target(i)] != null) entries.set(target(i));
+    }
+    entries.clear(n);
+
+    // Storage: a register is unboxed if every value it holds is a number (or boolean) or a
+    // constant the code can rematerialize, and wherever the frame needs it the state is exact.
+    int[] union = new int[registers];
+    for (int pc = 0; pc <= n; pc++)
+      if (in[pc] != null) for (int r = 0; r < registers; r++) union[r] |= in[pc][r];
+    storage = new byte[registers];
+    for (int r = 0; r < registers; r++) {
+      if ((union[r] & ~(INIT | D | E | U)) == 0 && (union[r] & D) != 0) storage[r] = D;
+      else if ((union[r] & ~(INIT | B | E | U)) == 0 && (union[r] & B) != 0) storage[r] = B;
+    }
+    visitFrameUses(
+        (r, s) -> {
+          if (storage[r] != 0 && Integer.bitCount(s) > 1) storage[r] = 0;
+        });
+    slot = new int[registers];
+    int next = 3;
+    for (int r = 0; r < registers; r++) {
+      if (storage[r] == 0) continue;
+      slot[r] = next;
+      next += storage[r] == D ? 2 : 1;
+    }
+    tempD = next;
+    tempO = next + 2;
+
+    starts.set(0);
+    entries.stream().forEach(starts::set);
+    for (int pc = 0; pc < n; pc++) {
+      if (in[pc] == null) continue;
+      var i = ops.get(pc);
+      switch (handling[pc]) {
+        case HELPER, EXIT -> {
+          starts.set(pc);
+          starts.set(pc + 1);
+        }
+        case NATIVE -> {
+          switch (i.op()) {
+            case JUMP, TRUE, FALSE, OPTIONAL, PRESENT, EXIT_LOOP -> {
+              starts.set(target(i));
+              starts.set(pc + 1);
+            }
+            case RETURN -> starts.set(pc + 1);
+            default -> {
+              if (impure(pc)) starts.set(pc + 1);
+            }
+          }
+        }
+      }
+    }
+  }
+
+  private BitSet[] live;
+
+  // Registers that baseline or optimized code may read before writing them. Only these need a
+  // value in the frame when control leaves, and only these are reloaded on entry.
+  private void liveness() {
+    live = new BitSet[n + 1];
+    List<List<Integer>> successors = new ArrayList<>();
+    for (int pc = 0; pc < n; pc++) {
+      List<Integer> next = new ArrayList<>();
+      if (in[pc] != null) flow(pc, in[pc], (to, s) -> next.add(to));
+      successors.add(next);
+      live[pc] = new BitSet();
+    }
+    live[n] = new BitSet();
+    boolean changed = true;
+    while (changed) {
+      changed = false;
+      for (int pc = n - 1; pc >= 0; pc--) {
+        if (in[pc] == null) continue;
+        BitSet result = new BitSet();
+        for (int to : successors.get(pc)) result.or(live[to]);
+        transferLive(pc, result);
+        if (!result.equals(live[pc])) {
+          live[pc] = result;
+          changed = true;
+        }
+      }
+    }
+  }
+
+  private void transferLive(int pc, BitSet set) {
+    var i = ops.get(pc);
+    int a = i.left(), b = i.right(), d = i.dest();
+    switch (handling[pc]) {
+      case EXIT -> set.set(0, registers);
+      case HELPER -> set.or(reads(pc));
+      case NATIVE -> {
+        switch (i.op()) {
+          case LOCALS -> {
+            if (b != 0) set.clear(d, b);
+          }
+          case RESET_LOCALS -> set.clear(a, b);
+          case VALUE, SAVE_ENV -> set.clear(d);
+          case MOVE, READ_LOCAL -> {
+            set.clear(d);
+            set.set(a);
+          }
+          case WRITE_LOCAL -> {
+            set.set(a);
+            set.set(d);
+          }
+          case ADD, LESS, BINARY -> {
+            set.clear(d);
+            set.set(a);
+            set.set(b);
+          }
+          case UPDATE -> {
+            set.clear(d);
+            set.clear(b);
+            set.set(a);
+          }
+          case UNARY -> {
+            set.clear(d);
+            set.set(a);
+          }
+          case TRUE, FALSE, OPTIONAL, PRESENT, RETURN, EXIT_LOOP -> set.set(a);
+          default -> {}
+        }
+      }
+    }
+  }
+
+  private static BitSet minus(BitSet set, BitSet removed) {
+    var result = (BitSet) set.clone();
+    result.andNot(removed);
+    return result;
+  }
+
+  private static BitSet minus(BitSet set, int removed) {
+    var result = (BitSet) set.clone();
+    result.clear(removed);
+    return result;
+  }
+
+  private interface Use {
+    void at(int register, int state);
+  }
+
+  // Every point where a register's value must be in the frame or loaded in boxed form.
+  private void visitFrameUses(Use use) {
+    for (int pc = 0; pc < n; pc++) {
+      int[] st = in[pc];
+      if (st == null) continue;
+      var i = ops.get(pc);
+      int a = i.left(), d = i.dest();
+      switch (handling[pc]) {
+        case EXIT -> live[pc].stream().forEach(r -> use.at(r, st[r]));
+        case HELPER -> {
+          reads(pc).stream().forEach(r -> use.at(r, st[r]));
+          int[] out = after(pc, st);
+          if (out == null) break;
+          if (CHILD.contains(i.op()))
+            minus(live[pc + 1], writes(pc)).stream().forEach(r -> use.at(r, out[r]));
+          if (speculated(pc, st)) minus(live[pc + 1], d).stream().forEach(r -> use.at(r, out[r]));
+        }
+        case NATIVE -> {
+          switch (i.op()) {
+            case MOVE, READ_LOCAL, WRITE_LOCAL -> {
+              use.at(a, st[a]);
+              if (i.op() == Op.WRITE_LOCAL && maybeEmpty(st[d])) use.at(d, st[d]);
+              int written = copy(i.op() == Op.READ_LOCAL ? st[a] & ~E : st[a]);
+              use.at(d, written);
+            }
+            case ADD, LESS, BINARY -> {
+              if (nativeBinary(pc, st)) break;
+              use.at(a, st[a]);
+              use.at(i.right(), st[i.right()]);
+              if (speculated(pc, st)) {
+                int[] out = after(pc, st);
+                minus(live[pc + 1], d).stream().forEach(r -> use.at(r, out[r]));
+              }
+            }
+            case UNARY, TRUE, FALSE -> {
+              if (st[a] != D && st[a] != B) use.at(a, st[a]);
+            }
+            case OPTIONAL, PRESENT, RETURN, EXIT_LOOP -> use.at(a, st[a]);
+            default -> {}
+          }
+        }
+      }
+    }
+    entries.stream().forEach(p -> live[p].stream().forEach(r -> use.at(r, in[p][r])));
+  }
+
+  // A register untouched since entry may hold the EMPTY marker of an uninitialized binding.
+  private static boolean maybeEmpty(int s) {
+    return (s & (E | INIT)) != 0;
+  }
+
+  // Instructions that may throw or run guest code end their charged block.
+  private boolean impure(int pc) {
+    var i = ops.get(pc);
+    int[] st = in[pc];
+    return switch (i.op()) {
+      case READ_LOCAL -> maybeEmpty(st[i.left()]);
+      case WRITE_LOCAL -> i.right() != 0 || maybeEmpty(st[i.dest()]);
+      case ADD, LESS, BINARY -> !nativeBinary(pc, st);
+      default -> false;
+    };
+  }
+
+  // ---------------------------------------------------------------- emission
+
+  private byte[] generate() {
+    byte[] bytes;
+    try {
+      bytes =
+          ClassFile.of()
+              .build(
+                  OPTIMIZED,
+                  c -> c.withMethodBody(ENTRY_NAME, ENTRY, ClassFile.ACC_STATIC, this::emit));
+    } catch (IllegalArgumentException e) {
+      // The JVM's own 64 KiB method limit.
+      throw new TooLarge();
+    }
+    var method = ClassFile.of().parse(bytes).methods().getFirst();
+    // HotSpot does not JIT very large methods, which would be slower than baseline chunks.
+    if (((CodeAttribute) method.code().orElseThrow()).codeLength() > MAX_CODE) throw new TooLarge();
+    return bytes;
+  }
+
+  static final class TooLarge extends RuntimeException {
+    TooLarge() {
+      super(null, null, false, false);
+    }
+  }
+
+  private Label[] labels;
+  private CodeBuilder out;
+
+  private void emit(CodeBuilder out) {
+    this.out = out;
+    labels = new Label[n + 1];
+    Arrays.setAll(labels, k -> out.newLabel());
+    out.aload(1).getfield(FRAME, "regs", CD_Object.arrayType()).astore(2);
+    for (int r = 0; r < registers; r++) {
+      if (storage[r] == D) out.dconst_0().dstore(slot[r]);
+      else if (storage[r] == B) out.iconst_0().istore(slot[r]);
+    }
+    Label refuse = out.newLabel();
+    List<SwitchCase> cases = new ArrayList<>();
+    Map<Integer, Label> resumes = new TreeMap<>();
+    entries.stream()
+        .forEach(
+            p -> {
+              Label l = out.newLabel();
+              resumes.put(p, l);
+              cases.add(SwitchCase.of(p, l));
+            });
+    out.aload(1).getfield(FRAME, "pc", CD_int).lookupswitch(refuse, cases);
+    out.labelBinding(refuse).iconst_0().ireturn();
+    resumes.forEach(
+        (p, l) -> {
+          out.labelBinding(l);
+          resume(p);
+          out.goto_(labels[p]);
+        });
+    for (int pc = 0; pc < n; pc++) {
+      out.labelBinding(labels[pc]);
+      if (in[pc] == null) continue;
+      if (handling[pc] == Handling.NATIVE && starts.get(pc)) {
+        int end = starts.nextSetBit(pc + 1);
+        if (end < 0 || end > n) end = n;
+        out.aload(0).aload(1).loadConstant(pc).loadConstant(end - pc);
+        CHARGE_BLOCK.emit(out);
+      }
+      switch (handling[pc]) {
+        case EXIT -> {
+          spillAll(in[pc], live[pc]);
+          out.aload(0).aload(1).loadConstant(pc);
+          EXIT.emit(out).iconst_1().ireturn();
+        }
+        case HELPER -> helper(pc);
+        case NATIVE -> nativeOp(pc);
+      }
+    }
+    out.labelBinding(labels[n]);
+    out.aload(1);
+    FINISH.emit(out).iconst_1().ireturn();
+  }
+
+  private int site(int p, int r) {
+    if (p == 0 && base >= 0 && r >= base && r < base + 64 && (params & (1L << (r - base))) != 0)
+      return -1 - (r - base);
+    if (p > 0 && spec.get(p - 1) && ops.get(p - 1).dest() == r) return p - 1;
+    return Integer.MIN_VALUE;
+  }
+
+  // The frame holds every register on entry. Check what the code assumes and unbox.
+  private void resume(int p) {
+    for (int r = live[p].nextSetBit(0); r >= 0; r = live[p].nextSetBit(r + 1)) {
+      int s = in[p][r];
+      if (s != D && s != B) continue;
+      Label ok = out.newLabel();
+      ClassDesc type = s == D ? CD_Double : CD_Boolean;
+      out.aload(2).loadConstant(r).aaload().instanceOf(type).ifne(ok);
+      out.aload(0).aload(1).loadConstant(p).loadConstant(site(p, r));
+      DEOPTIMIZE.emit(out).iconst_1().ireturn();
+      out.labelBinding(ok);
+      if (storage[r] == D)
+        out.aload(2)
+            .loadConstant(r)
+            .aaload()
+            .checkcast(CD_Double)
+            .invokevirtual(CD_Double, "doubleValue", MethodTypeDesc.of(CD_double))
+            .dstore(slot[r]);
+      else if (storage[r] == B)
+        out.aload(2)
+            .loadConstant(r)
+            .aaload()
+            .checkcast(CD_Boolean)
+            .invokevirtual(CD_Boolean, "booleanValue", MethodTypeDesc.of(CD_boolean))
+            .istore(slot[r]);
+    }
+  }
+
+  private void spill(int r, int s) {
+    if (storage[r] == 0 || s == INIT || s == 0) return;
+    if (Integer.bitCount(s) != 1) throw new AssertionError("Inexact state");
+    out.aload(2).loadConstant(r);
+    constantOrLocal(r, s);
+    out.aastore();
+  }
+
+  private void spillAll(int[] st, BitSet registers) {
+    registers.stream().forEach(r -> spill(r, st[r]));
+  }
+
+  // Push the boxed value of an unboxed register in an exact state.
+  private void constantOrLocal(int r, int s) {
+    switch (s) {
+      case D -> BOX.emit(out.dload(slot[r]));
+      case B ->
+          out.iload(slot[r])
+              .invokestatic(CD_Boolean, "valueOf", MethodTypeDesc.of(CD_Boolean, CD_boolean));
+      case E -> out.getstatic(SUPPORT, "EMPTY", CD_Object);
+      case U -> out.getstatic(SUPPORT, "UNDEFINED_VALUE", CD_Object);
+      case INIT -> out.aload(2).loadConstant(r).aaload();
+      default -> throw new AssertionError("Inexact state");
+    }
+  }
+
+  private void loadObject(int r, int s) {
+    if (storage[r] == 0) out.aload(2).loadConstant(r).aaload();
+    else constantOrLocal(r, s);
+  }
+
+  private void loadDouble(int r) {
+    if (storage[r] == D) out.dload(slot[r]);
+    else
+      out.aload(2)
+          .loadConstant(r)
+          .aaload()
+          .checkcast(CD_Double)
+          .invokevirtual(CD_Double, "doubleValue", MethodTypeDesc.of(CD_double));
+  }
+
+  private void loadBoolean(int r) {
+    if (storage[r] == B) out.iload(slot[r]);
+    else
+      out.aload(2)
+          .loadConstant(r)
+          .aaload()
+          .checkcast(CD_Boolean)
+          .invokevirtual(CD_Boolean, "booleanValue", MethodTypeDesc.of(CD_boolean));
+  }
+
+  private void storeObject(int r) {
+    if (storage[r] != 0) throw new AssertionError("Boxed value in unboxed register");
+    out.astore(tempO).aload(2).loadConstant(r).aload(tempO).aastore();
+  }
+
+  private void storeDouble(int r) {
+    if (storage[r] == D) out.dstore(slot[r]);
+    else if (storage[r] == 0) {
+      BOX.emit(out);
+      storeObject(r);
+    } else throw new AssertionError("Number in boolean register");
+  }
+
+  private void storeBoolean(int r) {
+    if (storage[r] == B) out.istore(slot[r]);
+    else if (storage[r] == 0) {
+      out.invokestatic(CD_Boolean, "valueOf", MethodTypeDesc.of(CD_Boolean, CD_boolean));
+      storeObject(r);
+    } else throw new AssertionError("Boolean in number register");
+  }
+
+  // Record a constant write. Unboxed registers rematerialize it when the frame needs it.
+  private void storeConstant(int r, int s) {
+    if (storage[r] != 0) return;
+    out.aload(2).loadConstant(r);
+    constantOrLocal(r, s);
+    out.aastore();
+  }
+
+  // Copy a register in any exact or boxed state.
+  private void copy(int from, int to, int s) {
+    int v = copy(s);
+    if (storage[to] != 0 && (v == E || v == U)) return;
+    if (storage[to] == D) {
+      loadDouble(from);
+      out.dstore(slot[to]);
+    } else if (storage[to] == B) {
+      loadBoolean(from);
+      out.istore(slot[to]);
+    } else {
+      loadObject(from, s);
+      storeObject(to);
+    }
+  }
+
+  private void setPc(int pc) {
+    out.aload(1).loadConstant(pc).putfield(FRAME, "pc", CD_int);
+  }
+
+  private void helper(int pc) {
+    var i = ops.get(pc);
+    int[] st = in[pc];
+    reads(pc).stream().forEach(r -> spill(r, st[r]));
+    setPc(pc);
+    if (CACHES && i.op() == Op.PROPERTY)
+      out.aload(0)
+          .aload(1)
+          .invokedynamic(
+              DynamicCallSiteDesc.of(LINK, "read" + pc, MethodTypeDesc.of(CD_void, REALM, FRAME)));
+    else if (i.op() == Op.CALL) CALL_OPTIMIZED.emit(out.aload(0).aload(1));
+    else out.aload(0).aload(1).invokevirtual(REALM, operation(i.op()), BytecodeLinkage.OP);
+    if (i.op() == Op.THROW) {
+      out.iconst_1().ireturn();
+      return;
+    }
+    int[] after = after(pc, st);
+    if (CHILD.contains(i.op())) {
+      Label run = out.newLabel();
+      HAS_CHILD.emit(out.aload(1)).ifeq(run);
+      spillAll(after, minus(live[pc + 1], writes(pc)));
+      out.iconst_1().ireturn();
+      out.labelBinding(run);
+    }
+    if (i.op() == Op.NEXT)
+      out.aload(1).getfield(FRAME, "pc", CD_int).loadConstant(pc + 1).if_icmpne(labels[target(i)]);
+    if (speculated(pc, st)) {
+      int d = i.dest();
+      Label ok = out.newLabel();
+      out.aload(2).loadConstant(d).aaload().instanceOf(CD_Double).ifne(ok);
+      spillAll(after, minus(live[pc + 1], d));
+      out.aload(0).aload(1).loadConstant(pc + 1).loadConstant(pc);
+      DEOPTIMIZE.emit(out).iconst_1().ireturn();
+      out.labelBinding(ok);
+      if (storage[d] == D)
+        out.aload(2)
+            .loadConstant(d)
+            .aaload()
+            .checkcast(CD_Double)
+            .invokevirtual(CD_Double, "doubleValue", MethodTypeDesc.of(CD_double))
+            .dstore(slot[d]);
+    }
+  }
+
+  private void nativeOp(int pc) {
+    var i = ops.get(pc);
+    int[] st = in[pc];
+    int a = i.left(), b = i.right(), d = i.dest();
+    if (impure(pc)) setPc(pc + 1);
+    switch (i.op()) {
+      case LOCALS -> {
+        if (b != 0) for (int r = d; r < b; r++) storeConstant(r, U);
+      }
+      case RESET_LOCALS -> {
+        for (int r = a; r < b; r++) storeConstant(r, E);
+      }
+      case VALUE -> {
+        switch (i.data()) {
+          case Double x -> {
+            out.loadConstant(x);
+            storeDouble(d);
+          }
+          case String s -> {
+            out.ldc(s);
+            storeObject(d);
+          }
+          case Boolean x -> {
+            out.getstatic(CD_Boolean, x ? "TRUE" : "FALSE", CD_Boolean);
+            storeObject(d);
+          }
+          case null -> {
+            out.aconst_null();
+            storeObject(d);
+          }
+          default -> storeConstant(d, U);
+        }
+      }
+      case MOVE -> copy(a, d, st[a]);
+      case READ_LOCAL -> {
+        if (maybeEmpty(st[a])) {
+          Label ok = out.newLabel();
+          loadObject(a, st[a]);
+          out.getstatic(SUPPORT, "EMPTY", CD_Object).if_acmpne(ok).ldc(String.valueOf(i.data()));
+          UNINITIALIZED.emit(out);
+          out.labelBinding(ok);
+          if (st[a] == E) {
+            out.iconst_1().ireturn();
+            return;
+          }
+        }
+        copy(a, d, st[a] & ~E);
+      }
+      case WRITE_LOCAL -> {
+        if (maybeEmpty(st[d])) {
+          Label ok = out.newLabel();
+          loadObject(d, st[d]);
+          out.getstatic(SUPPORT, "EMPTY", CD_Object).if_acmpne(ok).ldc(String.valueOf(i.data()));
+          UNINITIALIZED.emit(out);
+          out.labelBinding(ok);
+        }
+        if (b != 0 || st[d] == E) {
+          out.ldc(String.valueOf(i.data()));
+          CONSTANT.emit(out).iconst_1().ireturn();
+          return;
+        }
+        copy(a, d, st[a]);
+      }
+      case ADD, LESS, BINARY -> binary(pc);
+      case UPDATE -> {
+        loadDouble(a);
+        out.dup2().dstore(tempD);
+        storeDouble(b);
+        out.dload(tempD).dconst_1();
+        if ("++".equals(i.data())) out.dadd();
+        else out.dsub();
+        storeDouble(d);
+      }
+      case UNARY -> {
+        if ("-".equals(i.data())) {
+          loadDouble(a);
+          out.dneg();
+          storeDouble(d);
+        } else {
+          truth(a, st[a]);
+          out.iconst_1().ixor();
+          storeBoolean(d);
+        }
+      }
+      case TRUE, FALSE -> {
+        truth(a, st[a]);
+        if (i.op() == Op.TRUE) out.ifne(labels[target(i)]);
+        else out.ifeq(labels[target(i)]);
+      }
+      case JUMP -> out.goto_(labels[target(i)]);
+      case OPTIONAL, PRESENT -> {
+        Label nullish = out.newLabel();
+        loadObject(a, st[a]);
+        out.astore(tempO).aload(tempO).ifnull(nullish);
+        out.aload(tempO).getstatic(SUPPORT, "UNDEFINED_VALUE", CD_Object).if_acmpeq(nullish);
+        if (i.op() == Op.OPTIONAL) {
+          out.goto_(labels[pc + 1]).labelBinding(nullish);
+          if (b == 1) out.getstatic(CD_Boolean, "TRUE", CD_Boolean);
+          else out.getstatic(SUPPORT, "UNDEFINED_VALUE", CD_Object);
+          storeObject(d);
+          out.goto_(labels[target(i)]);
+        } else out.goto_(labels[target(i)]).labelBinding(nullish);
+      }
+      case RETURN -> {
+        out.aload(1);
+        loadObject(a, st[a]);
+        COMPLETE.emit(out).iconst_1().ireturn();
+      }
+      case SAVE_ENV -> {
+        out.aload(1);
+        ENVIRONMENT.emit(out);
+        storeObject(d);
+      }
+      case LEAVE -> LEAVE_SCOPE.emit(out.aload(1));
+      case ENTER -> {}
+      case EXIT_LOOP -> {
+        out.aload(1);
+        loadObject(a, st[a]);
+        EXIT_SCOPE.emit(out).goto_(labels[target(i)]);
+      }
+      default -> throw new AssertionError(i);
+    }
+  }
+
+  // Leave 1 on the stack if the register's value is truthy.
+  private void truth(int r, int s) {
+    if (s == B) loadBoolean(r);
+    else if (s == D) {
+      loadDouble(r);
+      TRUTH_NUMBER.emit(out);
+    } else {
+      loadObject(r, s);
+      TRUTH.emit(out);
+    }
+  }
+
+  private void binary(int pc) {
+    var i = ops.get(pc);
+    int[] st = in[pc];
+    int a = i.left(), b = i.right(), d = i.dest();
+    String op = (String) i.data();
+    if (nativeBinary(pc, st)) {
+      loadDouble(a);
+      loadDouble(b);
+      if (COMPARISON.contains(op)) {
+        Opcode branch =
+            switch (op) {
+              case "<" -> {
+                out.dcmpg();
+                yield Opcode.IFLT;
+              }
+              case "<=" -> {
+                out.dcmpg();
+                yield Opcode.IFLE;
+              }
+              case ">" -> {
+                out.dcmpl();
+                yield Opcode.IFGT;
+              }
+              case ">=" -> {
+                out.dcmpl();
+                yield Opcode.IFGE;
+              }
+              case "==", "===" -> {
+                out.dcmpl();
+                yield Opcode.IFEQ;
+              }
+              default -> {
+                out.dcmpl();
+                yield Opcode.IFNE;
+              }
+            };
+        out.ifThenElse(branch, t -> t.iconst_1(), f -> f.iconst_0());
+        storeBoolean(d);
+        return;
+      }
+      switch (op) {
+        case "+" -> out.dadd();
+        case "-" -> out.dsub();
+        case "*" -> out.dmul();
+        case "/" -> out.ddiv();
+        case "%" -> out.drem();
+        default -> {
+          Target target =
+              switch (op) {
+                case "**" -> POW;
+                case "&" -> AND;
+                case "|" -> OR;
+                case "^" -> XOR;
+                case "<<" -> SHL;
+                case ">>" -> SAR;
+                default -> SHR;
+              };
+          target.emit(out);
+        }
+      }
+      storeDouble(d);
+      return;
+    }
+    loadObject(a, st[a]);
+    loadObject(b, st[b]);
+    switch (i.op()) {
+      case ADD -> ADD_VALUES.emit(out);
+      case LESS -> LESS_VALUES.emit(out);
+      default -> {
+        out.ldc(op);
+        BINARY_VALUES.emit(out);
+      }
+    }
+    if (!speculated(pc, st)) {
+      storeObject(d);
+      return;
+    }
+    Label ok = out.newLabel();
+    out.astore(tempO).aload(tempO).instanceOf(CD_Double).ifne(ok);
+    out.aload(2).loadConstant(d).aload(tempO).aastore();
+    spillAll(after(pc, st), minus(live[pc + 1], d));
+    out.aload(0).aload(1).loadConstant(pc + 1).loadConstant(pc);
+    DEOPTIMIZE.emit(out).iconst_1().ireturn();
+    out.labelBinding(ok);
+    out.aload(tempO)
+        .checkcast(CD_Double)
+        .invokevirtual(CD_Double, "doubleValue", MethodTypeDesc.of(CD_double));
+    storeDouble(d);
+  }
+}

@@ -1,0 +1,113 @@
+package ie.gaus.rocksteady.internal.runtime;
+
+import static ie.gaus.rocksteady.Engine.UNDEFINED;
+
+/**
+ * Operations called by optimized code. Each one has exactly the semantics of the matching baseline
+ * operation, minus instruction decoding and register traffic.
+ */
+public final class TierSupport {
+  private TierSupport() {}
+
+  public static final Object EMPTY = Values.EMPTY;
+  public static final Object UNDEFINED_VALUE = UNDEFINED;
+
+  public static Double box(double value) {
+    return Values.boxedNumber(value);
+  }
+
+  public static Object add(Object x, Object y) {
+    if (x instanceof Double a && y instanceof Double b) return Values.boxedNumber(a + b);
+    return Values.binary("+", x, y);
+  }
+
+  public static Object less(Object x, Object y) {
+    if (x instanceof Double a && y instanceof Double b) return a < b;
+    return Values.binary("<", x, y);
+  }
+
+  public static Object binary(Object x, Object y, String op) {
+    return Values.binary(op, x, y);
+  }
+
+  public static boolean truth(Object value) {
+    return Values.truth(value);
+  }
+
+  public static boolean truth(double value) {
+    return value != 0 && value == value;
+  }
+
+  public static double and(double x, double y) {
+    return RuntimeRealm.int32(x) & RuntimeRealm.int32(y);
+  }
+
+  public static double or(double x, double y) {
+    return RuntimeRealm.int32(x) | RuntimeRealm.int32(y);
+  }
+
+  public static double xor(double x, double y) {
+    return RuntimeRealm.int32(x) ^ RuntimeRealm.int32(y);
+  }
+
+  public static double shl(double x, double y) {
+    return RuntimeRealm.int32(x) << RuntimeRealm.int32(y);
+  }
+
+  public static double sar(double x, double y) {
+    return RuntimeRealm.int32(x) >> RuntimeRealm.int32(y);
+  }
+
+  public static double shr(double x, double y) {
+    return Integer.toUnsignedLong(RuntimeRealm.int32(x) >>> RuntimeRealm.int32(y));
+  }
+
+  public static double pow(double x, double y) {
+    return Math.pow(x, y);
+  }
+
+  public static void uninitialized(String name) {
+    throw new GuestException(
+        "ReferenceError", "Uninitialized " + name, GuestException.Origin.UNINITIALIZED);
+  }
+
+  public static void constant(String name) {
+    throw new GuestException("TypeError", "Assignment to constant " + name);
+  }
+
+  public static Object environment(Frame f) {
+    return f.env;
+  }
+
+  public static void leave(Frame f) {
+    f.env = f.env.parent;
+  }
+
+  public static void exitLoop(Frame f, Object env) {
+    f.env = (Environment) env;
+  }
+
+  // Without an active handler a return transfers straight to the caller.
+  public static void complete(Frame f, Object value) {
+    f.result = value;
+    f.pc = f.code.instructions().size();
+  }
+
+  public static void finish(Frame f) {
+    f.pc = f.code.instructions().size();
+  }
+
+  // The activation continues in baseline code. Every live register is already in the frame.
+  public static void exit(RuntimeRealm realm, Frame f, int pc) {
+    realm.exits++;
+    f.opt = null;
+    f.pc = pc;
+  }
+
+  public static void deoptimize(RuntimeRealm realm, Frame f, int pc, int site) {
+    realm.deoptimizations++;
+    f.code.methods().deoptimized(site);
+    f.opt = null;
+    f.pc = pc;
+  }
+}

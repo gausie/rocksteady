@@ -48,6 +48,7 @@ import ie.gaus.rocksteady.internal.builtins.WeakRefBuiltins;
 import ie.gaus.rocksteady.internal.bytecode.CompiledBody;
 import ie.gaus.rocksteady.internal.bytecode.DiskCodeCache;
 import ie.gaus.rocksteady.internal.bytecode.NumericCompiler;
+import ie.gaus.rocksteady.internal.bytecode.OptimizedCode;
 import ie.gaus.rocksteady.internal.compiler.Instructions.Binding;
 import ie.gaus.rocksteady.internal.compiler.Instructions.Code;
 import ie.gaus.rocksteady.internal.compiler.Instructions.Handler;
@@ -102,6 +103,7 @@ import java.util.function.*;
 public final class RuntimeRealm {
   private final ExecutionMode execution;
   public long compiledCalls, cacheHits;
+  long optimizedRuns, deoptimizations, exits;
   public final LinkedHashMap<List<String>, List<String>> shapes = new LinkedHashMap<>();
 
   public long propertyCacheHits() {
@@ -118,6 +120,9 @@ public final class RuntimeRealm {
     check();
     var counters = new LinkedHashMap<String, Long>();
     counters.put("compiledCalls", compiledCalls);
+    counters.put("optimizedRuns", optimizedRuns);
+    counters.put("deoptimizations", deoptimizations);
+    counters.put("optimizedExits", exits);
     counters.put("moduleCodeHits", moduleCodeHits());
     counters.put("propertyCacheHits", cacheHits);
     return Collections.unmodifiableMap(counters);
@@ -134,6 +139,19 @@ public final class RuntimeRealm {
 
   public void charge(int count) {
     if ((remaining -= count) < 0 || retired || Thread.currentThread().isInterrupted()) refill();
+  }
+
+  // Optimized code charges a straight run of instructions at once. If the slice would run out
+  // part way, charge one at a time so exhaustion, polls and the reported pc match baseline.
+  public void chargeBlock(Frame f, int start, int count) {
+    if (remaining >= count && !retired && !Thread.currentThread().isInterrupted()) {
+      remaining -= count;
+      return;
+    }
+    for (int k = 0; k < count; k++) {
+      f.pc = start + k;
+      charge(1);
+    }
   }
 
   // Reject a sparse snapshot that cannot possibly fit before invoking any indexed getters.
@@ -1985,6 +2003,8 @@ public final class RuntimeRealm {
     try {
       Frame f = c.idleCall;
       c.idleCall = null;
+      f.opt = optimized(c.code, f.regs);
+      f.loops = 0;
       int base = f.code.instructions().getFirst().left();
       f.regs[base] = importValue(x);
       if (f.code.params().size() == 2) f.regs[base + 1] = importValue(y);
@@ -2258,12 +2278,83 @@ public final class RuntimeRealm {
   }
 
   private Frame prepare(Frame result, Closure c) {
+    result.opt = optimized(c.code, result.regs);
     if (c.code.arrow()) {
       result.receiver = c.lexicalThis;
       result.newTarget = c.lexicalTarget;
     } else result.newTarget = UNDEFINED;
     result.callee = c;
     return result;
+  }
+
+  private OptimizedCode optimized(Code code, Object[] regs) {
+    if (execution == ExecutionMode.BASELINE) return null;
+    return code.methods().optimized(code, regs, execution == ExecutionMode.EAGER);
+  }
+
+  // Bounds the JVM stack used by optimized activations calling each other directly. Deeper
+  // calls go through the trampoline, which enforces the guest depth limit as before.
+  private static final int DIRECT_NESTING = 96;
+
+  // Run an optimized callee as a JVM call. If it pushes a frame of its own, deoptimizes or
+  // leaves the optimized code, the trampoline continues it as an ordinary child frame.
+  private void runDirect(Frame f, Frame called, int dest) {
+    called.caller = f;
+    called.depth = f.depth + 1;
+    called.nesting = f.nesting + 1;
+    called.program = CompiledBody.baseline(called.code);
+    if (trace != null) trace.active = called;
+    if (called.opt.run(this, called)) optimizedRuns++;
+    else called.opt = null;
+    if (called.child != null || called.pc != called.code.instructions().size()) {
+      f.child = called;
+      return;
+    }
+    tick();
+    if (trace != null) trace.active = f;
+    if (dest != Frame.DISCARD) f.regs[dest] = called.result;
+  }
+
+  // Optimized code calls a plain closure without the generic dispatch in invoke. Every other
+  // callee, and any closure the numeric tier may still take, goes through the usual path.
+  @SuppressWarnings("unchecked")
+  public void callOptimized(Frame f) {
+    var i = f.code.instructions().get(f.pc);
+    Object[] r = f.regs;
+    if (r[i.left()] instanceof Closure c
+        && c.owner == this
+        && c.attempted
+        && c.compiled == null
+        && !c.classConstructor
+        && shadowPrototype == null
+        && f.nesting < DIRECT_NESTING
+        && f.depth < 4096
+        && !f.program.tailCall(f.pc)) {
+      Code code = c.code;
+      var first = code.instructions().getFirst();
+      var indices = (List<Integer>) i.data();
+      boolean plain =
+          first.op() == Op.LOCALS && !code.usesArguments() && !code.async() && !code.generator();
+      for (int k = 0; plain && k < indices.size(); k++)
+        if (r[indices.get(k)] instanceof Spread) plain = false;
+      if (plain) {
+        next(f);
+        Frame called = new Frame(code, c.outer, i.dest());
+        int base = first.left(), arity = code.params().size();
+        Arrays.fill(called.regs, base + arity, called.regs.length, EMPTY);
+        for (int k = 0; k < arity; k++)
+          called.regs[base + k] = k < indices.size() ? r[indices.get(k)] : UNDEFINED;
+        prepare(called, c);
+        if (i.right() >= 0 && !code.arrow()) called.receiver = r[i.right()];
+        if (called.opt != null) runDirect(f, called, i.dest());
+        else {
+          called.caller = f;
+          f.child = called;
+        }
+        return;
+      }
+    }
+    opEVAL(f);
   }
 
   public boolean unwind(Frame f, Object returned, GuestException error) {
@@ -3383,6 +3474,11 @@ public final class RuntimeRealm {
       if (b >= 0 && !called.code.arrow()) called.receiver = r[b];
       if (called.code.async()) r[d] = boundary(() -> start(called));
       else if (called.code.generator()) r[d] = GeneratorBuiltins.generator(this, called);
+      else if (called.opt != null
+          && i.op() == Op.CALL
+          && f.nesting < DIRECT_NESTING
+          && f.depth < 4096
+          && !f.program.tailCall(f.pc - 1)) runDirect(f, called, d);
       else {
         called.caller = f;
         f.child = called;
@@ -3622,6 +3718,15 @@ public final class RuntimeRealm {
         };
   }
 
+  // A loop in code still running in baseline, either because it had not been compiled when the
+  // activation began or because it left optimized code. Enter optimized code at the loop header.
+  private void backEdge(Frame f) {
+    if (f.active != null || f.yieldSlot >= 0 || ++f.loops < (f.callee == null ? 64 : 16)) return;
+    f.loops = 0;
+    var code = optimized(f.code, f.regs);
+    if (code != null && code.enters(f.pc)) f.opt = code;
+  }
+
   private static boolean canTailCall(Frame f) {
     if (f.constructing || !f.program.tailCall(f.pc - 1)) return false;
     for (ActiveTry t = f.active; t != null; t = t.parent) {
@@ -3689,16 +3794,26 @@ public final class RuntimeRealm {
         }
 
         f.depth = depth;
+        f.nesting = 0;
         if (f.program == null) f.program = CompiledBody.baseline(f.code);
-        f.program.run(this, f);
+        if (f.opt != null && f.active == null && f.opt.run(this, f)) optimizedRuns++;
+        else {
+          f.opt = null;
+          int from = f.pc;
+          f.program.run(this, f);
+          if (f.pc <= from && f.child == null && execution != ExecutionMode.BASELINE) backEdge(f);
+        }
         if (f.yieldSlot >= 0) return f.regs[f.suspension().left()];
-        if (f.child != null) {
-          top = f.child;
+        // Optimized callers that ran callees directly may hand over a chain of suspended frames.
+        while (f.child != null) {
+          Frame next = f.child;
           f.child = null;
           if (canTailCall(f)) {
-            top.caller = f.caller;
-            top.dest = f.dest;
+            next.caller = f.caller;
+            next.dest = f.dest;
           } else depth++;
+          f = next;
+          top = next;
         }
 
       } catch (GuestException | HostAbort e) {

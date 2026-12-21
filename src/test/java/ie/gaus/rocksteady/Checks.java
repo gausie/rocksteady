@@ -1033,6 +1033,7 @@ public class Checks {
     fileChecks();
     typedCalls();
     SpecializationChecks.run();
+    OptimizedChecks.run();
     // Exercise a jump spanning several generated methods in both directions.
     eq(200d, eval("let total=0;while(total<200){" + "total=total+1;".repeat(100) + "}total;"));
     var eager = Realm.builder().budget(1000).execution(ExecutionMode.EAGER).build();

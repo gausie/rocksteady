@@ -570,7 +570,9 @@ public final class Realm {
   /// Returns engine counters, for diagnostics and tests of an embedding. The keys and their meaning
   /// are not part of the API and may change in any release.
   ///
-  /// Currently: `compiledCalls` counts calls that ran specialized numeric code, `moduleCodeHits`
+  /// Currently: `compiledCalls` counts calls that ran specialized numeric code, `optimizedRuns`
+  /// counts entries into optimized code, `deoptimizations` counts failed type guards,
+  /// `optimizedExits` counts handovers to baseline at an unsupported instruction, `moduleCodeHits`
   /// counts module loads that reused compiled code instead of compiling, and `propertyCacheHits`
   /// counts property reads served by inline caches.
   ///
