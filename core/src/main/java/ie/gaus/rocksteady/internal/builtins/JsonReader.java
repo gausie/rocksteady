@@ -2,7 +2,6 @@ package ie.gaus.rocksteady.internal.builtins;
 
 import ie.gaus.rocksteady.internal.runtime.GuestException;
 import java.util.*;
-import java.util.regex.*;
 
 /** One JSON grammar for guest objects and host data. The caller chooses storage and limits. */
 abstract class JsonReader<C> {
@@ -14,8 +13,6 @@ abstract class JsonReader<C> {
     return new GuestException("RangeError", "JSON size or depth limit");
   }
 
-  private static final Pattern NUMBER =
-      Pattern.compile("-?(?:0|[1-9][0-9]*+)(?:[.][0-9]++)?(?:[Ee][+-]?[0-9]++)?");
   final String text;
   int pos;
 
@@ -43,6 +40,16 @@ abstract class JsonReader<C> {
 
   private String quoted() {
     if (!take('"')) throw syntax();
+    // Most strings have no escapes and can be cut straight from the text.
+    for (int end = pos; end < text.length(); end++) {
+      char c = text.charAt(end);
+      if (c == '"') {
+        String plain = text.substring(pos, end);
+        pos = end + 1;
+        return plain;
+      }
+      if (c < 32 || c == 92) break;
+    }
     StringBuilder b = new StringBuilder();
     while (pos < text.length()) {
       char c = text.charAt(pos++);
@@ -72,6 +79,38 @@ abstract class JsonReader<C> {
       }
     }
     throw syntax();
+  }
+
+  private int digits() {
+    int from = pos;
+    while (pos < text.length() && text.charAt(pos) >= '0' && text.charAt(pos) <= '9') pos++;
+    return pos - from;
+  }
+
+  // -?(0|[1-9][0-9]*)(.[0-9]+)?([Ee][+-]?[0-9]+)?
+  private Double number() {
+    int start = pos;
+    boolean negative = take('-');
+    int whole = pos;
+    int count = digits();
+    if (count == 0 || count > 1 && text.charAt(whole) == '0') throw syntax();
+    boolean integer = true;
+    if (take('.')) {
+      integer = false;
+      if (digits() == 0) throw syntax();
+    }
+    if (pos < text.length() && (text.charAt(pos) == 'e' || text.charAt(pos) == 'E')) {
+      integer = false;
+      pos++;
+      if (!take('+')) take('-');
+      if (digits() == 0) throw syntax();
+    }
+    if (integer && count <= 15) {
+      long value = 0;
+      for (int i = whole; i < pos; i++) value = value * 10 + text.charAt(i) - '0';
+      return negative ? -(double) value : (double) value;
+    }
+    return Double.parseDouble(text.substring(start, pos));
   }
 
   final Object parseValue(int depth, C holder, String key, boolean save) {
@@ -114,12 +153,7 @@ abstract class JsonReader<C> {
     } else if (text.startsWith("null", pos)) {
       pos += 4;
       result = null;
-    } else {
-      Matcher m = NUMBER.matcher(text).region(pos, text.length());
-      if (!m.lookingAt()) throw syntax();
-      pos = m.end();
-      result = Double.parseDouble(m.group());
-    }
+    } else result = number();
     if (save) record(holder, key, result, start);
     return result;
   }

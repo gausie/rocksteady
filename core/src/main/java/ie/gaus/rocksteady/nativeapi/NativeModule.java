@@ -126,17 +126,28 @@ public abstract sealed class NativeModule {
         || options.putIfAbsent(arity, fn) != null) throw duplicate(name);
   }
 
-  record Overloads<F>(Map<Integer, F> options, int arity) {
+  // Overloads by argument count, also in an array so a call needs no boxing or hashing. A
+  // variable-argument registration sits alone at index zero.
+  record Overloads<F>(Map<Integer, F> options, int arity, Object[] byCount) {
     Overloads(Map<Integer, F> options) {
-      this(Map.copyOf(options), Collections.min(options.keySet()));
+      this(Map.copyOf(options), Collections.min(options.keySet()), table(options));
+    }
+
+    private static Object[] table(Map<Integer, ?> options) {
+      if (options.containsKey(-1)) return new Object[] {options.get(-1)};
+      Object[] table = new Object[Collections.max(options.keySet()) + 1];
+      options.forEach((count, fn) -> table[count] = fn);
+      return table;
     }
 
     int length() {
       return Math.max(0, arity);
     }
 
+    @SuppressWarnings("unchecked")
     F select(int count) {
-      return options.get(arity < 0 ? -1 : count);
+      if (arity < 0) return (F) byCount[0];
+      return count < byCount.length ? (F) byCount[count] : null;
     }
   }
 

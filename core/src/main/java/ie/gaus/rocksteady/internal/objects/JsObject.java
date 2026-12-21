@@ -125,7 +125,8 @@ public class JsObject {
         for (var attr : flags.entrySet())
           if (!attr.getValue().configurable()) barrier = Math.max(barrier, index(attr.getKey()));
       double limit = Math.max(size, barrier + 1);
-      properties.keySet().removeIf(k -> index(k) >= limit);
+      if (properties instanceof ArrayMap elements) elements.truncate(limit);
+      else properties.keySet().removeIf(k -> index(k) >= limit);
       if (flags != null) flags.keySet().removeIf(k -> index(k) >= limit);
       if (limit > size) {
         properties.put("length", limit);

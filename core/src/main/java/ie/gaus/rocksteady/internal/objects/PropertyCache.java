@@ -47,13 +47,12 @@ public final class PropertyCache {
 
   public record Elements(Object[] items) {
     public Map<Object, Object> instantiate(RuntimeRealm realm) {
-      Object[] values = new Object[items.length + 1];
-      values[0] = (double) items.length;
+      Object[] values = new Object[items.length];
       for (int i = 0; i < items.length; i++) {
         realm.charge(2);
-        values[i + 1] = items[i] instanceof Layout fields ? fields.instantiate(realm) : items[i];
+        values[i] = items[i] instanceof Layout fields ? fields.instantiate(realm) : items[i];
       }
-      return new Fields(new Layout(new ArrayKeys(items.length), values));
+      return new ArrayMap(values, values.length);
     }
   }
 
@@ -78,30 +77,6 @@ public final class PropertyCache {
         "".equals(name) && arity >= 0 && arity < Anonymous.layouts.length
             ? Anonymous.layouts[arity]
             : functionLayout(arity, name));
-  }
-
-  // Slot zero holds length. Generate index strings only when the array needs a map.
-  private static final class ArrayKeys extends AbstractList<String> {
-    private final int length;
-
-    ArrayKeys(int length) {
-      this.length = length;
-    }
-
-    public int size() {
-      return length + 1;
-    }
-
-    public String get(int slot) {
-      Objects.checkIndex(slot, size());
-      return slot == 0 ? "length" : Values.integerString(slot - 1);
-    }
-
-    public int indexOf(Object key) {
-      if ("length".equals(key)) return 0;
-      long index = JsObject.index(key);
-      return index < 0 || index >= length ? -1 : (int) index + 1;
-    }
   }
 
   // A simple literal starts with immutable values from its compiled body. The map
@@ -277,11 +252,12 @@ public final class PropertyCache {
           }
           if (receiver instanceof JsObject obj
               && obj.array
-              && obj.properties instanceof Fields fields
-              && fields.initial != null
-              && index < fields.initial.values.length - 1) {
+              && obj.getClass() == JsObject.class
+              && obj.properties instanceof ArrayMap elements
+              && elements.at(index) instanceof Object item
+              && plain(item)) {
             realm.next(f);
-            f.regs[i.dest()] = fields.initial.values[index + 1];
+            f.regs[i.dest()] = item;
             return;
           }
           raw = Values.integerString(index);
@@ -299,6 +275,11 @@ public final class PropertyCache {
           f.regs[i.dest()] = item;
           return;
         }
+      }
+      if (receiver instanceof String text && "length".equals(i.data()) && i.right() == 0) {
+        realm.next(f);
+        f.regs[i.dest()] = Values.boxedNumber(text.length());
+        return;
       }
       if (i.data() instanceof String key && i.right() == 0) {
         ShapedMap map = shaped(receiver);

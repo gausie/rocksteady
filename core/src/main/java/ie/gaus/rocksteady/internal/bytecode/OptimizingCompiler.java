@@ -1370,6 +1370,20 @@ final class OptimizingCompiler {
     } else END_CALL.emit(out).goto_(done);
   }
 
+  // A host function with one argument, after the direct call has declined.
+  private void hostCall(int pc, Label done) {
+    var i = ops.get(pc);
+    int[] st = in[pc];
+    int arg = (Integer) ((List<?>) i.data()).getFirst();
+    out.aload(0).aload(1);
+    loadObject(i.left(), st[i.left()]);
+    if (i.right() >= 0) loadObject(i.right(), st[i.right()]);
+    else out.getstatic(SUPPORT, "UNDEFINED_VALUE", CD_Object);
+    loadObject(arg, st[arg]);
+    out.loadConstant(pc).loadConstant(i.dest());
+    CALL_HOST.emit(out).ifne(done);
+  }
+
   private void helper(int pc) {
     var i = ops.get(pc);
     int[] st = in[pc];
@@ -1379,6 +1393,7 @@ final class OptimizingCompiler {
       done = out.newLabel();
       directCall(pc, general, done);
       out.labelBinding(general);
+      if (((List<?>) i.data()).size() == 1) hostCall(pc, done);
     }
     reads(pc).stream().forEach(r -> spill(r, st[r]));
     setPc(pc);

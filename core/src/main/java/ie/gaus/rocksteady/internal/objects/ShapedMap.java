@@ -28,6 +28,11 @@ public final class ShapedMap extends AbstractMap<Object, Object> {
 
   private static final Object[] EMPTY = new Object[0];
 
+  /** The keys in insertion order, or null once the properties live in a table. */
+  public String[] shapedKeys() {
+    return shape == null ? null : shape.keys;
+  }
+
   public Shape shape() {
     return shape;
   }

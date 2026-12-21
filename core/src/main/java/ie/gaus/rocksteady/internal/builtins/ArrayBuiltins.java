@@ -16,6 +16,7 @@ import static ie.gaus.rocksteady.internal.runtime.Values.typeOf;
 
 import ie.gaus.rocksteady.JsException;
 import ie.gaus.rocksteady.internal.binary.BinaryData;
+import ie.gaus.rocksteady.internal.objects.ArrayMap;
 import ie.gaus.rocksteady.internal.objects.JsObject;
 import ie.gaus.rocksteady.internal.objects.PropertyAccessor;
 import ie.gaus.rocksteady.internal.objects.PropertyAttributes;
@@ -173,9 +174,18 @@ public final class ArrayBuiltins {
         List<Object> values = new ArrayList<>();
         for (long k = 0; k < length; k++) {
           realm.tick();
+          Object own = RuntimeRealm.ownElement(source, k);
+          if (own != null) {
+            values.add(own);
+            continue;
+          }
           String key = Values.integerString(k);
           if (copy || source.has(key)) values.add(realm.read(source, key));
         }
+        int subtract = realm.subtractingComparator(first);
+        // The comparator runs in one activation reused for every comparison.
+        Frame[] prepared = new Frame[1];
+        int[] calls = new int[1];
         try {
           values.sort(
               (x, y) -> {
@@ -187,13 +197,28 @@ public final class ArrayBuiltins {
                       ? big.compareTo((BigInteger) y)
                       : Double.compare((Double) x, (Double) y);
                 if (first == UNDEFINED) return string(x).compareTo(string(y));
-                return (int) Math.signum(number(realm.callback(first, x, y)));
+                if (subtract != 0
+                    && x instanceof Double a
+                    && y instanceof Double b
+                    && realm.chargeComparator(first)) return (int) Math.signum(subtract * (a - b));
+                if (prepared[0] == null && ++calls[0] == 2)
+                  prepared[0] = realm.arrayCallback(first, UNDEFINED);
+                Object order =
+                    prepared[0] == null
+                        ? realm.callback(first, x, y)
+                        : realm.visitPair(prepared[0], x, y);
+                return (int) Math.signum(number(order));
               });
         } catch (IllegalArgumentException invalid) {
           throw new GuestException("TypeError", "Inconsistent comparator");
         }
         int i = 0;
-        for (Object v : values) ObjectBuiltins.assign(realm, out, Values.integerString(i++), v);
+        for (Object v : values) {
+          // Overwriting a plain element of an ordinary array is an ordinary assignment.
+          if (realm.plainArray(out) instanceof ArrayMap elements
+              && RuntimeRealm.ownElement(out, i) != null) elements.set(i++, v);
+          else ObjectBuiltins.assign(realm, out, Values.integerString(i++), v);
+        }
         while (i < length) realm.removeIndex(out, i++);
         return out;
       }
@@ -483,6 +508,13 @@ public final class ArrayBuiltins {
         };
     Object first = arg(args, 0), second = arg(args, 1);
     if (name.equals("push")) {
+      // Appending to an array without holes cannot reach a setter or a read-only property.
+      if (realm.plainArray(source) instanceof ArrayMap elements
+          && elements.packed()
+          && length == elements.count()) {
+        for (Object value : args) elements.append(value);
+        return Values.boxedNumber(elements.count());
+      }
       if (length + args.length > 9007199254740991L)
         throw new GuestException("TypeError", "Array length");
       for (Object value : args)
@@ -550,9 +582,12 @@ public final class ArrayBuiltins {
     for (long cursor = from; cursor < end; cursor++) {
       long i = backward ? length - 1 - cursor : cursor;
       realm.tick();
-      String key = Values.integerString(i);
-      if ((!visitHoles && !typed || name.equals("indexOf")) && !source.has(key)) continue;
-      Object value = realm.read(source, key);
+      Object value = RuntimeRealm.ownElement(source, i);
+      if (value == null) {
+        String key = Values.integerString(i);
+        if ((!visitHoles && !typed || name.equals("indexOf")) && !source.has(key)) continue;
+        value = realm.read(source, key);
+      }
       switch (name) {
         case "slice" -> realm.createIndex(output, i - from, value);
         case "indexOf" -> {

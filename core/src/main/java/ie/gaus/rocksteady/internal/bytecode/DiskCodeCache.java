@@ -18,6 +18,14 @@ public final class DiskCodeCache {
   private static final int LIMIT = 65536;
   private static final Set<PosixFilePermission> PRIVATE =
       PosixFilePermissions.fromString("rwx------");
+  private static final Set<OpenOption> WRITE_OPTIONS =
+      Set.of(
+          StandardOpenOption.CREATE,
+          StandardOpenOption.WRITE,
+          StandardOpenOption.TRUNCATE_EXISTING,
+          LinkOption.NOFOLLOW_LINKS);
+  private static final FileAttribute<?> FILE_PERMISSIONS =
+      PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------"));
   private final Path dir;
   private int hits, misses;
 
@@ -91,25 +99,20 @@ public final class DiskCodeCache {
     misses++;
     byte[] bytes = generate.get();
     if (bytes.length > LIMIT) return bytes;
-    try {
-      // Exclusive creation makes a concurrent name collision a skipped cache write.
-      Path tmp =
-          Files.createFile(
-              dir.resolve("write-" + System.nanoTime() + ".tmp"),
-              PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")));
-      try {
-        crc.reset();
-        crc.update(bytes);
-        try (var out = Files.newOutputStream(tmp)) {
-          out.write(ByteBuffer.allocate(8).putInt(id.length).putInt((int) crc.getValue()).array());
-          out.write(id);
-          out.write(bytes);
-        }
-        Files.move(tmp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-      } finally {
-        Files.deleteIfExists(tmp);
-      }
-    } catch (IOException ignored) {
+    // Written in place: a reader that sees a torn or interleaved entry fails the key or checksum
+    // comparison and treats it as a miss, so a rename buys nothing but start-up time.
+    crc.reset();
+    crc.update(bytes);
+    var entry =
+        ByteBuffer.allocate(header + bytes.length)
+            .putInt(id.length)
+            .putInt((int) crc.getValue())
+            .put(id)
+            .put(bytes)
+            .flip();
+    try (var out = Files.newByteChannel(file, WRITE_OPTIONS, FILE_PERMISSIONS)) {
+      while (entry.hasRemaining()) out.write(entry);
+    } catch (IOException | UnsupportedOperationException ignored) {
     }
     return bytes;
   }

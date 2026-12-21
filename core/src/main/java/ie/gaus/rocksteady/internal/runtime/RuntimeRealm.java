@@ -69,6 +69,8 @@ import ie.gaus.rocksteady.internal.modules.ModuleLoader;
 import ie.gaus.rocksteady.internal.modules.ModuleNamespace;
 import ie.gaus.rocksteady.internal.modules.ModulePaths;
 import ie.gaus.rocksteady.internal.objects.ArgumentsObject;
+import ie.gaus.rocksteady.internal.objects.ArrayMap;
+import ie.gaus.rocksteady.internal.objects.IndexWatch;
 import ie.gaus.rocksteady.internal.objects.JsObject;
 import ie.gaus.rocksteady.internal.objects.PropertyAccessor;
 import ie.gaus.rocksteady.internal.objects.PropertyAttributes;
@@ -221,7 +223,7 @@ public final class RuntimeRealm {
     }
   }
 
-  public final JsObject objectPrototype = new JsObject(this, null);
+  public final JsObject objectPrototype = new JsObject(this, null, new IndexWatch());
   private JsObject iteratorPrototype;
 
   public JsObject iterators() {
@@ -527,6 +529,56 @@ public final class RuntimeRealm {
     Object result = boundary(() -> execute(f));
     resetCall(f, base);
     return result;
+  }
+
+  public Object visitPair(Frame f, Object x, Object y) {
+    int arity = f.code.params().size();
+    int base = f.code.instructions().getFirst().left();
+    if (arity > 0) f.regs[base] = x;
+    if (arity > 1) f.regs[base + 1] = y;
+    for (int k = 2; k < arity; k++) f.regs[base + k] = UNDEFINED;
+    Object result = boundary(() -> execute(f));
+    resetCall(f, base);
+    return result;
+  }
+
+  // A comparator that only subtracts one parameter from the other, as in (a, b) => a - b.
+  // Returns 1 for a - b, -1 for b - a and 0 for anything else.
+  public int subtractingComparator(Object fn) {
+    if (execution == ExecutionMode.BASELINE
+        || !(fn instanceof Closure c)
+        || c.owner != this
+        || c.classConstructor
+        || c.code.params().size() != 2) return 0;
+    var code = c.code.instructions();
+    if (code.size() != 5
+        || code.get(0).op() != Op.LOCALS
+        || code.get(1).op() != Op.MOVE
+        || code.get(2).op() != Op.MOVE
+        || code.get(3).op() != Op.BINARY
+        || !"-".equals(code.get(3).data())
+        || code.get(4).op() != Op.RETURN) return 0;
+    int base = code.get(0).left();
+    var first = code.get(1);
+    var second = code.get(2);
+    var minus = code.get(3);
+    if (minus.left() != first.dest()
+        || minus.right() != second.dest()
+        || first.dest() == second.dest()
+        || code.get(4).left() != minus.dest()) return 0;
+    if (first.left() == base && second.left() == base + 1) return 1;
+    if (first.left() == base + 1 && second.left() == base) return -1;
+    return 0;
+  }
+
+  // Runs a subtracting comparator on two numbers without a call. The steps are those of the
+  // call it replaces, and it declines whenever the budget could run out inside that call.
+  public boolean chargeComparator(Object fn) {
+    int steps = ((Closure) fn).code.instructions().size() + 1;
+    if (remaining < steps) return false;
+    charge(steps);
+    compiledCalls++;
+    return true;
   }
 
   public Promise resolved(Object value) {
@@ -896,14 +948,14 @@ public final class RuntimeRealm {
     return functionConstructor;
   }
 
-  public final JsObject arrayPrototype = new JsObject(this, objectPrototype);
+  public final JsObject arrayPrototype = new JsObject(this, objectPrototype, new ArrayMap());
   public Builtin arrayConstructor;
 
   public JsObject array(long size) {
     if (size < 0 || size > 4294967295L)
       throw new GuestException("RangeError", "Invalid array length");
     if (arrayConstructor == null) ArrayBuiltins.arrays(this);
-    JsObject result = new JsObject(this, arrayPrototype);
+    JsObject result = new JsObject(this, arrayPrototype, new ArrayMap());
     result.array = true;
     result.properties.put("length", (double) size);
     return result;
@@ -936,7 +988,40 @@ public final class RuntimeRealm {
     return array(length);
   }
 
+  // Arrays whose elements need no lookup beyond their own storage: an ordinary extensible array
+  // with default attributes and the original prototypes, neither of which has an index.
+  public ArrayMap plainArray(Object value) {
+    return value instanceof JsObject o
+            && o.getClass() == JsObject.class
+            && o.properties instanceof ArrayMap elements
+            && o.flags == null
+            && o.extensible
+            && o.prototype == arrayPrototype
+            && arrayPrototype.prototype == objectPrototype
+            && objectPrototype.prototype == null
+            && !((ArrayMap) arrayPrototype.properties).indexed()
+            && !((IndexWatch) objectPrototype.properties).indexed()
+        ? elements
+        : null;
+  }
+
+  /** An own element that is plain data, or null if reading it needs the general path. */
+  public static Object ownElement(JsObject o, long index) {
+    return index < Integer.MAX_VALUE
+            && o.getClass() == JsObject.class
+            && o.properties instanceof ArrayMap elements
+            && elements.at((int) index) instanceof Object item
+            && !(item instanceof PropertyAccessor || item instanceof BindingCell)
+        ? item
+        : null;
+  }
+
   public void createIndex(JsObject out, long index, Object value) {
+    if (out.getClass() == JsObject.class
+        && out.properties instanceof ArrayMap elements
+        && out.flags == null
+        && out.extensible
+        && elements.appendAt(index, value)) return;
     String key = Values.integerString(index);
     if (out instanceof JsProxy proxy) {
       JsObject descriptor = new JsObject(this, objectPrototype);
@@ -2357,6 +2442,26 @@ public final class RuntimeRealm {
     opEVAL(f);
   }
 
+  // A one-argument call from optimized code to a built-in of this realm, taking the same branch
+  // as invoke with the same steps and frame position. False if the callee is anything else.
+  public boolean callHost(Frame f, Object fn, Object receiver, Object arg, int pc, int dest) {
+    if (!(fn instanceof Builtin builtin)
+        || builtin.owner != this
+        || shadowPrototype != null
+        || arg instanceof Spread) return false;
+    f.pc = pc;
+    tick();
+    f.pc = pc + 1;
+    Object result;
+    if (builtin.body instanceof NumericUnary unary && arg instanceof Double x)
+      result = unary.operation().applyAsDouble(x);
+    else if (builtin.body instanceof NativeDefinition.ModuleFunction function)
+      result = function.invokeOne(arg);
+    else result = builtin.body.apply(receiver, new Object[] {arg});
+    f.regs[dest] = result;
+    return true;
+  }
+
   // Direct calls from optimized code: enterCall builds the callee's frame, the caller passes
   // each argument, then beginCall, the callee's own code and endCall or endNumber run it. A null
   // frame from enterCall means the caller takes the general CALL path, which has not charged a
@@ -3050,11 +3155,14 @@ public final class RuntimeRealm {
       if (hit.env == f.env && hit.epoch == bindingEpoch) {
         Object value = hit.cell.value;
         if (value != EMPTY && !(value instanceof LazyBinding)) {
+          hit.misses = 0;
           tick();
           f.regs[f.code.instructions().get(f.pc++).dest()] = value;
           return;
         }
       } else if (++hit.misses > 8) {
+        // A scope made afresh on every pass through a loop never hits. A function's own scope
+        // is new on every call but then hits for the rest of the call.
         opGET(f);
         return;
       }

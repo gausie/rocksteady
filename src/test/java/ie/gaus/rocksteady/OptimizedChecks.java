@@ -3,6 +3,7 @@ package ie.gaus.rocksteady;
 import static ie.gaus.rocksteady.Checks.eq;
 import static ie.gaus.rocksteady.Checks.fails;
 
+import ie.gaus.rocksteady.nativeapi.NativeModule;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
@@ -22,6 +23,11 @@ final class OptimizedChecks {
     cachedGlobals();
     numberCalls();
     longLoopHandover();
+    arrayGuards();
+    sortCalls();
+    jsonPaths();
+    stringPaths();
+    hostCalls();
   }
 
   // Runs a script in each mode and checks it gives the expected value every time.
@@ -492,5 +498,200 @@ final class OptimizedChecks {
     script(
         "200000",
         "function count() { let n = 0; for (let i = 0; i < 100000; i++) n = n + 2; return n; } count() + ''");
+  }
+
+  // Dense array fast paths step aside for frozen, sealed and subclassed arrays, holes, getters,
+  // indexed prototype properties, replaced methods, proxies and typed arrays.
+  private static void arrayGuards() {
+    script(
+        "3|TypeError|TypeError|TypeError|1-9|2|1--3|-1|true|1-g-3|1|7|3|false|0-p-2|5-p-6|2|0,1,length|4,5|2|true|1,2,3",
+        """
+        const out = [];
+        function fill(a, n) { for (let i = 0; i < n; i++) a.push(i); return a.length; }
+        function attempt(f) { try { return String(f()); } catch (e) { return e.name; } }
+        for (let i = 0; i < 50; i++) fill([], 20);
+        out.push(fill([], 3), attempt(() => fill(Object.freeze([1]), 1)), attempt(() => fill(Object.seal([1]), 1)));
+        const fixed = [1, 2];
+        Object.defineProperty(fixed, 'length', {writable: false});
+        out.push(attempt(() => fill(fixed, 1)));
+        const shrunk = [1, 2, 3, 4];
+        shrunk.length = 1;
+        shrunk.push(9);
+        out.push(shrunk.join('-'), shrunk.length);
+        const holes = [1, , 3];
+        out.push(holes.join('-'), holes.indexOf(undefined), holes.includes(undefined));
+        const got = [1, 2, 3];
+        Object.defineProperty(got, 1, {get() { return 'g'; }});
+        out.push(got.join('-'), got.indexOf('g'));
+        let seen = [];
+        Object.defineProperty(Array.prototype, 2, {set(v) { seen.push(v); }, configurable: true});
+        const viaSetter = [0, 1];
+        viaSetter.push(7);
+        out.push(seen.join(), viaSetter.length, Object.hasOwn(viaSetter, 2));
+        delete Array.prototype[2];
+        Object.prototype[1] = 'p';
+        out.push([0, , 2].join('-'), [5, , 6].map(x => x).join('-'));
+        delete Object.prototype[1];
+
+        const original = Array.prototype.push;
+        Array.prototype.push = function (v) { return original.call(this, v + 1); };
+        const replaced = [];
+        replaced.push(1);
+        Array.prototype.push = original;
+        out.push(replaced.join());
+        const proxied = new Proxy([], {set(t, k, v) { seen.push(String(k)); t[k] = v; return true; }});
+        seen = [];
+        proxied.push(4, 5);
+        out.push(seen.join(), proxied.join());
+        class List extends Array {}
+        const list = new List();
+        list.push(1, 2);
+        out.push(list.length, list instanceof List);
+        const typed = new Uint8Array([3, 1, 2]);
+        typed.sort();
+        out.push(typed.join());
+        out.join('|');
+        """);
+  }
+
+  // Sorting with a reused comparator activation or a recognised subtraction keeps the general
+  // order, stability, coercion and exception behaviour.
+  private static void sortCalls() {
+    script(
+        "1,2,3,4,5|3,2,1|1,9,10|1,2,|-1,[object Object],1|true|0|29|RangeError|3,2,1|4|true|false|undefined|100,20,3|a,b|1,2,3|TypeError",
+        """
+        const out = [];
+        function byNumber(a, b) { return a - b; }
+        const nums = [5, 1, 4, 2, 3];
+        for (let i = 0; i < 20; i++) nums.slice().sort(byNumber);
+        out.push(nums.sort(byNumber).join(), [3, 1, 2].sort((a, b) => b - a).join());
+        out.push(['10', '9', '1'].sort((a, b) => a - b).join(), [2, undefined, 1].sort((a, b) => a - b).join());
+        out.push([1, {valueOf() { return 0; }}, -1].sort((a, b) => a - b).map(String).join());
+        const people = [];
+        for (let i = 0; i < 30; i++) people.push({k: i % 3, i});
+        people.sort((a, b) => a.k - b.k);
+        let stable = true;
+        for (let i = 1; i < people.length; i++)
+          if (people[i - 1].k === people[i].k && people[i - 1].i > people[i].i) stable = false;
+        out.push(stable, people[0].i, people[29].i);
+        const unchanged = [3, 2, 1];
+        try { unchanged.sort(() => { throw new RangeError('x'); }); } catch (e) { out.push(e.name); }
+        out.push(unchanged.join());
+        const holey = [3, , 1, undefined];
+        holey.sort((a, b) => a - b);
+        out.push(holey.length, 1 in holey, 3 in holey, String(holey[2]));
+        out.push([3, 20, 100].sort().join(), ['b', 'a'].toSorted((x, y) => x < y ? -1 : 1).join());
+        out.push([3, 1, 2].sort((a, b, c) => c === undefined ? a - b : 9).join());
+        const frozen = Object.freeze([2, 1]);
+        try { frozen.sort((a, b) => a - b); } catch (e) { out.push(e.name); }
+        out.join('|');
+        """);
+  }
+
+  // JSON parsing into shaped objects and dense arrays, and stringify straight into one buffer.
+  private static void jsonPaths() {
+    script(
+        "7||true|1500|12345678901234567000|2|true|1|3|__proto__,b|SyntaxError|SyntaxError|SyntaxError|SyntaxError|SyntaxError|SyntaxError|SyntaxError|SyntaxError|{\"a\":[1,null,0,1500,12345678901234567000,\"é\\n\",{\"__proto__\":1,\"b\":3}],\"c\":true}|[1,null,3]|{\"2\":\"two\",\"x\":1,\"y\":2}|[null,null,null]|{\"d\":\"1970-01-01T00:00:00.000Z\",\"t\":\"k:t\"}|9|{\"a\":1,\"c\":3}|{\"b\":2}|\"😀 \\ud800 \\\"q\\\" \\\\\"|{\"a\":1}|[[],{},[[]]]|plain|42",
+        """
+        const out = [];
+        const text = '{"a":[1,null,-0,1.5e3,12345678901234567890,"\\\\u00e9\\\\n",{"__proto__":1,"b":2,"b":3}],"c":true}';
+        for (let i = 0; i < 20; i++) JSON.parse(text);
+        const value = JSON.parse(text);
+        out.push(value.a.length, value.a[1], Object.is(value.a[2], -0), value.a[3], value.a[4], value.a[5].length);
+        out.push(Object.getPrototypeOf(value.a[6]) === Object.prototype, value.a[6].__proto__, value.a[6].b, Object.keys(value.a[6]).join());
+        for (const bad of ['01', '1.', '-', '[1,]', '{"a" 1}', '"\\\\x"', '1e', '"\\t"'])
+          try { JSON.parse(bad); out.push('ok ' + bad); } catch (e) { out.push(e.name); }
+        out.push(JSON.stringify(value));
+        const holes = [1, , 3];
+        const withGetter = {x: 1, get y() { return 2; }, z: undefined, f() {}, 2: 'two', s: Symbol('q')};
+        out.push(JSON.stringify(holes), JSON.stringify(withGetter), JSON.stringify([undefined, () => 1, Symbol()]));
+        out.push(JSON.stringify({d: new Date(0), t: {toJSON(k) { return 'k:' + k; }}}));
+        out.push(JSON.stringify({a: 1, b: [1, {c: 2}]}, null, 2).split('\\n').length);
+        out.push(JSON.stringify({a: 1, b: 2, c: 3}, (k, v) => k === 'b' ? undefined : v), JSON.stringify({a: 1, b: 2}, ['b']));
+        out.push(JSON.stringify('😀 \\ud800 "q" \\\\'), JSON.stringify(Object.defineProperty({a: 1}, 'h', {value: 2})));
+        out.push(JSON.stringify(JSON.parse('[[],{},[[]]]')), JSON.parse('"plain"'), JSON.parse(' 42 '));
+        out.join('|');
+        """);
+  }
+
+  // String reads and built-in calls from optimized code, with replaced prototype methods.
+  private static void stringPaths() {
+    script(
+        "4|97,55357,56832,98|8|128512|true|xD|S|14|a,S|<a>.<b>.|AB.AB.|a.b.|NaN|true|3|5|4|0|a",
+        """
+        const out = [];
+        const text = 'a😀b';
+        function codes(s) { let t = []; for (let i = 0; i < s.length; i++) t.push(s.charCodeAt(i)); return t.join(); }
+        function chars(s) { let t = ''; for (let i = 0; i < s.length; i++) t += s.charAt(i) + '.'; return t; }
+        for (let i = 0; i < 50; i++) { codes('abc'); chars('abc'); }
+        out.push(text.length, codes(text), chars(text).length, text.codePointAt(1), text.slice(1, 3) === '😀');
+        const prim = {[Symbol.toPrimitive](hint) { return hint === 'default' ? 'D' : hint === 'string' ? 'S' : 7; }};
+        out.push('x' + prim, `${prim}`, prim * 2, ['a', prim].join());
+        const original = String.prototype.charAt;
+        String.prototype.charAt = function (i) { return '<' + original.call(this, i) + '>'; };
+        out.push(chars('ab'));
+        String.prototype.charAt = String.prototype.toUpperCase;
+        out.push(chars('ab'));
+        String.prototype.charAt = original;
+        out.push(chars('ab'), 'abc'.charCodeAt(9), 'abc'.charAt(-1) === '', 'x'.repeat(3).split('').length);
+        const parts = [];
+        for (let i = 0; i < 5; i++) parts.push('item' + i);
+        out.push(parts.join(',').split(',').length, 'a,b,,c'.split(',').length, ''.split('').length, 'ab'.split('', 1).join());
+        out.join('|');
+        """);
+  }
+
+  // One-argument host calls from optimized code pick the same overload, receiver, errors and
+  // steps as the general call path.
+  private static void hostCalls() {
+    each(
+        mode -> {
+          var module =
+              NativeModule.builder()
+                  .function("pick", 1, (ctx, args) -> "one:" + args.get(0))
+                  .function("pick", 2, (ctx, args) -> "two:" + args.get(1))
+                  .function("all", (ctx, args) -> args.size())
+                  .function(
+                      "fail",
+                      1,
+                      (ctx, args) -> {
+                        throw new IllegalStateException("host");
+                      })
+                  .build();
+          var realm = realm(mode).nativeGlobals(module).numericFunction("twice", x -> x * 2);
+          Object result =
+              realm.run(
+                  Engine.compile(
+                      """
+                      const out = [];
+                      function run(i) {
+                        return pick(i) + ',' + pick(i, i + 1) + ',' + all(i) + ',' + twice(i)
+                          + ',' + pick(...[i]) + ',' + Math.abs(-i) + ',' + 'abc'.charAt(i % 3);
+                      }
+                      for (let i = 0; i < 200; i++) run(i);
+                      out.push(run(4));
+                      try { fail(1); } catch (e) { out.push(e.name); }
+                      try { pick(); } catch (e) { out.push(e.name); }
+                      out.push(twice('3'), twice(), typeof all);
+                      out.join('|');
+                      """));
+          eq("one:4.0,two:5.0,1,8,one:4.0,4,b|Error|TypeError|6|NaN|function", result);
+          return result;
+        });
+    // Exhaustion lands on the same call in every mode.
+    for (int budget = 3000; budget < 3040; budget++) {
+      int limit = budget;
+      each(
+          mode -> {
+            var marks = new ArrayList<Object>();
+            var realm = Realm.builder().budget(limit).execution(mode).build();
+            realm.function("mark", (context, args) -> marks.add(args.get(0)));
+            realm.run(
+                Engine.compile(
+                    "function spin() { for (let i = 0; ; i++) { mark(i); 'ab'.charAt(i % 2); } }"));
+            fails("Cancelled", () -> realm.run(Engine.compile("spin()")));
+            return marks;
+          });
+    }
   }
 }

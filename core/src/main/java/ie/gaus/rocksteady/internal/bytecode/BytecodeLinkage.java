@@ -104,6 +104,8 @@ final class BytecodeLinkage {
         new Target(Opcode.INVOKEVIRTUAL, REALM, "callOptimized", OP);
     static final Target ENTER_CALL = realm("enterCall", FRAME, FRAME, CD_Object, CD_int, CD_int);
     static final Target LOOP_HOT = realm("loopHot", CD_boolean, FRAME);
+    static final Target CALL_HOST =
+        realm("callHost", CD_boolean, FRAME, CD_Object, CD_Object, CD_Object, CD_int, CD_int);
     static final Target CACHED_GET = realm("cachedGet", CD_void, FRAME, CD_int, CD_int);
     static final Target RECEIVER = realm("receiver", CD_void, FRAME, CD_Object);
     static final Target ARGUMENT = realm("argument", CD_void, FRAME, CD_int, CD_Object);

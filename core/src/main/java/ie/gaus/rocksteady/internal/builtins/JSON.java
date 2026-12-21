@@ -7,11 +7,15 @@ import static ie.gaus.rocksteady.internal.runtime.Values.number;
 import static ie.gaus.rocksteady.internal.runtime.Values.string;
 import static ie.gaus.rocksteady.internal.runtime.Values.typeOf;
 
+import ie.gaus.rocksteady.internal.objects.ArrayMap;
 import ie.gaus.rocksteady.internal.objects.JsObject;
 import ie.gaus.rocksteady.internal.objects.PropertyAttributes;
+import ie.gaus.rocksteady.internal.objects.PropertyCache;
+import ie.gaus.rocksteady.internal.objects.ShapedMap;
 import ie.gaus.rocksteady.internal.objects.Symbol;
 import ie.gaus.rocksteady.internal.runtime.GuestException;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
+import ie.gaus.rocksteady.internal.runtime.Values;
 import java.math.BigInteger;
 import java.util.*;
 
@@ -42,12 +46,13 @@ public final class JSON extends JsonReader<JsObject> {
 
   @Override
   JsObject container(boolean array) {
-    return array ? r.array(0) : new JsObject(r, r.objectPrototype);
+    return array ? r.array(0) : new PropertyCache.Literal(r);
   }
 
   @Override
   void put(JsObject parent, String key, Object value) {
-    parent.write(key, value);
+    if (!(parent.properties instanceof ArrayMap elements)
+        || !elements.appendAt(elements.count(), value)) parent.write(key, value);
   }
 
   @Override
@@ -130,7 +135,20 @@ public final class JSON extends JsonReader<JsObject> {
   }
 
   private static String quote(String s) {
-    StringBuilder out = new StringBuilder("\"");
+    return quote(new StringBuilder(s.length() + 2), s).toString();
+  }
+
+  private static boolean plain(String s) {
+    for (int i = 0; i < s.length(); i++) {
+      char c = s.charAt(i);
+      if (c < 32 || c == '"' || c == 92 || Character.isSurrogate(c)) return false;
+    }
+    return true;
+  }
+
+  private static StringBuilder quote(StringBuilder out, String s) {
+    if (plain(s)) return out.append('"').append(s).append('"');
+    out.append('"');
     for (int i = 0; i < s.length(); i++) {
       char c = s.charAt(i);
       switch (c) {
@@ -149,7 +167,7 @@ public final class JSON extends JsonReader<JsObject> {
         }
       }
     }
-    return out.append('"').toString();
+    return out.append('"');
   }
 
   private String gap = "";
@@ -186,14 +204,26 @@ public final class JSON extends JsonReader<JsObject> {
     if (space instanceof String s) gap = s.substring(0, Math.min(10, s.length()));
     JsObject root = new JsObject(r, r.objectPrototype);
     root.write("", arg(args, 0));
-    String result = encode(root, "", 0);
-    return result == null ? UNDEFINED : result;
+    StringBuilder out = new StringBuilder();
+    return encode(out, root, "", null, 0) ? out.toString() : UNDEFINED;
   }
 
-  private String encode(JsObject parent, String key, int depth) {
+  // Keys in the order stringify visits them, which for a shaped literal with default
+  // attributes is its shape, since shapes hold no index keys.
+  private static List<String> keys(JsObject o) {
+    if (o instanceof PropertyCache.Literal
+        && o.flags == null
+        && o.properties instanceof ShapedMap map
+        && map.shapedKeys() instanceof String[] keys) return Arrays.asList(keys);
+    return o.ownNames().stream().filter(o::enumerable).toList();
+  }
+
+  // Appends the value at key and returns true, or appends nothing and returns false if the
+  // value has no JSON form. A value already read can be passed in.
+  private boolean encode(StringBuilder out, JsObject parent, String key, Object v, int depth) {
     r.tick();
     if (depth > 256) throw limit();
-    Object v = r.read(parent, key);
+    if (v == null) v = r.read(parent, key);
     if (v instanceof JsObject || v instanceof BigInteger) {
       Object fn =
           v instanceof BigInteger
@@ -203,37 +233,59 @@ public final class JSON extends JsonReader<JsObject> {
     }
     if (replacer != null) v = r.invokeCallback(replacer, parent, key, v);
     v = unbox(v);
-    if (v == null) return "null";
-    if (v instanceof String s) return quote(s);
-    if (v instanceof Boolean) return v.toString();
-    if (v instanceof Double n) return Double.isFinite(n) ? display(n) : "null";
+    if (v == null) {
+      out.append("null");
+      return true;
+    }
+    if (v instanceof String s) {
+      quote(out, s);
+      return true;
+    }
+    if (v instanceof Boolean) {
+      out.append(v);
+      return true;
+    }
+    if (v instanceof Double n) {
+      out.append(Double.isFinite(n) ? display(n) : "null");
+      return true;
+    }
     if (v instanceof BigInteger)
       throw new GuestException("TypeError", "BigInt is not a JSON value");
-    if (v instanceof Raw raw) return (String) raw.get("rawJSON");
-    if (!(v instanceof JsObject o) || typeOf(v).equals("function")) return null;
+    if (v instanceof Raw raw) {
+      out.append((String) raw.get("rawJSON"));
+      return true;
+    }
+    if (!(v instanceof JsObject o) || typeOf(v).equals("function")) return false;
     if (!stack.add(o)) throw new GuestException("TypeError", "Cyclic JSON");
     boolean array = JsProxy.isArray(o);
-    List<String> keys =
-        array
-            ? List.of()
-            : list != null ? list : o.ownNames().stream().filter(o::enumerable).toList();
+    List<String> keys = array ? List.of() : list != null ? list : keys(o);
     long count = array ? r.lengthOf(o) : keys.size();
-    StringBuilder out = new StringBuilder(array ? "[" : "{");
+    out.append(array ? '[' : '{');
     boolean first = true;
     for (int i = 0; i < count; i++) {
-      String k = array ? Integer.toString(i) : keys.get(i);
-      String part = encode(o, k, depth + 1);
-      if (part == null && !array) continue;
+      int mark = out.length();
       if (!first) out.append(',');
-      first = false;
       if (!gap.isEmpty()) out.append((char) 10).append(gap.repeat(depth + 1));
-      if (!array) out.append(quote(k)).append(gap.isEmpty() ? ":" : ": ");
-      out.append(part);
+      String k;
+      Object item = null;
+      if (array) {
+        k = Values.integerString(i);
+        item = RuntimeRealm.ownElement(o, i);
+      } else {
+        k = keys.get(i);
+        quote(out, k).append(gap.isEmpty() ? ":" : ": ");
+      }
+      if (encode(out, o, k, item, depth + 1)) first = false;
+      else if (array) {
+        out.append("null");
+        first = false;
+      } else out.setLength(mark);
       if (out.length() > 16777216) throw limit();
     }
     stack.remove(o);
     if (!first && !gap.isEmpty()) out.append((char) 10).append(gap.repeat(depth));
-    return out.append(array ? ']' : '}').toString();
+    out.append(array ? ']' : '}');
+    return true;
   }
 
   // JSON imports use the parser directly. Only global access installs these functions.

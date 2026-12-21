@@ -358,12 +358,12 @@ public final class JsString {
       r.tick();
       if (sep.isEmpty()) {
         if (i >= s.length()) break;
-        out.write(Integer.toString(i), s.substring(i, i + 1));
+        r.createIndex(out, i, s.substring(i, i + 1));
         i++;
         continue;
       }
       int end = s.indexOf(sep, start);
-      out.write(Integer.toString(i++), end < 0 ? s.substring(start) : s.substring(start, end));
+      r.createIndex(out, i++, end < 0 ? s.substring(start) : s.substring(start, end));
       if (end < 0) break;
       start = end + sep.length();
     }
