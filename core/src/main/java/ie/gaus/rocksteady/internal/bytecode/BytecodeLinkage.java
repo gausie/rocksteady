@@ -100,12 +100,15 @@ final class BytecodeLinkage {
             REALM,
             "chargeBlock",
             MethodTypeDesc.of(CD_void, FRAME, CD_int, CD_int));
+    static final Target CHARGE_WHOLE = realm("chargeWhole", CD_boolean, CD_int);
     static final Target CALL_OPTIMIZED =
         new Target(Opcode.INVOKEVIRTUAL, REALM, "callOptimized", OP);
     static final Target ENTER_CALL = realm("enterCall", FRAME, FRAME, CD_Object, CD_int, CD_int);
     static final Target LOOP_HOT = realm("loopHot", CD_boolean, FRAME);
     static final Target CALL_HOST =
         realm("callHost", CD_boolean, FRAME, CD_Object, CD_Object, CD_Object, CD_int, CD_int);
+    static final ClassDesc JS_EXCEPTION = descriptor(ie.gaus.rocksteady.JsException.class);
+    static final Target CAUGHT = realm("caught", CD_void, FRAME, JS_EXCEPTION);
     static final Target CACHED_GET = realm("cachedGet", CD_void, FRAME, CD_int, CD_int);
     static final Target RECEIVER = realm("receiver", CD_void, FRAME, CD_Object);
     static final Target ARGUMENT = realm("argument", CD_void, FRAME, CD_int, CD_Object);

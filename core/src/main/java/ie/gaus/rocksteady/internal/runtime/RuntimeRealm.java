@@ -155,6 +155,13 @@ public final class RuntimeRealm {
     }
   }
 
+  // Charges a block only if the slice covers all of it, with no stop or poll due.
+  public boolean chargeWhole(int count) {
+    if (remaining < count || retired || Thread.currentThread().isInterrupted()) return false;
+    remaining -= count;
+    return true;
+  }
+
   // Reject a sparse snapshot that cannot possibly fit before invoking any indexed getters.
   // Individual reads still spend their steps normally, including cooperative interrupt polls.
   public void requireSteps(int count) {
@@ -510,6 +517,8 @@ public final class RuntimeRealm {
         || c.classConstructor
         || c.code.usesArguments()
         || c.code.legacyForTests()
+        || c.code.async()
+        || c.code.generator()
         || c.code.params().size() > 3
         || c.code.instructions().getFirst().op() != Op.LOCALS) return null;
 
@@ -549,6 +558,8 @@ public final class RuntimeRealm {
         || !(fn instanceof Closure c)
         || c.owner != this
         || c.classConstructor
+        || c.code.async()
+        || c.code.generator()
         || c.code.params().size() != 2) return 0;
     var code = c.code.instructions();
     if (code.size() != 5
@@ -2627,6 +2638,18 @@ public final class RuntimeRealm {
     return null;
   }
 
+  // Optimized code handles a throw inside its own try statements as executeFrames would, but
+  // without leaving its method. Anything not handled here goes on to the callers.
+  public void caught(Frame f, JsException e) {
+    if (e instanceof HostAbort abort) unwindAbort(abort);
+    else if (e.kind() == JsException.Kind.CANCELLED) throw e;
+    if (trace != null && e instanceof GuestException guest && guest.frames().isEmpty())
+      guest.capture(stackTrace());
+    JsException pending = transfer(f, EMPTY, e);
+    if (pending != null) throw pending;
+    if (trace != null) trace.active = f;
+  }
+
   public Instruction next(Frame f) {
     tick();
     return f.code.instructions().get(f.pc++);
@@ -4010,7 +4033,7 @@ public final class RuntimeRealm {
   // A loop in code still running in baseline, either because it had not been compiled when the
   // activation began or because it left optimized code. Enter optimized code at the loop header.
   private void backEdge(Frame f) {
-    if (f.active != null || f.yieldSlot >= 0 || ++f.loops < (f.callee == null ? 64 : 16)) return;
+    if (f.yieldSlot >= 0 || ++f.loops < (f.callee == null ? 64 : 16)) return;
     f.loops = 0;
     var code = optimized(f.code, f.regs);
     if (code != null && code.enters(f.pc)) f.opt = code;
@@ -4018,7 +4041,7 @@ public final class RuntimeRealm {
 
   // Generic optimized code at a loop header with every live register in the frame.
   public boolean loopHot(Frame f) {
-    if (f.active != null || f.yieldSlot >= 0) return false;
+    if (f.yieldSlot >= 0) return false;
     var code = f.code.methods().hot(f.code, f.regs);
     if (code == null || code == f.opt || !code.enters(f.pc)) return false;
     f.opt = code;
@@ -4094,7 +4117,7 @@ public final class RuntimeRealm {
         f.depth = depth;
         f.nesting = 0;
         if (f.program == null) f.program = CompiledBody.baseline(f.code);
-        if (f.opt != null && f.active == null && f.opt.run(this, f)) optimizedRuns++;
+        if (f.opt != null && f.opt.run(this, f)) optimizedRuns++;
         else {
           f.opt = null;
           int from = f.pc;

@@ -4,6 +4,7 @@ import static ie.gaus.rocksteady.internal.compiler.ScriptCompiler.SPECIALIZE;
 
 import ie.gaus.rocksteady.internal.compiler.Instructions.Binding;
 import ie.gaus.rocksteady.internal.compiler.Instructions.Code;
+import ie.gaus.rocksteady.internal.compiler.Instructions.Handler;
 import ie.gaus.rocksteady.internal.compiler.Instructions.Instruction;
 import ie.gaus.rocksteady.internal.compiler.Instructions.Op;
 import java.util.*;
@@ -11,6 +12,10 @@ import java.util.*;
 /** Replaces eligible lexical bindings with frame registers after parsing a function. */
 final class LocalLowering {
   private record Local(int slot, Binding binding) {}
+
+  // A catch parameter lives in the environment the runtime creates for the catch block, and hides
+  // any register local of the same name there.
+  private static final Local CAUGHT = new Local(-1, null);
 
   private static final class Scope {
     final Scope outer;
@@ -23,6 +28,7 @@ final class LocalLowering {
     Local find(String name) {
       for (Scope scope = this; scope != null; scope = scope.outer) {
         Local slot = scope.locals.get(name);
+        if (slot == CAUGHT) return null;
         if (slot != null) return slot;
       }
       return null;
@@ -56,14 +62,12 @@ final class LocalLowering {
     var builder = parser.builder;
     if (builder == parser.root
         || builder.usesArguments && builder.arrow
-        || builder.async
-        || builder.generator
         || !builder.vars.isEmpty() && (!SPECIALIZE || parser.legacySyntax())) return;
     var code = builder.instructions;
     var bindings = (Map<String, Binding>) code.getFirst().data();
     for (var binding : bindings.values()) if (binding.function() != null) return;
     int depth = 0;
-    boolean nested = false, hasFunction = false;
+    boolean nested = false, hasFunction = false, hasTry = false;
     for (int i = 1; i < code.size(); i++) {
       var ins = code.get(i);
       switch (ins.op()) {
@@ -90,7 +94,8 @@ final class LocalLowering {
               || !ignoresParameters(inner, params)) return;
           hasFunction = true;
         }
-        case ITER, COERCE, EVAL, CLASS, TRY, DELETE -> {
+        case TRY -> hasTry = true;
+        case COERCE, EVAL, CLASS, DELETE -> {
           return;
         }
         default -> {}
@@ -98,10 +103,20 @@ final class LocalLowering {
     }
     // A for-in body can exit its environment by jumping instead of a matching LEAVE.
     if (depth != 0 || hasFunction && nested) return;
+    // Compaction would have to remap every handler, and leaves no completion to unwind.
     if (!SPECIALIZE) {
-      compactLocals(parser, params, bindings);
+      if (!hasTry) compactLocals(parser, params, bindings);
       return;
     }
+    // Where each catch block with a named parameter starts and ends.
+    Map<Integer, String> catchStarts = new HashMap<>();
+    Map<Integer, Integer> catchEnds = new HashMap<>();
+    for (var ins : code)
+      if (ins.op() == Op.TRY && ins.data() instanceof Handler h && h.name() != null) {
+        catchStarts.put(h.catcher(), h.name());
+        int end = h.cleanup() >= 0 ? h.cleanup() : h.end();
+        catchEnds.merge(end, 1, Integer::sum);
+      }
     Scope scope = new Scope(null);
     int base = builder.registers;
     for (String param : params) scope.locals.put(param, new Local(builder.alloc(), null));
@@ -119,6 +134,11 @@ final class LocalLowering {
         0, new Instruction(Op.LOCALS, fromVar, base, toVar, bindings, code.getFirst().offset()));
     for (int i = 1; i < code.size(); i++) {
       var ins = code.get(i);
+      for (int k = catchEnds.getOrDefault(i, 0); k > 0; k--) scope = scope.outer;
+      if (catchStarts.containsKey(i)) {
+        scope = new Scope(scope);
+        scope.locals.put(catchStarts.get(i), CAUGHT);
+      }
       if (nested && ins.op() == Op.ENTER) {
         var block = (Map<String, Binding>) ins.data();
         if (!block.isEmpty()) {
@@ -167,7 +187,7 @@ final class LocalLowering {
           };
       code.set(i, replacement);
     }
-    if (!nested) compactLocals(parser, params, bindings);
+    if (!nested && !hasTry) compactLocals(parser, params, bindings);
   }
 
   // These functions have one fixed lexical environment. Remap every branch

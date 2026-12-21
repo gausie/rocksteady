@@ -6,6 +6,7 @@ import static java.lang.constant.ConstantDescs.*;
 
 import ie.gaus.rocksteady.Engine;
 import ie.gaus.rocksteady.internal.compiler.Instructions.Code;
+import ie.gaus.rocksteady.internal.compiler.Instructions.Handler;
 import ie.gaus.rocksteady.internal.compiler.Instructions.Instruction;
 import ie.gaus.rocksteady.internal.compiler.Instructions.Op;
 import ie.gaus.rocksteady.internal.runtime.Frame;
@@ -93,7 +94,13 @@ final class OptimizingCompiler {
           Op.ENTER,
           Op.REBIND,
           Op.RESULT,
-          Op.VALUE);
+          Op.VALUE,
+          Op.TRY,
+          Op.COMPLETE,
+          Op.RESUME,
+          Op.CLOSE,
+          Op.PULL,
+          Op.YIELD);
   // Only these can push a guest frame for the trampoline.
   private static final Set<Op> CHILD = EnumSet.of(Op.CALL, Op.CONSTRUCT, Op.PROPERTY, Op.PUT);
   private static final Set<Op> WRITES_DEST =
@@ -123,7 +130,9 @@ final class OptimizingCompiler {
           Op.NEW_TARGET,
           Op.REST,
           Op.PRIVATE_IN,
-          Op.VALUE);
+          Op.VALUE,
+          Op.PULL,
+          Op.YIELD);
   // Helpers that always write their destination before anything can read it, including on
   // return from a child frame.
   private static final Set<Op> KILLS =
@@ -160,7 +169,7 @@ final class OptimizingCompiler {
   private byte[] storage; // 0 frame, D or B
   private int[] slot;
   private final BitSet entries = new BitSet(), starts = new BitSet();
-  private int tempD, tempO, tempF, tempC, tempL;
+  private int tempD, tempO, tempF, tempC, tempL, tempX;
   // Back edges in one run of generic code before asking for specialized code.
   private static final int LOOP = 1000;
   private boolean counting;
@@ -170,6 +179,13 @@ final class OptimizingCompiler {
   private boolean spreads, readsEmpty;
   private int[] nameSites;
   private int names;
+  // Per instruction inside a try statement: where a throw can land (catch and finally blocks),
+  // and every place a completion that leaves a block can send control. Null outside any try.
+  private int[][] guards, transfers;
+  // The innermost try around each instruction, by the pc of its TRY.
+  private int[] innermost;
+  // Set while flow reports the edges of a throw, which never fall through.
+  private boolean exceptional;
 
   OptimizingCompiler(Code code, long params, BitSet sites) {
     this.code = code;
@@ -280,8 +296,11 @@ final class OptimizingCompiler {
   // so a hit cannot capture another script's globals. Strings are length-prefixed.
   private String key() {
     var key =
-        new StringBuilder("optimized/3/")
+        new StringBuilder("optimized/4/")
             .append(CACHES)
+            .append('/')
+            .append(code.async())
+            .append(code.generator())
             .append('/')
             .append(registers)
             .append('/')
@@ -308,6 +327,13 @@ final class OptimizingCompiler {
         case Integer x -> key.append('i').append(x);
         case Boolean x -> key.append('b').append(x);
         case Map<?, ?> m -> key.append('m').append(m.isEmpty());
+        case Handler h ->
+            key.append('h')
+                .append(h.catcher())
+                .append(',')
+                .append(h.cleanup())
+                .append(',')
+                .append(h.end());
         default -> key.append(data == Engine.UNDEFINED ? "u" : "o" + data.getClass().getName());
       }
     }
@@ -356,10 +382,10 @@ final class OptimizingCompiler {
           JUMP,
           OPTIONAL,
           PRESENT,
-          RETURN,
           SAVE_ENV,
           LEAVE ->
           Handling.NATIVE;
+      case RETURN -> guards[pc] != null ? Handling.HELPER : Handling.NATIVE;
       case VALUE -> nativeConstant(i.data()) ? Handling.NATIVE : Handling.HELPER;
       case UPDATE -> st[i.left()] == D ? Handling.NATIVE : Handling.HELPER;
       case UNARY ->
@@ -367,7 +393,7 @@ final class OptimizingCompiler {
               ? Handling.NATIVE
               : Handling.HELPER;
       case ENTER -> trivialEnter(pc) ? Handling.NATIVE : Handling.HELPER;
-      case EXIT_LOOP -> i.right() == 0 ? Handling.NATIVE : Handling.EXIT;
+      case EXIT_LOOP -> i.right() == 0 ? Handling.NATIVE : Handling.HELPER;
       default -> HELPERS.contains(i.op()) ? Handling.HELPER : Handling.EXIT;
     };
   }
@@ -390,7 +416,23 @@ final class OptimizingCompiler {
           case PROPERTY -> new int[] {i.left(), i.right() > 0 ? i.right() - 1 : -1};
           case PUT -> new int[] {i.left(), i.right(), i.dest() > 0 ? i.dest() - 1 : -1};
           case DEFINE -> new int[] {i.left(), i.right()};
-          case UPDATE, UNARY, KEYS, ITER, STEP, NEXT, SPREAD, REST, THROW -> new int[] {i.left()};
+          case UPDATE,
+              UNARY,
+              KEYS,
+              ITER,
+              STEP,
+              NEXT,
+              SPREAD,
+              REST,
+              THROW,
+              RETURN,
+              EXIT_LOOP,
+              CLOSE,
+              PULL ->
+              new int[] {i.left()};
+          case TRY, COMPLETE, RESUME -> new int[0];
+          // A delegating yield keeps its cursor in the right operand for the resume.
+          case YIELD -> new int[] {i.left(), i.right()};
           default -> new int[] {i.left(), i.right(), i.dest(), i.right() - 1, i.dest() - 1};
         };
     for (int r : candidates) if (register(r)) set.set(r);
@@ -405,6 +447,7 @@ final class OptimizingCompiler {
     BitSet set = new BitSet();
     if (WRITES_DEST.contains(i.op()) && register(i.dest())) set.set(i.dest());
     if (i.op() == Op.UPDATE && register(i.right())) set.set(i.right());
+    if (i.op() == Op.PULL && "delegate".equals(i.data()) && register(i.right())) set.set(i.right());
     return set;
   }
 
@@ -439,7 +482,41 @@ final class OptimizingCompiler {
     return fallthrough[pc];
   }
 
+  // A throw inside a try can reach its handlers from any instruction, with the state before it.
   private void flow(int pc, int[] st, Edge edge) {
+    flowNormal(pc, st, edge);
+    if (guards[pc] == null || handle(pc, st) == Handling.EXIT) return;
+    exceptional = true;
+    for (int to : guards[pc]) edge.to(to, st);
+    exceptional = false;
+  }
+
+  // Completions that leave a try block go wherever the runtime's unwinding sends them.
+  private boolean dynamic(int pc) {
+    var i = ops.get(pc);
+    return switch (i.op()) {
+      case COMPLETE, RESUME -> true;
+      case RETURN -> guards[pc] != null;
+      case EXIT_LOOP -> i.right() != 0;
+      default -> false;
+    };
+  }
+
+  // Where a dynamic completion goes when it does not reach its usual target.
+  private int expected(int pc) {
+    var i = ops.get(pc);
+    return switch (i.op()) {
+      case COMPLETE -> {
+        var h = (Handler) ops.get(innermost[pc]).data();
+        yield h.cleanup() >= 0 ? h.cleanup() : h.end();
+      }
+      case RESUME -> pc + 1;
+      case RETURN -> n;
+      default -> target(i);
+    };
+  }
+
+  private void flowNormal(int pc, int[] st, Edge edge) {
     var i = ops.get(pc);
     int a = i.left(), b = i.right(), d = i.dest();
     int[] out = st.clone();
@@ -451,6 +528,11 @@ final class OptimizingCompiler {
         writes(pc).stream().forEach(r -> out[r] = O);
         if (speculated(pc, st)) out[d] = D;
         if (i.op() == Op.THROW) return;
+        if (dynamic(pc)) {
+          edge.to(expected(pc), out);
+          for (int to : transfers[pc]) edge.to(to, out);
+          return;
+        }
         edge.to(pc + 1, out);
         if (i.op() == Op.NEXT) edge.to(target(i), out);
         return;
@@ -674,10 +756,12 @@ final class OptimizingCompiler {
           };
       int[] st = in[pc];
       boolean frame =
-          handling[pc] == Handling.HELPER && (CHILD.contains(i.op()) || speculated(pc, st))
+          handling[pc] == Handling.HELPER
+                  && (CHILD.contains(i.op()) || i.op() == Op.YIELD || speculated(pc, st))
               || handling[pc] == Handling.NATIVE && speculated(pc, st);
       if (frame && pc + 1 <= n) seen.or(live[pc + 1]);
       for (int to : successors[pc]) if (to != pc + 1) seen.or(live[to]);
+      if (guards[pc] != null) for (int to : guards[pc]) seen.or(live[to]);
       for (var entry : alias.entrySet())
         if (seen.get(entry.getKey())) escape.accept(entry.getValue());
       BitSet written = handling[pc] == Handling.NATIVE ? nativeWrites(pc) : writes(pc);
@@ -729,7 +813,41 @@ final class OptimizingCompiler {
     return set;
   }
 
+  private void regions() {
+    guards = new int[n][];
+    transfers = new int[n][];
+    innermost = new int[n];
+    BitSet exits = new BitSet();
+    for (var i : ops) if (i.op() == Op.EXIT_LOOP && i.right() != 0) exits.set(target(i));
+    exits.set(n);
+    List<List<Integer>> around = new ArrayList<>();
+    for (int pc = 0; pc < n; pc++) around.add(null);
+    for (int t = 0; t < n; t++) {
+      if (ops.get(t).op() != Op.TRY || !(ops.get(t).data() instanceof Handler h)) continue;
+      for (int pc = t + 1; pc < h.end() && pc < n; pc++) {
+        if (around.get(pc) == null) around.set(pc, new ArrayList<>());
+        around.get(pc).add(t);
+        innermost[pc] = t;
+      }
+    }
+    Map<BitSet, int[]> shared = new HashMap<>();
+    for (int pc = 0; pc < n; pc++) {
+      if (around.get(pc) == null) continue;
+      BitSet caught = new BitSet(), moved = (BitSet) exits.clone();
+      for (int t : around.get(pc)) {
+        var h = (Handler) ops.get(t).data();
+        if (h.catcher() >= 0) caught.set(h.catcher());
+        if (h.cleanup() >= 0) caught.set(h.cleanup());
+        moved.set(h.end());
+      }
+      moved.or(caught);
+      guards[pc] = shared.computeIfAbsent(caught, b -> b.stream().toArray());
+      transfers[pc] = shared.computeIfAbsent(moved, b -> b.stream().toArray());
+    }
+  }
+
   private void states() {
+    if (guards == null) regions();
     in = new int[n + 1][];
     int[] initial = new int[width];
     Arrays.fill(initial, INIT);
@@ -784,8 +902,13 @@ final class OptimizingCompiler {
     for (int pc = 0; pc < n; pc++) {
       if (in[pc] == null) continue;
       var i = ops.get(pc);
-      if (handling[pc] == Handling.HELPER && CHILD.contains(i.op()) && in[pc + 1] != null)
-        entries.set(pc + 1);
+      if (handling[pc] == Handling.HELPER
+          && (CHILD.contains(i.op()) || i.op() == Op.YIELD)
+          && in[pc + 1] != null) entries.set(pc + 1);
+      // Handlers and completions leave this method and come back through the frame.
+      if (guards[pc] != null) for (int to : guards[pc]) if (in[to] != null) entries.set(to);
+      if (handling[pc] == Handling.HELPER && dynamic(pc))
+        for (int to : transfers[pc]) if (to < n && in[to] != null) entries.set(to);
       if (handling[pc] == Handling.NATIVE
           && switch (i.op()) {
             case JUMP, TRUE, FALSE, OPTIONAL, PRESENT, EXIT_LOOP -> true;
@@ -795,6 +918,32 @@ final class OptimizingCompiler {
           && in[target(i)] != null) entries.set(target(i));
     }
     entries.clear(n);
+
+    // Blocks: straight runs of native instructions charged at once.
+    starts.set(0);
+    entries.stream().forEach(starts::set);
+    for (int pc = 0; pc < n; pc++) {
+      if (in[pc] == null) continue;
+      var i = ops.get(pc);
+      switch (handling[pc]) {
+        case HELPER, EXIT -> {
+          starts.set(pc);
+          starts.set(pc + 1);
+        }
+        case NATIVE -> {
+          switch (i.op()) {
+            case JUMP, TRUE, FALSE, OPTIONAL, PRESENT, EXIT_LOOP -> {
+              starts.set(target(i));
+              starts.set(pc + 1);
+            }
+            case RETURN -> starts.set(pc + 1);
+            default -> {
+              if (impure(pc)) starts.set(pc + 1);
+            }
+          }
+        }
+      }
+    }
 
     // Storage: a register is unboxed if every value it holds is a number (or boolean) or a
     // constant the code can rematerialize, and wherever the frame needs it the state is exact.
@@ -823,6 +972,7 @@ final class OptimizingCompiler {
     tempF = next + 3;
     tempC = next + 4;
     tempL = next + 5;
+    tempX = next + 6;
     counting = params == 0 && spec.isEmpty() && !numericUses(code).isEmpty();
     for (int k = 0; k < 4 && base >= 0; k++) {
       int r = base + k;
@@ -839,31 +989,6 @@ final class OptimizingCompiler {
         (r, st) -> {
           if ((st & E) != 0 && storage[r] == 0) readsEmpty = true;
         });
-
-    starts.set(0);
-    entries.stream().forEach(starts::set);
-    for (int pc = 0; pc < n; pc++) {
-      if (in[pc] == null) continue;
-      var i = ops.get(pc);
-      switch (handling[pc]) {
-        case HELPER, EXIT -> {
-          starts.set(pc);
-          starts.set(pc + 1);
-        }
-        case NATIVE -> {
-          switch (i.op()) {
-            case JUMP, TRUE, FALSE, OPTIONAL, PRESENT, EXIT_LOOP -> {
-              starts.set(target(i));
-              starts.set(pc + 1);
-            }
-            case RETURN -> starts.set(pc + 1);
-            default -> {
-              if (impure(pc)) starts.set(pc + 1);
-            }
-          }
-        }
-      }
-    }
   }
 
   private BitSet[] live;
@@ -878,7 +1003,7 @@ final class OptimizingCompiler {
     live = new BitSet[n + 1];
     successors = new int[n][];
     fallthrough = new int[n][];
-    int[] buffer = new int[4];
+    int[] buffer = new int[n + 8];
     for (int pc = 0; pc < n; pc++) {
       live[pc] = new BitSet();
       if (in[pc] == null) continue;
@@ -889,7 +1014,7 @@ final class OptimizingCompiler {
           in[pc],
           (to, st) -> {
             buffer[count[0]++] = to;
-            if (to == from + 1 && fallthrough[from] == null) fallthrough[from] = st;
+            if (to == from + 1 && fallthrough[from] == null && !exceptional) fallthrough[from] = st;
           });
       successors[pc] = Arrays.copyOf(buffer, count[0]);
     }
@@ -993,14 +1118,17 @@ final class OptimizingCompiler {
       if (st == null) continue;
       var i = ops.get(pc);
       int a = i.left(), d = i.dest();
+      if (throwsToHandler(pc)) reach(guards[pc]).stream().forEach(r -> use.at(r, st[r]));
+      if (handsOverBlock(pc)) live[pc].stream().forEach(r -> use.at(r, st[r]));
       switch (handling[pc]) {
         case EXIT -> live[pc].stream().forEach(r -> use.at(r, st[r]));
         case HELPER -> {
           reads(pc).stream().forEach(r -> use.at(r, st[r]));
+          if (dynamic(pc)) reach(transfers[pc]).stream().forEach(r -> use.at(r, st[r]));
           int[] out = after(pc, st);
           if (out == null) break;
-          if (CHILD.contains(i.op()))
-            minus(live[pc + 1], writes(pc)).stream().forEach(r -> use.at(r, out[r]));
+          if (CHILD.contains(i.op()) || i.op() == Op.YIELD)
+            suspended(pc).stream().forEach(r -> use.at(r, out[r]));
           if (speculated(pc, st)) minus(live[pc + 1], d).stream().forEach(r -> use.at(r, out[r]));
         }
         case NATIVE -> {
@@ -1040,6 +1168,55 @@ final class OptimizingCompiler {
       }
     }
     entries.stream().forEach(p -> live[p].stream().forEach(r -> use.at(r, in[p][r])));
+  }
+
+  private final Map<int[], BitSet> reached = new IdentityHashMap<>();
+
+  // Registers live at any of the targets.
+  private BitSet reach(int[] targets) {
+    return reached.computeIfAbsent(
+        targets,
+        t -> {
+          var set = new BitSet();
+          for (int to : t) set.or(live[to]);
+          return set;
+        });
+  }
+
+  // What the frame must hold when this activation stops for a child frame or a yield, including
+  // anything a catch or finally block will read if the child throws or the generator is resumed
+  // with a throw.
+  private BitSet suspended(int pc) {
+    var set = minus(live[pc + 1], writes(pc));
+    if (guards[pc] != null) set.or(reach(guards[pc]));
+    return set;
+  }
+
+  private int blockLength(int pc) {
+    int end = starts.nextSetBit(pc + 1);
+    return (end < 0 || end > n ? n : end) - pc;
+  }
+
+  // A catch or finally block in this activation could see the effects of the instructions
+  // before the one where the budget runs out, so a block in a try that the slice cannot cover
+  // whole runs in baseline, one instruction at a time.
+  private boolean handsOverBlock(int pc) {
+    return guards[pc] != null
+        && in[pc] != null
+        && handling[pc] == Handling.NATIVE
+        && starts.get(pc)
+        && blockLength(pc) > 1;
+  }
+
+  // Instructions inside a try that can throw, so their registers must reach the frame first.
+  private boolean throwsToHandler(int pc) {
+    return guards[pc] != null
+        && in[pc] != null
+        && switch (handling[pc]) {
+          case HELPER -> true;
+          case NATIVE -> starts.get(pc) || impure(pc);
+          case EXIT -> false;
+        };
   }
 
   // A register untouched since entry may hold the EMPTY marker of an uninitialized binding.
@@ -1111,6 +1288,10 @@ final class OptimizingCompiler {
             });
     out.aload(1).getfield(FRAME, "pc", CD_int).lookupswitch(refuse, cases);
     out.labelBinding(refuse).iconst_0().ireturn();
+    redispatch = out.newLabel();
+    Map<String, Label> handlers = new LinkedHashMap<>();
+    Map<String, int[]> handlerStates = new HashMap<>();
+    Map<String, BitSet> handlerRegisters = new HashMap<>();
     resumes.forEach(
         (p, l) -> {
           out.labelBinding(l);
@@ -1120,10 +1301,16 @@ final class OptimizingCompiler {
     for (int pc = 0; pc < n; pc++) {
       out.labelBinding(labels[pc]);
       if (in[pc] == null) continue;
-      if (handling[pc] == Handling.NATIVE && starts.get(pc)) {
-        int end = starts.nextSetBit(pc + 1);
-        if (end < 0 || end > n) end = n;
-        out.aload(0).aload(1).loadConstant(pc).loadConstant(end - pc);
+      if (handsOverBlock(pc)) {
+        Label whole = out.newLabel();
+        out.aload(0).loadConstant(blockLength(pc));
+        CHARGE_WHOLE.emit(out).ifne(whole);
+        spillAll(in[pc], live[pc]);
+        out.aload(0).aload(1).loadConstant(pc);
+        EXIT.emit(out).iconst_1().ireturn();
+        out.labelBinding(whole);
+      } else if (handling[pc] == Handling.NATIVE && starts.get(pc)) {
+        out.aload(0).aload(1).loadConstant(pc).loadConstant(blockLength(pc));
         CHARGE_BLOCK.emit(out);
       }
       switch (handling[pc]) {
@@ -1135,11 +1322,45 @@ final class OptimizingCompiler {
         case HELPER -> helper(pc);
         case NATIVE -> nativeOp(pc);
       }
+      if (throwsToHandler(pc)) {
+        // One handler per distinct set of registers to save, which consecutive instructions
+        // usually share.
+        var saved = new BitSet();
+        var key = new StringBuilder();
+        for (int r : reach(guards[pc]).stream().toArray()) {
+          int st = in[pc][r];
+          if (r >= registers || storage[r] == 0 || storage[r] == LOCAL || st == INIT || st == 0)
+            continue;
+          saved.set(r);
+          key.append(r).append(':').append(st).append(',');
+        }
+        String id = key.toString();
+        Label handler = handlers.computeIfAbsent(id, k -> out.newLabel());
+        handlerStates.putIfAbsent(id, in[pc]);
+        handlerRegisters.putIfAbsent(id, saved);
+        out.exceptionCatch(labels[pc], labels[pc + 1], handler, JS_EXCEPTION);
+      }
     }
     out.labelBinding(labels[n]);
     out.aload(1);
     FINISH.emit(out).iconst_1().ireturn();
+    // A throw caught by this activation's own try statements continues here, without unwinding
+    // the JVM stack, so a try in a directly called function stays in that function.
+    handlers.forEach(
+        (id, label) -> {
+          out.labelBinding(label).astore(tempX);
+          spillAll(handlerStates.get(id), handlerRegisters.get(id));
+          out.aload(0).aload(1).aload(tempX);
+          CAUGHT.emit(out).goto_(redispatch);
+        });
+    // Completions that leave a try block resume at the frame's pc, or leave if it has no entry.
+    Label leave = out.newLabel();
+    out.labelBinding(redispatch);
+    out.aload(1).getfield(FRAME, "pc", CD_int).lookupswitch(leave, cases);
+    out.labelBinding(leave).iconst_1().ireturn();
   }
+
+  private Label redispatch;
 
   private int site(int p, int r) {
     if (p == 0 && base >= 0 && r >= base && r < base + 64 && (params & (1L << (r - base))) != 0)
@@ -1415,12 +1636,25 @@ final class OptimizingCompiler {
       out.iconst_1().ireturn();
       return;
     }
+    if (dynamic(pc)) {
+      int to = expected(pc);
+      out.aload(1).getfield(FRAME, "pc", CD_int).loadConstant(to).if_icmpeq(labels[to]);
+      spillAll(st, reach(transfers[pc]));
+      out.goto_(redispatch);
+      return;
+    }
     if (done != null) out.labelBinding(done);
     int[] after = after(pc, st);
+    if (i.op() == Op.YIELD) {
+      // The generator or async function is suspended. It resumes at the next instruction.
+      spillAll(after, suspended(pc));
+      out.iconst_1().ireturn();
+      return;
+    }
     if (CHILD.contains(i.op())) {
       Label run = out.newLabel();
       HAS_CHILD.emit(out.aload(1)).ifeq(run);
-      spillAll(after, minus(live[pc + 1], writes(pc)));
+      spillAll(after, suspended(pc));
       out.iconst_1().ireturn();
       out.labelBinding(run);
     }

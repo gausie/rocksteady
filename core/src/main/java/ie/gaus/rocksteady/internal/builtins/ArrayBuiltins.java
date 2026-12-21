@@ -523,7 +523,7 @@ public final class ArrayBuiltins {
       return (double) length;
     }
     if (name.equals("pop")) {
-      if (!source.writable("length")) throw new GuestException("TypeError", "Read-only length");
+      // A read-only length still lets pop read and delete the last element before it throws.
       if (length == 0) {
         ObjectBuiltins.assign(realm, source, "length", 0d);
         return UNDEFINED;

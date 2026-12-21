@@ -89,7 +89,14 @@ public class JsObject {
         return;
       } else {
         long i = index(key);
-        if (i >= (double) properties.get("length")) properties.put("length", i + 1d);
+        if (i >= (double) properties.get("length")) {
+          // An index at or past a read-only length cannot be added at all.
+          if (!attributes("length").writable()) {
+            if (strict) throw new GuestException("TypeError", "Read-only array length");
+            return;
+          }
+          properties.put("length", i + 1d);
+        }
       }
     }
     putOwn(key, value);

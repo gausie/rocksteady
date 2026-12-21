@@ -19,7 +19,17 @@ import org.openjdk.nashorn.api.scripting.NashornScriptEngineFactory;
  */
 public final class EngineComparison {
   static final List<String> WORKLOADS =
-      List.of("fib", "loop", "objects", "strings", "json", "sort", "host");
+      List.of(
+          "fib",
+          "loop",
+          "objects",
+          "strings",
+          "json",
+          "sort",
+          "host",
+          "trycatch",
+          "generators",
+          "async");
   static final List<String> ENGINES =
       List.of("Rocksteady", "Rhino", "Rhino (interpreted)", "Nashorn");
 
@@ -32,15 +42,43 @@ public final class EngineComparison {
     return id * 2 + 1;
   }
 
-  static Runner start(String engine, String source) throws Exception {
+  // Sections of the later-syntax file, by workload.
+  static Map<String, String> sections(String text) {
+    var sections = new LinkedHashMap<String, String>();
+    String name = null;
+    var body = new StringBuilder();
+    for (var line : text.lines().toList()) {
+      if (line.startsWith("// @workload ")) {
+        if (name != null) sections.put(name, body.toString());
+        name = line.substring("// @workload ".length()).trim();
+        body.setLength(0);
+      } else if (name != null) body.append(line).append('\n');
+    }
+    if (name != null) sections.put(name, body.toString());
+    return sections;
+  }
+
+  /** Loads one more piece of source into a started engine. */
+  interface Loader {
+    void load(String source) throws Exception;
+  }
+
+  record Started(Runner runner, Loader loader) {}
+
+  static Started start(String engine, String source) throws Exception {
     return switch (engine) {
       case "Rocksteady" -> {
         var realm = Realm.builder().budget(Long.MAX_VALUE / 2).build();
         realm.function("price", (context, args) -> price((Double) args.get(0)));
         realm.run(Engine.compile(source));
         var functions = new HashMap<String, Object>();
-        for (var w : WORKLOADS) functions.put(w, realm.runCommand("bench_" + w, "lookup"));
-        yield w -> (Double) realm.call(functions.get(w));
+        yield new Started(
+            w -> {
+              var fn = functions.computeIfAbsent(w, k -> realm.runCommand("bench_" + k, "lookup"));
+              Object result = realm.call(fn);
+              return (Double) (result instanceof Double ? result : realm.await(result));
+            },
+            more -> realm.run(Engine.compile(more)));
       }
       case "Rhino", "Rhino (interpreted)" -> {
         var cx = Context.enter();
@@ -57,30 +95,46 @@ public final class EngineComparison {
               }
             });
         cx.evaluateString(scope, source, "workloads.js", 1, null);
-        yield w ->
-            Context.toNumber(
-                ((Function) scope.get("bench_" + w, scope)).call(cx, scope, scope, new Object[0]));
+        yield new Started(
+            w ->
+                Context.toNumber(
+                    ((Function) scope.get("bench_" + w, scope))
+                        .call(cx, scope, scope, new Object[0])),
+            more -> cx.evaluateString(scope, more, "workloads-es2017.js", 1, null));
       }
       case "Nashorn" -> {
         ScriptEngine nashorn = new NashornScriptEngineFactory().getScriptEngine();
         nashorn.put("price", (DoubleUnaryOperator) EngineComparison::price);
         nashorn.eval(source);
         var invocable = (Invocable) nashorn;
-        yield w -> ((Number) invocable.invokeFunction("bench_" + w)).doubleValue();
+        yield new Started(
+            w -> ((Number) invocable.invokeFunction("bench_" + w)).doubleValue(), nashorn::eval);
       }
       default -> throw new IllegalArgumentException(engine);
     };
   }
 
   /** Child process: report cold start, results and warmed medians for one engine. */
-  static void child(String engine, String source) throws Exception {
+  static void child(String engine, String source, Map<String, String> later) throws Exception {
     long start = System.nanoTime();
-    var runner = start(engine, source);
+    var started = start(engine, source);
+    var runner = started.runner();
     var results = new LinkedHashMap<String, Double>();
-    for (var w : WORKLOADS) results.put(w, runner.run(w));
+    var unsupported = new ArrayList<String>();
+    for (var w : WORKLOADS) {
+      if (later.containsKey(w)) {
+        try {
+          started.loader().load(later.get(w));
+          results.put(w, runner.run(w));
+        } catch (Exception | Error e) {
+          // Engines without the syntax, or with it but no way to settle a promise, show n/a.
+          unsupported.add(w);
+        }
+      } else results.put(w, runner.run(w));
+    }
     double coldMs = (System.nanoTime() - start) / 1e6;
     var medians = new LinkedHashMap<String, Double>();
-    for (var w : WORKLOADS) {
+    for (var w : results.keySet()) {
       long warmUntil = System.nanoTime() + 2_000_000_000L;
       for (int i = 0; i < 5 || System.nanoTime() < warmUntil; i++) runner.run(w);
       double[] samples = new double[30];
@@ -94,13 +148,15 @@ public final class EngineComparison {
     }
     System.out.println("cold " + coldMs);
     results.forEach((w, r) -> System.out.println("result " + w + " " + r));
+    unsupported.forEach(w -> System.out.println("unsupported " + w));
     medians.forEach((w, m) -> System.out.println("median " + w + " " + m));
   }
 
   public static void main(String[] args) throws Exception {
     String source = Files.readString(Path.of("src/test/compare/workloads.js"));
+    var later = sections(Files.readString(Path.of("src/test/compare/workloads-es2017.js")));
     if (args.length > 0) {
-      child(args[0], source);
+      child(args[0], source, later);
       return;
     }
     int forks = Integer.getInteger("forks", 3);
@@ -151,8 +207,10 @@ public final class EngineComparison {
     System.out.println(header.get());
     for (var w : WORKLOADS) {
       var row = new StringBuilder("| " + w + " |");
-      for (var engine : ENGINES)
-        row.append(String.format(" %.2f ms |", median(times.get(engine + " " + w))));
+      for (var engine : ENGINES) {
+        var samples = times.get(engine + " " + w);
+        row.append(samples == null ? " n/a |" : String.format(" %.2f ms |", median(samples)));
+      }
       System.out.println(row);
     }
     var row = new StringBuilder("| cold start |");

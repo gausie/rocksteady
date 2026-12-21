@@ -317,6 +317,8 @@ public class Suite {
     if (meta.get("includes") instanceof List<?> helpers
         && helpers.contains("sm/non262-Date-shell.js")) return 120_000_000;
     if (file.startsWith(root.resolve("staging/sm/TypedArray"))) return 250_000_000;
+    // Spins on Date.now() for 100 ms, so its step count grows with engine speed.
+    if (file.endsWith("dynamic-import/await-import-evaluation.js")) return 2_000_000_000;
     if (largeUnicodeInput(meta)
         || file.startsWith(root.resolve("built-ins/TypedArray"))
         || file.startsWith(root.resolve("built-ins/decodeURI"))

@@ -1,5 +1,6 @@
 // ES5 workloads shared by every engine in EngineComparison. Each returns a number so the
-// harness can check that all engines agree.
+// harness can check that all engines agree. Workloads that need later syntax are in
+// workloads-es2017.js.
 
 function fib(n) {
   return n < 2 ? n : fib(n - 1) + fib(n - 2);
@@ -53,5 +54,25 @@ function bench_sort() {
 function bench_host() {
   var t = 0;
   for (var i = 0; i < 100000; i++) t += price(i % 10);
+  return t;
+}
+
+// Most iterations go through a try with a finally; one in a thousand throws.
+function risky(i) {
+  if (i % 1000 === 999) throw new Error('bad ' + i);
+  return i % 13;
+}
+
+function bench_trycatch() {
+  var t = 0;
+  for (var i = 0; i < 200000; i++) {
+    try {
+      t += risky(i);
+    } catch (e) {
+      t -= e.message.length;
+    } finally {
+      t++;
+    }
+  }
   return t;
 }

@@ -30,6 +30,8 @@ public final class CompiledBody {
     if (ops.size() != 6
         || code.params().size() != 1
         || code.usesArguments()
+        || code.async()
+        || code.generator()
         || code.legacyForTests()) return;
     var entry = ops.get(0);
     var receiver = ops.get(1);
@@ -151,10 +153,7 @@ public final class CompiledBody {
   }
 
   private OptimizedCode build(Code code, long params, BitSet sites) {
-    if (code.generator()
-        || code.async()
-        || code.legacyForTests()
-        || (long) code.registers() * code.instructions().size() > 400_000) {
+    if (code.legacyForTests() || (long) code.registers() * code.instructions().size() > 400_000) {
       unoptimizable = true;
       return null;
     }

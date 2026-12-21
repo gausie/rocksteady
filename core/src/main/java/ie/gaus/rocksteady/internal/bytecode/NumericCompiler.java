@@ -64,7 +64,10 @@ public final class NumericCompiler {
       if (name != null && (host = resolve.apply(name)) == null) return null;
       if (cached.matches(host)) return new NumericCompiler(cached, host, code.params().size());
     }
+    // Generator and async bodies now start with LOCALS too, but a call must not run them.
     if (code.usesArguments()
+        || code.async()
+        || code.generator()
         || code.registers() > 256
         || code.instructions().size() > 512
         || code.instructions().getFirst().op() != Op.LOCALS) return null;

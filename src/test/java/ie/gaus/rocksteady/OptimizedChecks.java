@@ -28,6 +28,13 @@ final class OptimizedChecks {
     jsonPaths();
     stringPaths();
     hostCalls();
+    readOnlyLength();
+    generators();
+    asyncFunctions();
+    tryStatements();
+    suspendingCode();
+    suspendedStops();
+    notPlainFunctions();
   }
 
   // Runs a script in each mode and checks it gives the expected value every time.
@@ -693,5 +700,370 @@ final class OptimizedChecks {
             return marks;
           });
     }
+  }
+
+  // A read-only length stops every way of adding an index past it, and pop still deletes the
+  // last element before it throws.
+  private static void readOnlyLength() {
+    script(
+        "TypeError|2|1-2|false|TypeError|2|false|undefined|9-2|TypeError|2|TypeError|9-2|TypeError|9-|TypeError|1|TypeError|TypeError|0|1|TypeError|0",
+        """
+        const out = [];
+        function attempt(f) { try { return String(f()); } catch (e) { return e.name; } }
+        const fixed = [1, 2];
+        Object.defineProperty(fixed, 'length', {writable: false});
+        out.push(attempt(() => fixed.push(3)), fixed.length, fixed.join('-'), Object.hasOwn(fixed, 2));
+        out.push(attempt(() => { fixed[5] = 1; }), fixed.length, Object.hasOwn(fixed, 5));
+        out.push(attempt(() => { fixed[0] = 9; }), fixed.join('-'));
+        out.push(attempt(() => Object.defineProperty(fixed, 2, {value: 1})), fixed.length);
+        out.push(attempt(() => fixed.unshift(0)), fixed.join('-'));
+        out.push(attempt(() => fixed.pop()), fixed.join('-'));
+        const frozenLength = Object.freeze([1]);
+        out.push(attempt(() => frozenLength.push(2)), frozenLength.length);
+        const empty = [];
+        Object.defineProperty(empty, 'length', {writable: false});
+        out.push(attempt(() => empty.push()), attempt(() => empty.push(1)), empty.length, attempt(() => Array.prototype.concat.call(empty, [1]).length));
+        out.push(attempt(() => Array.from.call(function () { return empty; }, [1])), empty.length);
+        out.join('|');
+        """);
+  }
+
+  // Generator bodies run optimized and resume after each yield, including a return or throw
+  // part way through a loop and a guard that fails after resuming.
+  private static void generators() {
+    script(
+        "1333333000|89700|{\"value\":7,\"done\":true}|{\"done\":true}|closed@299|201|{\"value\":21900,\"done\":true}|{\"done\":true}|boom|{\"done\":true}|2495055|249505511|NaN|200|0,1,3,6,10",
+        """
+        const out = [];
+        function* count(n) { let s = 0; for (let i = 0; i < n; i++) { s += i; yield s; } return s; }
+        let total = 0;
+        for (const v of count(2000)) total += v;
+        out.push(total);
+        // return mid-loop runs the finally once and finishes the generator
+        function* guarded(log) { let i = 0; try { while (true) { yield i * 2; i++; } } finally { log.push('closed@' + i); } }
+        const log = [];
+        const g = guarded(log);
+        let acc = 0;
+        for (let k = 0; k < 300; k++) acc += g.next().value;
+        out.push(acc, JSON.stringify(g.return(7)), JSON.stringify(g.next()), log.join());
+        // throw mid-loop, caught inside the loop, then one that ends it
+        function* catcher() { let n = 0; for (let i = 0; i < 1e6; i++) { try { n += yield i; } catch (e) { n += 1000; if (e === 'stop') return n; } } }
+        const c = catcher(); c.next();
+        for (let k = 0; k < 200; k++) c.next(k);
+        out.push(c.throw('again').value);
+        out.push(JSON.stringify(c.throw('stop')), JSON.stringify(c.next()));
+        // an uncaught throw mid-loop ends the generator
+        function* plain() { for (let i = 0; ; i++) yield i; }
+        const p = plain(); for (let k = 0; k < 100; k++) p.next();
+        try { p.throw(new Error('boom')); } catch (e) { out.push(e.message); }
+        out.push(JSON.stringify(p.next()));
+        // numbers for a while, then a string arrives through next()
+        function* summing() { let s = 0; while (true) { const x = yield s; s = s + x * 1 + x; } }
+        const sg = summing(); sg.next();
+        for (let k = 0; k < 500; k++) sg.next(k);
+        out.push(sg.next('5').value, sg.next(1).value);
+        // a loop variable kept unboxed across the yield, then a guard fails after resuming
+        function* scaled(list) { let t = 0; for (let i = 0; i < list.length; i++) { t = t + list[i] * 2; yield t; } }
+        let last; for (const v of scaled(Array.from({length: 300}, (_, i) => i === 250 ? 'x' : i))) last = v;
+        out.push(last);
+        function* outer() { for (let i = 0; i < 50; i++) yield* count(3); }
+        let d = 0; for (const v of outer()) d += v;
+        out.push(d);
+        const spread = [...count(5)];
+        out.push(spread.join());
+        out.join('|');
+        """);
+  }
+
+  // Async functions resume after each await, and a rejected await lands in the catch block.
+  private static void asyncFunctions() {
+    each(
+        mode -> {
+          var realm = realm(mode);
+          realm.run(
+              Engine.compile(
+                  """
+        const out = [];
+        async function add(a, b) { return a + b; }
+        async function chain(n) { let s = 0; for (let i = 0; i < n; i++) s = await add(s, i); return s; }
+        async function fails(i) { if (i % 7 === 3) throw new Error('bad' + i); return i; }
+        async function guarded(n) {
+          let ok = 0, bad = 0;
+          for (let i = 0; i < n; i++) {
+            try { ok += await fails(i); } catch (e) { bad += e.message.length; } finally { ok++; }
+          }
+          return ok + ':' + bad;
+        }
+        async function rejected() {
+          let names = [];
+          for (let i = 0; i < 20; i++) {
+            try { await Promise.reject(new TypeError('no' + i)); names.push('unreached'); } catch (e) { names.push(e.message); }
+          }
+          return names.join();
+        }
+        async function early(log) { for (let i = 0; ; i++) { try { if (await i === 5) return i; } finally { log.push(i); } } }
+        async function uncaught() { let i = 0; while (true) { await i; if (++i === 50) throw new RangeError('at ' + i); } }
+        const log = [];
+        Promise.all([chain(500), guarded(200), rejected(), early(log), uncaught().catch(e => e.message)])
+          .then(v => { out.push(...v, log.join()); });
+                  """));
+          realm.drainJobs();
+          Object result = realm.run(Engine.compile("out.join('|')"));
+          eq(
+              "124750|17171:159|no0,no1,no2,no3,no4,no5,no6,no7,no8,no9,no10,no11,no12,no13,no14,no15,no16,no17,no18,no19|5|at 50|0,1,2,3,4,5",
+              result);
+          return result;
+        });
+  }
+
+  // Catch and finally blocks inside optimized loops, including early return, break and continue
+  // through finally, rethrow, and a throw from a directly called function.
+  private static void tryStatements() {
+    script(
+        "48985200|84|43|41|850|3500|3|80600|f5|54|closed61|TypeError|-124251last|NaN|12.5",
+        """
+        const out = [];
+        function hot(n) { let s = 0; for (let i = 0; i < n; i++) { try { if (i % 100 === 99) throw i; s += i; } catch (e) { s -= e; } } return s; }
+        out.push(hot(10000));
+        function early(log) { for (let i = 0; i < 100; i++) { try { if (i === 42) return i * 2; } finally { log.push(i); } } return -1; }
+        const log = []; out.push(early(log), log.length, log[41]);
+        function breaks() {
+          let s = 0;
+          outer: for (let i = 0; i < 50; i++) {
+            for (const x of [1, 2, 3]) {
+              try { if (x === 2) continue outer; if (i === 40) break outer; s += x; } finally { s += 10; }
+            }
+          }
+          return s;
+        }
+        out.push(breaks());
+        function nested(n) {
+          let r = 0;
+          for (let i = 0; i < n; i++) {
+            try { try { if (i & 1) throw new Error('odd'); r += 2; } finally { r += 1; } } catch (e) { r += e.message.length; }
+          }
+          return r;
+        }
+        out.push(nested(1000));
+        function override() { for (let i = 0; ; i++) { try { return i; } finally { if (i < 3) continue; } } }
+        out.push(override());
+        function thrower(x) { if (x > 2) throw new RangeError('x' + x); return x; }
+        function caller(n) { let t = 0; for (let i = 0; i < n; i++) { try { t += thrower(i % 5); } catch (e) { t += e.message.length * 100; } } return t; }
+        for (let k = 0; k < 50; k++) caller(10);
+        out.push(caller(1000));
+        function finallyThrows() {
+          try { for (let i = 0; i < 10; i++) { try { if (i === 5) throw 1; } finally { if (i === 5) throw 'f' + i; } } } catch (e) { return e; }
+        }
+        out.push(finallyThrows());
+        let s2 = 0; for (const v of [1, 2, 3]) { for (const w of [4, 5]) s2 += v * w; }
+        out.push(s2);
+        const it = { [Symbol.iterator]() { let i = 0; return { next: () => ({ value: i++, done: i > 100 }), return: () => { out.push('closed' + i); return {}; } }; } };
+        for (const v of it) if (v === 60) break;
+        function catchNames() { const r = []; for (let i = 0; i < 300; i++) { try { null.x; } catch ({ name }) { if (i === 299) r.push(name); } } return r.join(); }
+        out.push(catchNames());
+        function rethrow(n) { let k = 0; try { for (let i = 0; i < n; i++) { try { if (i === n - 1) throw new Error('last'); k += i; } catch (e) { k = -k; throw e; } } } catch (e) { return k + e.message; } }
+        out.push(rethrow(500));
+        function sum(list) { let t = 0; try { for (let i = 0; i < list.length; i++) t = t + list[i] * 2; } finally { t += 0.5; } return t; }
+        for (let k = 0; k < 100; k++) sum([1, 2, 3]);
+        out.push(sum([1, 2, 'x', 4]), sum([1, 2, 3]));
+        out.join('|');
+        """);
+    // Functions with try, for-of, generators and async functions keep their variables in
+    // registers. A catch parameter hides a register of the same name only in its block.
+    each(
+        mode -> {
+          var realm = realm(mode);
+          realm.run(
+              Engine.compile(
+                  """
+        const out = [];
+        function shadow() {
+          let e = 5, r = [];
+          for (let i = 0; i < 3; i++) { try { throw i; } catch (e) { r.push(e); e = 'x'; r.push(e); } }
+          r.push(e);
+          try { throw 1; } catch (e) { try { throw 2; } catch (e) { r.push(e); } r.push(e); }
+          try { throw 3; } catch (e) { { let e = 9; r.push(e); } r.push(e); }
+          try { throw 4; } catch (err) { r.push(e + err); }
+          return r.join();
+        }
+        out.push(shadow());
+        function patterns() {
+          let r = 0;
+          for (let i = 0; i < 100; i++) { try { throw {a: i, b: [i, 2]}; } catch ({a, b: [c, d]}) { r += a + c + d; } }
+          return r;
+        }
+        out.push(patterns());
+        function closures() {
+          const fns = [];
+          for (let i = 0; i < 3; i++) { try { throw i * 10; } catch (e) { fns.push(() => e + i); } }
+          return fns.map(f => f()).join();
+        }
+        out.push(closures());
+        function* params(a, b = a * 2, ...rest) { let t = a + b; for (const x of rest) t += yield x * t; return t; }
+        const pg = params(1, undefined, 5, 6, 7);
+        const seen = [pg.next().value, pg.next(1).value, pg.next(2).value, JSON.stringify(pg.next(3))];
+        out.push(seen.join());
+        function* args() { let t = 0; for (let i = 0; i < arguments.length; i++) t += yield arguments[i]; return t; }
+        const ag = args(4, 5, 6); ag.next(); ag.next(1); ag.next(2); out.push(JSON.stringify(ag.next(3)));
+        const arrow = async (n) => { let t = 0; for (let i = 0; i < n; i++) t += await i; return t; };
+        let arrowResult; arrow(10).then(v => { arrowResult = v; });
+        function forOf(list) { let t = 0; for (const [k, v] of list) { if (k === 'stop') break; t += v; } return t; }
+        out.push(forOf([['a', 1], ['b', 2], ['stop', 3], ['c', 4]]));
+        function letLoop() { const fs = []; for (const x of [1, 2, 3]) { let y = x * 2; fs.push(() => x + y); } return fs.map(f => f()).join(); }
+        out.push(letLoop());
+        function tdz() { try { x; } catch (e) { return e.name; } let x = 1; }
+        out.push(tdz());
+        function constCatch() { const c = 1; try { c = 2; } catch (e) { return e.name + c; } }
+        out.push(constCatch());
+        function finallyValue() { let v = 'a'; try { v += 'b'; return v; } finally { v += 'c'; } }
+        out.push(finallyValue());
+        function catchVar() { try { throw 'z'; } catch (e) { var hoisted = e; } return hoisted; }
+        out.push(catchVar());
+                  """));
+          realm.drainJobs();
+          Object result = realm.run(Engine.compile("out.push(arrowResult); out.join('|')"));
+          eq(
+              "0,x,1,x,2,x,5,2,1,9,3,9|10100|0,11,22|15,24,42,{\"value\":9,\"done\":true}|{\"value\":6,\"done\":true}|3|3,6,9|ReferenceError|TypeError1|ab|z|45",
+              result);
+          return result;
+        });
+  }
+
+  // The bodies of generators, async functions and functions with try run in the optimizing tier
+  // rather than baseline.
+  private static void suspendingCode() {
+    String source =
+        """
+        function* numbers(n) { for (let i = 0; i < n; i++) yield i * 2; }
+        async function waits(n) { let t = 0; for (let i = 0; i < n; i++) t += await i; return t; }
+        function guarded(n) { let t = 0; for (let i = 0; i < n; i++) { try { t += i; } finally { t++; } } return t; }
+        """;
+    for (String run : List.of("[...numbers(50)].length", "waits(20)", "guarded(50)"))
+      each(
+          mode -> {
+            var realm = realm(mode);
+            realm.run(Engine.compile(source));
+            long before = realm.diagnostics().get("optimizedRuns");
+            Object result = realm.run(Engine.compile(run));
+            realm.drainJobs();
+            eq(mode != ExecutionMode.BASELINE, realm.diagnostics().get("optimizedRuns") > before);
+            eq(0L, realm.diagnostics().get("optimizedExits"));
+            return result instanceof Double ? result : "promise";
+          });
+  }
+
+  // Exhaustion and interrupts stop at the same instruction whether the generator is running or
+  // suspended, and the cleanup reserve runs the same finally blocks with the same values.
+  private static void suspendedStops() {
+    String source =
+        """
+        function* gen() {
+          let x = 0;
+          try { for (let i = 0; ; i++) { x = (x * 3 + 1) % 11; yield x; } } finally { mark(-1, x); }
+        }
+        function work() {
+          const it = gen();
+          try { for (let i = 0; ; i++) { const v = it.next().value; if (v > 5) mark(i, v); } }
+          finally { mark(-2, 0); it.return(); }
+        }
+        """;
+    int[] cleaned = {0};
+    for (int reserve : new int[] {0, 400})
+      for (int budget = 3000; budget < 3040; budget++) {
+        int limit = budget;
+        var marks =
+            each(
+                mode -> {
+                  var seen = new ArrayList<Object>();
+                  var builder = Realm.builder().execution(mode);
+                  var realm =
+                      (reserve == 0 ? builder.budget(limit) : builder.budget(limit, reserve))
+                          .build();
+                  realm.function(
+                      "mark", (context, args) -> seen.add(args.get(0) + ":" + args.get(1)));
+                  realm.run(Engine.compile(source));
+                  fails("Cancelled", () -> realm.run(Engine.compile("work()")));
+                  return seen;
+                });
+        if (marks.getFirst().toString().contains("-1.0:")) cleaned[0]++;
+      }
+    eq(true, cleaned[0] > 0);
+    each(
+        mode -> {
+          var polls = new AtomicInteger();
+          var seen = new ArrayList<Object>();
+          var realm =
+              Realm.builder()
+                  .execution(mode)
+                  .interruptWhen(() -> polls.incrementAndGet() >= 4)
+                  .build();
+          realm.function("mark", (context, args) -> seen.add(args.get(0) + ":" + args.get(1)));
+          realm.run(
+              Engine.compile(
+                  source.replace("if (v > 5) mark(i, v)", "if (i % 5000 === 0) mark(i, v)")));
+          fails("Aborted", () -> realm.run(Engine.compile("work()")));
+          return List.of(polls.get(), seen);
+        });
+    each(
+        mode -> {
+          var polls = new AtomicInteger();
+          var seen = new ArrayList<Object>();
+          var realm =
+              Realm.builder()
+                  .execution(mode)
+                  .interruptWhen(() -> polls.incrementAndGet() >= 6)
+                  .build();
+          realm.function("mark", (context, args) -> seen.add(args.get(0) + ":" + args.get(1)));
+          realm.run(
+              Engine.compile(
+                  """
+                  async function spin() {
+                    let n = 0;
+                    try {
+                      for (let i = 0; ; i++) { n = (n + await i) % 97; if (i % 500 === 0) mark(i, n); }
+                    } finally { mark(-1, n); }
+                  }
+                  spin();
+                  """));
+          fails("Aborted", realm::drainJobs);
+          return List.of(polls.get(), seen);
+        });
+  }
+
+  // Generator and async bodies keep their variables in registers like plain functions, but the
+  // shortcuts for plain functions (numeric code, array callbacks, comparators, string tests) must
+  // still call them as generators and async functions.
+  private static void notPlainFunctions() {
+    each(
+        mode -> {
+          var realm = realm(mode);
+          realm.run(
+              Engine.compile(
+                  """
+                  const out = [];
+                  function* g() { return 23; }
+                  async function twice(x) { return x * 2; }
+                  let kinds = new Set();
+                  for (let i = 0; i < 100; i++) { kinds.add(typeof g().next); kinds.add(twice(i) instanceof Promise); }
+                  out.push(JSON.stringify(g().next()), [...kinds].join());
+                  const mapped = [1, 2, 3].map(async x => x * 2);
+                  out.push(mapped.every(p => p instanceof Promise));
+                  out.push([1, 2].map(function* (x) { yield x; }).map(it => it.next().value).join());
+                  let sorted;
+                  for (let i = 0; i < 100; i++) sorted = [3, 1, 2].sort(async (x, y) => x - y);
+                  out.push(sorted.join());
+                  let kept;
+                  for (let i = 0; i < 100; i++) kept = ['ab', 'b', 'ac'].filter(async s => s.startsWith('a'));
+                  out.push(kept.join());
+                  let reduced;
+                  for (let i = 0; i < 100; i++) reduced = [1, 2, 3].reduce(async (a, b) => (await a) + b, 0);
+                  reduced.then(v => out.push(v));
+                  Promise.all(mapped).then(v => out.push(v.join()));
+                  """));
+          realm.drainJobs();
+          Object result = realm.run(Engine.compile("out.join('|')"));
+          eq("{\"value\":23,\"done\":true}|function,true|true|1,2|3,1,2|ab,b,ac|2,4,6|6", result);
+          return result;
+        });
   }
 }
