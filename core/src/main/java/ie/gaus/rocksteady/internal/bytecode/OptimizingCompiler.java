@@ -255,9 +255,9 @@ final class OptimizingCompiler {
     // The cached form carries what the analysis found, so a hit skips the analysis too.
     byte[] payload = DiskCodeCache.load(() -> key, this::payload);
     var data = java.nio.ByteBuffer.wrap(payload);
-    BitSet resumes = BitSet.valueOf(Arrays.copyOfRange(payload, 9, 9 + data.getInt(5)));
-    byte[] bytes = Arrays.copyOfRange(payload, 9 + data.getInt(5), payload.length);
-    MethodHandle entry;
+    BitSet resumes = BitSet.valueOf(Arrays.copyOfRange(payload, 10, 10 + data.getInt(6)));
+    byte[] bytes = Arrays.copyOfRange(payload, 10 + data.getInt(6), payload.length);
+    MethodHandle entry, direct = null;
     try {
       var lookup = MethodHandles.lookup().defineHiddenClass(bytes, true);
       entry =
@@ -265,12 +265,25 @@ final class OptimizingCompiler {
               lookup.lookupClass(),
               ENTRY_NAME,
               MethodType.methodType(boolean.class, RuntimeRealm.class, Frame.class));
+      if (payload[5] != 0)
+        direct =
+            lookup.findStatic(
+                lookup.lookupClass(),
+                FRAMELESS_NAME,
+                MethodType.fromMethodDescriptorString(
+                    framelessType(payload[5] - 1).descriptorString(),
+                    OptimizingCompiler.class.getClassLoader()));
     } catch (ReflectiveOperationException e) {
       throw new AssertionError(e);
     }
     var result =
         new OptimizedCode(
-            entry, resumes, params != 0 || !spec.isEmpty(), data.getInt(0), payload[4] != 0);
+            entry,
+            direct,
+            resumes,
+            params != 0 || !spec.isEmpty(),
+            data.getInt(0),
+            payload[4] != 0);
     synchronized (compiled) {
       compiled.putIfAbsent(key, result);
       if (compiled.size() > 512) compiled.pollFirstEntry();
@@ -278,14 +291,16 @@ final class OptimizingCompiler {
     return result;
   }
 
-  // Typed parameters, whether locals can be read uninitialized, the entries, then the class.
+  // Typed parameters, whether locals can be read uninitialized, one more than the parameters of
+  // the frameless entry (or 0), the entries, then the class.
   private byte[] payload() {
     analyze();
     byte[] bytes = generate();
     byte[] resumes = entries.toByteArray();
-    return java.nio.ByteBuffer.allocate(9 + resumes.length + bytes.length)
+    return java.nio.ByteBuffer.allocate(10 + resumes.length + bytes.length)
         .putInt(typedParams)
         .put((byte) (readsEmpty ? 1 : 0))
+        .put((byte) (frameless == null ? 0 : arity + 1))
         .putInt(resumes.length)
         .put(resumes)
         .put(bytes)
@@ -296,11 +311,14 @@ final class OptimizingCompiler {
   // so a hit cannot capture another script's globals. Strings are length-prefixed.
   private String key() {
     var key =
-        new StringBuilder("optimized/4/")
+        new StringBuilder("optimized/6/")
             .append(CACHES)
             .append('/')
             .append(code.async())
             .append(code.generator())
+            .append(code.arrow())
+            .append(code.usesArguments())
+            .append(code.params().size())
             .append('/')
             .append(registers)
             .append('/')
@@ -918,6 +936,8 @@ final class OptimizingCompiler {
           && in[target(i)] != null) entries.set(target(i));
     }
     entries.clear(n);
+    for (var i : ops) if (i.op() == Op.SPREAD) spreads = true;
+    planFrameless();
 
     // Blocks: straight runs of native instructions charged at once.
     starts.set(0);
@@ -981,9 +1001,7 @@ final class OptimizingCompiler {
     }
     nameSites = new int[n];
     for (int pc = 0; pc < n; pc++) {
-      var i = ops.get(pc);
-      if (i.op() == Op.SPREAD) spreads = true;
-      if (i.op() == Op.GET) nameSites[pc] = names++;
+      if (ops.get(pc).op() == Op.GET) nameSites[pc] = names++;
     }
     visitFrameUses(
         (r, st) -> {
@@ -1245,14 +1263,23 @@ final class OptimizingCompiler {
           ClassFile.of()
               .build(
                   OPTIMIZED,
-                  c -> c.withMethodBody(ENTRY_NAME, ENTRY, ClassFile.ACC_STATIC, this::emit));
+                  c -> {
+                    c.withMethodBody(ENTRY_NAME, ENTRY, ClassFile.ACC_STATIC, this::emit);
+                    if (frameless != null)
+                      c.withMethodBody(
+                          FRAMELESS_NAME,
+                          framelessType(arity),
+                          ClassFile.ACC_STATIC,
+                          this::emitFrameless);
+                  });
     } catch (IllegalArgumentException e) {
       // The JVM's own 64 KiB method limit.
       throw new TooLarge();
     }
-    var method = ClassFile.of().parse(bytes).methods().getFirst();
     // HotSpot does not JIT very large methods, which would be slower than baseline chunks.
-    if (((CodeAttribute) method.code().orElseThrow()).codeLength() > MAX_CODE) throw new TooLarge();
+    for (var method : ClassFile.of().parse(bytes).methods())
+      if (((CodeAttribute) method.code().orElseThrow()).codeLength() > MAX_CODE)
+        throw new TooLarge();
     return bytes;
   }
 
@@ -1441,7 +1468,12 @@ final class OptimizingCompiler {
               .invokestatic(CD_Boolean, "valueOf", MethodTypeDesc.of(CD_Boolean, CD_boolean));
       case E -> out.getstatic(SUPPORT, "EMPTY", CD_Object);
       case U -> out.getstatic(SUPPORT, "UNDEFINED_VALUE", CD_Object);
-      case INIT -> out.aload(2).loadConstant(r).aaload();
+      case INIT -> {
+        // Untouched since entry: a frameless call still has it as an argument, if anywhere.
+        if (!emittingFrameless) out.aload(2).loadConstant(r).aaload();
+        else if (parameter(r)) out.aload(F_ARGS + r - base);
+        else out.aconst_null();
+      }
       default -> throw new AssertionError("Inexact state");
     }
   }
@@ -1528,7 +1560,8 @@ final class OptimizingCompiler {
   }
 
   private void setPc(int pc) {
-    out.aload(1).loadConstant(pc).putfield(FRAME, "pc", CD_int);
+    if (emittingFrameless) out.aload(act).loadConstant(pc).putfield(ACTIVATION, "pc", CD_int);
+    else out.aload(1).loadConstant(pc).putfield(FRAME, "pc", CD_int);
   }
 
   private boolean direct(int pc) {
@@ -1550,6 +1583,27 @@ final class OptimizingCompiler {
     var i = ops.get(pc);
     int[] st = in[pc];
     int d = i.dest();
+    boolean unboxed = speculated(pc, st) && storage[d] == D;
+    // Without a frame if the callee can run that way now.
+    Label declined = out.newLabel(), returned = out.newLabel();
+    framelessCall(pc);
+    out.astore(tempO).aload(tempO).getstatic(REALM, "DECLINED", CD_Object).if_acmpeq(declined);
+    out.aload(tempO).getstatic(REALM, "SUSPENDED", CD_Object).if_acmpne(returned);
+    out.aload(0).aload(1).loadConstant(d);
+    ADOPT.emit(out).goto_(done);
+    out.labelBinding(returned);
+    if (unboxed) {
+      Label boxed = out.newLabel();
+      out.aload(tempO).instanceOf(CD_Double).ifeq(boxed);
+      out.aload(tempO)
+          .checkcast(CD_Double)
+          .invokevirtual(CD_Double, "doubleValue", MethodTypeDesc.of(CD_double))
+          .dstore(slot[d])
+          .goto_(labels[pc + 1])
+          .labelBinding(boxed);
+    }
+    out.aload(2).loadConstant(d).aload(tempO).aastore().goto_(done);
+    out.labelBinding(declined);
     out.aload(0).aload(1);
     loadObject(i.left(), st[i.left()]);
     out.loadConstant(pc).loadConstant(d);
@@ -1725,7 +1779,7 @@ final class OptimizingCompiler {
           UNINITIALIZED.emit(out);
           out.labelBinding(ok);
           if (st[a] == E) {
-            out.iconst_1().ireturn();
+            thrown();
             return;
           }
         }
@@ -1741,7 +1795,8 @@ final class OptimizingCompiler {
         }
         if (b != 0 || st[d] == E) {
           out.ldc(String.valueOf(i.data()));
-          CONSTANT.emit(out).iconst_1().ireturn();
+          CONSTANT.emit(out);
+          thrown();
           return;
         }
         copy(a, d, st[a]);
@@ -1774,7 +1829,7 @@ final class OptimizingCompiler {
       }
       case JUMP -> {
         int t = target(i);
-        if (t <= pc && counting) {
+        if (t <= pc && counting && !emittingFrameless) {
           // A loop in generic code that runs long enough is worth specializing now, rather
           // than after enough calls. Hand the frame over at the loop header if that worked.
           Label go = out.newLabel();
@@ -1801,6 +1856,13 @@ final class OptimizingCompiler {
         } else out.goto_(labels[target(i)]).labelBinding(nullish);
       }
       case RETURN -> {
+        if (emittingFrameless) {
+          loadObject(a, st[a]);
+          out.astore(tempO);
+          leaveFrameless();
+          out.aload(tempO).areturn();
+          return;
+        }
         if (st[a] == D) {
           // A direct caller that keeps numbers unboxed takes the result as it is.
           Label boxed = out.newLabel();
@@ -1924,14 +1986,438 @@ final class OptimizingCompiler {
     }
     Label ok = out.newLabel();
     out.astore(tempO).aload(tempO).instanceOf(CD_Double).ifne(ok);
-    out.aload(2).loadConstant(d).aload(tempO).aastore();
-    spillAll(after(pc, st), minus(live[pc + 1], d));
-    out.aload(0).aload(1).loadConstant(pc + 1).loadConstant(pc);
-    DEOPTIMIZE.emit(out).iconst_1().ireturn();
+    if (emittingFrameless) deoptimizeAfter(pc);
+    else {
+      out.aload(2).loadConstant(d).aload(tempO).aastore();
+      spillAll(after(pc, st), minus(live[pc + 1], d));
+      out.aload(0).aload(1).loadConstant(pc + 1).loadConstant(pc);
+      DEOPTIMIZE.emit(out).iconst_1().ireturn();
+    }
     out.labelBinding(ok);
     out.aload(tempO)
         .checkcast(CD_Double)
         .invokevirtual(CD_Double, "doubleValue", MethodTypeDesc.of(CD_double));
     storeDouble(d);
+  }
+
+  // ------------------------------------------------------------ frameless entry
+
+  // A second method runs the same instructions for a call from optimized code, with every
+  // register in a JVM local and no frame. It does the pure instructions, cached name and
+  // property reads and calls to other frameless entries itself. At anything else it builds the
+  // frame, stores the live registers and continues in the first method at that instruction, so
+  // only the common path has two implementations.
+  static final String FRAMELESS_NAME = "call";
+  private static final int F_CODE = 0,
+      F_CALLEE = 1,
+      F_REALM = 2,
+      F_CALLER = 3,
+      F_PC = 4,
+      F_DEPTH = 5,
+      F_NESTING = 6,
+      F_RECEIVER = 7,
+      F_ARGS = 8;
+  private static final int MAX_FRAMELESS_ARITY = 8;
+  private int arity;
+  // Instructions the frameless entry runs itself, or null if the body has no such entry.
+  private BitSet frameless;
+  // Instructions where it may build a frame. Each is an entry of the first method.
+  private BitSet handovers;
+  private boolean emittingFrameless;
+  private int act, tempR;
+
+  static MethodTypeDesc framelessType(int arity) {
+    var types =
+        new ArrayList<>(
+            List.of(CODE, CLOSURE, REALM, ACTIVATION, CD_int, CD_int, CD_int, CD_Object));
+    types.addAll(Collections.nCopies(arity, CD_Object));
+    return MethodTypeDesc.of(CD_Object, types);
+  }
+
+  private boolean parameter(int r) {
+    return base >= 0 && r >= base && r < base + arity;
+  }
+
+  private boolean framelessOp(int pc) {
+    var i = ops.get(pc);
+    // A try needs a frame to unwind to.
+    if (guards[pc] != null) return false;
+    if (virtual != null && virtual[pc] != 0) return true;
+    return switch (handling[pc]) {
+      case NATIVE ->
+          switch (i.op()) {
+            // The scope is the closure's until an instruction that needs a frame changes it.
+            case SAVE_ENV, LEAVE, EXIT_LOOP -> false;
+            default -> true;
+          };
+      case HELPER ->
+          switch (i.op()) {
+            case GET, OBJECT, ARRAY, DEFINE, APPEND -> true;
+            // An arrow function's receiver is the one it closed over.
+            case THIS -> !code.arrow();
+            case PROPERTY ->
+                i.right() == 0 && (i.data() instanceof String || i.data() instanceof Integer);
+            case PUT -> i.dest() == 0 && i.data() instanceof String;
+            case CALL -> direct(pc);
+            default -> false;
+          };
+      case EXIT -> false;
+    };
+  }
+
+  private boolean declines(int pc) {
+    return handling[pc] == Handling.HELPER
+        && switch (ops.get(pc).op()) {
+          case GET, PROPERTY, CALL, THIS, PUT -> true;
+          default -> false;
+        };
+  }
+
+  // Worth having if some path returns without a frame.
+  private void planFrameless() {
+    arity = code.params().size();
+    if (!CACHES
+        || base < 0
+        || code.usesArguments()
+        || code.async()
+        || code.generator()
+        || arity > MAX_FRAMELESS_ARITY
+        || base + arity > registers) return;
+    BitSet own = new BitSet(), leave = new BitSet(), seen = new BitSet();
+    boolean returns = false;
+    ArrayDeque<Integer> work = new ArrayDeque<>();
+    work.add(0);
+    while (!work.isEmpty()) {
+      int pc = work.poll();
+      if (seen.get(pc)) continue;
+      seen.set(pc);
+      if (pc == n) {
+        returns = true;
+        continue;
+      }
+      if (in[pc] == null) continue;
+      if (!framelessOp(pc)) {
+        leave.set(pc);
+        continue;
+      }
+      own.set(pc);
+      // A lookup that misses or a callee that needs a frame is done again with one.
+      if (declines(pc)) leave.set(pc);
+      if (ops.get(pc).op() == Op.RETURN) returns = true;
+      for (int to : successors[pc]) work.add(to);
+    }
+    if (!returns) return;
+    frameless = own;
+    handovers = leave;
+    leave.stream().forEach(entries::set);
+  }
+
+  private void leaveFrameless() {
+    out.aload(F_REALM).aload(act).loadConstant(n);
+    LEAVE_FRAMELESS.emit(out);
+  }
+
+  // After a call that always throws.
+  private void thrown() {
+    if (emittingFrameless) out.aconst_null().areturn();
+    else out.iconst_1().ireturn();
+  }
+
+  // Leaves the callee's result on the stack, or SUSPENDED, or DECLINED before anything happened.
+  @SuppressWarnings("unchecked")
+  private void framelessCall(int pc) {
+    var i = ops.get(pc);
+    int[] st = in[pc];
+    var args = (List<Integer>) i.data();
+    loadObject(i.left(), st[i.left()]);
+    if (emittingFrameless)
+      out.aload(F_REALM).aload(act).loadConstant(pc).iload(F_DEPTH).iload(F_NESTING);
+    else
+      out.aload(0)
+          .aload(1)
+          .loadConstant(pc)
+          .aload(1)
+          .getfield(FRAME, "depth", CD_int)
+          .aload(1)
+          .getfield(FRAME, "nesting", CD_int);
+    if (i.right() >= 0) loadObject(i.right(), st[i.right()]);
+    else out.getstatic(SUPPORT, "UNDEFINED_VALUE", CD_Object);
+    for (int r : args) loadObject(r, st[r]);
+    var types =
+        new ArrayList<>(List.of(CD_Object, REALM, ACTIVATION, CD_int, CD_int, CD_int, CD_Object));
+    types.addAll(Collections.nCopies(args.size(), CD_Object));
+    out.invokedynamic(
+        DynamicCallSiteDesc.of(LINK_FRAMELESS, "call", MethodTypeDesc.of(CD_Object, types)));
+  }
+
+  // Build the frame at pc with the given registers stored, leaving it in tempF.
+  private void materialize(int pc, int[] st, BitSet registers) {
+    out.aload(F_REALM)
+        .aload(F_CODE)
+        .aload(act)
+        .aload(F_RECEIVER)
+        .iload(F_DEPTH)
+        .iload(F_NESTING)
+        .loadConstant(pc);
+    MATERIALIZE.emit(out).astore(tempF);
+    out.aload(tempF).getfield(FRAME, "regs", CD_Object.arrayType()).astore(tempR);
+    registers.stream()
+        .forEach(
+            r -> {
+              int s = st[r];
+              if (r >= this.registers || s == 0) return;
+              if (storage[r] != LOCAL) {
+                if (s == INIT && !parameter(r)) return;
+                if (Integer.bitCount(s) != 1) throw new AssertionError("Inexact state");
+              }
+              out.aload(tempR).loadConstant(r);
+              if (storage[r] == LOCAL) out.aload(slot[r]);
+              else constantOrLocal(r, s);
+              out.aastore();
+            });
+  }
+
+  // Continue in the first method, in a frame, from an instruction this one does not do.
+  private void handOver(int pc) {
+    materialize(pc, in[pc], live[pc]);
+    out.aload(F_REALM).aload(tempF);
+    out.aload(F_REALM).aload(tempF).invokestatic(OPTIMIZED, ENTRY_NAME, ENTRY);
+    FINISH_FRAMELESS.emit(out).areturn();
+  }
+
+  // A speculated result, in tempO, was not a number. Baseline takes over after the instruction.
+  private void deoptimizeAfter(int pc) {
+    int d = ops.get(pc).dest();
+    materialize(pc + 1, after(pc, in[pc]), minus(live[pc + 1], d));
+    out.aload(tempR).loadConstant(d).aload(tempO).aastore();
+    out.aload(F_REALM).aload(tempF).loadConstant(pc + 1).loadConstant(pc);
+    DEOPTIMIZE.emit(out);
+    out.aload(F_REALM).aload(tempF);
+    SUSPEND.emit(out).areturn();
+  }
+
+  private void emitFrameless(CodeBuilder out) {
+    this.out = out;
+    byte[] frameStorage = storage;
+    int[] frameSlot = slot;
+    int[] temps = {tempD, tempO, tempF, tempC, tempL, tempX};
+    emittingFrameless = true;
+    try {
+      storage = frameStorage.clone();
+      slot = new int[width];
+      int next = F_ARGS + arity;
+      act = next++;
+      for (int r = 0; r < width; r++) {
+        if (storage[r] == 0) storage[r] = LOCAL;
+        // A boxed parameter stays in its argument.
+        if (storage[r] == LOCAL && parameter(r)) slot[r] = F_ARGS + r - base;
+        else {
+          slot[r] = next;
+          next += storage[r] == D ? 2 : 1;
+        }
+      }
+      tempD = next;
+      tempO = next + 2;
+      tempF = next + 3;
+      tempR = next + 4;
+      framelessBody();
+    } finally {
+      emittingFrameless = false;
+      storage = frameStorage;
+      slot = frameSlot;
+      tempD = temps[0];
+      tempO = temps[1];
+      tempF = temps[2];
+      tempC = temps[3];
+      tempL = temps[4];
+      tempX = temps[5];
+    }
+  }
+
+  private void framelessBody() {
+    labels = new Label[n + 1];
+    Arrays.setAll(labels, k -> out.newLabel());
+    out.aload(F_REALM).aload(F_CALLEE).aload(F_CALLER).iload(F_PC);
+    ENTER_FRAMELESS.emit(out).astore(act);
+    // From here they are this call's own, as a frame's would be.
+    out.iinc(F_DEPTH, 1).iinc(F_NESTING, 1);
+    for (int r = 0; r < width; r++) {
+      if (storage[r] == D) out.dconst_0().dstore(slot[r]);
+      else if (storage[r] == B) out.iconst_0().istore(slot[r]);
+      else if (parameter(r)) continue;
+      else if (r >= base + arity && r < registers)
+        out.getstatic(SUPPORT, "EMPTY", CD_Object).astore(slot[r]);
+      else out.aconst_null().astore(slot[r]);
+    }
+    for (int r = live[0].nextSetBit(0); r >= 0; r = live[0].nextSetBit(r + 1)) {
+      int s = in[0][r];
+      if (r >= registers || s != D && s != B) continue;
+      // Only a parameter can be typed on entry. A wrong guess goes to baseline as it would
+      // from a frame.
+      ClassDesc type = s == D ? CD_Double : CD_Boolean;
+      Label ok = out.newLabel();
+      out.aload(F_ARGS + r - base).instanceOf(type).ifne(ok);
+      materialize(0, in[0], new BitSet());
+      for (int p = live[0].nextSetBit(0); p >= 0; p = live[0].nextSetBit(p + 1))
+        if (parameter(p)) out.aload(tempR).loadConstant(p).aload(F_ARGS + p - base).aastore();
+      out.aload(F_REALM).aload(tempF).iconst_0().loadConstant(site(0, r));
+      DEOPTIMIZE.emit(out);
+      out.aload(F_REALM).aload(tempF);
+      SUSPEND.emit(out).areturn();
+      out.labelBinding(ok);
+      if (storage[r] == D)
+        out.aload(F_ARGS + r - base)
+            .checkcast(CD_Double)
+            .invokevirtual(CD_Double, "doubleValue", MethodTypeDesc.of(CD_double))
+            .dstore(slot[r]);
+      else if (storage[r] == B)
+        out.aload(F_ARGS + r - base)
+            .checkcast(CD_Boolean)
+            .invokevirtual(CD_Boolean, "booleanValue", MethodTypeDesc.of(CD_boolean))
+            .istore(slot[r]);
+    }
+    Map<Integer, Label> declined = new TreeMap<>(), suspended = new TreeMap<>();
+    for (int pc = 0; pc < n; pc++) {
+      out.labelBinding(labels[pc]);
+      if (in[pc] == null) continue;
+      if (!frameless.get(pc)) {
+        if (handovers.get(pc)) handOver(pc);
+        continue;
+      }
+      if (handling[pc] == Handling.NATIVE) {
+        if (starts.get(pc)) {
+          out.aload(F_REALM).aload(act).loadConstant(pc).loadConstant(blockLength(pc));
+          CHARGE_BLOCK.emit(out);
+        }
+        nativeOp(pc);
+        continue;
+      }
+      var i = ops.get(pc);
+      int[] st = in[pc];
+      int d = i.dest();
+      switch (i.op()) {
+        case OBJECT, ARRAY -> {
+          out.aload(F_REALM).aload(act).loadConstant(pc);
+          FRAMELESS_LITERAL.emit(out);
+          storeObject(d);
+          continue;
+        }
+        case DEFINE -> {
+          out.aload(F_REALM).aload(act);
+          loadObject(i.left(), st[i.left()]);
+          if (i.data() instanceof Integer key) loadObject(key, st[key]);
+          else out.aconst_null();
+          loadObject(i.right(), st[i.right()]);
+          out.loadConstant(pc);
+          FRAMELESS_DEFINE.emit(out);
+          continue;
+        }
+        case APPEND -> {
+          out.aload(F_REALM).aload(act);
+          loadObject(i.left(), st[i.left()]);
+          loadObject(i.right(), st[i.right()]);
+          out.loadConstant(pc);
+          FRAMELESS_APPEND.emit(out);
+          continue;
+        }
+        case PUT -> {
+          out.aload(F_REALM).aload(act);
+          loadObject(i.left(), st[i.left()]);
+          out.ldc((String) i.data());
+          loadObject(i.right(), st[i.right()]);
+          out.loadConstant(pc)
+              .invokedynamic(
+                  DynamicCallSiteDesc.of(
+                      LINK,
+                      "framelessPut" + pc,
+                      MethodTypeDesc.of(
+                          CD_boolean, REALM, ACTIVATION, CD_Object, CD_String, CD_Object, CD_int)))
+              .ifeq(declined.computeIfAbsent(pc, k -> out.newLabel()));
+          continue;
+        }
+        case THIS -> {
+          out.aload(F_REALM).aload(act).aload(F_RECEIVER);
+          out.loadConstant(i.data() == Boolean.TRUE ? 1 : 0).loadConstant(pc);
+          FRAMELESS_THIS.emit(out);
+        }
+        case GET -> {
+          out.aload(F_REALM).aload(act).loadConstant(nameSites[pc]).loadConstant(pc);
+          FRAMELESS_GET.emit(out);
+        }
+        case PROPERTY -> {
+          out.aload(F_REALM).aload(act);
+          loadObject(i.left(), st[i.left()]);
+          boolean named = i.data() instanceof String;
+          if (named) out.ldc((String) i.data());
+          else loadObject((Integer) i.data(), st[(Integer) i.data()]);
+          out.loadConstant(pc)
+              .invokedynamic(
+                  DynamicCallSiteDesc.of(
+                      LINK,
+                      (named ? "frameless" : "framelessAt") + pc,
+                      MethodTypeDesc.of(
+                          CD_Object,
+                          REALM,
+                          ACTIVATION,
+                          CD_Object,
+                          named ? CD_String : CD_Object,
+                          CD_int)));
+        }
+        default -> {
+          framelessCall(pc);
+          if (((List<?>) i.data()).size() == 1) {
+            // As with a frame: a closure first, then a built-in taking one argument.
+            Label called = out.newLabel();
+            out.dup().getstatic(REALM, "DECLINED", CD_Object).if_acmpne(called).pop();
+            int arg = (Integer) ((List<?>) i.data()).getFirst();
+            out.aload(F_REALM).aload(act);
+            loadObject(i.left(), st[i.left()]);
+            if (i.right() >= 0) loadObject(i.right(), st[i.right()]);
+            else out.getstatic(SUPPORT, "UNDEFINED_VALUE", CD_Object);
+            loadObject(arg, st[arg]);
+            out.loadConstant(pc);
+            HOST_CALL.emit(out).labelBinding(called);
+          }
+        }
+      }
+      out.astore(tempO).aload(tempO).getstatic(REALM, "DECLINED", CD_Object);
+      out.if_acmpeq(declined.computeIfAbsent(pc, k -> out.newLabel()));
+      if (i.op() == Op.CALL) {
+        out.aload(tempO).getstatic(REALM, "SUSPENDED", CD_Object);
+        out.if_acmpeq(suspended.computeIfAbsent(pc, k -> out.newLabel()));
+      }
+      if (speculated(pc, st)) {
+        Label ok = out.newLabel();
+        out.aload(tempO).instanceOf(CD_Double).ifne(ok);
+        deoptimizeAfter(pc);
+        out.labelBinding(ok);
+      }
+      if (storage[d] == D)
+        out.aload(tempO)
+            .checkcast(CD_Double)
+            .invokevirtual(CD_Double, "doubleValue", MethodTypeDesc.of(CD_double))
+            .dstore(slot[d]);
+      else {
+        out.aload(tempO);
+        storeObject(d);
+      }
+    }
+    out.labelBinding(labels[n]);
+    leaveFrameless();
+    out.getstatic(SUPPORT, "UNDEFINED_VALUE", CD_Object).areturn();
+    declined.forEach(
+        (pc, label) -> {
+          out.labelBinding(label);
+          handOver(pc);
+        });
+    // The callee left a frame for the trampoline, so this call needs one too, to resume in
+    // after the call.
+    suspended.forEach(
+        (pc, label) -> {
+          out.labelBinding(label);
+          materialize(pc + 1, after(pc, in[pc]), suspended(pc));
+          out.aload(F_REALM).aload(tempF).loadConstant(ops.get(pc).dest());
+          ADOPT_FRAMELESS.emit(out).areturn();
+        });
   }
 }

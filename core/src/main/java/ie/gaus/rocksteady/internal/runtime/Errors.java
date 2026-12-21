@@ -39,14 +39,14 @@ public final class Errors {
       stack = text.toString();
     }
 
-    void capture(Frame frame) {
+    void capture(Activation frame) {
       var text = heading();
       for (int depth = 0; frame != null && depth < 32; frame = frame.caller, depth++) {
         Object name = frame.callee == null ? "<script>" : frame.callee.properties.get("name");
         text.append("\n    at ")
             .append(name instanceof String id && !id.isEmpty() ? id : "<anonymous>");
-        if (frame.code.span() != null)
-          text.append(" (offset ").append(frame.code.span().start()).append(')');
+        var span = frame.body().span();
+        if (span != null) text.append(" (offset ").append(span.start()).append(')');
       }
       stack = text.toString();
     }

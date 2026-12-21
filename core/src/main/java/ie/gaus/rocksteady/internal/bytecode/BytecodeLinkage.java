@@ -4,6 +4,7 @@ import static java.lang.constant.ConstantDescs.*;
 
 import ie.gaus.rocksteady.internal.compiler.Instructions.Op;
 import ie.gaus.rocksteady.internal.objects.PropertyCache;
+import ie.gaus.rocksteady.internal.runtime.Activation;
 import ie.gaus.rocksteady.internal.runtime.Frame;
 import ie.gaus.rocksteady.internal.runtime.Functions;
 import ie.gaus.rocksteady.internal.runtime.HostFunction;
@@ -94,12 +95,14 @@ final class BytecodeLinkage {
     static final ClassDesc OPTIMIZED = generatedClass("Optimized");
     static final ClassDesc SUPPORT = descriptor(TierSupport.class);
     static final MethodTypeDesc ENTRY = MethodTypeDesc.of(CD_boolean, REALM, FRAME);
+    static final ClassDesc ACTIVATION = descriptor(Activation.class);
+    static final ClassDesc CLOSURE = descriptor(Functions.Closure.class);
     static final Target CHARGE_BLOCK =
         new Target(
             Opcode.INVOKEVIRTUAL,
             REALM,
             "chargeBlock",
-            MethodTypeDesc.of(CD_void, FRAME, CD_int, CD_int));
+            MethodTypeDesc.of(CD_void, ACTIVATION, CD_int, CD_int));
     static final Target CHARGE_WHOLE = realm("chargeWhole", CD_boolean, CD_int);
     static final Target CALL_OPTIMIZED =
         new Target(Opcode.INVOKEVIRTUAL, REALM, "callOptimized", OP);
@@ -124,6 +127,33 @@ final class BytecodeLinkage {
             DirectMethodHandleDesc.Kind.STATIC,
             CODE,
             "link",
+            MethodTypeDesc.of(CD_CallSite, CD_MethodHandles_Lookup, CD_String, CD_MethodType));
+    static final Target ENTER_FRAMELESS =
+        realm("enterFrameless", ACTIVATION, CLOSURE, ACTIVATION, CD_int);
+    static final Target LEAVE_FRAMELESS = realm("leaveFrameless", CD_void, ACTIVATION, CD_int);
+    static final Target FRAMELESS_GET =
+        realm("framelessGet", CD_Object, ACTIVATION, CD_int, CD_int);
+    static final Target FRAMELESS_THIS =
+        realm("framelessThis", CD_Object, ACTIVATION, CD_Object, CD_boolean, CD_int);
+    static final Target HOST_CALL =
+        realm("hostCall", CD_Object, ACTIVATION, CD_Object, CD_Object, CD_Object, CD_int);
+    static final Target FRAMELESS_LITERAL =
+        realm("framelessLiteral", CD_Object, ACTIVATION, CD_int);
+    static final Target FRAMELESS_DEFINE =
+        realm("framelessDefine", CD_void, ACTIVATION, CD_Object, CD_Object, CD_Object, CD_int);
+    static final Target FRAMELESS_APPEND =
+        realm("framelessAppend", CD_void, ACTIVATION, CD_Object, CD_Object, CD_int);
+    static final Target MATERIALIZE =
+        realm("materialize", FRAME, CODE, ACTIVATION, CD_Object, CD_int, CD_int, CD_int);
+    static final Target FINISH_FRAMELESS = realm("finishFrameless", CD_Object, FRAME, CD_boolean);
+    static final Target SUSPEND = realm("suspend", CD_Object, FRAME);
+    static final Target ADOPT = realm("adopt", CD_void, FRAME, CD_int);
+    static final Target ADOPT_FRAMELESS = realm("adoptFrameless", CD_Object, FRAME, CD_int);
+    static final DirectMethodHandleDesc LINK_FRAMELESS =
+        MethodHandleDesc.ofMethod(
+            DirectMethodHandleDesc.Kind.STATIC,
+            CODE,
+            "linkFrameless",
             MethodTypeDesc.of(CD_CallSite, CD_MethodHandles_Lookup, CD_String, CD_MethodType));
     static final Target EXIT = support("exit", CD_void, REALM, FRAME, CD_int);
     static final Target FINISH = support("finish", CD_void, FRAME);

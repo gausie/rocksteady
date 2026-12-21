@@ -7,16 +7,15 @@ import ie.gaus.rocksteady.internal.bytecode.OptimizedCode;
 import ie.gaus.rocksteady.internal.compiler.Instructions.Code;
 import ie.gaus.rocksteady.internal.compiler.Instructions.Instruction;
 import ie.gaus.rocksteady.internal.objects.JsObject;
-import ie.gaus.rocksteady.internal.runtime.Functions.Closure;
 
 /** Suspended or running guest activation, including its registers and exception handlers. */
-public final class Frame {
-  Frame caller, child;
+public final class Frame extends Activation {
+  Frame child;
   BaselineCompiler program;
   // Optimized code for this activation until it deoptimizes or exits to baseline.
   OptimizedCode opt;
   // Nested JVM calls between optimized activations since the last trampoline frame.
-  int nesting;
+  public int nesting;
   int loops;
   // Numeric arguments and result passed between optimized activations without boxing. Bit k of
   // typedArgs says parameter k is in dk rather than in its register; the callee reads them on
@@ -46,10 +45,8 @@ public final class Frame {
   public final Object[] regs;
   int dest;
   Environment env;
-  public int pc;
-  int depth;
+  public int depth;
   Object result = UNDEFINED;
-  public Closure callee;
   JsObject evalHome;
 
   JsObject home() {

@@ -105,7 +105,7 @@ import java.util.function.*;
 public final class RuntimeRealm {
   private final ExecutionMode execution;
   public long compiledCalls, cacheHits;
-  long optimizedRuns, deoptimizations, exits;
+  long optimizedRuns, deoptimizations, exits, framelessCalls;
 
   public long propertyCacheHits() {
     check();
@@ -121,7 +121,8 @@ public final class RuntimeRealm {
     check();
     var counters = new LinkedHashMap<String, Long>();
     counters.put("compiledCalls", compiledCalls);
-    counters.put("optimizedRuns", optimizedRuns);
+    counters.put("optimizedRuns", optimizedRuns + framelessCalls);
+    counters.put("framelessCalls", framelessCalls);
     counters.put("deoptimizations", deoptimizations);
     counters.put("optimizedExits", exits);
     counters.put("moduleCodeHits", moduleCodeHits());
@@ -144,7 +145,7 @@ public final class RuntimeRealm {
 
   // Optimized code charges a straight run of instructions at once. If the slice would run out
   // part way, charge one at a time so exhaustion, polls and the reported pc match baseline.
-  public void chargeBlock(Frame f, int start, int count) {
+  public void chargeBlock(Activation f, int start, int count) {
     if (remaining >= count && !retired && !Thread.currentThread().isInterrupted()) {
       remaining -= count;
       return;
@@ -2456,21 +2457,27 @@ public final class RuntimeRealm {
   // A one-argument call from optimized code to a built-in of this realm, taking the same branch
   // as invoke with the same steps and frame position. False if the callee is anything else.
   public boolean callHost(Frame f, Object fn, Object receiver, Object arg, int pc, int dest) {
+    Object result = hostCall(f, fn, receiver, arg, pc);
+    if (result == DECLINED) return false;
+    f.regs[dest] = result;
+    return true;
+  }
+
+  // The same call for a caller with or without a frame. DECLINED before anything has happened
+  // if the callee is not such a built-in.
+  public Object hostCall(Activation f, Object fn, Object receiver, Object arg, int pc) {
     if (!(fn instanceof Builtin builtin)
         || builtin.owner != this
         || shadowPrototype != null
-        || arg instanceof Spread) return false;
+        || arg instanceof Spread) return DECLINED;
     f.pc = pc;
     tick();
     f.pc = pc + 1;
-    Object result;
     if (builtin.body instanceof NumericUnary unary && arg instanceof Double x)
-      result = unary.operation().applyAsDouble(x);
-    else if (builtin.body instanceof NativeDefinition.ModuleFunction function)
-      result = function.invokeOne(arg);
-    else result = builtin.body.apply(receiver, new Object[] {arg});
-    f.regs[dest] = result;
-    return true;
+      return unary.operation().applyAsDouble(x);
+    if (builtin.body instanceof NativeDefinition.ModuleFunction function)
+      return function.invokeOne(arg);
+    return builtin.body.apply(receiver, new Object[] {arg});
   }
 
   // Direct calls from optimized code: enterCall builds the callee's frame, the caller passes
@@ -2592,6 +2599,170 @@ public final class RuntimeRealm {
     f.regs[dest] = called.result;
     f.missed = true;
     return 0;
+  }
+
+  // Frameless calls. Optimized code calls an optimized function as a JVM method that keeps its
+  // registers in locals and has an Activation instead of a frame. Steps, positions and the
+  // caller chain are those of the same call made with a frame. The callee builds a frame only
+  // for an instruction that needs one, and then carries on in its ordinary code. When it cannot
+  // finish there it returns SUSPENDED, and each frameless caller in turn builds its own frame
+  // and adopts its callee's, until the trampoline has the same chain a framed call leaves.
+  public static final Object SUSPENDED = new Object(), DECLINED = new Object();
+  // The frame a frameless callee left for the trampoline, until its caller adopts it.
+  private Frame handed;
+
+  /** The code a frameless call to this function would run now, ignoring how deep the call is. */
+  public OptimizedCode framelessTarget(Object fn) {
+    return fn instanceof Closure c
+            && c.owner == this
+            && c.attempted
+            && c.compiled == null
+            && !c.classConstructor
+            && shadowPrototype == null
+        ? c.code.methods().frameless()
+        : null;
+  }
+
+  // The test in front of each frameless callee at a call site: enterCall's conditions, and the
+  // callee still running the code this site was linked to.
+  public static boolean frameless(
+      OptimizedCode expected,
+      Object fn,
+      RuntimeRealm realm,
+      Activation caller,
+      int pc,
+      int depth,
+      int nesting) {
+    return fn instanceof Closure c
+        && c.code.methods().frameless() == expected
+        && c.owner == realm
+        && c.attempted
+        && c.compiled == null
+        && !c.classConstructor
+        && realm.shadowPrototype == null
+        && nesting < DIRECT_NESTING
+        && depth < 4096;
+  }
+
+  public Activation enterFrameless(Closure callee, Activation caller, int pc) {
+    caller.pc = pc;
+    tick();
+    caller.pc = pc + 1;
+    framelessCalls++;
+    var called = new Activation(callee, caller);
+    if (trace != null) trace.active = called;
+    return called;
+  }
+
+  public void leaveFrameless(Activation called, int end) {
+    called.pc = end;
+    tick();
+    if (trace != null) trace.active = called.caller;
+  }
+
+  // A cached name lookup, or DECLINED without a step for cachedGet to do the whole thing.
+  public Object framelessGet(Activation f, int site, int pc) {
+    Closure c = f.callee;
+    Object[] cache = c.names;
+    if (cache != null
+        && cache[site] instanceof NameHit hit
+        && hit.env == c.outer
+        && hit.epoch == bindingEpoch) {
+      Object value = hit.cell.value;
+      if (value != EMPTY && !(value instanceof LazyBinding)) {
+        hit.misses = 0;
+        f.pc = pc;
+        tick();
+        return value;
+      }
+    }
+    return DECLINED;
+  }
+
+  // The receiver as opTHIS gives it, unless that would replace it with a boxed one.
+  public Object framelessThis(Activation f, Object receiver, boolean boxes, int pc) {
+    if (receiver instanceof DerivedThis || receiver == EMPTY) return DECLINED;
+    if (boxes && !(receiver instanceof JsObject)) return DECLINED;
+    f.pc = pc;
+    tick();
+    return receiver;
+  }
+
+  // Instructions that take nothing from a frame but their operands and their position.
+  private Instruction step(Activation f, int pc) {
+    f.pc = pc;
+    tick();
+    f.pc = pc + 1;
+    return f.callee.code.instructions().get(pc);
+  }
+
+  public Object framelessLiteral(Activation f, int pc) {
+    return literal(step(f, pc));
+  }
+
+  public void framelessDefine(Activation f, Object target, Object computed, Object value, int pc) {
+    define(step(f, pc), target, computed, value);
+  }
+
+  public void framelessAppend(Activation f, Object array, Object value, int pc) {
+    append(step(f, pc), (JsObject) array, value);
+  }
+
+  // The frame enterCall would have built, taking the activation's place among the callers. The
+  // caller stores the registers that are live at pc.
+  public Frame materialize(
+      OptimizedCode code, Activation called, Object receiver, int depth, int nesting, int pc) {
+    Closure c = called.callee;
+    Code body = c.code;
+    Frame f = new Frame(body, c.outer, Frame.DISCARD);
+    int base = body.methods().directBase(body), arity = body.methods().arity(body);
+    Object[] regs = f.regs;
+    for (int k = base; k < base + arity; k++) regs[k] = UNDEFINED;
+    Arrays.fill(regs, base + arity, regs.length, EMPTY);
+    if (body.arrow()) {
+      f.receiver = c.lexicalThis;
+      f.newTarget = c.lexicalTarget;
+    } else {
+      f.receiver = receiver;
+      f.newTarget = UNDEFINED;
+    }
+    f.callee = c;
+    f.caller = called.caller;
+    f.opt = code;
+    f.depth = depth;
+    f.nesting = nesting;
+    f.program = CompiledBody.baseline(body);
+    f.pc = pc;
+    if (trace != null) trace.active = f;
+    return f;
+  }
+
+  // After the function's ordinary code ran in a frame built part way through a frameless call.
+  public Object finishFrameless(Frame f, boolean ran) {
+    if (!ran) f.opt = null;
+    if (f.child != null || f.pc != f.code.instructions().size()) return suspend(f);
+    tick();
+    if (trace != null) trace.active = f.caller;
+    return f.result;
+  }
+
+  public Object suspend(Frame f) {
+    handed = f;
+    return SUSPENDED;
+  }
+
+  // A caller with a frame takes the frame its frameless callee left as its child.
+  public void adopt(Frame f, int dest) {
+    Frame child = handed;
+    handed = null;
+    child.caller = f;
+    child.dest = dest;
+    f.child = child;
+  }
+
+  public Object adoptFrameless(Frame f, int dest) {
+    adopt(f, dest);
+    return suspend(f);
   }
 
   public boolean unwind(Frame f, Object returned, GuestException error) {
@@ -2858,8 +3029,10 @@ public final class RuntimeRealm {
 
   public void opAPPEND(Frame f) {
     var i = next(f);
-    JsObject array = (JsObject) f.regs[i.left()];
-    Object value = f.regs[i.right()];
+    append(i, (JsObject) f.regs[i.left()], f.regs[i.right()]);
+  }
+
+  private void append(Instruction i, JsObject array, Object value) {
     int index = integer(array.get("length"));
     switch ((int) i.data()) {
       case 0 -> array.write(Values.integerString(index), value);
@@ -3248,22 +3421,26 @@ public final class RuntimeRealm {
 
   public void opARRAY(Frame f) {
     var i = next(f);
-    var d = i.dest();
-    var data = i.data();
-    var r = f.regs;
-    if (data instanceof Elements initial) {
-      if (arrayConstructor == null) ArrayBuiltins.arrays(this);
-      var result = new JsObject(this, arrayPrototype, initial.instantiate(this));
-      result.array = true;
-      r[d] = result;
-    } else r[d] = array((Integer) data);
+    f.regs[i.dest()] = literal(i);
   }
 
   public void opOBJECT(Frame f) {
     var i = next(f);
-    var d = i.dest();
-    var r = f.regs;
-    r[d] = i.data() instanceof Layout initial ? initial.instantiate(this) : new Literal(this);
+    f.regs[i.dest()] = literal(i);
+  }
+
+  // The value of an OBJECT or ARRAY instruction.
+  private JsObject literal(Instruction i) {
+    var data = i.data();
+    if (i.op() == Op.OBJECT)
+      return data instanceof Layout initial ? initial.instantiate(this) : new Literal(this);
+    if (data instanceof Elements initial) {
+      if (arrayConstructor == null) ArrayBuiltins.arrays(this);
+      var result = new JsObject(this, arrayPrototype, initial.instantiate(this));
+      result.array = true;
+      return result;
+    }
+    return array((Integer) data);
   }
 
   private void prepareConstruction(Frame f, Object[] args, JsObject target) {
@@ -3362,7 +3539,12 @@ public final class RuntimeRealm {
     var b = i.right();
     var data = i.data();
     var r = f.regs;
-    ((JsObject) r[a]).write(data instanceof Integer slot ? propertyKey(r[slot]) : data, r[b]);
+    define(i, r[a], data instanceof Integer slot ? r[slot] : null, r[b]);
+  }
+
+  private void define(Instruction i, Object target, Object computed, Object value) {
+    Object key = i.data() instanceof Integer ? propertyKey(computed) : i.data();
+    ((JsObject) target).write(key, value);
   }
 
   public void opGETTER(Frame f) {
@@ -3509,10 +3691,10 @@ public final class RuntimeRealm {
         throw new GuestException("TypeError", "Invalid private receiver");
     }
     if ("caller".equals(key) && r[a] instanceof Closure fn && fn.code.legacyForTests()) {
-      Frame active = f;
+      Activation active = f;
       while (active != null && active.callee != fn) active = active.caller;
-      Frame caller = active == null ? null : active.caller;
-      r[d] = caller != null && caller.code.legacyForTests() ? caller.callee : null;
+      Activation caller = active == null ? null : active.caller;
+      r[d] = caller != null && caller.body().legacyForTests() ? caller.callee : null;
       return;
     }
     if (r[a] instanceof GuestException err) {
@@ -4095,7 +4277,7 @@ public final class RuntimeRealm {
         // Completion errors from a derived constructor belong to its caller.
         if (f.pc == f.code.instructions().size()) {
           tick();
-          top = f.caller;
+          top = (Frame) f.caller;
           depth--;
           if (f.constructing
               && !(f.result instanceof JsObject
@@ -4146,7 +4328,7 @@ public final class RuntimeRealm {
         while (top != null) {
           pending = transfer(top, EMPTY, pending);
           if (pending == null) break;
-          top = top.caller;
+          top = (Frame) top.caller;
           depth--;
         }
         if (pending != null) throw pending;

@@ -90,6 +90,20 @@ public final class CompiledBody {
     return (int) direct(code);
   }
 
+  // The code a frameless call runs: the specialized code, or the generic code once there is
+  // nothing left to specialize. Null while calls still warm the body up, which needs frames.
+  private volatile OptimizedCode frameless;
+
+  public OptimizedCode frameless() {
+    return frameless;
+  }
+
+  private void publish() {
+    var code = speculative;
+    if (code == null && settled) code = generic;
+    frameless = code != null && code.frameless() ? code : null;
+  }
+
   /** Specialized code that is ready to run, without counting a call or compiling anything. */
   public OptimizedCode ready() {
     return speculative;
@@ -108,7 +122,10 @@ public final class CompiledBody {
     ready = generic;
     if (ready != null) return ready;
     synchronized (this) {
-      if (generic == null && !unoptimizable) generic = build(code, 0, new BitSet());
+      if (generic == null && !unoptimizable) {
+        generic = build(code, 0, new BitSet());
+        publish();
+      }
       return generic;
     }
   }
@@ -123,6 +140,14 @@ public final class CompiledBody {
   }
 
   private void speculate(Code code, Object[] regs) {
+    try {
+      speculating(code, regs);
+    } finally {
+      publish();
+    }
+  }
+
+  private void speculating(Code code, Object[] regs) {
     if (attempts >= SPECULATIONS) {
       settled = true;
       return;
@@ -170,6 +195,7 @@ public final class CompiledBody {
     if (site == Integer.MIN_VALUE) return;
     failed.set(site < 0 ? -1 - site : site + 64);
     speculative = null;
+    publish();
   }
 
   public static BaselineCompiler baseline(Code code) {

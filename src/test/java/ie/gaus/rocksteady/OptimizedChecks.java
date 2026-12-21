@@ -35,6 +35,10 @@ final class OptimizedChecks {
     suspendingCode();
     suspendedStops();
     notPlainFunctions();
+    framelessRecursion();
+    framelessStacks();
+    framelessStops();
+    framelessHandovers();
   }
 
   // Runs a script in each mode and checks it gives the expected value every time.
@@ -490,7 +494,7 @@ final class OptimizedChecks {
           }
         }
         """;
-    for (int budget = 60_000; budget < 60_040; budget++) {
+    for (int budget = 400_000; budget < 400_040; budget++) {
       int limit = budget;
       each(
           mode -> {
@@ -1065,5 +1069,377 @@ final class OptimizedChecks {
           eq("{\"value\":23,\"done\":true}|function,true|true|1,2|3,1,2|ab,b,ac|2,4,6|6", result);
           return result;
         });
+  }
+
+  private static void frameless(ExecutionMode mode, Realm realm) {
+    eq(mode != ExecutionMode.BASELINE, realm.diagnostics().get("framelessCalls") > 0);
+  }
+
+  // Runs a script that warms itself up, and checks its calls ran without frames.
+  private static void recursion(String expected, String source) {
+    each(
+        mode -> {
+          var realm = realm(mode);
+          Object result = realm.run(Engine.compile(source));
+          eq(expected, result);
+          frameless(mode, realm);
+          return result;
+        });
+  }
+
+  // Calls between optimized functions keep objects and strings in JVM locals as well as numbers.
+  private static void framelessRecursion() {
+    recursion(
+        "316:63:63:<<-n1->n2<-n1->>",
+        """
+        function make(d) { return d === 0 ? null : { v: 'n' + d, l: make(d - 1), r: make(d - 1) }; }
+        function show(n) { return n === null ? '-' : '<' + show(n.l) + n.v + show(n.r) + '>'; }
+        function count(n) { return n === null ? 0 : 1 + count(n.l) + count(n.r); }
+        function names(n, out) { if (n !== null) { names(n.l, out); out.push(n.v); names(n.r, out); } return out; }
+        var t = make(6), last;
+        for (var i = 0; i < 200; i++) last = show(t).length + ':' + count(t) + ':' + names(t, []).length;
+        last + ':' + show(make(2));
+        """);
+    // Computed keys, characters, array elements, missing and extra arguments.
+    recursion(
+        "two|8|desserts|10.5|ab1|xundefined|done|321",
+        """
+        function pick(o, k, n) { return n === 0 ? o[k] : pick(o, k, n - 1); }
+        function chars(s, i) { return i === s.length ? '' : chars(s, i + 1) + s[i]; }
+        function total(a, i) { return i === a.length ? 0 : a[i] + total(a, i + 1); }
+        function args(a, b, c) { return a === 0 ? String(b) + String(c) : args(a - 1, b); }
+        function extra(a) { return a === 0 ? 'done' : extra(a - 1, order.push(a)); }
+        var order = [], out = [];
+        for (var i = 0; i < 200; i++) {
+          order.length = 0;
+          out = [pick({a: 1, b: 'two'}, 'b', 5), pick([7, 8, 9], 1, 5), chars('stressed', 0), total([1, 2, 3, 4.5], 0),
+                 total(['a', 'b', 1], 0), args(3, 'x', 'y'), extra(3), order.join('')];
+        }
+        out.join('|');
+        """);
+    // A read the cache cannot answer gets a frame part way through the call.
+    recursion(
+        "aGc|xP|TypeError|1|abc",
+        """
+        function walk(n) { return n === null ? '' : n.name + walk(n.next); }
+        var calls = 0;
+        var plain = { name: 'a', next: { name: 'b', next: { name: 'c', next: null } } };
+        for (var i = 0; i < 200; i++) walk(plain);
+        var tricky = { name: 'a', next: { get name() { calls++; return 'G'; }, next: { name: 'c', next: null } } };
+        var proto = Object.create({ name: 'P', next: null });
+        var a = walk(tricky), b = walk({ name: 'x', next: proto }), c;
+        try { c = walk({ name: 'y', next: undefined }); } catch (e) { c = e.constructor.name; }
+        [a, b, c, calls, walk(plain)].join('|');
+        """);
+    // The callee is looked up on every call.
+    recursion(
+        "z12345|zz12345|new1.3|TypeError|strict1",
+        """
+        function leaf(n) { return n; }
+        function rec(n) { return n === 0 ? leaf('z') : rec(n - 1) + n; }
+        var out = [];
+        for (var i = 0; i < 200; i++) rec(5);
+        out.push(rec(5));
+        leaf = function (n) { return n + n; };
+        out.push(rec(5));
+        var old = rec;
+        rec = function (n) { return n === 0 ? 'new' : old(n - 1) + '.'; };
+        out.push(old(3));
+        rec = old; leaf = 7;
+        try { rec(2); } catch (e) { out.push(e.constructor.name); }
+        leaf = function () { return this === undefined ? 'strict' : 'sloppy'; };
+        out.push(rec(1));
+        out.join('|');
+        """);
+    // A throw passes through calls that have no frame to a catch several levels up, and a try
+    // part way down the recursion catches what its frameless callees throw.
+    recursion(
+        "bottom0|bottom1|bottom9|c4bottom....|c8bottom|c1bottom.......|f0f1f9",
+        """
+        var log = [];
+        function fall(n) { if (n === 0) throw new RangeError('bottom'); return fall(n - 1) + 1; }
+        function guard(n) { try { return fall(n); } catch (e) { return e.message + n; } finally { log.push('f' + n); } }
+        function mid(n, at) { if (n === at) { try { return mid(n - 1, at) + 'u'; } catch (e) { return 'c' + n + e.message; } } return n === 0 ? fall(3) : mid(n - 1, at) + '.'; }
+        var out = [];
+        for (var i = 0; i < 200; i++) { log.length = 0; out = [guard(0), guard(1), guard(9), mid(8, 4), mid(8, 8), mid(8, 1)]; }
+        out.join('|') + '|' + log.join('');
+        """);
+    // Deeper than the JVM calls go: every frameless caller gets a frame for the trampoline.
+    recursion(
+        "1500:1500",
+        """
+        function link(n) { return n === 0 ? null : { next: link(n - 1), tag: 't' }; }
+        function len(l) { return l === null ? 0 : 1 + len(l.next); }
+        function tags(l) { return l === null ? '' : l.tag + tags(l.next); }
+        var l = link(1500), out;
+        for (var i = 0; i < 80; i++) out = len(l) + ':' + tags(l).length;
+        out;
+        """);
+    // A guard that fails deep in the recursion, on a property, an argument and a result.
+    each(
+        mode -> {
+          var realm = realm(mode);
+          Object result =
+              realm.run(
+                  Engine.compile(
+                      """
+                  function sum(n) { return n === null ? 0 : n.v + sum(n.l) + sum(n.r); }
+                  function make(d, odd) { return d === 0 ? null : { v: d === odd ? 'x' : d, l: make(d - 1, odd), r: make(d - 1, 0) }; }
+                  function scale(x, n) { return n === 0 ? x : scale(x, n - 1) * 2; }
+                  var out = [], t = make(7, 0);
+                  for (var i = 0; i < 200; i++) { sum(t); scale(1.5, 6); }
+                  out.push(sum(t), sum(make(7, 2)), sum(t), scale(1.5, 6), scale('3', 6), scale({ valueOf: function () { return 2; } }, 3), scale(undefined, 2), scale(1.5, 6));
+                  out.join('|');
+                  """));
+          eq("247|76543x114112657120|247|96|192|16|NaN|96", result);
+          frameless(mode, realm);
+          deoptimized(mode, realm);
+          return result;
+        });
+  }
+
+  // A call without a frame is in every stack a call with one would be in, at the same position.
+  private static void framelessStacks() {
+    String source =
+        """
+        function down(n, what) {
+          if (n === 0) return what === 'here' ? here() : what === 'throw' ? fail() : new Error('made').stack;
+          return down(n - 1, what) + '';
+        }
+        function fail() { throw new TypeError('thrown'); }
+        function top(n, what) { return down(n, what) + ''; }
+        """;
+    var captured =
+        each(
+            mode -> {
+              var traces = new ArrayList<Object>();
+              var realm = Realm.builder().budget(10_000_000).execution(mode).captureStack().build();
+              realm.function(
+                  "here",
+                  (context, args) -> {
+                    traces.add(context.stackTrace());
+                    return "seen";
+                  });
+              realm.run(Engine.compile(source, "frames.js"));
+              Object top = realm.run(Engine.compile("top"));
+              for (int i = 0; i < 100; i++) eq("seen", realm.call(top, 3, "here"));
+              traces.clear();
+              realm.call(top, 5, "here");
+              try {
+                realm.call(top, 5, "throw");
+                throw new AssertionError("Expected TypeError");
+              } catch (JsException e) {
+                traces.add(e.frames());
+              }
+              traces.add(realm.call(top, 5, "stack"));
+              // More callers than a trace keeps.
+              realm.call(top, 60, "here");
+              frameless(mode, realm);
+              return traces;
+            });
+    // Six activations of down and one of top, or fail in place of the last down, then the cap.
+    var traces = captured.getFirst();
+    eq(4, traces.size());
+    eq(7, ((List<?>) traces.get(0)).size());
+    eq(7, ((List<?>) traces.get(1)).size());
+    eq(32, ((List<?>) traces.get(3)).size());
+    // Without stack capture an error still names its callers.
+    var named =
+        each(
+            mode -> {
+              var realm = realm(mode);
+              realm.run(Engine.compile(source));
+              Object top = realm.run(Engine.compile("top"));
+              for (int i = 0; i < 100; i++) realm.call(top, 3, "stack");
+              frameless(mode, realm);
+              return realm.call(top, 4, "stack");
+            });
+    eq(7, named.getFirst().toString().split("\n").length);
+  }
+
+  // Steps and interrupt polls are those of the same calls made with frames: a stop lands on the
+  // same instruction of the same activation in every mode.
+  private static void framelessStops() {
+    String source =
+        """
+        function grow(n) { return n === 0 ? null : { next: grow(n - 1), v: n }; }
+        var list = grow(30);
+        function size(l) { return l === null ? 0 : 1 + size(l.next); }
+        function text(l) { return l === null ? '' : text(l.next) + l.v; }
+        function guarded(l) { try { return l === null ? 0 : 1 + inner(l.next); } finally { mark(-1, l === null ? 0 : l.v); } }
+        function inner(l) { return l === null ? 0 : 1 + guarded(l.next); }
+        function work() { let r = 0; for (let i = 0; ; i++) { r = r + size(list) + text(list).length; mark(i, r); } }
+        function careful() { let r = 0; for (let i = 0; ; i++) { r = r + guarded(list) + size(list); mark(i, r); } }
+        for (let i = 0; i < 150; i++) { size(list); text(list); }
+        """;
+    boolean[] inside = {false};
+    for (int budget = 400_000; budget < 400_060; budget++) {
+      int limit = budget;
+      var stops =
+          each(
+              mode -> {
+                var marks = new ArrayList<Object>();
+                // With a cleanup reserve the stop records where it happened.
+                var realm = Realm.builder().budget(limit, 5).execution(mode).captureStack().build();
+                realm.function(
+                    "mark", (context, args) -> marks.add(args.get(0) + ":" + args.get(1)));
+                realm.run(Engine.compile(source, "stops.js"));
+                frameless(mode, realm);
+                try {
+                  realm.run(Engine.compile("work()"));
+                  throw new AssertionError("Missing Cancelled");
+                } catch (JsException e) {
+                  eq("Cancelled", e.kind().jsName());
+                  marks.add(e.frames());
+                }
+                return marks;
+              });
+      if (((List<?>) stops.getFirst().getLast()).size() > 4) inside[0] = true;
+    }
+    // Some budget ran out several calls down.
+    eq(true, inside[0]);
+    // The cleanup reserve runs the finally blocks of the frames between the frameless calls.
+    int[] cleaned = {0};
+    for (int budget = 400_000; budget < 400_040; budget++) {
+      int limit = budget;
+      var stops =
+          each(
+              mode -> {
+                var marks = new ArrayList<Object>();
+                var realm = Realm.builder().budget(limit, 300).execution(mode).build();
+                realm.function(
+                    "mark", (context, args) -> marks.add(args.get(0) + ":" + args.get(1)));
+                realm.run(Engine.compile(source));
+                frameless(mode, realm);
+                fails("Cancelled", () -> realm.run(Engine.compile("careful()")));
+                return marks;
+              });
+      if (stops.getFirst().getLast().toString().startsWith("-1")) cleaned[0]++;
+    }
+    eq(true, cleaned[0] > 0);
+    // The host's predicate is asked at the same steps.
+    for (int after : new int[] {3, 4, 9}) {
+      each(
+          mode -> {
+            var polls = new AtomicInteger();
+            boolean[] armed = {false};
+            var marks = new ArrayList<Object>();
+            var realm =
+                Realm.builder()
+                    .execution(mode)
+                    .captureStack()
+                    .interruptWhen(() -> armed[0] && polls.incrementAndGet() >= after)
+                    .build();
+            realm.function("mark", (context, args) -> marks.add(args.get(0) + ":" + args.get(1)));
+            realm.run(Engine.compile(source, "stops.js"));
+            armed[0] = true;
+            try {
+              realm.run(Engine.compile("work()"));
+              throw new AssertionError("Missing Aborted");
+            } catch (JsException e) {
+              eq("Aborted", e.kind().jsName());
+              marks.add(e.frames());
+            }
+            marks.add(polls.get());
+            return marks;
+          });
+    }
+    // An interrupted thread stops at the next step, wherever that is.
+    for (int at : new int[] {1, 2, 5}) {
+      each(
+          mode -> {
+            var marks = new ArrayList<Object>();
+            var realm = Realm.builder().budget(10_000_000).execution(mode).build();
+            realm.function(
+                "mark",
+                (context, args) -> {
+                  marks.add(args.get(0) + ":" + args.get(1));
+                  if (marks.size() == at) Thread.currentThread().interrupt();
+                  return null;
+                });
+            realm.run(Engine.compile(source));
+            try {
+              realm.run(Engine.compile("work()"));
+              throw new AssertionError("Missing stop");
+            } catch (JsException e) {
+              marks.add(e.kind().jsName());
+            } finally {
+              eq(true, Thread.interrupted());
+            }
+            return marks;
+          });
+    }
+  }
+
+  // Instructions the frameless code leaves to a frame: scopes, closures, loops that call, and
+  // callees that suspend. Methods, inherited properties, writes and built-ins it does itself,
+  // until a proxy, an accessor or a frozen object needs the full operation.
+  private static void framelessHandovers() {
+    // The same instructions, but an arrow function's receiver is not the call's.
+    recursion(
+        "true|true",
+        """
+        function plain() { return this; }
+        var o = { m: function () { return () => this; } };
+        var arrow = o.m(), out;
+        function both() { return (plain() === undefined) + '|' + (arrow() === o); }
+        for (var i = 0; i < 200; i++) out = both();
+        out;
+        """);
+    recursion(
+        "57|31|200|30|1-2-3|oldoldold|desserts|number|21|97,98,99|9|p|kind|G|TypeError|3|kind,set2,set1|oldoldold",
+        """
+        class Node {
+          constructor(v, l, r) { this.v = v; this.l = l; this.r = r; this.seen = 0; }
+          sum() { return this.v + (this.l === null ? 0 : this.l.sum()) + (this.r === null ? 0 : this.r.sum()); }
+          visit(out) { this.seen = this.seen + 1; out.push(this.v); if (this.l !== null) this.l.visit(out); if (this.r !== null) this.r.visit(out); return out; }
+          get twice() { return this.v * 2; }
+          doubled() { return this.twice + (this.l === null ? 0 : this.l.doubled()); }
+        }
+        function build(d) { return d === 0 ? null : new Node(d, build(d - 1), build(d - 1)); }
+        function Old(v, next) { this.v = v; this.next = next; }
+        Old.prototype.join = function (sep) { return this.next === null ? '' + this.v : this.v + sep + this.next.join(sep); };
+        Old.prototype.kind = 'old';
+        function kinds(o) { return o === null ? '' : o.kind + kinds(o.next); }
+        String.prototype.rev = function () { return this.length < 2 ? '' + this : this.slice(1).rev() + this[0]; };
+        Number.prototype.down = function () { return this <= 0 ? typeof this : (this - 1).down(); };
+        function memo(n, cache) { if (cache.n === n) return cache.v; cache.n = n; cache.v = n < 2 ? n : memo(n - 1, cache) + n; return cache.v; }
+        function codes(s, i, out) { if (i === s.length) return out; out.push(s.charCodeAt(i)); return codes(s, i + 1, out); }
+        function maxOf(a, i) { return i === a.length ? -Infinity : Math.max(a[i], maxOf(a, i + 1)); }
+        var tree = build(5), list = new Old(1, new Old(2, new Old(3, null))), out;
+        for (var i = 0; i < 200; i++)
+          out = [tree.sum(), tree.visit([]).length, tree.seen, tree.doubled(), list.join('-'), kinds(list), 'stressed'.rev(), (3).down(),
+                 memo(6, { n: -1, v: 0 }), codes('abc', 0, []).join(), maxOf([3, 9, 4], 0)];
+        var trap = [];
+        var proxied = Object.create(new Proxy({ kind: 'p' }, { get(t, k) { trap.push(String(k)); return t[k]; } }));
+        proxied.next = null;
+        var frozen = Object.freeze({ n: -1, v: 0 });
+        var late = new Old(9, null);
+        Object.defineProperty(late, 'kind', { get() { return 'G'; } });
+        var writes;
+        try { memo(3, frozen); } catch (e) { writes = e.constructor.name; }
+        var setter = { set n(x) { trap.push('set' + x); }, get n() { return -1; }, v: 0 };
+        out.push(kinds(proxied), trap.join(), kinds(late), writes, memo(2, setter), trap.join(), kinds(list));
+        out.join('|');
+        """);
+    recursion(
+        "6|c3c2c1|o.o.o.|6|3,2,1|10|g2g1g0|25",
+        """
+        function counter(n) { let seen = 0; const bump = () => ++seen; if (n === 0) return 0; bump(); return seen + counter(n - 1) + 1; }
+        function closing(n) { return n === 0 ? '' : (() => 'c' + n)() + closing(n - 1); }
+        var o = { tag: 'o', path(n) { return n === 0 ? '' : this.tag + '.' + this.path(n - 1); } };
+        var sink = { total: 0 };
+        function writes(n) { if (n === 0) return sink.total; sink.total = sink.total + n; return writes(n - 1); }
+        function pushes(n, out) { if (n === 0) return out; out.push(n); return pushes(n - 1, out); }
+        function loops(n) { if (n === 0) return 0; let t = 0; for (let i = 0; i < n; i++) t = t + 1; return t + loops(n - 1); }
+        function* gen(n) { yield 'g' + n; if (n > 0) yield* gen(n - 1); }
+        function drain(n) { return n === 0 ? 0 : [...gen(1)].length + n + drain(n - 1); }
+        var out;
+        for (var i = 0; i < 200; i++) {
+          sink.total = 0;
+          out = [counter(3), closing(3), o.path(3), writes(3), pushes(3, []).join(), loops(4), [...gen(2)].join(''), drain(5)];
+        }
+        out.join('|');
+        """);
   }
 }

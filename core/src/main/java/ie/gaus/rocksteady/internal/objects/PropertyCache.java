@@ -1,6 +1,10 @@
 package ie.gaus.rocksteady.internal.objects;
 
+import ie.gaus.rocksteady.Engine;
 import ie.gaus.rocksteady.internal.binary.TypedArray;
+import ie.gaus.rocksteady.internal.builtins.JsProxy;
+import ie.gaus.rocksteady.internal.modules.ModuleNamespace;
+import ie.gaus.rocksteady.internal.runtime.Activation;
 import ie.gaus.rocksteady.internal.runtime.BindingCell;
 import ie.gaus.rocksteady.internal.runtime.Frame;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
@@ -180,17 +184,44 @@ public final class PropertyCache {
 
   public static CallSite linkRead(MethodHandles.Lookup ignored, String name, MethodType type)
       throws ReflectiveOperationException {
+    if (name.startsWith("framelessPut")) {
+      var target = MethodHandles.lookup().findVirtual(WriteSite.class, "assign", type);
+      return new ConstantCallSite(target.bindTo(new WriteSite()));
+    }
     if (name.startsWith("write")) {
       var target = MethodHandles.lookup().findVirtual(WriteSite.class, "write", type);
       return new ConstantCallSite(target.bindTo(new WriteSite()));
     }
-    var target = MethodHandles.lookup().findVirtual(ReadSite.class, "read", type);
+    // Reads from code that has no frame. The site keeps its own shape.
+    String method =
+        name.startsWith("framelessAt")
+            ? "computed"
+            : name.startsWith("frameless") ? "named" : "read";
+    var target = MethodHandles.lookup().findVirtual(ReadSite.class, method, type);
     return new ConstantCallSite(target.bindTo(new ReadSite()));
   }
 
   // An assignment to an existing own data property that every attribute allows.
   private static final class WriteSite {
     private volatile Hit last;
+
+    // The assignment write makes without opPUT, on values in JVM locals. False if it did nothing.
+    boolean assign(
+        RuntimeRealm realm, Activation f, Object receiver, String key, Object value, int pc) {
+      ShapedMap map = shaped(receiver);
+      if (map == null || ((JsObject) receiver).flags != null) return false;
+      Shape shape = map.shape;
+      Hit hit = last;
+      boolean known = hit != null && hit.shape == shape && hit.key.equals(key);
+      int slot = known ? hit.slot : shape.index(key);
+      if (!known) last = new Hit(shape, key, slot);
+      if (slot < 0 || !plain(map.slots[slot])) return false;
+      if (known) realm.cacheHits++;
+      f.pc = pc;
+      realm.tick();
+      map.setSlot(slot, value);
+      return true;
+    }
 
     void write(RuntimeRealm realm, Frame f) {
       var i = f.code.instructions().get(f.pc);
@@ -231,6 +262,99 @@ public final class PropertyCache {
 
   private static final class ReadSite {
     private volatile Hit last;
+
+    // The reads below are the ones read answers without opPROPERTY, on values in JVM locals.
+    // They take the same step at the same pc, or answer DECLINED having done nothing.
+    private static void step(RuntimeRealm realm, Activation f, int pc) {
+      f.pc = pc;
+      realm.tick();
+    }
+
+    Object computed(RuntimeRealm realm, Activation f, Object receiver, Object raw, int pc) {
+      if (raw instanceof Double n) {
+        int index = n.intValue();
+        if (index >= 0 && index == n) {
+          if (receiver instanceof String text && index < text.length()) {
+            step(realm, f, pc);
+            char ch = text.charAt(index);
+            return ch < 256 ? SmallKeys.characters[ch] : String.valueOf(ch);
+          }
+          if (receiver instanceof TypedArray typed && index < typed.count()) {
+            step(realm, f, pc);
+            return typed.readIndex(index);
+          }
+          if (receiver instanceof JsObject obj
+              && obj.array
+              && obj.getClass() == JsObject.class
+              && obj.properties instanceof ArrayMap elements
+              && elements.at(index) instanceof Object item
+              && plain(item)) {
+            step(realm, f, pc);
+            return item;
+          }
+          raw = Values.integerString(index);
+        }
+      }
+      if (raw instanceof String key
+          && receiver instanceof JsObject obj
+          && (obj.array && obj.getClass() == JsObject.class || obj instanceof Literal)) {
+        Object item = obj.properties.get(key);
+        if (item != null && plain(item)) {
+          step(realm, f, pc);
+          return item;
+        }
+      }
+      return RuntimeRealm.DECLINED;
+    }
+
+    Object named(RuntimeRealm realm, Activation f, Object receiver, String key, int pc) {
+      if (receiver instanceof JsObject obj && obj.array && obj.getClass() == JsObject.class) {
+        Object item = obj.properties.get(key);
+        if (item != null && plain(item)) {
+          step(realm, f, pc);
+          return item;
+        }
+      }
+      if (receiver instanceof String text && "length".equals(key)) {
+        step(realm, f, pc);
+        return Values.boxedNumber(text.length());
+      }
+      ShapedMap map = shaped(receiver);
+      boolean known = false;
+      if (map != null) {
+        Shape shape = map.shape;
+        Hit hit = last;
+        known = hit != null && hit.shape == shape && hit.key.equals(key);
+        int slot = known ? hit.slot : shape.index(key);
+        if (!known) last = new Hit(shape, key, slot);
+        if (slot >= 0) {
+          Object value = map.slots[slot];
+          if (!plain(value)) return RuntimeRealm.DECLINED;
+          if (known) realm.cacheHits++;
+          step(realm, f, pc);
+          return value;
+        }
+      }
+      // Not an own slot: what opPROPERTY finds along the prototypes of an ordinary object,
+      // unless finding it could run anything.
+      if (!(receiver instanceof JsObject obj)
+          || obj.getClass() != JsObject.class && !(obj instanceof Literal))
+        return RuntimeRealm.DECLINED;
+      Object found = Engine.UNDEFINED;
+      for (JsObject current = obj; current != null; current = current.prototype) {
+        if (current instanceof ModuleNamespace
+            || current instanceof TypedArray
+            || current instanceof JsProxy) return RuntimeRealm.DECLINED;
+        Object value = current.properties.get(key);
+        if (value == null && !current.properties.containsKey(key)) continue;
+        if (!plain(value)) return RuntimeRealm.DECLINED;
+        found = value;
+        break;
+      }
+      if (known) realm.cacheHits++;
+      step(realm, f, pc);
+      return found;
+    }
 
     void read(RuntimeRealm realm, Frame f) {
       var i = f.code.instructions().get(f.pc);

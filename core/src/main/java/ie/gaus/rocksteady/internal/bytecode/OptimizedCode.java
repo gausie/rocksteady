@@ -1,10 +1,16 @@
 package ie.gaus.rocksteady.internal.bytecode;
 
+import ie.gaus.rocksteady.Engine;
 import ie.gaus.rocksteady.internal.compiler.Instructions.Code;
+import ie.gaus.rocksteady.internal.runtime.Activation;
 import ie.gaus.rocksteady.internal.runtime.Frame;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
 import java.lang.invoke.*;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.BitSet;
+import java.util.Collections;
+import java.util.List;
 
 /**
  * One JVM method for a whole function body. It runs a frame from its entry, after a call that
@@ -21,17 +27,27 @@ public final class OptimizedCode {
   // If not, a direct call need not mark its locals uninitialized.
   public final boolean readsEmpty;
 
+  // The frameless entry, taking this code, the callee, the realm, the caller, the caller's pc,
+  // depth and nesting, the receiver and one value per parameter. Null if the body has none.
+  private final MethodHandle direct;
+
   OptimizedCode(
       MethodHandle entry,
+      MethodHandle direct,
       BitSet entries,
       boolean speculative,
       int typedParams,
       boolean readsEmpty) {
     this.entry = entry;
+    this.direct = direct;
     this.entries = entries;
     this.speculative = speculative;
     this.typedParams = typedParams;
     this.readsEmpty = readsEmpty;
+  }
+
+  public boolean frameless() {
+    return direct != null;
   }
 
   public boolean typedParam(int k) {
@@ -60,7 +76,7 @@ public final class OptimizedCode {
     return new Site(type);
   }
 
-  private static final MethodHandle SAME, RELINK, RUN;
+  private static final MethodHandle SAME, RELINK, RUN, FRAMELESS, MISS;
 
   static {
     try {
@@ -81,8 +97,96 @@ public final class OptimizedCode {
               OptimizedCode.class,
               "run",
               MethodType.methodType(boolean.class, RuntimeRealm.class, Frame.class));
+      FRAMELESS =
+          lookup.findStatic(
+              RuntimeRealm.class,
+              "frameless",
+              MethodType.methodType(
+                  boolean.class,
+                  OptimizedCode.class,
+                  Object.class,
+                  RuntimeRealm.class,
+                  Activation.class,
+                  int.class,
+                  int.class,
+                  int.class));
+      MISS =
+          lookup.findVirtual(
+              FramelessSite.class,
+              "miss",
+              MethodType.methodType(Object.class, Object.class, RuntimeRealm.class));
     } catch (ReflectiveOperationException e) {
       throw new ExceptionInInitializerError(e);
+    }
+  }
+
+  // Parameters of a frameless call site before the arguments: the function, the realm, the
+  // caller, its pc, depth and nesting, and the receiver.
+  static final int FRAMELESS_PREFIX = 7;
+
+  public static CallSite linkFrameless(MethodHandles.Lookup ignored, String name, MethodType type) {
+    return new FramelessSite(type);
+  }
+
+  // A call site that runs its last few callees without a frame. It answers DECLINED, before
+  // anything has happened, for a callee the caller must call the usual way.
+  private static final class FramelessSite extends MutableCallSite {
+    private static final int KEPT = 4, RELINKS = 16, MISSES = 1024;
+    private final List<OptimizedCode> callees = new ArrayList<>();
+    private final MethodHandle miss;
+    private int relinks, misses;
+
+    FramelessSite(MethodType type) {
+      super(type);
+      miss = fixed(MISS.bindTo(this));
+      setTarget(miss);
+    }
+
+    // A handle of the site's type that looks only at the function and the realm.
+    private MethodHandle fixed(MethodHandle target) {
+      var params = type().parameterList();
+      return MethodHandles.dropArguments(target, 2, params.subList(2, params.size()));
+    }
+
+    private MethodHandle call(OptimizedCode code) {
+      int passed = type().parameterCount() - FRAMELESS_PREFIX;
+      int declared = code.direct.type().parameterCount() - FRAMELESS_PREFIX - 1;
+      MethodHandle target = code.direct.bindTo(code);
+      // Missing arguments are undefined. Extra ones were evaluated and are not passed.
+      if (passed < declared) {
+        Object[] missing = new Object[declared - passed];
+        Arrays.fill(missing, Engine.UNDEFINED);
+        target = MethodHandles.insertArguments(target, FRAMELESS_PREFIX + passed, missing);
+      } else if (passed > declared)
+        target =
+            MethodHandles.dropArguments(
+                target,
+                FRAMELESS_PREFIX + declared,
+                Collections.nCopies(passed - declared, Object.class));
+      return target.asType(type());
+    }
+
+    // Generated classes are shared between realms on different threads.
+    private synchronized Object miss(Object fn, RuntimeRealm realm) {
+      var code = realm.framelessTarget(fn);
+      // A callee already linked got here because the call is too deep for now.
+      if (code == null ? ++misses > MISSES : !callees.contains(code) && ++relinks > RELINKS) {
+        // Too many callees, or never one that can run without a frame.
+        setTarget(
+            MethodHandles.dropArguments(
+                MethodHandles.constant(Object.class, RuntimeRealm.DECLINED),
+                0,
+                type().parameterList()));
+        callees.clear();
+      } else if (code != null && !callees.contains(code)) {
+        if (callees.size() == KEPT) callees.removeFirst();
+        callees.add(code);
+        MethodHandle target = miss;
+        for (var callee : callees)
+          target = MethodHandles.guardWithTest(FRAMELESS.bindTo(callee), call(callee), target);
+        setTarget(target);
+      }
+      return RuntimeRealm.DECLINED;
     }
   }
 

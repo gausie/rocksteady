@@ -21,6 +21,7 @@ public final class EngineComparison {
   static final List<String> WORKLOADS =
       List.of(
           "fib",
+          "tree",
           "loop",
           "objects",
           "strings",
