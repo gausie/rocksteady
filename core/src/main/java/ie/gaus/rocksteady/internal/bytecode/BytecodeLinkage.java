@@ -80,28 +80,11 @@ final class BytecodeLinkage {
         realm("payReturn", CD_void, ACTIVATION, CLOSURE, ACTIVATION, CD_int, CD_int);
     static final Target POLL_STOP = realm("pollStop", CD_void);
     static final Target CHARGE_WHOLE = realm("chargeWhole", CD_boolean, CD_int);
-    static final Target CALL_OPTIMIZED =
-        new Target(Opcode.INVOKEVIRTUAL, REALM, "callOptimized", OP);
-    static final Target ENTER_CALL = realm("enterCall", FRAME, FRAME, CD_Object, CD_int, CD_int);
     static final Target LOOP_HOT = realm("loopHot", CD_boolean, FRAME);
     static final ClassDesc JS_EXCEPTION = descriptor(ie.gaus.rocksteady.JsException.class);
     static final Target CAUGHT = realm("caught", CD_void, FRAME, JS_EXCEPTION);
     static final Target CACHED_GET = realm("cachedGet", CD_void, FRAME, CD_int, CD_int);
-    static final Target RECEIVER = realm("receiver", CD_void, FRAME, CD_Object);
-    static final Target ARGUMENT = realm("argument", CD_void, FRAME, CD_int, CD_Object);
-    static final Target NUMBER_ARGUMENT =
-        realm("numberArgument", CD_void, FRAME, CD_int, CD_double);
     static final ClassDesc CODE = descriptor(OptimizedCode.class);
-    static final Target BEGIN_CALL = realm("beginCall", CODE, FRAME, FRAME, CD_boolean);
-    static final Target END_CALL = realm("endCall", CD_void, FRAME, FRAME, CD_boolean, CD_int);
-    static final Target END_NUMBER =
-        realm("endNumber", CD_double, FRAME, FRAME, CD_boolean, CD_int);
-    static final DirectMethodHandleDesc LINK_CALL =
-        MethodHandleDesc.ofMethod(
-            DirectMethodHandleDesc.Kind.STATIC,
-            CODE,
-            "link",
-            MethodTypeDesc.of(CD_CallSite, CD_MethodHandles_Lookup, CD_String, CD_MethodType));
     static final Target ENTER_FRAMELESS =
         realm("enterFrameless", ACTIVATION, CLOSURE, ACTIVATION, CD_int);
     static final Target LEAVE_FRAMELESS =

@@ -17,15 +17,6 @@ public final class Frame extends Activation {
   // Nested JVM calls between optimized activations since the last trampoline frame.
   public int nesting;
   int loops;
-  // Numeric arguments and result passed between optimized activations without boxing. Bit k of
-  // typedArgs says parameter k is in dk rather than in its register; the callee reads them on
-  // entry. A caller that wants an unboxed result sets typedReturn, and the callee then sets
-  // numeric and leaves the value in dresult instead of result.
-  public double d0, d1, d2, d3, dresult;
-  public int typedArgs;
-  public boolean typedReturn, numeric;
-  // Set when a direct call with an unboxed result did not complete with a number.
-  public boolean missed;
 
   public boolean hasChild() {
     return child != null;

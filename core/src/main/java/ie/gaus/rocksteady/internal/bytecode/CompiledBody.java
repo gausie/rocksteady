@@ -97,10 +97,19 @@ public final class CompiledBody {
     return frameless;
   }
 
+  // The same for a call from the host, which only takes an entry that can return without a
+  // frame. Kept apart so the host's test is the one load it was.
+  private volatile OptimizedCode host;
+
+  public OptimizedCode host() {
+    return host;
+  }
+
   private void publish() {
     var code = speculative;
     if (code == null && settled) code = generic;
     frameless = code != null && code.frameless() ? code : null;
+    host = frameless != null && frameless.hostable ? frameless : null;
   }
 
   /** Whether a call in eager mode would compile something now. */

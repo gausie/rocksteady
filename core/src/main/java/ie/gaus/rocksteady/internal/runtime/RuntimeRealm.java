@@ -2192,13 +2192,17 @@ public final class RuntimeRealm {
     f.pc = 0;
     f.result = UNDEFINED;
     f.env = f.callee.outer;
-    f.typedArgs = 0;
-    f.typedReturn = f.numeric = false;
   }
 
   // The frameless entry a host call to this function can take, or null.
   private OptimizedCode hostTarget(Object fn) {
-    return trace == null ? framelessTarget(fn) : null;
+    return trace == null
+            && fn instanceof Closure c
+            && c.owner == this
+            && !c.classConstructor
+            && shadowPrototype == null
+        ? c.code.methods().host()
+        : null;
   }
 
   // Eager mode compiles a function for its first call, so a call can run it without a frame from
@@ -2282,7 +2286,7 @@ public final class RuntimeRealm {
   // bindUnary and bindBinary: numbers in and out, through the typed entry if there is one. The
   // closure was checked when bound; what can change is checked here, as hostTarget would.
   private double hostNumber(Closure c, CompiledBody body, int passed, double x, double y) {
-    OptimizedCode code = trace == null && shadowPrototype == null ? body.frameless() : null;
+    OptimizedCode code = trace == null && shadowPrototype == null ? body.host() : null;
     HostNumbers numbers = code == null ? null : code.hostNumbers(passed);
     if (numbers == null)
       return number(passed == 1 ? call(c, (Object) x) : call(c, (Object) x, (Object) y));
@@ -2498,49 +2502,15 @@ public final class RuntimeRealm {
     called.nesting = f.nesting + 1;
     called.program = CompiledBody.baseline(called.code);
     if (trace != null) trace.active = called;
-    if (finished(f, called, called.opt.run(this, called)) && dest != Frame.DISCARD)
-      f.regs[dest] = called.result;
-  }
-
-  // Optimized code calls a plain closure without the generic dispatch in invoke. Every other
-  // callee goes through the usual path.
-  @SuppressWarnings("unchecked")
-  public void callOptimized(Frame f) {
-    var i = f.code.instructions().get(f.pc);
-    Object[] r = f.regs;
-    if (r[i.left()] instanceof Closure c
-        && c.owner == this
-        && !c.classConstructor
-        && shadowPrototype == null
-        && f.nesting < DIRECT_NESTING
-        && f.depth <= CALLER_DEPTH
-        && !f.program.tailCall(f.pc)) {
-      Code code = c.code;
-      var first = code.instructions().getFirst();
-      var indices = (List<Integer>) i.data();
-      boolean plain =
-          first.op() == Op.LOCALS && !code.usesArguments() && !code.async() && !code.generator();
-      for (int k = 0; plain && k < indices.size(); k++)
-        if (r[indices.get(k)] instanceof Spread) plain = false;
-      if (plain) {
-        next(f);
-        framedCalls++;
-        Frame called = new Frame(code, c.outer, i.dest());
-        int base = first.left(), arity = code.params().size();
-        Arrays.fill(called.regs, base + arity, called.regs.length, EMPTY);
-        for (int k = 0; k < arity; k++)
-          called.regs[base + k] = k < indices.size() ? r[indices.get(k)] : UNDEFINED;
-        prepare(called, c);
-        if (i.right() >= 0 && !code.arrow()) called.receiver = r[i.right()];
-        if (called.opt != null) runDirect(f, called, i.dest());
-        else {
-          called.caller = f;
-          f.child = called;
-        }
-        return;
-      }
+    if (called.opt.run(this, called)) optimizedRuns++;
+    else called.opt = null;
+    if (called.child != null || called.pc != called.code.instructions().size()) {
+      f.child = called;
+      return;
     }
-    opEVAL(f);
+    tick();
+    if (trace != null) trace.active = f;
+    if (dest != Frame.DISCARD) f.regs[dest] = called.result;
   }
 
   // A one-argument call from optimized code to a built-in of this realm, taking the same branch
@@ -2619,126 +2589,6 @@ public final class RuntimeRealm {
     return EMPTY;
   }
 
-  // Direct calls from optimized code: enterCall builds the callee's frame, the caller passes
-  // each argument, then beginCall, the callee's own code and endCall or endNumber run it. A null
-  // frame from enterCall means the caller takes the general CALL path, which has not charged a
-  // step yet.
-  public Frame enterCall(Frame f, Object fn, int pc, int dest) {
-    if (!(fn instanceof Closure c)
-        || c.owner != this
-        || c.classConstructor
-        || shadowPrototype != null
-        || f.nesting >= DIRECT_NESTING
-        || f.depth > CALLER_DEPTH) return null;
-    Code code = c.code;
-    int base = code.methods().directBase(code);
-    if (base < 0) return null;
-    f.pc = pc;
-    tick();
-    f.pc = pc + 1;
-    framedCalls++;
-    Frame called = new Frame(code, c.outer, dest);
-    int arity = code.methods().arity(code);
-    // Generic code may be compiled only once the arguments are in place, since speculation
-    // looks at them. Specialized code that already exists can take numbers unboxed.
-    var ready = execution == ExecutionMode.BASELINE ? null : code.methods().ready();
-    called.opt = ready;
-    Object[] regs = called.regs;
-    for (int k = base; k < base + arity; k++) regs[k] = UNDEFINED;
-    if (ready == null || ready.readsEmpty) Arrays.fill(regs, base + arity, regs.length, EMPTY);
-    if (code.arrow()) {
-      called.receiver = c.lexicalThis;
-      called.newTarget = c.lexicalTarget;
-    } else called.newTarget = UNDEFINED;
-    called.callee = c;
-    return called;
-  }
-
-  public void receiver(Frame called, Object value) {
-    if (!called.code.arrow()) called.receiver = value;
-  }
-
-  public void argument(Frame called, int k, Object value) {
-    var methods = called.code.methods();
-    if (k < methods.arity(called.code)) called.regs[methods.directBase(called.code) + k] = value;
-  }
-
-  public void numberArgument(Frame called, int k, double value) {
-    if (k >= called.code.methods().arity(called.code)) return;
-    if (called.opt != null && called.opt.typedParam(k)) {
-      called.typedArgs |= 1 << k;
-      switch (k) {
-        case 0 -> called.d0 = value;
-        case 1 -> called.d1 = value;
-        case 2 -> called.d2 = value;
-        default -> called.d3 = value;
-      }
-    } else
-      called.regs[called.code.methods().directBase(called.code) + k] = Values.boxedNumber(value);
-  }
-
-  // Anything other than the optimized code's own entry reads parameters from registers.
-  private static void boxArguments(Frame called) {
-    int typed = called.typedArgs;
-    if (typed == 0) return;
-    called.typedArgs = 0;
-    int base = called.code.methods().directBase(called.code);
-    double[] values = {called.d0, called.d1, called.d2, called.d3};
-    for (int k = 0; k < 4; k++)
-      if ((typed & (1 << k)) != 0) called.regs[base + k] = Values.boxedNumber(values[k]);
-  }
-
-  // The caller runs the callee's code itself, through a call site that can inline it. A null
-  // result means the callee could not be optimized and is now the caller's child frame.
-  public OptimizedCode beginCall(Frame f, Frame called, boolean number) {
-    if (called.opt == null) called.opt = optimized(called.code, called.regs);
-    called.caller = f;
-    if (called.opt == null) {
-      f.child = called;
-      return null;
-    }
-    called.depth = f.depth + 1;
-    called.nesting = f.nesting + 1;
-    called.program = CompiledBody.baseline(called.code);
-    called.typedReturn = number;
-    if (trace != null) trace.active = called;
-    return called.opt;
-  }
-
-  // After the callee's code ran or refused to start. Anything but a completed call leaves the
-  // callee as the caller's child frame for the trampoline.
-  private boolean finished(Frame f, Frame called, boolean ran) {
-    if (ran) optimizedRuns++;
-    else called.opt = null;
-    boxArguments(called);
-    if (called.child != null || called.pc != called.code.instructions().size()) {
-      called.typedReturn = false;
-      f.child = called;
-      return false;
-    }
-    tick();
-    if (trace != null) trace.active = f;
-    return true;
-  }
-
-  public void endCall(Frame f, Frame called, boolean ran, int dest) {
-    if (finished(f, called, ran)) f.regs[dest] = called.result;
-  }
-
-  // As endCall, for a caller that keeps the result unboxed. Anything but a completed call with
-  // a number result sets f.missed, and the caller then takes its general path.
-  public double endNumber(Frame f, Frame called, boolean ran, int dest) {
-    if (!finished(f, called, ran)) {
-      f.missed = true;
-      return 0;
-    }
-    if (called.numeric) return called.dresult;
-    if (called.result instanceof Double d) return d;
-    f.regs[dest] = called.result;
-    f.missed = true;
-    return 0;
-  }
-
   // Frameless calls. Optimized code calls an optimized function as a JVM method that keeps its
   // registers in locals and has an Activation instead of a frame. Steps, positions and the
   // caller chain are those of the same call made with a frame. The callee builds a frame only
@@ -2792,8 +2642,9 @@ public final class RuntimeRealm {
         : null;
   }
 
-  // The test in front of each frameless callee at a call site: enterCall's conditions, and the
-  // callee still running the code this site was linked to.
+  // The test in front of each frameless callee at a call site: a plain closure of this realm,
+  // room on the guest and JVM stacks, and the callee still running the code this site was
+  // linked to.
   public static boolean frameless(
       OptimizedCode expected,
       Object fn,
@@ -2923,8 +2774,8 @@ public final class RuntimeRealm {
     append(step(f, pc), (JsObject) array, value);
   }
 
-  // The frame enterCall would have built, taking the activation's place among the callers. The
-  // caller stores the registers that are live at pc.
+  // The frame an ordinary call would have built, taking the activation's place among the
+  // callers. The caller stores the registers that are live at pc.
   public Frame materialize(
       OptimizedCode code, Activation called, Object receiver, int depth, int nesting, int pc) {
     Closure c = called.callee;
