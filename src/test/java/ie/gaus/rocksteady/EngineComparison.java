@@ -32,8 +32,7 @@ public final class EngineComparison {
           "trycatch",
           "generators",
           "async");
-  static final List<String> ENGINES =
-      List.of("Rocksteady", "Rhino", "Rhino (interpreted)", "Nashorn");
+  static final List<String> ENGINES = List.of("Rocksteady", "Rhino", "Nashorn");
 
   /** One engine with the workload script loaded. */
   interface Runner {
@@ -82,10 +81,11 @@ public final class EngineComparison {
             },
             more -> realm.run(Engine.compile(more)));
       }
-      case "Rhino", "Rhino (interpreted)" -> {
+      case "Rhino" -> {
         var cx = Context.enter();
         cx.setLanguageVersion(Context.VERSION_ES6);
-        cx.setInterpretedMode(engine.endsWith("(interpreted)"));
+        // Compiled mode; Rhino interprets on its own any script too large to compile.
+        cx.setInterpretedMode(false);
         var scope = cx.initStandardObjects();
         scope.put(
             "price",
