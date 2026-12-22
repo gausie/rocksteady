@@ -5,6 +5,7 @@ import static ie.gaus.rocksteady.internal.bytecode.BytecodeLinkage.Optimized.*;
 import static java.lang.constant.ConstantDescs.*;
 
 import ie.gaus.rocksteady.Engine;
+import ie.gaus.rocksteady.internal.compiler.Instructions;
 import ie.gaus.rocksteady.internal.compiler.Instructions.Code;
 import ie.gaus.rocksteady.internal.compiler.Instructions.Handler;
 import ie.gaus.rocksteady.internal.compiler.Instructions.Instruction;
@@ -46,7 +47,7 @@ final class OptimizingCompiler {
     EXIT
   }
 
-  private static final boolean CACHES = !Boolean.getBoolean("rocksteady.generic");
+  private static final boolean CACHES = !Instructions.GENERIC;
   private static final int MAX_CODE = 7900;
   private static final SequencedMap<String, OptimizedCode> compiled =
       new LinkedHashMap<>(256, .75f, true);

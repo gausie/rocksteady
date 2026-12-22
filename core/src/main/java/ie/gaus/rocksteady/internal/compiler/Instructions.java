@@ -5,6 +5,12 @@ import java.util.*;
 
 /** Register instructions and immutable code metadata shared by both bytecode compilers. */
 public final class Instructions {
+  /**
+   * Set by {@code -Drocksteady.generic}: the script compiler emits no specialised instructions and
+   * neither code generator uses inline caches, so tests can check the general paths alone.
+   */
+  public static final boolean GENERIC = Boolean.getBoolean("rocksteady.generic");
+
   public enum Op {
     TEMPLATE,
     IMPORT,

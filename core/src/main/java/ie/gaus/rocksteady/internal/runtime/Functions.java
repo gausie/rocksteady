@@ -24,15 +24,23 @@ public final class Functions {
     }
   }
 
-  public static final class NumericHost implements HostFunction, NativeBody {
-    private final DoubleUnaryOperator body;
+  @FunctionalInterface
+  public interface NativeBody {
+    public Object apply(Object receiver, Object[] args);
+  }
 
-    NumericHost(DoubleUnaryOperator body) {
-      this.body = Objects.requireNonNull(body);
+  /**
+   * A function of one number: a Math method or a host numericFunction. Compiled code calls {@link
+   * #apply(double)} with the number unboxed; everything else converts the argument first.
+   */
+  public record NumericUnary(DoubleUnaryOperator operation) implements HostFunction, NativeBody {
+    public NumericUnary {
+      Objects.requireNonNull(operation);
     }
 
+    @Override
     public Object invoke(Object... args) {
-      return apply(number(args.length == 0 ? UNDEFINED : args[0]));
+      return apply(number(arg(args, 0)));
     }
 
     @Override
@@ -42,25 +50,12 @@ public final class Functions {
 
     public double apply(double value) {
       try {
-        return body.applyAsDouble(value);
+        return operation.applyAsDouble(value);
       } catch (GuestException | HostAbort e) {
         throw e;
       } catch (RuntimeException ex) {
         throw GuestException.callbackFailure(ex);
       }
-    }
-  }
-
-  @FunctionalInterface
-  public interface NativeBody {
-    public Object apply(Object receiver, Object[] args);
-  }
-
-  public record NumericUnary(java.util.function.DoubleUnaryOperator operation)
-      implements NativeBody {
-    @Override
-    public Object apply(Object receiver, Object[] args) {
-      return operation.applyAsDouble(number(arg(args, 0)));
     }
   }
 

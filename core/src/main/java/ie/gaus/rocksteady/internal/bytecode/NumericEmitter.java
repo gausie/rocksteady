@@ -69,7 +69,7 @@ record NumericEmitter(
   // are deliberately absent so a hit cannot capture another script's globals.
   private String cacheKey() {
     StringBuilder key =
-        new StringBuilder("numeric/3/")
+        new StringBuilder("numeric/4/")
             .append(primitive)
             .append('/')
             .append(linked())

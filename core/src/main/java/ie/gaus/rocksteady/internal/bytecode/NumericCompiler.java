@@ -39,7 +39,7 @@ public final class NumericCompiler {
       if (name == null) return target == null;
       if (linkedArity >= 0) return target instanceof Link l && l.target.arity == linkedArity;
       return target instanceof HostFunction
-          && dynamic == !(target instanceof Functions.NumericHost);
+          && dynamic == !(target instanceof Functions.NumericUnary);
     }
   }
 
@@ -95,7 +95,7 @@ public final class NumericCompiler {
       }
     }
     int dynamicUse = -1;
-    if (host instanceof HostFunction && !(host instanceof Functions.NumericHost)) {
+    if (host instanceof HostFunction && !(host instanceof Functions.NumericUnary)) {
       dynamicUse = consumer(code);
       if (dynamicUse < 0) return null;
     }

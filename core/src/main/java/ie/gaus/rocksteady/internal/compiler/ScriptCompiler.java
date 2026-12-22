@@ -107,7 +107,7 @@ public final class ScriptCompiler extends Lexer {
     return advance();
   }
 
-  static final boolean SPECIALIZE = !Boolean.getBoolean("rocksteady.generic");
+  static final boolean SPECIALIZE = !Instructions.GENERIC;
 
   private int emit(Op op, int dest, int left, int right, Object data) {
     return emitAt(pos, op, dest, left, right, data);

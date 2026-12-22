@@ -90,7 +90,6 @@ import ie.gaus.rocksteady.internal.runtime.Functions.Closure;
 import ie.gaus.rocksteady.internal.runtime.Functions.DerivedThis;
 import ie.gaus.rocksteady.internal.runtime.Functions.NativeBody;
 import ie.gaus.rocksteady.internal.runtime.Functions.NativeHost;
-import ie.gaus.rocksteady.internal.runtime.Functions.NumericHost;
 import ie.gaus.rocksteady.internal.runtime.Functions.NumericUnary;
 import ie.gaus.rocksteady.internal.runtime.Functions.TargetConstructor;
 import ie.gaus.rocksteady.internal.runtime.Values.SmallIntegers;
@@ -538,8 +537,8 @@ public final class RuntimeRealm {
       c.code.methods().observeStringTest(c.code);
   }
 
-  // Check the actual prototype method and binding before doing any observable work.
-  // Accessors, lazy globals and other receivers take the ordinary callback path.
+  // Check the actual prototype method before doing any observable work. Accessors and other
+  // receivers take the ordinary callback path.
   public Object tryStringTest(Object fn, String value) {
     if (execution == ExecutionMode.BASELINE
         || !(fn instanceof Closure c)
@@ -551,15 +550,6 @@ public final class RuntimeRealm {
         || method.owner != this
         || !test.property().equals(method.initialName)
         || !StringBuiltins.isSearch(method)) return EMPTY;
-    String argument;
-    if (test.literal()) argument = test.argument();
-    else {
-      if (!(c.outer.cells instanceof HashMap)) return EMPTY;
-      var cell = c.outer.cells.get(test.argument());
-      if (cell == null || cell.getClass() != BindingCell.class || !(cell.value instanceof String s))
-        return EMPTY;
-      argument = s;
-    }
     // Use the ordinary path if an interruption poll can occur inside the callback.
     int steps = c.code.instructions().size() + 1;
     if (remaining < steps) return EMPTY;
@@ -567,7 +557,7 @@ public final class RuntimeRealm {
         () -> {
           charge(steps);
           compiledCalls++;
-          return method.body.apply(value, new Object[] {argument});
+          return method.body.apply(value, new Object[] {test.argument()});
         });
   }
 
@@ -1532,7 +1522,7 @@ public final class RuntimeRealm {
   }
 
   public void numericFunction(String name, DoubleUnaryOperator callback) {
-    // Specialized numeric bytecode calls NumericHost directly, bypassing the function object.
+    // Compiled code calls the NumericUnary directly, bypassing the function object.
     Objects.requireNonNull(name);
     Objects.requireNonNull(callback);
     DoubleUnaryOperator target = callback;
@@ -1549,7 +1539,7 @@ public final class RuntimeRealm {
     check();
     if (globals.cells.containsKey(name) || globalObject.owns(name))
       throw new IllegalArgumentException("Already defined " + name);
-    installGlobal(name, new Builtin(this, name, 1, new NumericHost(target)));
+    installGlobal(name, new Builtin(this, name, 1, new NumericUnary(target)));
   }
 
   public Map<String, Symbol> symbolRegistry;
@@ -2295,7 +2285,7 @@ public final class RuntimeRealm {
               // Native functions keep their object identity for scripts. Numeric code calls
               // the body behind it.
               if (global.value instanceof Builtin b && b.owner == this) {
-                if (b.body instanceof NumericHost numeric) return numeric;
+                if (b.body instanceof NumericUnary numeric) return numeric;
                 if (b.body instanceof NativeDefinition.ModuleFunction body)
                   return new NativeHost(body);
                 return null;
@@ -2361,7 +2351,7 @@ public final class RuntimeRealm {
   }
 
   Object invokeHost(HostFunction h, Object... args) {
-    if (h instanceof NumericHost || h instanceof NativeHost || h instanceof ErrorConstructor)
+    if (h instanceof NumericUnary || h instanceof NativeHost || h instanceof ErrorConstructor)
       return importValue(h.invoke(args));
     var previous = beforeCallback();
     try {
@@ -2472,6 +2462,13 @@ public final class RuntimeRealm {
   // calls go through the trampoline, which enforces the guest depth limit as before.
   private static final int DIRECT_NESTING = 96;
 
+  // Guest frames one trampoline will run. The next call is cancelled, well before the JVM stack
+  // would overflow. Every path that calls without a frame checks it the same way.
+  private static final int GUEST_DEPTH = 4096;
+  // The deepest caller that may still call: its callee is the last frame allowed. Numeric code
+  // may call one linked leaf of its own, so its caller must leave room for two frames.
+  private static final int CALLER_DEPTH = GUEST_DEPTH - 1, NUMERIC_CALLER_DEPTH = GUEST_DEPTH - 2;
+
   // Run an optimized callee as a JVM call. If it pushes a frame of its own, deoptimizes or
   // leaves the optimized code, the trampoline continues it as an ordinary child frame.
   private void runDirect(Frame f, Frame called, int dest) {
@@ -2497,7 +2494,7 @@ public final class RuntimeRealm {
         && !c.classConstructor
         && shadowPrototype == null
         && f.nesting < DIRECT_NESTING
-        && f.depth < 4096
+        && f.depth <= CALLER_DEPTH
         && !f.program.tailCall(f.pc)) {
       Code code = c.code;
       var first = code.instructions().getFirst();
@@ -2559,7 +2556,7 @@ public final class RuntimeRealm {
         && c.attempted
         && !c.classConstructor
         && realm.shadowPrototype == null
-        && depth < 4095
+        && depth <= NUMERIC_CALLER_DEPTH
         && expected.valid();
   }
 
@@ -2593,11 +2590,17 @@ public final class RuntimeRealm {
     f.pc = pc;
     tick();
     f.pc = pc + 1;
-    if (builtin.body instanceof NumericUnary unary && arg instanceof Double x)
-      return unary.operation().applyAsDouble(x);
-    if (builtin.body instanceof NativeDefinition.ModuleFunction function)
+    Object value = unaryBuiltin(builtin.body, arg);
+    return value != EMPTY ? value : builtin.body.apply(receiver, new Object[] {arg});
+  }
+
+  // The built-ins that invoke and hostCall run with one argument without building an argument
+  // array, or EMPTY for the rest.
+  private static Object unaryBuiltin(NativeBody body, Object arg) {
+    if (body instanceof NumericUnary unary && arg instanceof Double x) return unary.apply(x);
+    if (body instanceof NativeDefinition.ModuleFunction function && !(arg instanceof Spread))
       return function.invokeOne(arg);
-    return builtin.body.apply(receiver, new Object[] {arg});
+    return EMPTY;
   }
 
   // Direct calls from optimized code: enterCall builds the callee's frame, the caller passes
@@ -2612,7 +2615,7 @@ public final class RuntimeRealm {
         || c.classConstructor
         || shadowPrototype != null
         || f.nesting >= DIRECT_NESTING
-        || f.depth >= 4096) return null;
+        || f.depth > CALLER_DEPTH) return null;
     Code code = c.code;
     int base = code.methods().directBase(code);
     if (base < 0) return null;
@@ -2793,7 +2796,7 @@ public final class RuntimeRealm {
         && !c.classConstructor
         && realm.shadowPrototype == null
         && nesting < DIRECT_NESTING
-        && depth < 4096;
+        && depth <= CALLER_DEPTH;
   }
 
   public Activation enterFrameless(Closure callee, Activation caller, int pc) {
@@ -4034,7 +4037,7 @@ public final class RuntimeRealm {
         && r[a] instanceof Closure fn
         && fn.owner == this
         && !fn.classConstructor
-        && f.depth < 4095
+        && f.depth <= NUMERIC_CALLER_DEPTH
         && indices.size() <= 2
         && indices.size() == fn.code.params().size()) {
       Object x = indices.isEmpty() ? 0d : r[indices.getFirst()];
@@ -4059,14 +4062,9 @@ public final class RuntimeRealm {
         && r[a] instanceof Builtin builtin
         && builtin.owner == this
         && indices.size() == 1) {
-      Object arg = r[indices.getFirst()];
-      if (builtin.body instanceof NumericUnary unary && arg instanceof Double x) {
-        r[d] = unary.operation().applyAsDouble(x);
-        return;
-      }
-      if (builtin.body instanceof NativeDefinition.ModuleFunction function
-          && !(arg instanceof Spread)) {
-        r[d] = function.invokeOne(arg);
+      Object value = unaryBuiltin(builtin.body, r[indices.getFirst()]);
+      if (value != EMPTY) {
+        r[d] = value;
         return;
       }
     }
@@ -4144,7 +4142,7 @@ public final class RuntimeRealm {
     else if (r[a] instanceof HostFunction h) {
       r[d] = invokeHost(h, args);
     } else {
-      if (r[a] instanceof Closure fn && fn.owner == this && f.depth < 4095) {
+      if (r[a] instanceof Closure fn && fn.owner == this && f.depth <= NUMERIC_CALLER_DEPTH) {
         Object v = specialized(fn, args, f);
         if (v != EMPTY) {
           r[d] = v;
@@ -4158,7 +4156,7 @@ public final class RuntimeRealm {
       else if (called.opt != null
           && i.op() == Op.CALL
           && f.nesting < DIRECT_NESTING
-          && f.depth < 4096
+          && f.depth <= CALLER_DEPTH
           && !f.program.tailCall(f.pc - 1)) runDirect(f, called, d);
       else {
         called.caller = f;
@@ -4460,7 +4458,7 @@ public final class RuntimeRealm {
     Frame top = first;
     int depth = 1;
     while (true) {
-      if (depth > 4096) cancel();
+      if (depth > GUEST_DEPTH) cancel();
       Frame f = top;
       if (trace != null) trace.active = f;
 

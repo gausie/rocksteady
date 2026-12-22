@@ -34,10 +34,11 @@ final class SpecializationChecks {
     for (int i = 0; i < 96; i++) {
       eq(i % 2 == 0, a.call(search, "abc", i % 2 == 0 ? "a" : "z"));
     }
-    // Warm, each call needs a frame for itself and, without the string test, one for the callback.
+    // Only a literal key is recognised, so each call needs a frame for itself and one for the
+    // callback.
     long warm = framed(a);
     for (int i = 0; i < 10; i++) eq(true, a.call(search, "abc", "b"));
-    eq(mode == ExecutionMode.BASELINE ? 20L : 10L, framed(a) - warm);
+    eq(20L, framed(a) - warm);
     long hits = framed(a);
     var custom = a.run(Engine.compile("({tag:'ok', includes(k){return this.tag+k;}})"));
     eq("ok!", a.call(search, custom, "!"));

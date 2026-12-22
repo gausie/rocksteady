@@ -11,8 +11,9 @@ public final class CompiledBody {
   volatile NumericCompiler.Template numeric;
 
   // Feedback follows the body even when a loop creates a fresh closure on each visit.
-  // Save only the unbound form of x => x.method(name) or x => x.method("constant").
-  public record StringTest(String property, String argument, boolean literal) {}
+  // Save only the unbound form of x => x.method("constant"). The same shape with a variable key
+  // was a net loss once ordinary callbacks became cheap, so it takes the ordinary call.
+  public record StringTest(String property, String argument) {}
 
   private volatile int stringSamples;
   private volatile StringTest stringTest;
@@ -46,15 +47,14 @@ public final class CompiledBody {
         && property.data() instanceof String method
         && property.left() == receiver.dest()
         && property.right() == 0
-        && (arg.op() == Op.GET || arg.op() == Op.VALUE)
+        && arg.op() == Op.VALUE
         && arg.data() instanceof String key
         && call.op() == Op.CALL
         && call.left() == property.dest()
         && call.right() == receiver.dest()
         && call.data().equals(List.of(arg.dest()))
         && result.op() == Op.RETURN
-        && result.left() == call.dest())
-      stringTest = new StringTest(method, key, arg.op() == Op.VALUE);
+        && result.left() == call.dest()) stringTest = new StringTest(method, key);
   }
 
   // Generic code runs from the first call. After HOT calls, or at once in eager mode, the body

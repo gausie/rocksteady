@@ -23,7 +23,7 @@ public final class BaselineCompiler {
   private static final int WIDTH = 128;
   private static final MethodTypeDesc ENTRY = MethodTypeDesc.of(CD_void, REALM, FRAME, CD_int);
   private static final MethodTypeDesc READ = MethodTypeDesc.of(CD_void, REALM, FRAME);
-  private static final boolean CACHES = !Boolean.getBoolean("rocksteady.generic");
+  private static final boolean CACHES = !Instructions.GENERIC;
   // No guest literals, closures, or realm objects are retained in this cache.
   private static final SequencedMap<List<Op>, MethodHandle> cache =
       new LinkedHashMap<>(256, .75f, true);
