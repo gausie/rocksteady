@@ -243,13 +243,6 @@ public final class Values {
     return strictEqual(x, y);
   }
 
-  // A dynamic host value combined with a Number via -, *, / or % always
-  // produces a Number or throws. Keep coercion and mixed BigInt errors in one place.
-  public static double hostArithmetic(Object x, double y, String op) {
-    if (x instanceof Double n) return arithmetic(n, y, op);
-    return (double) binary(op, x, y);
-  }
-
   private static double arithmetic(double n, double y, String op) {
     return switch (op) {
       case "*" -> n * y;

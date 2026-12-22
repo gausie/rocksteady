@@ -256,8 +256,8 @@ final class OptimizingCompiler {
     // The cached form carries what the analysis found, so a hit skips the analysis too.
     byte[] payload = DiskCodeCache.load(() -> key, this::payload);
     var data = java.nio.ByteBuffer.wrap(payload);
-    BitSet resumes = BitSet.valueOf(Arrays.copyOfRange(payload, 12, 12 + data.getInt(8)));
-    byte[] bytes = Arrays.copyOfRange(payload, 12 + data.getInt(8), payload.length);
+    BitSet resumes = BitSet.valueOf(Arrays.copyOfRange(payload, 16, 16 + data.getInt(8)));
+    byte[] bytes = Arrays.copyOfRange(payload, 16 + data.getInt(8), payload.length);
     MethodHandle entry, direct = null, typed = null;
     try {
       var lookup = MethodHandles.lookup().defineHiddenClass(bytes, true);
@@ -280,8 +280,7 @@ final class OptimizingCompiler {
                 lookup.lookupClass(),
                 TYPED_NAME,
                 MethodType.fromMethodDescriptorString(
-                    typedType(payload[5] - 1, payload[7] & 0xff, payload[6] == 2)
-                        .descriptorString(),
+                    typedType(payload[5] - 1, data.getInt(12), payload[6] == 2).descriptorString(),
                     OptimizingCompiler.class.getClassLoader()));
     } catch (ReflectiveOperationException e) {
       throw new AssertionError(e);
@@ -303,19 +302,21 @@ final class OptimizingCompiler {
   }
 
   // Typed parameters, whether locals can be read uninitialized, one more than the parameters of
-  // the frameless entry (or 0), whether there is a typed entry (2 if it returns a double) and
-  // which of its parameters are doubles, the entries, then the class.
+  // the frameless entry (or 0), whether there is a typed entry (2 if it returns a double), the
+  // length of the entries, which parameters of the typed entry are doubles, the entries, then the
+  // class.
   private byte[] payload() {
     analyze();
     byte[] bytes = generate();
     byte[] resumes = entries.toByteArray();
-    return java.nio.ByteBuffer.allocate(12 + resumes.length + bytes.length)
+    return java.nio.ByteBuffer.allocate(16 + resumes.length + bytes.length)
         .putInt(typedParams)
         .put((byte) (readsEmpty ? 1 : 0))
         .put((byte) (frameless == null ? 0 : arity + 1))
         .put((byte) (!typedEntry ? 0 : typedReturn ? 2 : 1))
-        .put((byte) typedDoubles)
+        .put((byte) 0)
         .putInt(resumes.length)
+        .putInt(typedDoubles)
         .put(resumes)
         .put(bytes)
         .array();
@@ -325,7 +326,7 @@ final class OptimizingCompiler {
   // so a hit cannot capture another script's globals. Strings are length-prefixed.
   private String key() {
     var key =
-        new StringBuilder("optimized/12/")
+        new StringBuilder("optimized/14/")
             .append(CACHES)
             .append('/')
             .append(code.async())
@@ -1591,15 +1592,28 @@ final class OptimizingCompiler {
   }
 
   private boolean direct(int pc) {
+    return callable(pc) && !returnsCall(pc);
+  }
+
+  // A call whose result is returned. Baseline replaces the frame there, so only a frameless
+  // entry calls it directly, as a callee that takes the caller's place.
+  private boolean tail(int pc) {
+    return callable(pc) && returnsCall(pc);
+  }
+
+  private boolean callable(int pc) {
     var i = ops.get(pc);
     return CACHES
         && i.op() == Op.CALL
         && !spreads
         && i.data() instanceof List<?> args
-        && args.size() <= 8
-        && !(!code.async()
-            && !code.generator()
-            && BaselineCompiler.returnsCall(ops, pc + 1, i.dest()));
+        && args.size() <= MAX_FRAMELESS_ARITY;
+  }
+
+  private boolean returnsCall(int pc) {
+    return !code.async()
+        && !code.generator()
+        && BaselineCompiler.returnsCall(ops, pc + 1, ops.get(pc).dest());
   }
 
   // A plain closure runs as a JVM call with its arguments passed straight from this frame's
@@ -1867,10 +1881,19 @@ final class OptimizingCompiler {
         } else out.goto_(labels[target(i)]).labelBinding(nullish);
       }
       case RETURN -> {
-        if (emittingTyped && typedReturn) {
+        if (emittingTyped && typedReturn && st[a] == D) {
           if (!paidReturns.get(pc)) leaveFrameless();
           loadDouble(a);
           NUMBER.emit(out).dreturn();
+          return;
+        }
+        if (emittingTyped && typedReturn) {
+          // Only after a tail call: the value waits in the realm for the caller.
+          loadObject(a, st[a]);
+          out.astore(tempO);
+          if (!paidReturns.get(pc)) leaveFrameless();
+          out.aload(tempO);
+          framelessReturn();
           return;
         }
         if (emittingFrameless && paidReturns.get(pc)) {
@@ -2054,7 +2077,7 @@ final class OptimizingCompiler {
       F_RECEIVER = 6,
       F_CODE = 7,
       F_ARGS = 8;
-  private static final int MAX_FRAMELESS_ARITY = 8;
+  private static final int MAX_FRAMELESS_ARITY = 16;
   private int arity;
   // Instructions the frameless entry runs itself, or null if the body has no such entry.
   private BitSet frameless;
@@ -2095,7 +2118,7 @@ final class OptimizingCompiler {
             case PROPERTY ->
                 i.right() == 0 && (i.data() instanceof String || i.data() instanceof Integer);
             case PUT -> i.dest() == 0 && i.data() instanceof String;
-            case CALL -> direct(pc);
+            case CALL -> direct(pc) || tail(pc);
             default -> false;
           };
       case EXIT -> false;
@@ -2112,6 +2135,8 @@ final class OptimizingCompiler {
 
   // Where the frameless entry looks for a stop: the instructions a backward jump goes to.
   private final BitSet loops = new BitSet();
+  // Instructions a frameless entry reaches only after a call in tail position returned to it.
+  private final BitSet tailOnly = new BitSet();
 
   // Worth having if some path returns without a frame.
   private void planFrameless() {
@@ -2125,9 +2150,20 @@ final class OptimizingCompiler {
         || base + arity > registers) return;
     BitSet own = new BitSet(), leave = new BitSet(), seen = new BitSet();
     boolean returns = false;
-    ArrayDeque<Integer> work = new ArrayDeque<>();
+    ArrayDeque<Integer> work = new ArrayDeque<>(), later = new ArrayDeque<>();
+    boolean first = true;
     work.add(0);
-    while (!work.isEmpty()) {
+    while (!work.isEmpty() || !later.isEmpty()) {
+      if (work.isEmpty()) {
+        // What only a tail call reaches, when its callee was a built-in.
+        if (first) {
+          tailOnly.set(0, n + 1);
+          tailOnly.andNot(seen);
+          first = false;
+        }
+        work.addAll(later);
+        later.clear();
+      }
       int pc = work.poll();
       if (seen.get(pc)) continue;
       seen.set(pc);
@@ -2144,8 +2180,10 @@ final class OptimizingCompiler {
       // A lookup that misses or a callee that needs a frame is done again with one.
       if (declines(pc)) leave.set(pc);
       if (ops.get(pc).op() == Op.RETURN) returns = true;
+      boolean tail = tail(pc);
+      if (tail) returns = true;
       for (int to : successors[pc]) {
-        work.add(to);
+        (tail ? later : work).add(to);
         if (to <= pc) loops.set(to);
       }
     }
@@ -2188,8 +2226,10 @@ final class OptimizingCompiler {
       typedDoubles |= 1 << r - base;
     }
     typedReturn = !falls;
+    // A callee in tail position returns for the caller, so its result says nothing here.
     for (int pc = frameless.nextSetBit(0); pc >= 0; pc = frameless.nextSetBit(pc + 1))
-      if (ops.get(pc).op() == Op.RETURN && in[pc][ops.get(pc).left()] != D) typedReturn = false;
+      if (ops.get(pc).op() == Op.RETURN && in[pc][ops.get(pc).left()] != D && !tailOnly.get(pc))
+        typedReturn = false;
     typedEntry = typedDoubles != 0 || typedReturn;
   }
 
@@ -2276,10 +2316,13 @@ final class OptimizingCompiler {
       types.add(st[r] == D ? CD_double : CD_Object);
     }
     int d = i.dest();
-    boolean number = speculated(pc, st) && storage[d] == D;
+    boolean tail = emittingFrameless && tail(pc);
+    boolean number = tail ? entryResult() == CD_double : speculated(pc, st) && storage[d] == D;
     out.invokedynamic(
         DynamicCallSiteDesc.of(
-            LINK_FRAMELESS, "call", MethodTypeDesc.of(number ? CD_double : CD_Object, types)));
+            LINK_FRAMELESS,
+            tail ? "tail" : "call",
+            MethodTypeDesc.of(number ? CD_double : CD_Object, types)));
     if (!number || emittingFrameless) return;
     // Anything but a number comes back as one particular NaN, with the value left in the realm.
     Label passed = out.newLabel();
@@ -2613,6 +2656,7 @@ final class OptimizingCompiler {
     paidReturns.clear();
     // Labels for results that need a cold path, and whether that result is a double.
     Map<Integer, Label> declined = new TreeMap<>(), unexpected = new TreeMap<>();
+    Map<Integer, Label> tails = new TreeMap<>();
     BitSet passed = new BitSet();
     for (int pc = 0; pc < n; pc++) {
       out.labelBinding(labels[pc]);
@@ -2691,7 +2735,7 @@ final class OptimizingCompiler {
         }
         case GET -> {
           out.aload(F_REALM).aload(act).aload(F_CALLEE);
-          out.loadConstant(nameSites[pc]).loadConstant(pc);
+          out.loadConstant(nameSites[pc]).loadConstant(names).loadConstant(pc);
           FRAMELESS_GET.emit(out);
         }
         case PROPERTY -> {
@@ -2715,6 +2759,17 @@ final class OptimizingCompiler {
         }
         default -> {
           framelessCall(pc);
+          if (tail(pc)) {
+            // The callee's result is this call's. Anything else is a marker.
+            Label cold = tails.computeIfAbsent(pc, k -> out.newLabel());
+            if (entryResult() == CD_double) {
+              out.dup2()
+                  .invokestatic(
+                      CD_Double, "doubleToRawLongBits", MethodTypeDesc.of(CD_long, CD_double));
+              out.loadConstant(RuntimeRealm.PASSED).lcmp().ifeq(cold).dreturn();
+            } else out.dup().instanceOf(MARKER).ifne(cold).areturn();
+            continue;
+          }
           if (speculated(pc, st) && storage[d] == D) {
             // A number, or the NaN that says the value is waiting in the realm.
             out.dup2()
@@ -2750,6 +2805,13 @@ final class OptimizingCompiler {
           out.labelBinding(label);
           handOverStub(pc);
         });
+    tails.forEach(
+        (pc, label) -> {
+          out.labelBinding(label);
+          tailMarker(
+              pc,
+              speculated(pc, in[pc]) ? unexpected.computeIfAbsent(pc, k -> out.newLabel()) : null);
+        });
     unexpected.forEach(
         (pc, label) -> {
           out.labelBinding(label);
@@ -2757,6 +2819,33 @@ final class OptimizingCompiler {
           if (typed) out.pop2();
           callStub("result" + pc, !typed, unexpectedReads(pc), () -> unexpected(pc, typed));
         });
+  }
+
+  // A call in tail position gave a marker, or a typed one PASSED. A built-in's value continues
+  // here after the call, DECLINED hands over, and the rest is the callee's result.
+  private void tailMarker(int pc, Label unexpected) {
+    var i = ops.get(pc);
+    int d = i.dest();
+    if (entryResult() == CD_double) {
+      out.pop2().aload(F_REALM);
+      TAKEN.emit(out);
+    }
+    Label other = out.newLabel(), result = out.newLabel();
+    out.dup().getstatic(REALM, "HOSTED", CD_Object).if_acmpne(other);
+    out.pop().aload(F_REALM);
+    HOSTED.emit(out);
+    if (speculated(pc, in[pc])) out.dup().instanceOf(CD_Double).ifeq(unexpected);
+    if (storage[d] == D)
+      out.checkcast(CD_Double)
+          .invokevirtual(CD_Double, "doubleValue", MethodTypeDesc.of(CD_double))
+          .dstore(slot[d]);
+    else storeObject(d);
+    out.goto_(labels[pc + 1]);
+    out.labelBinding(other).dup().getstatic(REALM, "DECLINED", CD_Object).if_acmpne(result);
+    out.pop();
+    handOverStub(pc);
+    out.labelBinding(result);
+    framelessReturn();
   }
 
   private void handOverStub(int pc) {

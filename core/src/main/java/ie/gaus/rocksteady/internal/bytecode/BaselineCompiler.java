@@ -29,7 +29,6 @@ public final class BaselineCompiler {
       new LinkedHashMap<>(256, .75f, true);
   private final MethodHandle[] chunks;
 
-  private final BitSet numericCalls = new BitSet();
   private BitSet tailCalls;
 
   public boolean tailCall(int pc) {
@@ -63,56 +62,20 @@ public final class BaselineCompiler {
     return false;
   }
 
-  public boolean numericCall(int pc) {
-    return numericCalls.get(pc);
-  }
-
-  // Forward facts for straight-line expressions. Calls and joins invalidate
-  // local knowledge. Runtime argument guards cover dynamic global values.
-  private void infer(Code code) {
-    BitSet numbers = new BitSet();
-    Set<String> names = new HashSet<>();
-    int pc = 0;
-    for (var i : code.instructions()) {
-      int d = i.dest(), a = i.left();
-      switch (i.op()) {
-        case VALUE -> numbers.set(d, i.data() instanceof Double);
-        case MOVE, READ_LOCAL, WRITE_LOCAL -> numbers.set(d, numbers.get(a));
-        case GET -> numbers.set(d, names.contains((String) i.data()));
-        case INIT, SET -> {
-          if (numbers.get(a)) names.add((String) i.data());
-          else names.remove((String) i.data());
-        }
-        case ADD, BINARY ->
-            numbers.set(
-                d,
-                numbers.get(a)
-                    && numbers.get(i.right())
-                    && Set.of("+", "-", "*", "/", "%").contains(i.data()));
-        case CALL -> {
-          if (!code.async() && !code.generator() && returnsCall(code.instructions(), pc + 1, d)) {
-            if (tailCalls == null) tailCalls = new BitSet();
-            tailCalls.set(pc);
-          }
-          var args = (List<?>) i.data();
-          if (!args.isEmpty()
-              && args.size() <= 2
-              && args.stream().allMatch(k -> numbers.get((int) k))) numericCalls.set(pc);
-          numbers.clear();
-          names.clear();
-        }
-        case RESULT, LOCALS, FUNCTION -> {}
-        default -> {
-          numbers.clear();
-          names.clear();
-        }
+  // Calls whose result is returned, where the callee can replace the caller's frame.
+  private void tailCalls(Code code) {
+    var ops = code.instructions();
+    for (int pc = 0; pc < ops.size(); pc++) {
+      var i = ops.get(pc);
+      if (i.op() == Op.CALL && returnsCall(ops, pc + 1, i.dest())) {
+        if (tailCalls == null) tailCalls = new BitSet();
+        tailCalls.set(pc);
       }
-      pc++;
     }
   }
 
   public BaselineCompiler(Code code) {
-    if (code.instructions().stream().anyMatch(i -> i.op() == Op.CALL)) infer(code);
+    if (!code.async() && !code.generator()) tailCalls(code);
     var ins = code.instructions();
     chunks = new MethodHandle[Math.ceilDiv(ins.size(), WIDTH)];
     for (int k = 0; k < chunks.length; k++) {

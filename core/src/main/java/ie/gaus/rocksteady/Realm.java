@@ -125,7 +125,7 @@ public final class Realm {
       return this;
     }
 
-    /// Sets when functions are specialized into numeric JVM code.
+    /// Sets when functions are compiled and specialized.
     ///
     /// @param mode the execution mode, [ExecutionMode#TIERED] by default
     /// @return this builder
@@ -462,8 +462,9 @@ public final class Realm {
   }
 
   /// Wraps a one-argument JavaScript function as a Java [DoubleUnaryOperator]. The argument is
-  /// passed as a number and the result converted to one. The function is specialized at once if it
-  /// is eligible; see [ExecutionMode]. Use the operator only on this realm's thread.
+  /// passed as a number and the result converted to one. Unless the realm runs in
+  /// [ExecutionMode#BASELINE], the function is specialized for numbers at once. Use the operator
+  /// only on this realm's thread.
   ///
   /// @param function a function from this realm
   /// @return an operator that calls the function
@@ -531,8 +532,7 @@ public final class Realm {
   }
 
   /// Defines a global numeric function implemented in Java. The argument is converted to a number.
-  /// Specialized numeric code can call it without boxing; see [ExecutionMode]. Scripts cannot
-  /// reassign or delete it.
+  /// Compiled code can call it without boxing the number. Scripts cannot reassign or delete it.
   ///
   /// If `body` throws, scripts see a generic `Error`, as for a [NativeModule] function.
   ///
@@ -579,12 +579,12 @@ public final class Realm {
   /// Returns engine counters, for diagnostics and tests of an embedding. The keys and their meaning
   /// are not part of the API and may change in any release.
   ///
-  /// Currently: `compiledCalls` counts calls that ran specialized numeric code, `optimizedRuns`
-  /// counts entries into optimized code, `framelessCalls` counts those that were calls made without
-  /// a frame, `framedCalls` counts calls that ran in a frame, new or reused, `deoptimizations`
-  /// counts failed type guards, `optimizedExits` counts handovers to baseline at an unsupported
-  /// instruction, `moduleCodeHits` counts module loads that reused compiled code instead of
-  /// compiling, and `propertyCacheHits` counts property reads served by inline caches.
+  /// Currently: `optimizedRuns` counts entries into optimized code, `framelessCalls` counts those
+  /// that were calls made without a frame, `framedCalls` counts calls that ran in a frame, new or
+  /// reused, `deoptimizations` counts failed type guards, `optimizedExits` counts handovers to
+  /// baseline at an unsupported instruction, `moduleCodeHits` counts module loads that reused
+  /// compiled code instead of compiling, and `propertyCacheHits` counts property reads served by
+  /// inline caches.
   ///
   /// @return a snapshot of the counters since the realm was created, by name
   public Map<String, Long> diagnostics() {

@@ -7,10 +7,8 @@ import ie.gaus.rocksteady.internal.objects.PropertyCache;
 import ie.gaus.rocksteady.internal.runtime.Activation;
 import ie.gaus.rocksteady.internal.runtime.Frame;
 import ie.gaus.rocksteady.internal.runtime.Functions;
-import ie.gaus.rocksteady.internal.runtime.HostFunction;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
 import ie.gaus.rocksteady.internal.runtime.TierSupport;
-import ie.gaus.rocksteady.internal.runtime.Values;
 import java.lang.classfile.CodeBuilder;
 import java.lang.classfile.Opcode;
 import java.lang.constant.*;
@@ -59,31 +57,7 @@ final class BytecodeLinkage {
     }
   }
 
-  // Keep specialization dependencies off the baseline startup path.
-  static final class Numeric {
-    static final ClassDesc LEAF = generatedClass("Leaf");
-    static final ClassDesc HOST = descriptor(HostFunction.class);
-    static final ClassDesc NUMERIC_HOST = descriptor(Functions.NumericUnary.class);
-    static final Target CHARGE =
-        new Target(Opcode.INVOKEVIRTUAL, REALM, "charge", MethodTypeDesc.of(CD_void, CD_int));
-    static final Target UNARY =
-        new Target(
-            Opcode.INVOKEVIRTUAL,
-            REALM,
-            "invokeUnary",
-            MethodTypeDesc.of(CD_Object, HOST, CD_double));
-    static final Target APPLY =
-        new Target(
-            Opcode.INVOKEVIRTUAL, NUMERIC_HOST, "apply", MethodTypeDesc.of(CD_double, CD_double));
-    static final Target ARITHMETIC =
-        new Target(
-            Opcode.INVOKESTATIC,
-            descriptor(Values.class),
-            "hostArithmetic",
-            MethodTypeDesc.of(CD_double, CD_Object, CD_double, CD_String));
-  }
-
-  // Contracts of the optimizing tier. Its classes are never shared with the numeric tier.
+  // Contracts of the optimizing tier, kept off the baseline startup path.
   static final class Optimized {
     static final ClassDesc OPTIMIZED = generatedClass("Optimized");
     static final ClassDesc SUPPORT = descriptor(TierSupport.class);
@@ -98,6 +72,7 @@ final class BytecodeLinkage {
             MethodTypeDesc.of(CD_void, ACTIVATION, CD_int, CD_int));
     static final Target PASS = realm("pass", CD_double, CD_Object);
     static final Target TAKEN = realm("taken", CD_Object);
+    static final Target HOSTED = realm("hosted", CD_Object);
     static final Target NUMBER = support("number", CD_double, CD_double);
     static final Target PAY_BLOCK =
         realm("payBlock", ACTIVATION, ACTIVATION, CLOSURE, ACTIVATION, CD_int, CD_int);
@@ -134,7 +109,7 @@ final class BytecodeLinkage {
     static final Target ACTIVATION_OF =
         realm("activation", ACTIVATION, ACTIVATION, CLOSURE, ACTIVATION);
     static final Target FRAMELESS_GET =
-        realm("framelessGet", CD_Object, ACTIVATION, CLOSURE, CD_int, CD_int);
+        realm("framelessGet", CD_Object, ACTIVATION, CLOSURE, CD_int, CD_int, CD_int);
     static final Target FRAMELESS_THIS =
         realm("framelessThis", CD_Object, ACTIVATION, CD_Object, CD_boolean, CD_int);
     static final Target FRAMELESS_LITERAL =

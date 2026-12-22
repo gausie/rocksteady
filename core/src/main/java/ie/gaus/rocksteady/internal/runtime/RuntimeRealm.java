@@ -47,7 +47,6 @@ import ie.gaus.rocksteady.internal.builtins.SymbolBuiltins;
 import ie.gaus.rocksteady.internal.builtins.WeakRefBuiltins;
 import ie.gaus.rocksteady.internal.bytecode.CompiledBody;
 import ie.gaus.rocksteady.internal.bytecode.DiskCodeCache;
-import ie.gaus.rocksteady.internal.bytecode.NumericCompiler;
 import ie.gaus.rocksteady.internal.bytecode.OptimizedCode;
 import ie.gaus.rocksteady.internal.compiler.Instructions.Binding;
 import ie.gaus.rocksteady.internal.compiler.Instructions.Code;
@@ -89,7 +88,6 @@ import ie.gaus.rocksteady.internal.runtime.Functions.Builtin;
 import ie.gaus.rocksteady.internal.runtime.Functions.Closure;
 import ie.gaus.rocksteady.internal.runtime.Functions.DerivedThis;
 import ie.gaus.rocksteady.internal.runtime.Functions.NativeBody;
-import ie.gaus.rocksteady.internal.runtime.Functions.NativeHost;
 import ie.gaus.rocksteady.internal.runtime.Functions.NumericUnary;
 import ie.gaus.rocksteady.internal.runtime.Functions.TargetConstructor;
 import ie.gaus.rocksteady.internal.runtime.Values.SmallIntegers;
@@ -104,7 +102,7 @@ import java.util.function.*;
 /** A JavaScript global environment and job queue confined to the thread that created it. */
 public final class RuntimeRealm {
   private final ExecutionMode execution;
-  public long compiledCalls, cacheHits;
+  public long cacheHits;
   // Calls that ran in a frame, newly built or reused. Tests use it to check that a call took a
   // path without one, whichever tier provided it.
   private long framedCalls;
@@ -115,15 +113,9 @@ public final class RuntimeRealm {
     return cacheHits;
   }
 
-  public long compiledCalls() {
-    check();
-    return compiledCalls;
-  }
-
   public Map<String, Long> diagnostics() {
     check();
     var counters = new LinkedHashMap<String, Long>();
-    counters.put("compiledCalls", compiledCalls);
     counters.put("optimizedRuns", optimizedRuns + framelessCalls);
     counters.put("framelessCalls", framelessCalls);
     counters.put("framedCalls", framedCalls);
@@ -556,7 +548,6 @@ public final class RuntimeRealm {
     return boundary(
         () -> {
           charge(steps);
-          compiledCalls++;
           return method.body.apply(value, new Object[] {test.argument()});
         });
   }
@@ -642,7 +633,6 @@ public final class RuntimeRealm {
     int steps = ((Closure) fn).code.instructions().size() + 1;
     if (remaining < steps) return false;
     charge(steps);
-    compiledCalls++;
     return true;
   }
 
@@ -2120,22 +2110,32 @@ public final class RuntimeRealm {
         });
   }
 
-  // Avoid constructing a varargs array once a numeric entry point has been linked.
-  // Other arguments still take the normal path, including all guest coercions.
-  public Object call(Object function, Object x) {
-    NumericCompiler code = linkedNumeric(function, 1, x, null);
-    if (code == null) return callOne(function, x);
-    return Values.boxedNumber(invokeNumeric(code, ((Number) x).doubleValue(), 0));
+  // One and two arguments go without a varargs array.
+  // Numbers go to the typed entry. Everything else is in callOne and callTwo, so that what the
+  // JIT inlines into the host's loop stays small.
+  public Object call(Object fn, Object x) {
+    OptimizedCode code = hostTarget(fn);
+    MethodHandle numbers;
+    if (code != null && x instanceof Double left && (numbers = code.hostNumbers(1)) != null)
+      return boxed(hostTyped(numbers, (Closure) fn, left, 0));
+    return callOne(code, fn, x);
   }
 
-  public Object call(Object function, Object x, Object y) {
-    NumericCompiler code = linkedNumeric(function, 2, x, y);
-    if (code == null) return callTwo(function, x, y);
-    return Values.boxedNumber(
-        invokeNumeric(code, ((Number) x).doubleValue(), ((Number) y).doubleValue()));
+  public Object call(Object fn, Object x, Object y) {
+    OptimizedCode code = hostTarget(fn);
+    MethodHandle numbers;
+    if (code != null
+        && x instanceof Double left
+        && y instanceof Double right
+        && (numbers = code.hostNumbers(2)) != null)
+      return boxed(hostTyped(numbers, (Closure) fn, left, right));
+    return callTwo(code, fn, x, y);
   }
 
-  private Object callOne(Object fn, Object x) {
+  private Object callOne(OptimizedCode code, Object fn, Object x) {
+    if (code == null && execution == ExecutionMode.EAGER)
+      code = eagerTarget(fn, new Object[] {x}, 0);
+    if (code != null) return hostFrameless(code, (Closure) fn, 1, x, null, null);
     if (fn instanceof Closure c
         && c.owner == this
         && c.idleCall != null
@@ -2143,7 +2143,10 @@ public final class RuntimeRealm {
     return call(fn, new Object[] {x});
   }
 
-  private Object callTwo(Object fn, Object x, Object y) {
+  private Object callTwo(OptimizedCode code, Object fn, Object x, Object y) {
+    if (code == null && execution == ExecutionMode.EAGER)
+      code = eagerTarget(fn, new Object[] {x, y}, 0);
+    if (code != null) return hostFrameless(code, (Closure) fn, 2, x, y, null);
     if (fn instanceof Closure c
         && c.owner == this
         && c.idleCall != null
@@ -2159,11 +2162,12 @@ public final class RuntimeRealm {
       Frame f = c.idleCall;
       c.idleCall = null;
       framedCalls++;
-      f.opt = optimized(c.code, f.regs);
       f.loops = 0;
       int base = f.code.instructions().getFirst().left();
       f.regs[base] = importValue(x);
       if (f.code.params().size() == 2) f.regs[base + 1] = importValue(y);
+      // Speculation looks at the arguments.
+      f.opt = optimized(c.code, f.regs);
       Object result = execute(f);
       check();
       clearCall(f, base);
@@ -2192,23 +2196,135 @@ public final class RuntimeRealm {
     f.typedReturn = f.numeric = false;
   }
 
-  private NumericCompiler linkedNumeric(Object function, int arity, Object x, Object y) {
-    check();
-    if (!(function instanceof Closure c) || c.owner != this || c.classConstructor || trace != null)
-      return null;
-    NumericCompiler fast = c.compiled;
-    if (fast == null || !fast.primitive || fast.arity != arity || !fast.valid()) return null;
-    if (!(x instanceof Integer || x instanceof Double)) return null;
-    if (arity == 2 && !(y instanceof Integer || y instanceof Double)) return null;
-    return fast;
+  // The frameless entry a host call to this function can take, or null.
+  private OptimizedCode hostTarget(Object fn) {
+    return trace == null ? framelessTarget(fn) : null;
+  }
+
+  // Eager mode compiles a function for its first call, so a call can run it without a frame from
+  // the start. The arguments start at from. Speculation looks at them as they will be once
+  // imported.
+  public OptimizedCode eagerTarget(Object fn, Object[] args, int from) {
+    if (execution != ExecutionMode.EAGER
+        || trace != null
+        || !(fn instanceof Closure c)
+        || c.owner != this
+        || c.classConstructor
+        || !c.code.methods().cold()) return null;
+    Instruction first = c.code.instructions().getFirst();
+    if (first.op() != Op.LOCALS) return null;
+    Object[] regs = new Object[c.code.registers()];
+    for (int k = 0; k < Math.min(args.length - from, c.code.params().size()); k++) {
+      Object value = args[from + k];
+      regs[first.left() + k] = value instanceof Number ? 0d : value;
+    }
+    c.code.methods().optimized(c.code, regs, true);
+    return hostTarget(fn);
+  }
+
+  // A host call straight into the function's frameless entry, with Doubles passed to its typed
+  // entry if it has one. The function builds frames only if it needs them, and then they run
+  // here as a call with frames would.
+  private Object hostFrameless(
+      OptimizedCode code, Closure c, int passed, Object x, Object y, Object[] rest) {
+    begin();
+    try {
+      Object result = enterHost(code, c, passed, x, y, rest);
+      check();
+      return result;
+    } catch (HostAbort abort) {
+      throw propagateAbort(abort);
+    } finally {
+      nesting--;
+    }
+  }
+
+  // As hostFrameless, inside a boundary.
+  private Object enterHost(
+      OptimizedCode code, Closure c, int passed, Object x, Object y, Object[] rest) {
+    if (passed == 1) x = importValue(x);
+    else if (passed == 2) {
+      x = importValue(x);
+      y = importValue(y);
+    } else if (passed > 2) {
+      Object[] imported = new Object[passed];
+      for (int k = 0; k < passed; k++) imported[k] = importValue(rest[k]);
+      rest = imported;
+    }
+    try {
+      Object result =
+          switch (passed) {
+            case 0 -> (Object) code.host(0).invokeExact(c, this);
+            case 1 -> (Object) code.host(1).invokeExact(c, this, x);
+            case 2 -> (Object) code.host(2).invokeExact(c, this, x, y);
+            default -> (Object) code.host(passed).invokeExact(c, this, rest);
+          };
+      return result == SUSPENDED ? execute(takeHanded()) : result;
+    } catch (RuntimeException | Error e) {
+      throw e;
+    } catch (Throwable e) {
+      throw new AssertionError(e);
+    }
+  }
+
+  // The typed entry left frames to run. Their result takes the place of the entry's.
+  private double resume() {
+    passed = null;
+    return pass(execute(takeHanded()));
+  }
+
+  private Frame takeHanded() {
+    Frame f = handed;
+    handed = null;
+    return f;
+  }
+
+  // bindUnary and bindBinary: numbers in and out, through the typed entry if there is one. The
+  // closure was checked when bound; what can change is checked here, as hostTarget would.
+  private double hostNumber(Closure c, CompiledBody body, int passed, double x, double y) {
+    OptimizedCode code = trace == null && shadowPrototype == null ? body.frameless() : null;
+    MethodHandle numbers = code == null ? null : code.hostNumbers(passed);
+    if (numbers == null)
+      return number(passed == 1 ? call(c, (Object) x) : call(c, (Object) x, (Object) y));
+    double value = hostTyped(numbers, c, x, y);
+    return Double.doubleToRawLongBits(value) == PASSED ? number(taken()) : value;
+  }
+
+  // A host call with numbers into the typed entry. Anything but a number comes back as PASSED,
+  // the value waiting in the realm. Kept small so the JIT inlines it into the host's loop.
+  private double hostTyped(MethodHandle numbers, Closure c, double x, double y) {
+    begin();
+    try {
+      double value = (double) numbers.invokeExact(c, this, x, y);
+      if (Double.doubleToRawLongBits(value) == PASSED && passed == SUSPENDED) value = resume();
+      check();
+      return value;
+    } catch (HostAbort abort) {
+      throw propagateAbort(abort);
+    } catch (RuntimeException | Error e) {
+      throw e;
+    } catch (Throwable e) {
+      throw new AssertionError(e);
+    } finally {
+      nesting--;
+    }
   }
 
   public Object call(Object function, Object... args) {
     return boundary(
         () -> {
           if (function instanceof Closure c && c.owner == this && !c.classConstructor) {
-            Object value = specialized(c, args, null);
-            if (value != EMPTY) return value;
+            OptimizedCode code = args.length <= 8 ? hostTarget(c) : null;
+            if (code == null && args.length <= 8 && execution == ExecutionMode.EAGER)
+              code = eagerTarget(c, args, 0);
+            if (code != null)
+              return enterHost(
+                  code,
+                  c,
+                  args.length,
+                  args.length > 0 ? args[0] : null,
+                  args.length > 1 ? args[1] : null,
+                  args);
           }
           if (function instanceof Builtin b && b.owner == this
               || function instanceof JsProxy p && p.owner == this && p.callable
@@ -2222,10 +2338,7 @@ public final class RuntimeRealm {
           Frame f = frame(function, args, Frame.HOST_CALL);
           Object result = start(f);
           Closure c = f.callee;
-          if ((c.attempted || execution == ExecutionMode.BASELINE)
-              // The fixed-arity entry already checked a primitive method's argument guards.
-              && (c.compiled == null || c.compiled.primitive)
-              && c.idleCall == null
+          if (c.idleCall == null
               && !c.code.usesArguments()
               && !c.code.async()
               && !c.code.generator()
@@ -2241,117 +2354,34 @@ public final class RuntimeRealm {
         });
   }
 
-  // A strict module may contain wrappers and nested lexical scopes. Walk
-  // only ordinary binding maps and stop at any declaration or import.
-  private boolean unshadowedHost(Environment env, String name) {
-    if (env.cells == globals.cells) return true;
-    for (var scope = env; scope != null && scope != globals; scope = scope.parent) {
-      if (!(scope.cells instanceof HashMap) || scope.cells.containsKey(name)) return false;
-      if (scope.parent == globals) return scope.cells.containsKey("@origin");
-    }
-    return false;
-  }
-
-  private void promote(Closure c) {
-    c.compiled =
-        NumericCompiler.compile(
-            c.code,
-            name -> {
-              var cell = c.outer.cells.get(name);
-              // A linked leaf has no external reads or calls. Checking the binding
-              // at entry is sufficient because neither body can reenter guest code.
-              if (cell != null
-                  && cell.value instanceof Closure target
-                  && target != c
-                  && !target.classConstructor
-                  && target.owner == this) {
-                if (!target.attempted) {
-                  var leaf = NumericCompiler.compile(target.code, ignored -> null);
-                  if (leaf != null) {
-                    target.compiled = leaf;
-                    target.attempted = true;
-                  }
-                }
-                if (target.compiled != null
-                    && target.compiled.primitive
-                    && target.compiled.leaf()) {
-                  return new NumericCompiler.Link(
-                      target.compiled, new LinkCheck(c.outer, name, cell, target));
-                }
-              }
-              if (!unshadowedHost(c.outer, name)) return null;
-              var global = globals.cells.get(name);
-              if (global == null || !global.constant) return null;
-              // Native functions keep their object identity for scripts. Numeric code calls
-              // the body behind it.
-              if (global.value instanceof Builtin b && b.owner == this) {
-                if (b.body instanceof NumericUnary numeric) return numeric;
-                if (b.body instanceof NativeDefinition.ModuleFunction body)
-                  return new NativeHost(body);
-                return null;
-              }
-              return global.value instanceof HostFunction host
-                      && !(host instanceof ErrorConstructor)
-                  ? host
-                  : null;
-            });
-    c.attempted = true;
-  }
-
-  private NumericCompiler bindNumeric(Object function, int arity) {
-    check();
-    if (!(function instanceof Closure c) || c.owner != this || c.classConstructor)
-      throw new GuestException("TypeError", "Expected local function");
-    if (execution == ExecutionMode.BASELINE || c.code.params().size() != arity) return null;
-    if (!c.attempted) promote(c);
-    if (trace != null) return null;
-    return c.compiled != null && c.compiled.primitive && !c.compiled.linked() ? c.compiled : null;
-  }
-
   public DoubleUnaryOperator bindUnary(Object function) {
-    NumericCompiler code = bindNumeric(function, 1);
-    return code == null ? x -> number(call(function, x)) : x -> invokeNumeric(code, x, 0);
+    Closure c = bound(function, 1);
+    CompiledBody body = c.code.methods();
+    return x -> hostNumber(c, body, 1, x, 0);
   }
 
   public DoubleBinaryOperator bindBinary(Object function) {
-    NumericCompiler code = bindNumeric(function, 2);
-    return code == null
-        ? (x, y) -> number(call(function, x, y))
-        : (x, y) -> invokeNumeric(code, x, y);
+    Closure c = bound(function, 2);
+    CompiledBody body = c.code.methods();
+    return (x, y) -> hostNumber(c, body, 2, x, y);
   }
 
-  private double invokeNumeric(NumericCompiler code, double x, double y) {
-    begin();
-    try {
-      compiledCalls++;
-      double value = code.direct(this, x, y);
-      check();
-      return value;
-    } catch (HostAbort abort) {
-      throw propagateAbort(abort);
-    } finally {
-      nesting--;
-    }
-  }
-
-  // Numeric code does not run for a tail call or where stacks are captured, for the reasons
-  // given in invoke, but the closure is still promoted so other tiers see the same decision.
-  private Object specialized(Closure c, Object[] args, Frame caller) {
-    if (execution == ExecutionMode.BASELINE) return EMPTY;
-    if (!c.attempted && (execution == ExecutionMode.EAGER || ++c.calls >= 64)) {
-      promote(c);
-    }
-    if (c.compiled == null
-        || trace != null
-        || caller != null && canTailCall(caller)
-        || !c.compiled.valid()
-        || !c.compiled.accepts(args)) return EMPTY;
-    compiledCalls++;
-    return c.compiled.run(this, args);
+  // A bound function takes numbers, so it is specialized for them at once, as eager mode would on
+  // its first call.
+  private Closure bound(Object function, int arity) {
+    check();
+    if (!(function instanceof Closure c) || c.owner != this || c.classConstructor)
+      throw new GuestException("TypeError", "Expected local function");
+    Instruction first = c.code.instructions().getFirst();
+    if (execution == ExecutionMode.BASELINE || first.op() != Op.LOCALS) return c;
+    Object[] regs = new Object[c.code.registers()];
+    for (int k = 0; k < Math.min(arity, c.code.params().size()); k++) regs[first.left() + k] = 0d;
+    c.code.methods().optimized(c.code, regs, true);
+    return c;
   }
 
   Object invokeHost(HostFunction h, Object... args) {
-    if (h instanceof NumericUnary || h instanceof NativeHost || h instanceof ErrorConstructor)
+    if (h instanceof NumericUnary || h instanceof ErrorConstructor)
       return importValue(h.invoke(args));
     var previous = beforeCallback();
     try {
@@ -2365,11 +2395,8 @@ public final class RuntimeRealm {
     }
   }
 
-  public Object invokeUnary(HostFunction host, double x) {
-    return invokeHost(host, Values.boxedNumber(x));
-  }
-
   public Object importValue(Object v) {
+    if (v instanceof Double) return v;
     if (v == null
         || v == UNDEFINED
         || v instanceof String
@@ -2377,7 +2404,6 @@ public final class RuntimeRealm {
         || v instanceof BigInteger
         || v instanceof Symbol
         || v instanceof JsObject o && o.owner == this) return v;
-    if (v instanceof Double) return v;
     if (v instanceof Integer n && n >= 0 && n < 256) return SmallIntegers.values[n];
     if (v instanceof Number n) return n.doubleValue();
     if (exportedCallback(v)) return v;
@@ -2465,9 +2491,8 @@ public final class RuntimeRealm {
   // Guest frames one trampoline will run. The next call is cancelled, well before the JVM stack
   // would overflow. Every path that calls without a frame checks it the same way.
   private static final int GUEST_DEPTH = 4096;
-  // The deepest caller that may still call: its callee is the last frame allowed. Numeric code
-  // may call one linked leaf of its own, so its caller must leave room for two frames.
-  private static final int CALLER_DEPTH = GUEST_DEPTH - 1, NUMERIC_CALLER_DEPTH = GUEST_DEPTH - 2;
+  // The deepest caller that may still call: its callee is the last frame allowed.
+  private static final int CALLER_DEPTH = GUEST_DEPTH - 1;
 
   // Run an optimized callee as a JVM call. If it pushes a frame of its own, deoptimizes or
   // leaves the optimized code, the trampoline continues it as an ordinary child frame.
@@ -2482,15 +2507,13 @@ public final class RuntimeRealm {
   }
 
   // Optimized code calls a plain closure without the generic dispatch in invoke. Every other
-  // callee, and any closure the numeric tier may still take, goes through the usual path.
+  // callee goes through the usual path.
   @SuppressWarnings("unchecked")
   public void callOptimized(Frame f) {
     var i = f.code.instructions().get(f.pc);
     Object[] r = f.regs;
     if (r[i.left()] instanceof Closure c
         && c.owner == this
-        && c.attempted
-        && c.compiled == null
         && !c.classConstructor
         && shadowPrototype == null
         && f.nesting < DIRECT_NESTING
@@ -2524,61 +2547,6 @@ public final class RuntimeRealm {
     opEVAL(f);
   }
 
-  /**
-   * The numeric tier's code invoke would run for a call to this function with this many numbers.
-   */
-  public NumericCompiler numericTarget(Object fn, int argc) {
-    if (!(fn instanceof Closure c)
-        || c.owner != this
-        || c.classConstructor
-        || !c.attempted
-        || shadowPrototype != null
-        || trace != null
-        || argc > 2
-        || argc != c.code.params().size()) return null;
-    NumericCompiler fast = c.compiled;
-    return fast != null && fast.primitive && fast.valid() ? fast : null;
-  }
-
-  // The test in front of a numeric callee at a frameless call site: invoke's conditions for
-  // its numeric branch, other than that the arguments are numbers.
-  public static boolean numeric(
-      NumericCompiler expected,
-      Object fn,
-      RuntimeRealm realm,
-      Activation caller,
-      int pc,
-      int depth,
-      int nesting) {
-    return fn instanceof Closure c
-        && c.compiled == expected
-        && c.owner == realm
-        && c.attempted
-        && !c.classConstructor
-        && realm.shadowPrototype == null
-        && depth <= NUMERIC_CALLER_DEPTH
-        && expected.valid();
-  }
-
-  // invoke's numeric branch, for a caller that has the arguments unboxed: the CALL's step, then
-  // the numeric tier's code. An argument that was not a number comes as PASSED, as does a
-  // number with those bits, and then nothing happens and the result is PASSED.
-  public double callNumeric(MethodHandle code, Activation caller, int pc, double x, double y) {
-    if (Double.doubleToRawLongBits(x) == PASSED || Double.doubleToRawLongBits(y) == PASSED)
-      return Double.longBitsToDouble(PASSED);
-    caller.pc = pc;
-    tick();
-    caller.pc = pc + 1;
-    compiledCalls++;
-    try {
-      return TierSupport.number((double) code.invokeExact(this, x, y));
-    } catch (RuntimeException | Error e) {
-      throw e;
-    } catch (Throwable e) {
-      throw new AssertionError(e);
-    }
-  }
-
   // A one-argument call from optimized code to a built-in of this realm, taking the same branch
   // as invoke with the same steps and frame position, for a caller with or without a frame.
   // DECLINED before anything has happened if the callee is not such a built-in.
@@ -2592,6 +2560,58 @@ public final class RuntimeRealm {
     f.pc = pc + 1;
     Object value = unaryBuiltin(builtin.body, arg);
     return value != EMPTY ? value : builtin.body.apply(receiver, new Object[] {arg});
+  }
+
+  // A built-in of one number as a frameless call site sees it: its operation, which is the same
+  // object in every realm for a Math method, so the site can call it directly. Null for others.
+  public DoubleUnaryOperator unaryTarget(Object fn) {
+    return fn instanceof Builtin b
+            && b.owner == this
+            && b.body instanceof NumericUnary unary
+            && shadowPrototype == null
+        ? unary.operation()
+        : null;
+  }
+
+  // The test in front of such a callee at the site.
+  public static boolean unary(
+      DoubleUnaryOperator expected,
+      Object fn,
+      RuntimeRealm realm,
+      Activation caller,
+      int pc,
+      int depth,
+      int nesting) {
+    return fn instanceof Builtin b
+        && b.body instanceof NumericUnary unary
+        && unary.operation() == expected
+        && b.owner == realm
+        && realm.shadowPrototype == null;
+  }
+
+  // hostCall for that callee with the number unboxed.
+  public double callUnary(DoubleUnaryOperator operation, Activation f, int pc, double x) {
+    f.pc = pc;
+    tick();
+    f.pc = pc + 1;
+    return TierSupport.number(NumericUnary.apply(operation, x));
+  }
+
+  // hostCall in tail position. The caller carries on to its return with the value, which waits
+  // in hosted, as a built-in leaves the caller's frame in place.
+  public Object tailHostCall(Activation f, Object fn, Object receiver, Object arg, int pc) {
+    Object value = hostCall(f, fn, receiver, arg, pc);
+    if (value == DECLINED) return DECLINED;
+    hosted = value;
+    return HOSTED;
+  }
+
+  private Object hosted;
+
+  public Object hosted() {
+    Object value = hosted;
+    hosted = null;
+    return value;
   }
 
   // The built-ins that invoke and hostCall run with one argument without building an argument
@@ -2610,8 +2630,6 @@ public final class RuntimeRealm {
   public Frame enterCall(Frame f, Object fn, int pc, int dest) {
     if (!(fn instanceof Closure c)
         || c.owner != this
-        || !c.attempted
-        || c.compiled != null
         || c.classConstructor
         || shadowPrototype != null
         || f.nesting >= DIRECT_NESTING
@@ -2732,6 +2750,8 @@ public final class RuntimeRealm {
   // finish there it returns SUSPENDED, and each frameless caller in turn builds its own frame
   // and adopts its callee's, until the trampoline has the same chain a framed call leaves.
   public static final Object SUSPENDED = new Marker(), DECLINED = new Marker();
+  // From a call in tail position that did not replace the caller. See tailHostCall.
+  public static final Object HOSTED = new Marker();
 
   // So frameless code can tell either from a result with one instanceof.
   public static final class Marker {
@@ -2770,8 +2790,6 @@ public final class RuntimeRealm {
   public OptimizedCode framelessTarget(Object fn) {
     return fn instanceof Closure c
             && c.owner == this
-            && c.attempted
-            && c.compiled == null
             && !c.classConstructor
             && shadowPrototype == null
         ? c.code.methods().frameless()
@@ -2791,18 +2809,28 @@ public final class RuntimeRealm {
     return fn instanceof Closure c
         && c.code.methods().frameless() == expected
         && c.owner == realm
-        && c.attempted
-        && c.compiled == null
         && !c.classConstructor
         && realm.shadowPrototype == null
         && nesting < DIRECT_NESTING
         && depth <= CALLER_DEPTH;
   }
 
+  // The caller's pc for a frameless entry from the host, which has no caller.
+  public static final int HOST_PC = -2;
+
+  // A pc of -1 means the step was taken already, or that there is no call instruction.
+
   public Activation enterFrameless(Closure callee, Activation caller, int pc) {
-    caller.pc = pc;
-    tick();
-    caller.pc = pc + 1;
+    if (pc >= 0) {
+      caller.pc = pc;
+      tick();
+      caller.pc = pc + 1;
+    } else if (pc == HOST_PC && (retired || Thread.currentThread().isInterrupted())) {
+      // A host call takes no step, but it is a function call, where the realm notices an
+      // interrupt. The test is written out because the JIT judges a call here by every
+      // caller's profile, and most calls come from guest code.
+      cancel();
+    }
     framelessCalls++;
     // Without traces nothing can ask where a call is until it needs a frame, calls something
     // or runs out of steps, so its Activation waits until then.
@@ -2810,6 +2838,13 @@ public final class RuntimeRealm {
     var called = new Activation(callee, caller);
     trace.active = called;
     return called;
+  }
+
+  // A frameless call in tail position takes its step, then the callee runs in the caller's place.
+  public static Activation tailCaller(RuntimeRealm realm, Activation caller, int pc) {
+    caller.pc = pc;
+    realm.tick();
+    return caller.caller;
   }
 
   public Activation activation(Activation called, Closure callee, Activation caller) {
@@ -2830,19 +2865,39 @@ public final class RuntimeRealm {
   }
 
   // A cached name lookup, or DECLINED without a step for cachedGet to do the whole thing.
-  public Object framelessGet(Activation f, Closure c, int site, int pc) {
+  public Object framelessGet(Activation f, Closure c, int site, int sites, int pc) {
     Object[] cache = c.names;
-    if (cache != null
-        && cache[site] instanceof NameHit hit
-        && hit.env == c.outer
-        && hit.epoch == bindingEpoch) {
-      Object value = hit.cell.value;
-      if (value != EMPTY && !(value instanceof LazyBinding)) {
-        hit.misses = 0;
-        return payAt(f, pc) ? value : DECLINED;
-      }
+    NameHit hit =
+        cache != null
+                && cache[site] instanceof NameHit cached
+                && cached.env == c.outer
+                && cached.epoch == bindingEpoch
+            ? cached
+            : framelessHit(c, site, sites, (String) c.code.instructions().get(pc).data());
+    if (hit == null) return DECLINED;
+    Object value = hit.cell.value;
+    if (value == EMPTY || value instanceof LazyBinding) return DECLINED;
+    hit.misses = 0;
+    return payAt(f, pc) ? value : DECLINED;
+  }
+
+  // What cachedGet would cache for a call without a frame, which reads its closure's scope. A
+  // fresh closure then needs no frame to fill its cache.
+  private NameHit framelessHit(Closure c, int site, int sites, String name) {
+    for (Environment e = c.outer; e != null; e = e.parent) {
+      if (e.dynamic) return null;
+      BindingCell cell = e.cells.get(name);
+      if (cell == null) continue;
+      if (cell.getClass() != BindingCell.class) return null;
+      if (c.names == null) c.names = new Object[sites];
+      NameHit hit = c.names[site] instanceof NameHit old ? old : new NameHit();
+      hit.env = c.outer;
+      hit.cell = cell;
+      hit.epoch = bindingEpoch;
+      c.names[site] = hit;
+      return hit;
     }
-    return DECLINED;
+    return null;
   }
 
   // The receiver as opTHIS gives it, unless that would replace it with a boxed one.
@@ -3499,32 +3554,6 @@ public final class RuntimeRealm {
     bindingEpoch++;
   }
 
-  // Whether a linked numeric callee is still what the name refers to. The lookup is only
-  // repeated after some binding has changed, as the name caches do.
-  private final class LinkCheck implements BooleanSupplier {
-    private final Environment scope;
-    private final String name;
-    private final BindingCell cell;
-    private final Closure target;
-    private long epoch = -1;
-
-    LinkCheck(Environment scope, String name, BindingCell cell, Closure target) {
-      this.scope = scope;
-      this.name = name;
-      this.cell = cell;
-      this.target = target;
-    }
-
-    @Override
-    public boolean getAsBoolean() {
-      if (epoch != bindingEpoch) {
-        if (scope.cells.get(name) != cell) return false;
-        epoch = bindingEpoch;
-      }
-      return cell.value == target;
-    }
-  }
-
   private static final class NameHit {
     Environment env;
     BindingCell cell;
@@ -4030,34 +4059,6 @@ public final class RuntimeRealm {
     var r = f.regs;
 
     var indices = (List<Integer>) data;
-    // Keep primitive arguments in registers, including the first call when
-    // the compiler can prove the argument expressions numeric.
-    if (i.op() == Op.CALL
-        && execution != ExecutionMode.BASELINE
-        && r[a] instanceof Closure fn
-        && fn.owner == this
-        && !fn.classConstructor
-        && f.depth <= NUMERIC_CALLER_DEPTH
-        && indices.size() <= 2
-        && indices.size() == fn.code.params().size()) {
-      Object x = indices.isEmpty() ? 0d : r[indices.getFirst()];
-      Object y = indices.size() < 2 ? 0d : r[indices.get(1)];
-      if (x instanceof Double left && y instanceof Double right) {
-        if (!fn.attempted
-            && (execution == ExecutionMode.EAGER
-                || fn.calls >= 63
-                || f.program.numericCall(f.pc - 1))) promote(fn);
-        NumericCompiler fast = fn.compiled;
-        // A tail call takes the general path, where the callee replaces this frame and its
-        // remaining steps are never taken. Numeric code has no activations, so it does not
-        // run where stacks are captured.
-        if (fast != null && fast.primitive && fast.valid() && trace == null && !canTailCall(f)) {
-          compiledCalls++;
-          r[d] = fast.direct(this, left, right);
-          return;
-        }
-      }
-    }
     if (i.op() == Op.CALL
         && r[a] instanceof Builtin builtin
         && builtin.owner == this
@@ -4142,13 +4143,6 @@ public final class RuntimeRealm {
     else if (r[a] instanceof HostFunction h) {
       r[d] = invokeHost(h, args);
     } else {
-      if (r[a] instanceof Closure fn && fn.owner == this && f.depth <= NUMERIC_CALLER_DEPTH) {
-        Object v = specialized(fn, args, f);
-        if (v != EMPTY) {
-          r[d] = v;
-          return;
-        }
-      }
       var called = frame(r[a], args, d);
       if (b >= 0 && !called.code.arrow()) called.receiver = r[b];
       if (called.code.async()) r[d] = boundary(() -> start(called));
@@ -4457,6 +4451,16 @@ public final class RuntimeRealm {
       throw new GuestException("TypeError", "Class requires new");
     Frame top = first;
     int depth = 1;
+    // A frame left by a frameless call from the host may already have callees waiting.
+    while (top.child != null) {
+      Frame next = top.child;
+      top.child = null;
+      if (canTailCall(top)) {
+        next.caller = top.caller;
+        next.dest = top.dest;
+      } else depth++;
+      top = next;
+    }
     while (true) {
       if (depth > GUEST_DEPTH) cancel();
       Frame f = top;

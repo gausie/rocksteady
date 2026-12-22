@@ -1,12 +1,10 @@
 package ie.gaus.rocksteady.internal.runtime;
 
-import static ie.gaus.rocksteady.Engine.UNDEFINED;
 import static ie.gaus.rocksteady.internal.runtime.Values.EMPTY;
 import static ie.gaus.rocksteady.internal.runtime.Values.arg;
 import static ie.gaus.rocksteady.internal.runtime.Values.number;
 
 import ie.gaus.rocksteady.internal.builtins.GeneratorBuiltins;
-import ie.gaus.rocksteady.internal.bytecode.NumericCompiler;
 import ie.gaus.rocksteady.internal.compiler.Instructions.Code;
 import ie.gaus.rocksteady.internal.compiler.Instructions.Op;
 import ie.gaus.rocksteady.internal.objects.JsObject;
@@ -16,14 +14,6 @@ import java.util.*;
 import java.util.function.*;
 
 public final class Functions {
-  /** Lets numeric code call a native module function with one argument. */
-  public record NativeHost(NativeDefinition.ModuleFunction body) implements HostFunction {
-    @Override
-    public Object invoke(Object... args) {
-      return body.invokeOne(args.length == 0 ? UNDEFINED : args[0]);
-    }
-  }
-
   @FunctionalInterface
   public interface NativeBody {
     public Object apply(Object receiver, Object[] args);
@@ -49,6 +39,10 @@ public final class Functions {
     }
 
     public double apply(double value) {
+      return apply(operation, value);
+    }
+
+    static double apply(DoubleUnaryOperator operation, double value) {
       try {
         return operation.applyAsDouble(value);
       } catch (GuestException | HostAbort e) {
@@ -114,12 +108,9 @@ public final class Functions {
   public static final class Closure extends JsObject {
     public final Code code;
     final Environment outer;
-    NumericCompiler compiled;
     Frame idleCall;
     // Name lookups from optimized code, by site. See RuntimeRealm.cachedGet.
     Object[] names;
-    boolean attempted;
-    int calls;
 
     Object lexicalThis;
     Object lexicalTarget;

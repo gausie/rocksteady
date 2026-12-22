@@ -8,7 +8,6 @@ import java.util.List;
 /** JVM methods shared by all activations of one code body, including runs in other realms. */
 public final class CompiledBody {
   private volatile BaselineCompiler baseline;
-  volatile NumericCompiler.Template numeric;
 
   // Feedback follows the body even when a loop creates a fresh closure on each visit.
   // Save only the unbound form of x => x.method("constant"). The same shape with a variable key
@@ -102,6 +101,11 @@ public final class CompiledBody {
     var code = speculative;
     if (code == null && settled) code = generic;
     frameless = code != null && code.frameless() ? code : null;
+  }
+
+  /** Whether a call in eager mode would compile something now. */
+  public boolean cold() {
+    return speculative == null && !settled && !unoptimizable;
   }
 
   /** Specialized code that is ready to run, without counting a call or compiling anything. */

@@ -15,8 +15,9 @@ A [CompiledScript](CompiledScript.java) can run in more than one realm.
 2. [BaselineCompiler](internal/bytecode/BaselineCompiler.java) emits hidden JVM classes that invoke
    operations on the realm. [Frame](internal/runtime/Frame.java) records the registers, program counter
    and exception handlers needed to resume execution.
-3. For eligible numeric functions, `RuntimeRealm.promote` asks [NumericCompiler](internal/bytecode/NumericCompiler.java)
-   for specialized bytecode with guards on inputs and callees.
+3. Hot functions go to [OptimizingCompiler](internal/bytecode/OptimizingCompiler.java), which
+   specializes them on the types they have seen, with guards that hand over to baseline. Calls
+   between them are plain JVM calls without frames.
 
 To trace the `.price` in `order.price`, start with `Op.PROPERTY` in the compiler.
 The baseline compiler can link the read to `ReadSite.read` in [PropertyCache](internal/objects/PropertyCache.java).
@@ -48,13 +49,12 @@ when adding features to [RuntimeRealm](internal/runtime/RuntimeRealm.java).
   Prototypes, constructors, native context data and wrapper identity must
   follow the realm where the definition was installed. Use
   [NativeChecks](../../../../../../../src/test/java/ie/gaus/rocksteady/NativeChecks.java) when moving setup.
-- **Numeric calls.** `promote` resolves the current closure's binding cells
-  and unshadowed host functions. [NumericCompiler](internal/bytecode/NumericCompiler.java)
-  and [NumericEmitter](internal/bytecode/NumericEmitter.java) can reuse a
-  bytecode template across realms. Guards and captured targets stay on the
-  closure. Check arity, inputs and callee identity before falling back.
-  After a callback has run, consume its actual result once. Replaying the
-  function would repeat effects.
+- **Compiled code.** Classes from [OptimizingCompiler](internal/bytecode/OptimizingCompiler.java)
+  are shared by every realm that runs the same body. Name caches stay on
+  the closure, and call sites check the callee's realm on every call. A call
+  without a frame declines before it has any effect, so the caller can make
+  it the ordinary way. After a callee has run, consume its actual result
+  once. Replaying the function would repeat effects.
 
 ## Where do source locations and types belong?
 
@@ -86,8 +86,8 @@ outside parsing, instruction dispatch and the mutable realm. See
 
 [BytecodeLinkage](internal/bytecode/BytecodeLinkage.java) defines the JVM targets shared by the emitters.
 Use a class literal to describe a runtime type. The default opcode target is
-`RuntimeRealm.opNAME(Frame)`. List any exceptions in `operation`. Add numeric calls as
-`Numeric` targets so the [linkage checks](../../../../../../../src/test/java/ie/gaus/rocksteady/internal/bytecode/BytecodeLinkageChecks.java)
+`RuntimeRealm.opNAME(Frame)`. List any exceptions in `operation`. Add calls from the
+optimizing tier as `Optimized` targets so the [linkage checks](../../../../../../../src/test/java/ie/gaus/rocksteady/internal/bytecode/BytecodeLinkageChecks.java)
 resolve them during `./gradlew check`. The installation checks verify provider discovery
 on both the classpath and module path.
 

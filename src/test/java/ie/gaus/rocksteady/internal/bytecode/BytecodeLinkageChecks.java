@@ -2,7 +2,6 @@ package ie.gaus.rocksteady.internal.bytecode;
 
 import ie.gaus.rocksteady.internal.compiler.Instructions.Op;
 import java.lang.invoke.MethodHandles;
-import java.util.List;
 
 /** Resolve every target even if no example happens to emit its instruction. */
 public final class BytecodeLinkageChecks {
@@ -19,10 +18,7 @@ public final class BytecodeLinkageChecks {
         child.owner().resolveConstantDesc(lookup),
         child.name(),
         child.type().resolveConstantDesc(lookup));
-    var fields =
-        new java.util.ArrayList<>(List.of(BytecodeLinkage.Numeric.class.getDeclaredFields()));
-    fields.addAll(List.of(BytecodeLinkage.Optimized.class.getDeclaredFields()));
-    for (var field : fields) {
+    for (var field : BytecodeLinkage.Optimized.class.getDeclaredFields()) {
       if (field.getType() != BytecodeLinkage.Target.class) continue;
       var target = (BytecodeLinkage.Target) field.get(null);
       var type = target.type().resolveConstantDesc(lookup);

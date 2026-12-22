@@ -2421,7 +2421,6 @@ public final class ScriptCompiler extends Lexer {
         break;
       }
     }
-    // Numeric functions have a separate scalar replacement pass for literals.
     if (SPECIALIZE && builder == root) builder.literal(start, r);
     return r;
   }

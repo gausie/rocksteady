@@ -96,7 +96,7 @@ function bench_inner() {
   return t;
 }
 
-// Hot callees that cannot run without a frame today: one with a try, one with nine parameters.
+// Hot callees with a try, which still needs a frame, and with nine parameters.
 function guarded(x) {
   try {
     return x + 1;

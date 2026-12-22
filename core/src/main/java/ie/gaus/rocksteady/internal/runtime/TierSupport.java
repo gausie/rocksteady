@@ -36,10 +36,6 @@ public final class TierSupport {
   }
 
   // A boxed number for a call that wants a double, or PASSED for anything else.
-  public static double numberOrPassed(Object value) {
-    return value instanceof Double number ? number : Double.longBitsToDouble(RuntimeRealm.PASSED);
-  }
-
   public static boolean strictEquals(Object x, Object y) {
     return Values.strictEqual(x, y);
   }

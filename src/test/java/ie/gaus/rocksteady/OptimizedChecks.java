@@ -1039,7 +1039,8 @@ final class OptimizedChecks {
   }
 
   // Generator and async bodies keep their variables in registers like plain functions, but the
-  // shortcuts for plain functions (numeric code, array callbacks, comparators, string tests) must
+  // shortcuts for plain functions (frameless calls, array callbacks, comparators, string tests)
+  // must
   // still call them as generators and async functions.
   private static void notPlainFunctions() {
     each(
@@ -1692,8 +1693,8 @@ final class OptimizedChecks {
         });
   }
 
-  // Optimized code calls a function the numeric tier runs through the frameless call site, with
-  // numbers unboxed, as invoke would call it: same step, same position, same fallbacks.
+  // Optimized code calls numeric functions through the frameless call site, with numbers unboxed,
+  // as invoke would call them: same step, same position, same fallbacks.
   private static void numericCallees() {
     String source =
         """
@@ -1730,8 +1731,8 @@ final class OptimizedChecks {
           eq(mode != ExecutionMode.BASELINE, realm.diagnostics().get("framedCalls") < 1000);
           return result;
         });
-    // A budget runs out at the same step, inside or outside the numeric code, with and without
-    // a frame around the call. Numeric code only runs where stacks are not captured, so odd
+    // A budget runs out at the same step, inside or outside frameless code, with and without a
+    // frame around the call. Frameless calls only happen where stacks are not captured, so odd
     // budgets check the steps and even ones the frames.
     String work =
         source

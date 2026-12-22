@@ -162,7 +162,7 @@ public final class Installation {
     eager.numericFunction("doubleIt", x -> 2 * x);
     var fn = eager.run(Engine.compile("function price(x) {return doubleIt(x) + 2;} price;"));
     if (eager.bindUnary(fn).applyAsDouble(20) != 42 || eager.diagnostics().get("framedCalls") != 0)
-      throw new AssertionError("numeric bytecode linkage");
+      throw new AssertionError("typed bytecode linkage");
     check(
         eager.run(Engine.compile("const item = {value: 42}; item.value === 42;")),
         "property linkage");

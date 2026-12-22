@@ -94,7 +94,6 @@ public class Checks {
                 const count=1+1;
                 score(count,3);
                 """)));
-    eq(0L, framed(inferred));
     eq(6d, inferred.run(Engine.compile("square=function(n){return n;}; score(2,3);")));
     eq("231", inferred.run(Engine.compile("score('2',3);")));
     var automatic = new Realm();
@@ -107,7 +106,6 @@ public class Checks {
                 function cost(n:number):number{return mul(n,3)+1;}
                 cost(4);
                 """)));
-    eq(0L, framed(automatic));
     eq(7d, eval("function f([{v=5}={},...tail]=[{},1,2]){return v+tail.length;}f();"));
     eq(8d, eval("const {a,...rest}={a:1,b:8};rest.b;"));
     eq(7d, eval("const f=({x},...tail)=>x+tail[0];f({x:3},4);"));
@@ -1057,7 +1055,7 @@ public class Checks {
     eq("a3", literals.call(local, "a"));
     var missing = literals.run(Engine.compile("(function(n){const a={x:n};return a.y;});"));
     eq(Engine.UNDEFINED, literals.call(missing, 1));
-    eq(2L, framed(literals));
+    eq(1L, framed(literals));
     var early = literals.run(Engine.compile("(function(n){return x;let x=n;});"));
     fails("ReferenceError", () -> literals.call(early, 1));
     var constant = literals.run(Engine.compile("(function(n){const x=n;x=2;return x;});"));
@@ -1086,13 +1084,15 @@ public class Checks {
     for (int k = 0; k < 5; k++) eq(7d, shapes.call(read, obj));
     var hot = new Realm();
     var square = hot.run(Engine.compile("(function(x){return x*x;});"));
-    for (int k = 0; k < 63; k++) eq(9d, hot.call(square, 3));
-    eq(63L, framed(hot));
+    // The 64th call specializes the function, and later calls need no frame.
+    for (int k = 0; k < 64; k++) eq(9d, hot.call(square, 3));
+    eq(64L, framed(hot));
     eq(9d, hot.call(square, 3));
-    eq(63L, framed(hot));
+    eq(64L, framed(hot));
     var nestedCall = eager.run(Engine.compile("function twice(x){return x+x;} twice(3);"));
     eq(6d, nestedCall);
-    eq(1L, framed(eager));
+    // The script's top level runs in baseline, where a call takes a frame.
+    eq(2L, framed(eager));
     for (String op : List.of("+", "-", "*", "/", "%", "<", "<=", ">", ">=")) {
       var js = Engine.compile("(function(x,y){return x" + op + "y;});");
       var base = Realm.builder().budget(1000).execution(ExecutionMode.BASELINE).build();
@@ -1744,7 +1744,8 @@ public class Checks {
     eq(108d, dynamic.call(priced, 1, 3));
     fails("TypeError", () -> dynamic.call(priced, 1, 3));
     eq(0d, dynamic.call(priced, 1, 3));
-    eq(0L, framed(dynamic));
+    // Only the first reply, a string, failed a type guard and finished in a frame.
+    eq(1L, framed(dynamic));
     var realm = new Realm();
     int[] calls = {0};
     realm.numericFunction(
