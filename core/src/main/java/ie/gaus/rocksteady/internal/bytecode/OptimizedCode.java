@@ -60,7 +60,8 @@ public final class OptimizedCode {
 
   // Entries for a call from the host: the function, the realm and the arguments. The call has no
   // caller and no call instruction, as one made with a frame.
-  private final MethodHandle[] host = new MethodHandle[9], hostNumbers = new MethodHandle[3];
+  private final MethodHandle[] host = new MethodHandle[9];
+  private HostNumbers numbers1, numbers2;
   private final boolean[] noHostNumbers = new boolean[3];
 
   /** The frameless entry for a host call with this many arguments, up to 8. */
@@ -78,34 +79,37 @@ public final class OptimizedCode {
    * The typed entry for a host call with one or two numbers, returning a double, or null. It always
    * takes two, ignoring the second for one, so that all host calls share one call shape.
    */
-  public MethodHandle hostNumbers(int passed) {
-    var h = hostNumbers[passed];
+  public HostNumbers hostNumbers(int passed) {
+    var h = passed == 1 ? numbers1 : numbers2;
     return h != null || noHostNumbers[passed] ? h : linkHostNumbers(passed);
   }
 
   // Out of line, so that a host call inlining hostNumbers compiles to as little as possible.
-  private MethodHandle linkHostNumbers(int passed) {
+  private HostNumbers linkHostNumbers(int passed) {
     var h = typed == null ? null : hostEntry(typed, passed, double.class);
-    if (h == null) noHostNumbers[passed] = true;
-    else {
-      for (int k = 2; k < 2 + passed; k++)
-        if (h.type().parameterType(k) == Object.class) h = MethodHandles.filterArguments(h, k, BOX);
-      if (h.type().returnType() != double.class) {
-        // A result that is not a number waits in the realm, as for a typed caller.
-        int count = h.type().parameterCount();
-        int[] order = new int[count + 1];
-        order[0] = 1;
-        for (int k = 0; k < count; k++) order[k + 1] = k;
-        h =
-            MethodHandles.permuteArguments(
-                MethodHandles.collectArguments(PASS, 1, h),
-                h.type().changeReturnType(double.class),
-                order);
-      }
-      if (passed == 1) h = MethodHandles.dropArguments(h, 3, double.class);
-      hostNumbers[passed] = h;
+    if (h == null) {
+      noHostNumbers[passed] = true;
+      return null;
     }
-    return h;
+    for (int k = 2; k < 2 + passed; k++)
+      if (h.type().parameterType(k) == Object.class) h = MethodHandles.filterArguments(h, k, BOX);
+    if (h.type().returnType() != double.class) {
+      // A result that is not a number waits in the realm, as for a typed caller.
+      int count = h.type().parameterCount();
+      int[] order = new int[count + 1];
+      order[0] = 1;
+      for (int k = 0; k < count; k++) order[k + 1] = k;
+      h =
+          MethodHandles.permuteArguments(
+              MethodHandles.collectArguments(PASS, 1, h),
+              h.type().changeReturnType(double.class),
+              order);
+    }
+    if (passed == 1) h = MethodHandles.dropArguments(h, 3, double.class);
+    var numbers = HostNumbers.of(h);
+    if (passed == 1) numbers1 = numbers;
+    else numbers2 = numbers;
+    return numbers;
   }
 
   // Missing arguments are undefined and extra ones, of this type, are dropped. Null if a missing

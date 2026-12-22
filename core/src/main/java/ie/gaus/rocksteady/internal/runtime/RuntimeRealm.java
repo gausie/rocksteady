@@ -47,6 +47,7 @@ import ie.gaus.rocksteady.internal.builtins.SymbolBuiltins;
 import ie.gaus.rocksteady.internal.builtins.WeakRefBuiltins;
 import ie.gaus.rocksteady.internal.bytecode.CompiledBody;
 import ie.gaus.rocksteady.internal.bytecode.DiskCodeCache;
+import ie.gaus.rocksteady.internal.bytecode.HostNumbers;
 import ie.gaus.rocksteady.internal.bytecode.OptimizedCode;
 import ie.gaus.rocksteady.internal.compiler.Instructions.Binding;
 import ie.gaus.rocksteady.internal.compiler.Instructions.Code;
@@ -93,7 +94,6 @@ import ie.gaus.rocksteady.internal.runtime.Functions.TargetConstructor;
 import ie.gaus.rocksteady.internal.runtime.Values.SmallIntegers;
 import ie.gaus.rocksteady.nativeapi.NativeModule;
 import java.io.IOException;
-import java.lang.invoke.MethodHandle;
 import java.math.BigInteger;
 import java.nio.file.*;
 import java.util.*;
@@ -2115,7 +2115,7 @@ public final class RuntimeRealm {
   // JIT inlines into the host's loop stays small.
   public Object call(Object fn, Object x) {
     OptimizedCode code = hostTarget(fn);
-    MethodHandle numbers;
+    HostNumbers numbers;
     if (code != null && x instanceof Double left && (numbers = code.hostNumbers(1)) != null)
       return boxed(hostTyped(numbers, (Closure) fn, left, 0));
     return callOne(code, fn, x);
@@ -2123,7 +2123,7 @@ public final class RuntimeRealm {
 
   public Object call(Object fn, Object x, Object y) {
     OptimizedCode code = hostTarget(fn);
-    MethodHandle numbers;
+    HostNumbers numbers;
     if (code != null
         && x instanceof Double left
         && y instanceof Double right
@@ -2283,7 +2283,7 @@ public final class RuntimeRealm {
   // closure was checked when bound; what can change is checked here, as hostTarget would.
   private double hostNumber(Closure c, CompiledBody body, int passed, double x, double y) {
     OptimizedCode code = trace == null && shadowPrototype == null ? body.frameless() : null;
-    MethodHandle numbers = code == null ? null : code.hostNumbers(passed);
+    HostNumbers numbers = code == null ? null : code.hostNumbers(passed);
     if (numbers == null)
       return number(passed == 1 ? call(c, (Object) x) : call(c, (Object) x, (Object) y));
     double value = hostTyped(numbers, c, x, y);
@@ -2292,19 +2292,15 @@ public final class RuntimeRealm {
 
   // A host call with numbers into the typed entry. Anything but a number comes back as PASSED,
   // the value waiting in the realm. Kept small so the JIT inlines it into the host's loop.
-  private double hostTyped(MethodHandle numbers, Closure c, double x, double y) {
+  private double hostTyped(HostNumbers numbers, Closure c, double x, double y) {
     begin();
     try {
-      double value = (double) numbers.invokeExact(c, this, x, y);
+      double value = numbers.call(c, this, x, y);
       if (Double.doubleToRawLongBits(value) == PASSED && passed == SUSPENDED) value = resume();
       check();
       return value;
     } catch (HostAbort abort) {
       throw propagateAbort(abort);
-    } catch (RuntimeException | Error e) {
-      throw e;
-    } catch (Throwable e) {
-      throw new AssertionError(e);
     } finally {
       nesting--;
     }
