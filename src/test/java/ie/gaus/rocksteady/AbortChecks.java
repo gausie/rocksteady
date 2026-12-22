@@ -281,7 +281,7 @@ final class AbortChecks {
         });
     var work = realm.bindUnary(realm.runCommand("x => work(x)", "bound"));
     eq(42d, work.applyAsDouble(41));
-    if (mode != ExecutionMode.BASELINE) eq(true, realm.diagnostics().get("compiledCalls") > 0);
+    eq(mode == ExecutionMode.BASELINE ? 1L : 0L, Checks.framed(realm));
     fails("Aborted", () -> work.applyAsDouble(-1));
     fails("Cancelled", () -> work.applyAsDouble(1));
   }

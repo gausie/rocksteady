@@ -106,6 +106,9 @@ import java.util.function.*;
 public final class RuntimeRealm {
   private final ExecutionMode execution;
   public long compiledCalls, cacheHits;
+  // Calls that ran in a frame, newly built or reused. Tests use it to check that a call took a
+  // path without one, whichever tier provided it.
+  private long framedCalls;
   long optimizedRuns, deoptimizations, exits, framelessCalls;
 
   public long propertyCacheHits() {
@@ -124,6 +127,7 @@ public final class RuntimeRealm {
     counters.put("compiledCalls", compiledCalls);
     counters.put("optimizedRuns", optimizedRuns + framelessCalls);
     counters.put("framelessCalls", framelessCalls);
+    counters.put("framedCalls", framedCalls);
     counters.put("deoptimizations", deoptimizations);
     counters.put("optimizedExits", exits);
     counters.put("moduleCodeHits", moduleCodeHits());
@@ -593,6 +597,7 @@ public final class RuntimeRealm {
     if (slot < base + arity) f.regs[slot++] = value;
     if (slot < base + arity) f.regs[slot++] = Values.boxedNumber(index);
     if (slot < base + arity) f.regs[slot] = source;
+    framedCalls++;
     Object result = boundary(() -> execute(f));
     resetCall(f, base);
     return result;
@@ -604,6 +609,7 @@ public final class RuntimeRealm {
     if (arity > 0) f.regs[base] = x;
     if (arity > 1) f.regs[base + 1] = y;
     for (int k = 2; k < arity; k++) f.regs[base + k] = UNDEFINED;
+    framedCalls++;
     Object result = boundary(() -> execute(f));
     resetCall(f, base);
     return result;
@@ -2162,6 +2168,7 @@ public final class RuntimeRealm {
     try {
       Frame f = c.idleCall;
       c.idleCall = null;
+      framedCalls++;
       f.opt = optimized(c.code, f.regs);
       f.loops = 0;
       int base = f.code.instructions().getFirst().left();
@@ -2446,6 +2453,7 @@ public final class RuntimeRealm {
   }
 
   private Frame prepare(Frame result, Closure c) {
+    framedCalls++;
     result.opt = optimized(c.code, result.regs);
     if (c.code.arrow()) {
       result.receiver = c.lexicalThis;
@@ -2500,6 +2508,7 @@ public final class RuntimeRealm {
         if (r[indices.get(k)] instanceof Spread) plain = false;
       if (plain) {
         next(f);
+        framedCalls++;
         Frame called = new Frame(code, c.outer, i.dest());
         int base = first.left(), arity = code.params().size();
         Arrays.fill(called.regs, base + arity, called.regs.length, EMPTY);
@@ -2610,6 +2619,7 @@ public final class RuntimeRealm {
     f.pc = pc;
     tick();
     f.pc = pc + 1;
+    framedCalls++;
     Frame called = new Frame(code, c.outer, dest);
     int arity = code.methods().arity(code);
     // Generic code may be compiled only once the arguments are in place, since speculation
@@ -2865,6 +2875,7 @@ public final class RuntimeRealm {
       OptimizedCode code, Activation called, Object receiver, int depth, int nesting, int pc) {
     Closure c = called.callee;
     Code body = c.code;
+    framedCalls++;
     Frame f = new Frame(body, c.outer, Frame.DISCARD);
     int base = body.methods().directBase(body), arity = body.methods().arity(body);
     Object[] regs = f.regs;

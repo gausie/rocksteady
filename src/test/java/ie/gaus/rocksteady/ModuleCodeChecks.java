@@ -190,12 +190,12 @@ final class ModuleCodeChecks {
     typed.numericFunction("price", x -> x + 10);
     var fn = typed.runModule("order", entry, id -> null).get("order");
     eq(36d, typed.bindBinary(fn).applyAsDouble(2, 3));
-    eq(1L, typed.diagnostics().get("compiledCalls"));
+    eq(0L, Checks.framed(typed));
     var other = new Realm();
     other.function("price", (context, args) -> (double) args.get(0) + 20);
     var otherFn = other.runModule("same", entry, id -> null).get("order");
     for (int i = 0; i < 100; i++) eq(66d, other.call(otherFn, 2, 3));
-    eq(true, other.diagnostics().get("compiledCalls") > 0);
+    eq(true, Checks.framed(other) < 100);
     eq(36d, typed.call(fn, 2, 3));
     // Never bypass an import or hoisted module binding with the same name.
     var sources =

@@ -10,6 +10,11 @@ import java.util.function.IntToDoubleFunction;
 import org.mozilla.javascript.*;
 
 public class Checks {
+  // Calls that ran in a frame so far. A call served without one, by whichever tier, adds nothing.
+  static long framed(Realm realm) {
+    return realm.diagnostics().get("framedCalls");
+  }
+
   static void eq(Object expected, Object actual) {
     if (!Objects.equals(expected, actual))
       throw new AssertionError("Expected " + expected + " got " + actual);
@@ -89,7 +94,7 @@ public class Checks {
                 const count=1+1;
                 score(count,3);
                 """)));
-    eq(1L, inferred.diagnostics().get("compiledCalls"));
+    eq(0L, framed(inferred));
     eq(6d, inferred.run(Engine.compile("square=function(n){return n;}; score(2,3);")));
     eq("231", inferred.run(Engine.compile("score('2',3);")));
     var automatic = new Realm();
@@ -102,7 +107,7 @@ public class Checks {
                 function cost(n:number):number{return mul(n,3)+1;}
                 cost(4);
                 """)));
-    eq(1L, automatic.diagnostics().get("compiledCalls"));
+    eq(0L, framed(automatic));
     eq(7d, eval("function f([{v=5}={},...tail]=[{},1,2]){return v+tail.length;}f();"));
     eq(8d, eval("const {a,...rest}={a:1,b:8};rest.b;"));
     eq(7d, eval("const f=({x},...tail)=>x+tail[0];f({x:3},4);"));
@@ -1041,17 +1046,18 @@ public class Checks {
         eager.run(Engine.compile("(function(n){let i=0;while(i<10){n=n+i;i=i+1;}return n;});"));
     eq(46d, eager.call(loop, 1));
     eq("x0123456789", eager.call(loop, "x"));
-    eq(1L, eager.diagnostics().get("compiledCalls"));
+    // Only the call with a string needed a frame.
+    eq(1L, framed(eager));
     var literals = Realm.builder().budget(1000).execution(ExecutionMode.EAGER).build();
     var local =
         literals.run(
             Engine.compile("(function(n){const a={x:n,y:3};const b=a;b.x=a.x+a.y;return a.x;});"));
     eq(7d, literals.call(local, 4));
-    eq(1L, literals.diagnostics().get("compiledCalls"));
+    eq(0L, framed(literals));
     eq("a3", literals.call(local, "a"));
     var missing = literals.run(Engine.compile("(function(n){const a={x:n};return a.y;});"));
     eq(Engine.UNDEFINED, literals.call(missing, 1));
-    eq(1L, literals.diagnostics().get("compiledCalls"));
+    eq(2L, framed(literals));
     var early = literals.run(Engine.compile("(function(n){return x;let x=n;});"));
     fails("ReferenceError", () -> literals.call(early, 1));
     var constant = literals.run(Engine.compile("(function(n){const x=n;x=2;return x;});"));
@@ -1081,21 +1087,21 @@ public class Checks {
     var hot = new Realm();
     var square = hot.run(Engine.compile("(function(x){return x*x;});"));
     for (int k = 0; k < 63; k++) eq(9d, hot.call(square, 3));
-    eq(0L, hot.diagnostics().get("compiledCalls"));
+    eq(63L, framed(hot));
     eq(9d, hot.call(square, 3));
-    eq(1L, hot.diagnostics().get("compiledCalls"));
+    eq(63L, framed(hot));
     var nestedCall = eager.run(Engine.compile("function twice(x){return x+x;} twice(3);"));
     eq(6d, nestedCall);
-    eq(2L, eager.diagnostics().get("compiledCalls"));
+    eq(1L, framed(eager));
     for (String op : List.of("+", "-", "*", "/", "%", "<", "<=", ">", ">=")) {
       var js = Engine.compile("(function(x,y){return x" + op + "y;});");
       var base = Realm.builder().budget(1000).execution(ExecutionMode.BASELINE).build();
       var ref = base.run(js);
       var fast = eager.run(js);
-      long before = eager.diagnostics().get("compiledCalls");
+      long before = framed(eager);
       for (double x : new double[] {0d, -0d, Double.NaN, Double.POSITIVE_INFINITY, -2.5})
         eq(base.call(ref, x, 0), eager.call(fast, x, 0));
-      eq(before + 5, eager.diagnostics().get("compiledCalls"));
+      eq(before, framed(eager));
     }
     var limited = Realm.builder().budget(50).execution(ExecutionMode.EAGER).build();
     var slow = limited.run(Engine.compile("(function(n){while(n<100){n=n+1;}return n;});"));
@@ -1572,7 +1578,7 @@ public class Checks {
       eq(10d, typed.call(a, 3));
       eq(14d, boxed.call(b, 3));
       eq(18d, guest.call(c, 3));
-      eq(1L, guest.diagnostics().get("compiledCalls"));
+      eq(0L, framed(guest));
       guest.run(Engine.compile("price=function(x,y){return y===undefined?5:9;};"));
       eq(10d, guest.call(c, 3));
       eq(10d, guest.call(guest.run(script), 3));
@@ -1598,7 +1604,7 @@ public class Checks {
       var fn = realm.run(Engine.compile("(function(x){return x+" + i + ";});"));
       eq(i + 7d, realm.call(fn, 7));
     }
-    eq(300L, realm.diagnostics().get("compiledCalls"));
+    eq(0L, framed(realm));
   }
 
   // A class already present in this JVM does not exercise the persistent cache.
@@ -1726,7 +1732,8 @@ public class Checks {
     eq("x2", fast.call(add, "x", 2));
     eq(3d, fast.call(add, new Object[] {1, 2}));
     eq(Double.NaN, fast.call(add, 1));
-    eq(3L, fast.diagnostics().get("compiledCalls"));
+    // The string and the missing argument needed frames.
+    eq(2L, framed(fast));
     fails("TypeError", () -> new Realm().call(add, 1, 2));
     var dynamic = Realm.builder().budget(1000).execution(ExecutionMode.EAGER).build();
     Object[] replies = {"25", 40d, java.math.BigInteger.ONE, null};
@@ -1737,7 +1744,7 @@ public class Checks {
     eq(108d, dynamic.call(priced, 1, 3));
     fails("TypeError", () -> dynamic.call(priced, 1, 3));
     eq(0d, dynamic.call(priced, 1, 3));
-    eq(4L, dynamic.diagnostics().get("compiledCalls"));
+    eq(0L, framed(dynamic));
     var realm = new Realm();
     int[] calls = {0};
     realm.numericFunction(
@@ -1750,7 +1757,7 @@ public class Checks {
     var order = realm.bindBinary(fn);
     eq(108d, order.applyAsDouble(1, 3));
     eq(90d, realm.call(fn, 0, 4));
-    eq(2L, realm.diagnostics().get("compiledCalls"));
+    eq(0L, framed(realm));
     eq(25d, realm.call(fn, "0", 1));
     fails("Error", () -> order.applyAsDouble(2, 3));
     eq(4, calls[0]);
@@ -1994,7 +2001,7 @@ public class Checks {
     var pricing = typed.bindBinary(typed.run(Engine.compile(source)));
     System.out.println("bind ns/order " + (System.nanoTime() - start));
     measure("Typed", "order", 183, i -> pricing.applyAsDouble(i, 3));
-    eq(500000L, typed.diagnostics().get("compiledCalls"));
+    eq(0L, framed(typed));
     measure(
         "Java",
         "order",
@@ -2038,12 +2045,12 @@ public class Checks {
             i -> Context.toNumber(rhinoFn.call(cx, scope, scope, new Object[] {i})));
         var slow = baseline.run(Engine.compile(workload.source));
         measure("Baseline", workload.name, workload.pair, i -> (double) baseline.call(slow, i));
-        long before = typed.diagnostics().get("compiledCalls");
+        long before = framed(typed);
         start = System.nanoTime();
         var fast = typed.bindUnary(typed.run(Engine.compile(workload.source)));
         System.out.println("bind ns/" + workload.name + " " + (System.nanoTime() - start));
         measure("Typed", workload.name, workload.pair, fast::applyAsDouble);
-        eq(before + 500000L, typed.diagnostics().get("compiledCalls"));
+        eq(before, framed(typed));
         measure(
             "Java",
             workload.name,

@@ -42,6 +42,7 @@ final class OptimizedChecks {
     framelessNumbers();
     framelessColdPaths();
     numericCallees();
+    tailCalls();
   }
 
   // Runs a script in each mode and checks it gives the expected value every time.
@@ -1725,7 +1726,8 @@ final class OptimizedChecks {
                           out.map(String).join('|');
                           """));
           eq("450|76|3|8|9|605|461|NaN|number|NaN|a1|NaN|3|NaN|25|0|19|10|90|23.5", result);
-          eq(mode != ExecutionMode.BASELINE, realm.diagnostics().get("compiledCalls") > 0);
+          // Baseline makes about 54,000 calls in frames here; warm-up and fallbacks a few hundred.
+          eq(mode != ExecutionMode.BASELINE, realm.diagnostics().get("framedCalls") < 1000);
           return result;
         });
     // A budget runs out at the same step, inside or outside the numeric code, with and without
@@ -1825,5 +1827,57 @@ final class OptimizedChecks {
           }
           return results;
         });
+  }
+
+  // Baseline replaces the frame at a call in tail position, so the caller's remaining steps and
+  // its exit are never charged and depth does not grow. Every mode must agree on where a budget
+  // runs out, on what the stops saw, and on the frames of the exception, with and without stack
+  // capture, for tail calls between numeric, property-reading, recursive and throwing functions.
+  private static void tailCalls() {
+    String source =
+        """
+        function add(a, b) { return a + b; }
+        function twice(x) { return add(x, x); }
+        function pick(o, k) { return k ? read(o) : twice(o.v); }
+        function read(o) { return o.v; }
+        function deep(n, acc) { return n === 0 ? acc : deep(n - 1, add(acc, n)); }
+        function thrower(x) { return fail(x); }
+        function fail(x) { if (x % 7 === 3) throw new Error('bad' + x); return x; }
+        function loop(n, k) {
+          var s = 0, o = { v: 2 };
+          for (var i = 0; i < n; i++) {
+            s = add(s, twice(i === k ? '1' : i)) % 1000;
+            s = s + pick(o, i % 2) + deep(i % 5, 0);
+            try { s += thrower(i); } catch (e) { s -= 1; }
+          }
+          return s;
+        }
+        function work() { for (let i = 0; ; i++) mark(i, loop(20, i % 9), new Error('x').stack); }
+        for (let i = 0; i < 150; i++) loop(20, -1);
+        var big = deep(300, 0);
+        """;
+    for (int budget = 2_000_000; budget < 2_000_040; budget++) {
+      int limit = budget;
+      each(
+          mode -> {
+            var marks = new ArrayList<Object>();
+            var builder = Realm.builder().budget(limit, 5).execution(mode);
+            if (limit % 2 == 0) builder.captureStack();
+            var realm = builder.build();
+            realm.function(
+                "mark",
+                (context, args) -> marks.add(args.get(0) + ":" + args.get(1) + ":" + args.get(2)));
+            realm.run(Engine.compile(source, "tail.js"));
+            marks.add(realm.run(Engine.compile("big")));
+            try {
+              realm.run(Engine.compile("work()"));
+              throw new AssertionError("Missing Cancelled");
+            } catch (JsException e) {
+              eq("Cancelled", e.kind().jsName());
+              marks.add(e.frames());
+            }
+            return marks;
+          });
+    }
   }
 }

@@ -581,10 +581,10 @@ public final class Realm {
   ///
   /// Currently: `compiledCalls` counts calls that ran specialized numeric code, `optimizedRuns`
   /// counts entries into optimized code, `framelessCalls` counts those that were calls made without
-  /// a frame, `deoptimizations` counts failed type guards, `optimizedExits` counts handovers to
-  /// baseline at an unsupported instruction, `moduleCodeHits` counts module loads that reused
-  /// compiled code instead of compiling, and `propertyCacheHits` counts property reads served by
-  /// inline caches.
+  /// a frame, `framedCalls` counts calls that ran in a frame, new or reused, `deoptimizations`
+  /// counts failed type guards, `optimizedExits` counts handovers to baseline at an unsupported
+  /// instruction, `moduleCodeHits` counts module loads that reused compiled code instead of
+  /// compiling, and `propertyCacheHits` counts property reads served by inline caches.
   ///
   /// @return a snapshot of the counters since the realm was created, by name
   public Map<String, Long> diagnostics() {

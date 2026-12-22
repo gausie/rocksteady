@@ -288,6 +288,14 @@ tasks.register('compareEngines', JavaExec) {
     systemProperty 'forks', providers.gradleProperty('forks').getOrElse('3')
 }
 
+// Rocksteady-only micro rows for call shapes and built-in shortcuts; see MicroBench.
+tasks.register('microBench', JavaExec) {
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'ie.gaus.rocksteady.MicroBench'
+    systemProperty 'forks', providers.gradleProperty('forks').getOrElse('3')
+    systemProperty 'rows', providers.gradleProperty('rows').getOrElse('')
+}
+
 def artifacts = allprojects.collectEntries { [(it.name): it.tasks.named('jar')] }
 def installations = [
     standalone: ['rocksteady'],

@@ -186,11 +186,9 @@ final class CallChecks {
       eq(3d, realm.call(test, 3));
       Object identity = realm.run(Engine.compile("(function(x,y){return y;});"));
       for (int i = 0; i < 90; i++) eq(2d, realm.call(identity, left, 2));
-      long calls = realm.diagnostics().get("compiledCalls");
+      long calls = Checks.framed(realm);
       eq(1d, realm.call(identity, 2, 1));
-      eq(
-          calls + (mode == ExecutionMode.BASELINE ? 0 : 1),
-          realm.diagnostics().get("compiledCalls"));
+      eq(calls + (mode == ExecutionMode.BASELINE ? 1 : 0), Checks.framed(realm));
       eq(left, realm.call(identity, right, left));
       Object args = realm.run(Engine.compile("(function(x,y){return arguments;});"));
       for (int i = 0; i < 75; i++) realm.call(args, 1, 2);

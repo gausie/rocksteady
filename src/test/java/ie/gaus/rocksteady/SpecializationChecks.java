@@ -2,6 +2,7 @@ package ie.gaus.rocksteady;
 
 import static ie.gaus.rocksteady.Checks.eq;
 import static ie.gaus.rocksteady.Checks.fails;
+import static ie.gaus.rocksteady.Checks.framed;
 
 import java.math.BigInteger;
 
@@ -33,8 +34,11 @@ final class SpecializationChecks {
     for (int i = 0; i < 96; i++) {
       eq(i % 2 == 0, a.call(search, "abc", i % 2 == 0 ? "a" : "z"));
     }
-    eq(mode != ExecutionMode.BASELINE, a.diagnostics().get("compiledCalls") > 0);
-    long hits = a.diagnostics().get("compiledCalls");
+    // Warm, each call needs a frame for itself and, without the string test, one for the callback.
+    long warm = framed(a);
+    for (int i = 0; i < 10; i++) eq(true, a.call(search, "abc", "b"));
+    eq(mode == ExecutionMode.BASELINE ? 20L : 10L, framed(a) - warm);
+    long hits = framed(a);
     var custom = a.run(Engine.compile("({tag:'ok', includes(k){return this.tag+k;}})"));
     eq("ok!", a.call(search, custom, "!"));
     int[] coercions = {0};
@@ -47,7 +51,8 @@ final class SpecializationChecks {
     eq(true, a.call(search, "abc", a.run(Engine.compile("({toString:key})"))));
     eq(1, coercions[0]);
     fails("TypeError", () -> a.call(search, "abc", a.run(Engine.compile("/a/"))));
-    eq(hits, a.diagnostics().get("compiledCalls"));
+    // None of these are strings, so every callback ran in a frame.
+    eq(hits + 7, framed(a));
 
     // The same body can have unrelated methods and captured values in another realm.
     var b = Realm.builder().budget(100_000).execution(mode).build();
@@ -81,7 +86,10 @@ final class SpecializationChecks {
         [words.every(x => x.endsWith("c")), ...last].join();
         """;
     eq("true,true,a,false,true", c.run(compile(ts, walk, walk)));
-    eq(mode != ExecutionMode.BASELINE, c.diagnostics().get("compiledCalls") >= 64);
+    // Past the samples it takes to recognise the shape, the callbacks run without frames.
+    var reference = Realm.builder().budget(100_000).execution(ExecutionMode.BASELINE).build();
+    eq("true,true,a,false,true", reference.run(compile(ts, walk, walk)));
+    eq(mode != ExecutionMode.BASELINE, framed(c) <= framed(reference) - 64);
   }
 
   private static void arguments(ExecutionMode mode, boolean ts) {
@@ -102,22 +110,24 @@ final class SpecializationChecks {
       eq(5d, realm.call(plus, 4));
       eq(5d, realm.call(sum, 3, 2));
     }
-    eq(mode != ExecutionMode.BASELINE, realm.diagnostics().get("compiledCalls") > 0);
+    eq(mode != ExecutionMode.BASELINE, framed(realm) < 192);
     var unary = realm.bindUnary(plus);
     var binary = realm.bindBinary(sum);
-    long before = realm.diagnostics().get("compiledCalls");
+    long before = framed(realm);
     eq(5d, unary.applyAsDouble(4));
     eq(5d, binary.applyAsDouble(3, 2));
-    long step = mode == ExecutionMode.BASELINE ? 0 : 2;
-    eq(before + step, realm.diagnostics().get("compiledCalls"));
+    long step = mode == ExecutionMode.BASELINE ? 2 : 0;
+    eq(before + step, framed(realm));
+    // Anything but numbers takes the ordinary call.
     eq("41", realm.call(plus, "4"));
     eq("32", realm.call(sum, 3, "2"));
     eq("32", realm.call(sum, "3", 2));
     fails("TypeError", () -> realm.call(plus, BigInteger.ONE));
-    eq(before + step, realm.diagnostics().get("compiledCalls"));
+    long typed = framed(realm);
+    eq(before + step + 4, typed);
     eq(7d, unary.applyAsDouble(6));
     eq(7d, binary.applyAsDouble(4, 3));
-    eq(before + 2 * step, realm.diagnostics().get("compiledCalls"));
+    eq(typed + step, framed(realm));
   }
 
   private static void results(ExecutionMode mode, boolean ts) {
@@ -147,7 +157,7 @@ final class SpecializationChecks {
     fails("TypeError", () -> multiply.applyAsDouble(1, 2));
     reply[0] = 5d;
     eq(10d, multiply.applyAsDouble(1, 2));
-    eq(mode == ExecutionMode.BASELINE ? 0L : 100L, realm.diagnostics().get("compiledCalls"));
+    eq(mode == ExecutionMode.BASELINE ? 101L : 1L, framed(realm));
     eq(101, effects[0]);
 
     // A Java primitive binding converts the result. Ordinary JS receives the actual value.
@@ -189,16 +199,17 @@ final class SpecializationChecks {
                 "function original(x: number): number {return x*2;} let target=original; (function(x: number): number {return target(x)+1;});"));
     var call = realm.bindUnary(fn);
     for (int i = 0; i < 96; i++) eq(7d, call.applyAsDouble(3));
-    var before = realm.diagnostics().get("compiledCalls");
-    eq(mode == ExecutionMode.BASELINE ? 0L : 96L, before);
+    var before = framed(realm);
+    eq(mode == ExecutionMode.BASELINE ? 192L : 0L, before);
+    // A changed binding sends both calls the ordinary way, and restoring it brings them back.
     realm.run(Engine.compile("target = replacement;"));
     eq("41", realm.call(fn, 3));
     eq(41d, call.applyAsDouble(3));
     eq(2, effects[0]);
-    eq(before, realm.diagnostics().get("compiledCalls"));
+    eq(before + 2, framed(realm));
     realm.run(Engine.compile("target = original;"));
     eq(9d, call.applyAsDouble(4));
-    eq(before + (mode == ExecutionMode.BASELINE ? 0 : 1), realm.diagnostics().get("compiledCalls"));
+    eq(before + 2 + (mode == ExecutionMode.BASELINE ? 2 : 0), framed(realm));
     eq(2, effects[0]);
   }
 }
