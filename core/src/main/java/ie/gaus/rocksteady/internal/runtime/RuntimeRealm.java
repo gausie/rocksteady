@@ -532,10 +532,8 @@ public final class RuntimeRealm {
   // Check the actual prototype method before doing any observable work. Accessors and other
   // receivers take the ordinary callback path.
   public Object tryStringTest(Object fn, String value) {
-    if (execution == ExecutionMode.BASELINE
-        || !(fn instanceof Closure c)
-        || c.owner != this
-        || c.classConstructor) return EMPTY;
+    Closure c = localClosure(fn);
+    if (execution == ExecutionMode.BASELINE || c == null) return EMPTY;
     var test = c.code.methods().stringTest();
     if (test == null
         || !(stringPrototype.properties.get(test.property()) instanceof Builtin method)
@@ -555,9 +553,8 @@ public final class RuntimeRealm {
   // Keep one activation on this array walk's stack. A nested walk gets its own activation,
   // even for the same function. Register-only functions cannot leak their local slots.
   public Frame arrayCallback(Object fn, Object receiver) {
-    if (!(fn instanceof Closure c)
-        || c.owner != this
-        || c.classConstructor
+    Closure c = localClosure(fn);
+    if (c == null
         || c.code.usesArguments()
         || c.code.legacyForTests()
         || c.code.async()
@@ -599,10 +596,9 @@ public final class RuntimeRealm {
   // A comparator that only subtracts one parameter from the other, as in (a, b) => a - b.
   // Returns 1 for a - b, -1 for b - a and 0 for anything else.
   public int subtractingComparator(Object fn) {
+    Closure c = localClosure(fn);
     if (execution == ExecutionMode.BASELINE
-        || !(fn instanceof Closure c)
-        || c.owner != this
-        || c.classConstructor
+        || c == null
         || c.code.async()
         || c.code.generator()
         || c.code.params().size() != 2) return 0;
@@ -2196,25 +2192,17 @@ public final class RuntimeRealm {
 
   // The frameless entry a host call to this function can take, or null.
   private OptimizedCode hostTarget(Object fn) {
-    return trace == null
-            && fn instanceof Closure c
-            && c.owner == this
-            && !c.classConstructor
-            && shadowPrototype == null
-        ? c.code.methods().host()
-        : null;
+    Closure c = trace == null && shadowPrototype == null ? localClosure(fn) : null;
+    return c != null ? c.code.methods().host() : null;
   }
 
   // Eager mode compiles a function for its first call, so a call can run it without a frame from
   // the start. The arguments start at from. Speculation looks at them as they will be once
   // imported.
   public OptimizedCode eagerTarget(Object fn, Object[] args, int from) {
-    if (execution != ExecutionMode.EAGER
-        || trace != null
-        || !(fn instanceof Closure c)
-        || c.owner != this
-        || c.classConstructor
-        || !c.code.methods().cold()) return null;
+    Closure c = localClosure(fn);
+    if (execution != ExecutionMode.EAGER || trace != null || c == null || !c.code.methods().cold())
+      return null;
     Instruction first = c.code.instructions().getFirst();
     if (first.op() != Op.LOCALS) return null;
     Object[] regs = new Object[c.code.registers()];
@@ -2313,7 +2301,7 @@ public final class RuntimeRealm {
   public Object call(Object function, Object... args) {
     return boundary(
         () -> {
-          if (function instanceof Closure c && c.owner == this && !c.classConstructor) {
+          if (localClosure(function) instanceof Closure c) {
             OptimizedCode code = args.length <= 8 ? hostTarget(c) : null;
             if (code == null && args.length <= 8 && execution == ExecutionMode.EAGER)
               code = eagerTarget(c, args, 0);
@@ -2370,8 +2358,8 @@ public final class RuntimeRealm {
   // its first call.
   private Closure bound(Object function, int arity) {
     check();
-    if (!(function instanceof Closure c) || c.owner != this || c.classConstructor)
-      throw new GuestException("TypeError", "Expected local function");
+    Closure c = localClosure(function);
+    if (c == null) throw new GuestException("TypeError", "Expected local function");
     Instruction first = c.code.instructions().getFirst();
     if (execution == ExecutionMode.BASELINE || first.op() != Op.LOCALS) return c;
     Object[] regs = new Object[c.code.registers()];
@@ -2493,6 +2481,11 @@ public final class RuntimeRealm {
   private static final int GUEST_DEPTH = 4096;
   // The deepest caller that may still call: its callee is the last frame allowed.
   private static final int CALLER_DEPTH = GUEST_DEPTH - 1;
+
+  // Whether a caller this deep may call on the JVM stack rather than through the trampoline.
+  private static boolean nests(int depth, int nesting) {
+    return nesting < DIRECT_NESTING && depth <= CALLER_DEPTH;
+  }
 
   // Run an optimized callee as a JVM call. If it pushes a frame of its own, deoptimizes or
   // leaves the optimized code, the trampoline continues it as an ordinary child frame.
@@ -2634,12 +2627,13 @@ public final class RuntimeRealm {
 
   /** The code a frameless call to this function would run now, ignoring how deep the call is. */
   public OptimizedCode framelessTarget(Object fn) {
-    return fn instanceof Closure c
-            && c.owner == this
-            && !c.classConstructor
-            && shadowPrototype == null
-        ? c.code.methods().frameless()
-        : null;
+    Closure c = localClosure(fn);
+    return c != null && shadowPrototype == null ? c.code.methods().frameless() : null;
+  }
+
+  // A function of this realm that can be called without new, or null.
+  private Closure localClosure(Object fn) {
+    return fn instanceof Closure c && c.owner == this && !c.classConstructor ? c : null;
   }
 
   // The test in front of each frameless callee at a call site: a plain closure of this realm,
@@ -2658,8 +2652,7 @@ public final class RuntimeRealm {
         && c.owner == realm
         && !c.classConstructor
         && realm.shadowPrototype == null
-        && nesting < DIRECT_NESTING
-        && depth <= CALLER_DEPTH;
+        && nests(depth, nesting);
   }
 
   // The caller's pc for a frameless entry from the host, which has no caller.
@@ -3896,113 +3889,109 @@ public final class RuntimeRealm {
     }
   }
 
+  // CALL, CONSTRUCT and EVAL from baseline, and from optimized code that did not call directly.
   @SuppressWarnings("unchecked")
   private void invoke(Frame f) {
     var i = next(f);
-    var a = i.left();
-    var b = i.right();
-    var d = i.dest();
-    var data = i.data();
     var r = f.regs;
-
-    var indices = (List<Integer>) data;
-    if (i.op() == Op.CALL
-        && r[a] instanceof Builtin builtin
-        && builtin.owner == this
-        && indices.size() == 1) {
-      Object value = unaryBuiltin(builtin.body, r[indices.getFirst()]);
+    var indices = (List<Integer>) i.data();
+    boolean construct = i.op() == Op.CONSTRUCT;
+    int d = i.dest();
+    Object fn = r[i.left()];
+    Object receiver = i.right() < 0 ? UNDEFINED : r[i.right()];
+    if (fn instanceof Builtin builtin && builtin.owner == this && indices.size() == 1) {
+      Object value = oneArgument(builtin, i.op(), r[indices.getFirst()]);
       if (value != EMPTY) {
         r[d] = value;
         return;
       }
     }
+    Object[] args = arguments(r, indices, fn);
+    // An if chain rather than a pattern switch, which would bootstrap a type switch call site.
+    if (fn instanceof JsObject foreign && foreign.owner != this && !(foreign instanceof JsProxy))
+      r[d] = callRelated(foreign, receiver, args, construct);
+    else if (fn instanceof JsProxy proxy)
+      r[d] = boundary(() -> proxy.invoke(this, receiver, args, construct, proxy));
+    else if (fn instanceof Builtin builtin) callBuiltin(f, i, builtin, receiver, args);
+    else if (fn instanceof ErrorConstructor ctor) {
+      ErrorValue error = (ErrorValue) ctor.invoke(args);
+      if (trace == null) error.capture(f);
+      r[d] = error;
+    } else if (construct) constructFrame(f, fn, args, d);
+    else if (fn instanceof Closure c && c.classConstructor)
+      throw new GuestException("TypeError", "Class requires new");
+    else if (fn instanceof StringPadding pad) r[d] = pad.apply(receiver, args);
+    else if (fn instanceof HostFunction h) r[d] = invokeHost(h, args);
+    else callFrame(f, i, fn, args);
+  }
+
+  private void callBuiltin(Frame f, Instruction i, Builtin fn, Object receiver, Object[] args) {
+    boolean construct = i.op() == Op.CONSTRUCT;
+    Object[] r = f.regs;
+    int d = i.dest();
+    if (i.op() == Op.EVAL && fn == evalFunction) r[d] = evaluate(arg(args, 0), f);
+    else if (construct && fn == promiseConstructor)
+      r[d] = PromiseBuiltins.constructPromise(this, arg(args, 0));
+    else if (construct && fn.construct != null) r[d] = fn.construct.apply(UNDEFINED, args);
+    else if (!construct || fn == arrayConstructor || fn == objectConstructor)
+      r[d] = fn.body.apply(receiver, args);
+    else constructFrame(f, fn, args, d);
+  }
+
+  // The one-argument built-ins that need no argument array, or EMPTY for any other call.
+  private Object oneArgument(Builtin builtin, Op op, Object arg) {
+    if (op == Op.CALL) return unaryBuiltin(builtin.body, arg);
     // A fixed-size array here can be eliminated when the JVM inlines the constructor.
-    if (i.op() == Op.CONSTRUCT
-        && r[a] instanceof Builtin ctor
-        && ctor.owner == this
-        && ctor.construct != null
-        && ctor != promiseConstructor
-        && indices.size() == 1) {
-      Object x = r[indices.getFirst()];
-      if (!(x instanceof Spread)) {
-        r[d] = ctor.construct.apply(UNDEFINED, new Object[] {x});
-        return;
-      }
-    }
+    if (op == Op.CONSTRUCT
+        && builtin.construct != null
+        && builtin != promiseConstructor
+        && !(arg instanceof Spread)) return builtin.construct.apply(UNDEFINED, new Object[] {arg});
+    return EMPTY;
+  }
+
+  private static Object[] arguments(Object[] r, List<Integer> indices, Object fn) {
     // Keep the varargs arrays passed to public HostFunction callbacks independent.
     Object[] args =
-        indices.isEmpty() && r[a] instanceof Builtin ? NO_ARGUMENTS : new Object[indices.size()];
+        indices.isEmpty() && fn instanceof Builtin ? NO_ARGUMENTS : new Object[indices.size()];
     boolean spread = false;
     for (int k = 0; k < args.length; k++) {
       args[k] = r[indices.get(k)];
       spread |= args[k] instanceof Spread;
     }
-    if (spread) {
-      var all = new ArrayList<Object>();
-      for (Object value : args) {
-        if (value instanceof Spread list) all.addAll(list.values());
-        else all.add(value);
-      }
-      args = all.toArray();
+    if (!spread) return args;
+    var all = new ArrayList<Object>();
+    for (Object value : args) {
+      if (value instanceof Spread list) all.addAll(list.values());
+      else all.add(value);
     }
-    if (r[a] instanceof JsObject foreign
-        && foreign.owner != this
-        && !(foreign instanceof JsProxy)) {
-      r[d] = callRelated(foreign, b < 0 ? UNDEFINED : r[b], args, i.op() == Op.CONSTRUCT);
-      return;
-    }
-    if (r[a] instanceof Closure fn && fn.classConstructor && i.op() != Op.CONSTRUCT)
-      throw new GuestException("TypeError", "Class requires new");
-    if (r[a] instanceof JsProxy proxy) {
-      Object[] actual = args;
-      r[d] =
-          boundary(
-              () ->
-                  proxy.invoke(
-                      this, b < 0 ? UNDEFINED : r[b], actual, i.op() == Op.CONSTRUCT, proxy));
-    } else if (i.op() == Op.EVAL && r[a] == evalFunction) r[d] = evaluate(arg(args, 0), f);
-    else if (i.op() == Op.CONSTRUCT && promiseConstructor != null && r[a] == promiseConstructor)
-      r[d] = PromiseBuiltins.constructPromise(this, arg(args, 0));
-    else if (i.op() == Op.CONSTRUCT && r[a] instanceof Builtin ctor && ctor.construct != null)
-      r[d] = ctor.construct.apply(UNDEFINED, args);
-    else if (r[a] instanceof Builtin nativeFn
-        && (i.op() != Op.CONSTRUCT
-            || nativeFn == arrayConstructor
-            || nativeFn == objectConstructor))
-      r[d] = nativeFn.body.apply(b < 0 ? UNDEFINED : r[b], args);
-    else if (r[a] instanceof ErrorConstructor ctor) {
-      ErrorValue error = (ErrorValue) ctor.invoke(args);
-      if (trace == null) error.capture(f);
-      r[d] = error;
-    } else if (i.op() == Op.CONSTRUCT) {
-      Frame called = frame(r[a], args, d);
-      if (called.callee.method
-          || called.code.arrow()
-          || called.code.generator()
-          || called.code.async())
-        throw new GuestException("TypeError", "Generator is not constructible");
-      prepareConstruction(called, args, called.callee);
-      {
-        called.caller = f;
-        f.child = called;
-      }
-    } else if (r[a] instanceof StringPadding pad) r[d] = pad.apply(b < 0 ? UNDEFINED : r[b], args);
-    else if (r[a] instanceof HostFunction h) {
-      r[d] = invokeHost(h, args);
-    } else {
-      var called = frame(r[a], args, d);
-      if (b >= 0 && !called.code.arrow()) called.receiver = r[b];
-      if (called.code.async()) r[d] = boundary(() -> start(called));
-      else if (called.code.generator()) r[d] = GeneratorBuiltins.generator(this, called);
-      else if (called.opt != null
-          && i.op() == Op.CALL
-          && f.nesting < DIRECT_NESTING
-          && f.depth <= CALLER_DEPTH
-          && !f.program.tailCall(f.pc - 1)) runDirect(f, called, d);
-      else {
-        called.caller = f;
-        f.child = called;
-      }
+    return all.toArray();
+  }
+
+  private void constructFrame(Frame f, Object fn, Object[] args, int d) {
+    Frame called = frame(fn, args, d);
+    if (called.callee.method
+        || called.code.arrow()
+        || called.code.generator()
+        || called.code.async())
+      throw new GuestException("TypeError", "Generator is not constructible");
+    prepareConstruction(called, args, called.callee);
+    called.caller = f;
+    f.child = called;
+  }
+
+  private void callFrame(Frame f, Instruction i, Object fn, Object[] args) {
+    int d = i.dest();
+    var called = frame(fn, args, d);
+    if (i.right() >= 0 && !called.code.arrow()) called.receiver = f.regs[i.right()];
+    if (called.code.async()) f.regs[d] = boundary(() -> start(called));
+    else if (called.code.generator()) f.regs[d] = GeneratorBuiltins.generator(this, called);
+    else if (called.opt != null
+        && i.op() == Op.CALL
+        && nests(f.depth, f.nesting)
+        && !f.program.tailCall(f.pc - 1)) runDirect(f, called, d);
+    else {
+      called.caller = f;
+      f.child = called;
     }
   }
 
