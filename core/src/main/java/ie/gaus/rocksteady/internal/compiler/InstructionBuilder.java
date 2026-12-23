@@ -10,6 +10,8 @@ import java.util.*;
 /** Mutable instruction and scope state for a single script or function under construction. */
 class InstructionBuilder {
   boolean classInitializer, method, derivedConstructor, nonSimple, formal, noIn;
+  // Set from the parent when created and by a "use strict" directive.
+  boolean strict;
   Map<String, Loop> labels;
   List<String> pendingLabels;
   Loop iteration;

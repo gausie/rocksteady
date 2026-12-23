@@ -494,7 +494,7 @@ public final class RuntimeRealm {
   // call gets its own. Register-only functions cannot leak their local slots. Null for others.
   public Frame reusableFrame(Closure c, Object receiver) {
     if (c.code.usesArguments()
-        || c.code.legacyForTests()
+        || !c.code.strict()
         || c.code.async()
         || c.code.generator()
         || c.code.params().size() > 4
@@ -1122,7 +1122,7 @@ public final class RuntimeRealm {
                   false,
                   caller == null
                       ? indirectEvalForTests != null && indirectEvalForTests.getAsBoolean()
-                      : caller.code.legacyForTests()
+                      : !caller.code.strict()
                           || legacyHarnessForTests != null
                               && caller.code.span() != null
                               && caller.code.span().source() == legacyHarnessForTests);
@@ -1142,7 +1142,7 @@ public final class RuntimeRealm {
           Code code = parser.compile();
           Environment parent = caller == null ? globals : caller.env;
           boolean persist =
-              code.legacyForTests()
+              !code.strict()
                   && ((Map<?, ?>) code.instructions().getFirst().data())
                       .values().stream().allMatch(v -> ((Binding) v).function() != null);
           Environment scope = persist ? parent : new Environment(parent);
@@ -1627,8 +1627,7 @@ public final class RuntimeRealm {
         if (global) {
           if (!globalObject.properties.containsKey(id)) {
             globalObject.properties.put(id, variable);
-            globalObject.setAttributes(
-                id, new PropertyAttributes(true, true, f.code.legacyForTests()));
+            globalObject.setAttributes(id, new PropertyAttributes(true, true, !f.code.strict()));
           }
         }
       }
@@ -3076,7 +3075,7 @@ public final class RuntimeRealm {
     var data = i.data();
     var r = f.regs;
 
-    if (i.right() != 0 && Boolean.FALSE.equals(r[i.right() - 1]) && f.code.legacyForTests()) {
+    if (i.right() != 0 && Boolean.FALSE.equals(r[i.right() - 1]) && !f.code.strict()) {
       JsProxy.put(this, globalObject, data, r[a], globalObject);
       return;
     }
@@ -3091,7 +3090,7 @@ public final class RuntimeRealm {
       return;
     }
     if (cell.constant) throw new GuestException("TypeError", "Assignment to constant " + data);
-    cell.set(r[a], !f.code.legacyForTests());
+    cell.set(r[a], f.code.strict());
   }
 
   public void opARRAY(Frame f) {
@@ -3255,7 +3254,7 @@ public final class RuntimeRealm {
       if (!(r[a] instanceof JsObject receiver) || !receiver.properties.containsKey(key))
         throw new GuestException("TypeError", "Invalid private receiver");
     }
-    if (f.code.legacyForTests()
+    if (!f.code.strict()
         && !(key instanceof Brand)
         && !(r[a] instanceof JsObject mapped
             && mapped.properties.get(key) instanceof BindingCell)) {
@@ -3365,11 +3364,11 @@ public final class RuntimeRealm {
       if (!(r[a] instanceof JsObject receiver) || !receiver.properties.containsKey(key))
         throw new GuestException("TypeError", "Invalid private receiver");
     }
-    if ("caller".equals(key) && r[a] instanceof Closure fn && fn.code.legacyForTests()) {
+    if ("caller".equals(key) && r[a] instanceof Closure fn && !fn.code.strict()) {
       Activation active = f;
       while (active != null && active.callee != fn) active = active.caller;
       Activation caller = active == null ? null : active.caller;
-      r[d] = caller != null && caller.body().legacyForTests() ? caller.callee : null;
+      r[d] = caller != null && !caller.body().strict() ? caller.callee : null;
       return;
     }
     if (r[a] instanceof GuestException err) {
@@ -3743,7 +3742,7 @@ public final class RuntimeRealm {
     }
     if (r[a] == null || r[a] == UNDEFINED)
       throw new GuestException("TypeError", "Missing receiver");
-    if (f.code.legacyForTests()) {
+    if (!f.code.strict()) {
       r[d] = JsProxy.delete(box(r[a]), key);
       return;
     }

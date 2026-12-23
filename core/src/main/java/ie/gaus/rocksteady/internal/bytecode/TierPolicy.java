@@ -89,7 +89,7 @@ public final class TierPolicy {
   }
 
   static boolean optimizable(Code code) {
-    return !code.legacyForTests()
+    return code.strict()
         && (long) code.registers() * code.instructions().size() <= MAX_ANALYSIS_COST;
   }
 }

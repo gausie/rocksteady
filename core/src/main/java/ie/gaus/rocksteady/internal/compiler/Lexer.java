@@ -5,7 +5,9 @@ import java.util.regex.*;
 
 /** Token cursor shared by JavaScript parsing and speculative TypeScript parsing. */
 abstract class Lexer {
-  abstract boolean legacySyntax();
+  // Strictness when a token is consumed, not when it is scanned: the lookahead token after a
+  // directive or a strict function's closing brace is scanned under the wrong mode.
+  abstract boolean strictSyntax();
 
   abstract boolean moduleGoal();
 
@@ -48,6 +50,10 @@ abstract class Lexer {
 
   boolean lineBefore, leadingHtmlComment;
   String decoded;
+  // The current token is a legacy octal or non-octal decimal number, or a string with a legacy
+  // octal or \8 \9 escape. Strict code rejects it when it is consumed.
+  boolean legacyNumber, legacyEscape;
+  private int probing;
 
   static boolean terminator(char c) {
     return c == '\r' || c == '\n' || c == 0x2028 || c == 0x2029;
@@ -130,8 +136,10 @@ abstract class Lexer {
           default -> {
             if (escape >= '0' && escape <= '9') {
               boolean decimal = end < source.length() && Character.isDigit(source.charAt(end));
-              if (!legacySyntax() && (escape != '0' || decimal))
-                throw early("Legacy numeric escape");
+              if (escape != '0' || decimal) {
+                if (quote == 96) throw early("Legacy numeric escape");
+                legacyEscape = true;
+              }
               if (escape < '8') {
                 int octal = escape - '0';
                 for (int i = 1; i < 3 && octal < 32 && end < source.length(); i++) {
@@ -280,16 +288,22 @@ abstract class Lexer {
 
   private String numberLiteral() {
     while (end < source.length() && digit(source.charAt(end))) end++;
+    int digits = end - pos;
+    boolean leadingZero = digits > 1 && source.charAt(pos) == '0';
+    boolean octal = leadingZero;
+    for (int i = pos + 1; octal && i < end; i++) octal = source.charAt(i) <= '7';
     if (end < source.length()) {
       char c = source.charAt(end);
-      if (c == '.' || c == '_' || asciiStart(c)) {
+      // A legacy octal integer ends at its digits: `07.5` is two literals and `07.x` a member.
+      if (c == '.' && !octal || c == '_' || asciiStart(c)) {
         if (numeric == null) numeric = Numbers.LITERAL.matcher(source);
         if (!numeric.region(pos, source.length()).lookingAt()) throw syntax("Invalid number");
         end = numeric.end();
       }
     }
     String literal = source.substring(pos, end);
-    if (literal.indexOf('_') >= 0) {
+    boolean separator = literal.indexOf('_') >= 0;
+    if (separator) {
       if (literal.startsWith("0_")) throw early("Invalid numeric separator");
       literal = literal.replace("_", "");
     }
@@ -298,11 +312,19 @@ abstract class Lexer {
             || source.charAt(end) == '\\'
             || Character.isDigit(source.charAt(end))))
       throw early("Identifier or digit immediately after number");
-    if (literal.length() > 1
-        && literal.charAt(0) == '0'
-        && digit(literal.charAt(1))
-        && !legacySyntax()) throw early("Invalid leading zero");
+    // Legacy forms take no separators in any mode, and an octal one no fraction or exponent.
+    if (leadingZero && (separator || octal && end - pos != digits))
+      throw early("Invalid leading zero");
+    legacyNumber = leadingZero;
     return literal;
+  }
+
+  // The radix-prefixed spelling of a legacy octal literal, or the literal unchanged.
+  static String octal(String literal) {
+    if (literal.length() < 2 || literal.charAt(0) != '0' || !digit(literal.charAt(1)))
+      return literal;
+    for (int i = 1; i < literal.length(); i++) if (literal.charAt(i) > '7') return literal;
+    return "0o" + literal.substring(1);
   }
 
   private String punctuator(char c) {
@@ -358,10 +380,13 @@ abstract class Lexer {
   }
 
   String advance() {
+    if ((legacyNumber || legacyEscape) && probing == 0 && strictSyntax())
+      throw early(legacyNumber ? "Invalid leading zero" : "Legacy numeric escape");
     lastEnd = end;
     String old = token;
     lineBefore = false;
     decoded = null;
+    legacyNumber = legacyEscape = false;
     while (true) {
       pos = end;
       if (end == source.length()) {
@@ -434,12 +459,16 @@ abstract class Lexer {
   boolean probe(java.util.function.BooleanSupplier test) {
     int start = pos, stop = end, nesting = depth, priorEnd = lastEnd;
     String t = token, value = decoded;
-    boolean line = lineBefore;
+    boolean line = lineBefore, number = legacyNumber, escape = legacyEscape;
+    probing++;
     try {
       return test.getAsBoolean();
     } catch (GuestException ignored) {
       return false;
     } finally {
+      probing--;
+      legacyNumber = number;
+      legacyEscape = escape;
       pos = start;
       end = stop;
       lastEnd = priorEnd;

@@ -62,7 +62,7 @@ final class LocalLowering {
     var builder = parser.builder;
     if (builder == parser.root
         || builder.usesArguments && builder.arrow
-        || !builder.vars.isEmpty() && (!SPECIALIZE || parser.legacySyntax())) return;
+        || !builder.vars.isEmpty() && (!SPECIALIZE || !parser.strict())) return;
     var code = builder.instructions;
     var bindings = (Map<String, Binding>) code.getFirst().data();
     for (var binding : bindings.values()) if (binding.function() != null) return;
@@ -75,7 +75,7 @@ final class LocalLowering {
           if (ins.left() != 0 || ins.right() != 0) return;
           var block = (Map<String, Binding>) ins.data();
           if (!block.isEmpty()) {
-            if (!SPECIALIZE || parser.legacySyntax()) return;
+            if (!SPECIALIZE || !parser.strict()) return;
             for (var binding : block.values()) if (binding.function() != null) return;
             nested = true;
             depth++;
@@ -86,7 +86,7 @@ final class LocalLowering {
         }
         case FUNCTION -> {
           if (!SPECIALIZE
-              || parser.legacySyntax()
+              || !parser.strict()
               || builder.usesArguments
               || !builder.vars.isEmpty()
               || !bindings.isEmpty()

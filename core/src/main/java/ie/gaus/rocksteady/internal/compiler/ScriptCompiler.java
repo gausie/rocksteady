@@ -22,8 +22,16 @@ import java.util.regex.*;
 /** Recursive descent parser that emits register instructions as it consumes tokens. */
 public final class ScriptCompiler extends Lexer {
   @Override
-  boolean legacySyntax() {
-    return builder == legacyBody;
+  boolean strictSyntax() {
+    return strict();
+  }
+
+  // Everything from `class` to its closing brace is strict, including heritage, computed keys
+  // and field initializers, which are parsed in the enclosing builder.
+  private int strictRegion;
+
+  boolean strict() {
+    return builder.strict || strictRegion > 0;
   }
 
   @Override
@@ -45,8 +53,6 @@ public final class ScriptCompiler extends Lexer {
               .split(" "));
   private final InstructionBuilder scriptBuilder = new InstructionBuilder();
   InstructionBuilder builder = scriptBuilder;
-  private boolean testDynamic;
-  private InstructionBuilder legacyBody;
   public boolean directFunctionEval, allowSuperCall, allowSuperProperty;
   private Map<String, Binding> scope;
   // A monotonic count lets nested loops detect possible captures in their entire
@@ -65,10 +71,10 @@ public final class ScriptCompiler extends Lexer {
     this(source, ts, false);
   }
 
-  public ScriptCompiler(String source, boolean ts, boolean legacyForTests) {
+  public ScriptCompiler(String source, boolean ts, boolean sloppy) {
     super(source);
     file = new SourceText(source);
-    if (legacyForTests) legacyBody = builder;
+    builder.strict = !sloppy;
     this.ts = ts;
     advance();
   }
@@ -87,7 +93,7 @@ public final class ScriptCompiler extends Lexer {
 
   private boolean reserved(String id) {
     return switch (id) {
-      case "yield" -> builder != legacyBody || builder.generator;
+      case "yield" -> strict() || builder.generator;
       case "await" -> builder.async || builder.awaitRestricted || dependencies != null;
       case "let",
           "static",
@@ -97,7 +103,7 @@ public final class ScriptCompiler extends Lexer {
           "private",
           "protected",
           "public" ->
-          builder != legacyBody;
+          strict();
       default -> RESERVED.contains(id);
     };
   }
@@ -123,7 +129,7 @@ public final class ScriptCompiler extends Lexer {
             case "<" -> Op.LESS;
             default -> op;
           };
-    if (builder != legacyBody && op == Op.SET && ("eval".equals(data) || "arguments".equals(data)))
+    if (op == Op.SET && strict() && ("eval".equals(data) || "arguments".equals(data)))
       throw early("Restricted assignment");
     if ((op == Op.GET || op == Op.SET) && "arguments".equals(data)) {
       if (builder.classInitializer) throw early("Arguments in class initializer");
@@ -213,6 +219,7 @@ public final class ScriptCompiler extends Lexer {
   public ModuleCode module() {
     if (leadingHtmlComment) throw early("HTML comment in module");
     builder.async = true;
+    builder.strict = true;
     dependencies = new ArrayList<>();
     exports = new LinkedHashMap<>();
     Code code = compile();
@@ -496,7 +503,7 @@ public final class ScriptCompiler extends Lexer {
         builder.usesArguments,
         builder.arrow,
         builder.classInitializer,
-        builder == legacyBody,
+        strict(),
         Set.copyOf(builder.vars),
         builder.registers,
         body,
@@ -506,7 +513,7 @@ public final class ScriptCompiler extends Lexer {
   private void declare(String id, Binding binding) {
     // Hoisted functions are created by ENTER and never emit FUNCTION.
     if (binding.function() != null) captureSites++;
-    if (builder != legacyBody && (id.equals("eval") || id.equals("arguments")))
+    if (strict() && (id.equals("eval") || id.equals("arguments")))
       throw early("Restricted binding");
     var previous = scope.putIfAbsent(id, binding);
     if (previous == null) return;
@@ -598,7 +605,7 @@ public final class ScriptCompiler extends Lexer {
     emit(Op.ENTER, 0, parameterBody ? 1 : 0, 0, null);
 
     List<Cleanup> cleanups = null;
-    boolean directives = start == 0 || parameterBody;
+    boolean directives = start == 0 || parameterBody, legacyPrologue = false;
     while (!token.isEmpty() && !token.equals("}")) {
       if (TypeScriptSyntax.typeDeclaration(this)) continue;
       if (script
@@ -628,18 +635,18 @@ public final class ScriptCompiler extends Lexer {
         continue;
       }
       String first = token;
-      if (directives
-          && builder == legacyBody
-          && (first.equals("'use strict'") || first.equals("\"use strict\""))
-          && source.startsWith(";", end)) legacyBody = null;
+      boolean escape = legacyEscape;
       int before = mark();
       statement(true);
       directives =
           directives
               && (first.startsWith("'") || first.startsWith("\""))
               && mark() == before + (builder == scriptBuilder && dependencies == null ? 2 : 1);
+      legacyPrologue |= directives && escape;
       if (directives && (first.equals("'use strict'") || first.equals("\"use strict\""))) {
-        if (builder == legacyBody) legacyBody = null;
+        // A directive earlier in the same prologue was accepted before strictness was known.
+        if (!strict() && legacyPrologue) throw early("Legacy numeric escape");
+        builder.strict = true;
         if (builder.nonSimple) throw early("Strict directive with non-simple parameters");
       }
     }
@@ -766,6 +773,15 @@ public final class ScriptCompiler extends Lexer {
   }
 
   private int classBody(boolean declaration, List<Decorator> decorators) {
+    strictRegion++;
+    try {
+      return strictClassBody(declaration, decorators);
+    } finally {
+      strictRegion--;
+    }
+  }
+
+  private int strictClassBody(boolean declaration, List<Decorator> decorators) {
     int classStart = lastEnd - 5;
     if (declaration && (token.equals("{") || token.equals("extends")))
       throw early("Missing class name");
@@ -903,7 +919,7 @@ public final class ScriptCompiler extends Lexer {
               false,
               false,
               false,
-              false,
+              true,
               Set.of(),
               0,
               List.of(new Instruction(Op.ENTER, 0, 0, 0, Map.of(), pos)),
@@ -1018,7 +1034,7 @@ public final class ScriptCompiler extends Lexer {
   private void bindValue(String id, int input, String mode) {
     switch (mode) {
       case "var" -> {
-        if (builder != legacyBody && (id.equals("eval") || id.equals("arguments")))
+        if (strict() && (id.equals("eval") || id.equals("arguments")))
           throw early("Restricted var binding");
         if (builder.exportingVars) export(id, id);
         builder.vars.add(id);
@@ -1224,7 +1240,8 @@ public final class ScriptCompiler extends Lexer {
         return params;
       }
       String id = name();
-      if (params.contains(id) && builder != legacyBody) throw early("Duplicate parameter");
+      if (params.contains(id) && (strict() || builder.arrow || builder.method))
+        throw early("Duplicate parameter");
       params.add(id);
       TypeScriptSyntax.parameterType(this);
       if (token.equals("=")) continue;
@@ -1266,12 +1283,10 @@ public final class ScriptCompiler extends Lexer {
   public static Code dynamicFunction(
       String parameters, String body, boolean generator, boolean async, boolean legacy) {
     String prefix = "(" + parameters + "\n)";
-    ScriptCompiler check = new ScriptCompiler(prefix);
-    if (legacy) check.legacyBody = check.builder;
+    ScriptCompiler check = new ScriptCompiler(prefix, false, legacy);
     check.parameters();
     if (!check.token.isEmpty()) throw check.syntax("Invalid function parameters");
-    ScriptCompiler parser = new ScriptCompiler(prefix + "{\n" + body + "\n}");
-    parser.testDynamic = legacy;
+    ScriptCompiler parser = new ScriptCompiler(prefix + "{\n" + body + "\n}", false, legacy);
     Code code = parser.function(generator, async, 0);
     if (!parser.token.isEmpty()) throw parser.syntax("Invalid function body");
     String full =
@@ -1290,39 +1305,23 @@ public final class ScriptCompiler extends Lexer {
 
   private Code function(
       boolean generator, boolean async, int start, boolean method, boolean derived) {
-    return function(generator, async, start, method, derived, !method);
-  }
-
-  private Code function(
-      boolean generator,
-      boolean async,
-      int start,
-      boolean method,
-      boolean derived,
-      boolean inheritLegacy) {
     if (ts && token.equals("<")) TypeScriptSyntax.group(this);
     var parent = builder;
     builder = new InstructionBuilder();
+    builder.strict = parent.strict || strictRegion > 0;
     builder.generator = generator;
     builder.async = async;
     builder.method = method;
     builder.derivedConstructor = derived;
     builder.formal = true;
     if (!token.equals("(")) throw early("Missing function parameter list");
-    InstructionBuilder previousLegacy = legacyBody;
-    if ((testDynamic && parent == scriptBuilder) || parent == legacyBody && inheritLegacy)
-      legacyBody = builder;
     var params = parameters();
     builder.formal = false;
     TypeScriptSyntax.annotation(this);
     if (!take("{")) throw early("Missing function body");
     block(false);
-    if (builder != legacyBody) {
-      if ((testDynamic || previousLegacy != null) && new HashSet<>(params).size() != params.size())
-        throw early("Duplicate parameter");
-      for (String p : params)
-        if (p.equals("arguments") || p.equals("eval")) throw early("Restricted parameter");
-    } else {
+    if (strict()) strictParameters(params);
+    else {
       // Only the last simple binding for a repeated name is visible.
       for (int i = 0; i < params.size(); i++)
         if (params.lastIndexOf(params.get(i)) != i) params.set(i, "#duplicate" + i);
@@ -1332,9 +1331,40 @@ public final class ScriptCompiler extends Lexer {
       if (bindings.get(param) instanceof Binding binding && binding.function() == null)
         throw early("Parameter redeclared");
     var code = finish(params).withSpan(new SourceSpan(file, start, lastEnd));
-    legacyBody = previousLegacy;
     builder = parent;
     return code;
+  }
+
+  // A body's directive makes its simple parameters strict after they were parsed.
+  private void strictParameters(List<String> params) {
+    if (new HashSet<>(params).size() != params.size()) throw early("Duplicate parameter");
+    for (String p : params)
+      if (p.equals("arguments") || p.equals("eval") || strictReserved(p))
+        throw early("Restricted parameter");
+  }
+
+  private static boolean strictReserved(String id) {
+    return switch (id) {
+      case "yield",
+          "let",
+          "static",
+          "implements",
+          "interface",
+          "package",
+          "private",
+          "protected",
+          "public" ->
+          true;
+      default -> false;
+    };
+  }
+
+  // Likewise a function's own name, which was parsed in the enclosing context.
+  private void functionName(String id, Code code) {
+    if (id != null
+        && code.strict()
+        && (id.equals("eval") || id.equals("arguments") || strictReserved(id)))
+      throw early("Restricted function name");
   }
 
   void enter() {
@@ -1342,7 +1372,7 @@ public final class ScriptCompiler extends Lexer {
   }
 
   private boolean legacyDeclaration() {
-    return builder == legacyBody
+    return !strict()
         && token.equals("function")
         && probe(
             () -> {
@@ -1523,7 +1553,7 @@ public final class ScriptCompiler extends Lexer {
       emit(Op.RESULT, 0, value(Engine.UNDEFINED), 0, null);
     if (resourceStart(false)) throw early("Resource declaration outside a block or module");
     if (token.equals("with")) {
-      if (builder != legacyBody) throw early("Strict with statement");
+      if (strict()) throw early("Strict with statement");
       advance();
       need("(");
       int obj = sequence();
@@ -1648,7 +1678,7 @@ public final class ScriptCompiler extends Lexer {
       emit(Op.JUMP, 0, 0, 0, test);
       patch(body, mark());
       loopBody(step, done, labels, lexical ? scope.keySet() : Set.of());
-      if (firstRebind >= 0 && SPECIALIZE && !legacySyntax() && before == captureSites) {
+      if (firstRebind >= 0 && SPECIALIZE && strict() && before == captureSites) {
         // No closure or direct eval can observe the identity of this iteration's bindings.
         skipRebind(firstRebind);
         skipRebind(step);
@@ -1760,7 +1790,7 @@ public final class ScriptCompiler extends Lexer {
             param = "@catch";
           } else {
             if (!identifier(token)
-                || builder != legacyBody && (token.equals("arguments") || token.equals("eval")))
+                || strict() && (token.equals("arguments") || token.equals("eval")))
               throw early("Invalid catch parameter");
             param = name();
             TypeScriptSyntax.annotation(this);
@@ -1844,8 +1874,7 @@ public final class ScriptCompiler extends Lexer {
       if (token.equals("(") || token.equals("=")) throw early("Missing function name");
       String id = name();
       Code functionCode = function(generator, async, fnStart);
-      if (!functionCode.legacyForTests() && (id.equals("eval") || id.equals("arguments")))
-        throw early("Restricted function name");
+      functionName(id, functionCode);
       declare(id, new Binding(false, functionCode));
       return;
     }
@@ -1863,7 +1892,7 @@ public final class ScriptCompiler extends Lexer {
         if (Set.of("=", "--", "++").contains(token)) throw early("Invalid variable binding");
         String id = name();
         TypeScriptSyntax.annotation(this);
-        if (builder != legacyBody && (id.equals("eval") || id.equals("arguments")))
+        if (strict() && (id.equals("eval") || id.equals("arguments")))
           throw early("Restricted var binding");
         if (builder.exportingVars) export(id, id);
         builder.vars.add(id);
@@ -1946,6 +1975,7 @@ public final class ScriptCompiler extends Lexer {
     if (ts && token.equals("<")) TypeScriptSyntax.group(this);
     InstructionBuilder parent = builder;
     builder = new InstructionBuilder();
+    builder.strict = parent.strict || strictRegion > 0;
     builder.async = async;
     builder.arrow = true;
     builder.method = parent.method;
@@ -1975,6 +2005,7 @@ public final class ScriptCompiler extends Lexer {
       int result = expression(1);
       emit(Op.RETURN, 0, result, 0, null);
     }
+    if (builder.strict && !parent.strict && strictRegion == 0) strictParameters(params);
     if (builder.usesArguments) parent.usesArguments = true;
     Code code = finish(params).withSpan(new SourceSpan(file, arrowStart, lastEnd));
     builder = parent;
@@ -2159,7 +2190,7 @@ public final class ScriptCompiler extends Lexer {
     if (!token.isEmpty()
         && (Character.isDigit(token.charAt(0))
             || token.startsWith(".") && token.length() > 1 && Character.isDigit(token.charAt(1)))) {
-      String raw = advance().replace("_", "");
+      String raw = octal(advance().replace("_", ""));
       if (raw.endsWith("n")) return BigInt.parse(raw.substring(0, raw.length() - 1)).toString();
       if (raw.matches("0[xXbBoO].*")) return Engine.display(BigInt.parse(raw).doubleValue());
       return Engine.display(Double.parseDouble(raw));
@@ -2403,7 +2434,7 @@ public final class ScriptCompiler extends Lexer {
       if (colon && (gen || async)) throw early("Expected method parameters");
       if (colon) v = key.equals("__proto__") ? expression(1) : named(key);
       else if (token.equals("(")) {
-        Code method = function(gen, async, methodStart, true, false, true);
+        Code method = function(gen, async, methodStart, true, false);
         if (define == Op.GETTER && !method.params().isEmpty()
             || define == Op.SETTER
                 && (method.params().size() != 1 || method.params().getFirst().startsWith("...")))
@@ -2437,8 +2468,8 @@ public final class ScriptCompiler extends Lexer {
   private int numberValue() {
     String literal = advance();
     if (literal.length() > 1 && literal.charAt(0) == '0' && Character.isDigit(literal.charAt(1))) {
-      if (builder != legacyBody) throw early("Invalid leading zero");
-      if (literal.matches("[0-7]+")) literal = "0o" + literal;
+      if (strict()) throw early("Invalid leading zero");
+      literal = octal(literal);
     }
     if (literal.endsWith("n"))
       return value(BigInt.parse(literal.substring(0, literal.length() - 1)));
@@ -2510,7 +2541,7 @@ public final class ScriptCompiler extends Lexer {
         return value;
       }
       if (mark() == start + 1 && last.op() == Op.GET) {
-        if (builder != legacyBody) throw early("Cannot delete identifier");
+        if (strict()) throw early("Cannot delete identifier");
         builder.instructions.set(
             start, new Instruction(Op.DELETE, value, -1, 0, last.data(), last.offset()));
         return value;
@@ -2596,7 +2627,7 @@ public final class ScriptCompiler extends Lexer {
       if (ref.op() == Op.PROPERTY && ref.dest() == r)
         receiver = ref.right() > 0 ? ref.right() - 1 : ref.left();
     } else if (take("this"))
-      r = emit(Op.THIS, builder.alloc(), 0, 0, builder == legacyBody ? Boolean.TRUE : null);
+      r = emit(Op.THIS, builder.alloc(), 0, 0, strict() || builder.arrow ? null : Boolean.TRUE);
     else if (take("[")) r = arrayLiteral();
     else if (take("{")) r = objectLiteral();
     else if (token.equals("@")) r = decoratedClass(false);
@@ -2620,8 +2651,7 @@ public final class ScriptCompiler extends Lexer {
               ? null
               : token.equals("await") && !async && dependencies == null ? advance() : name();
       var code = function(gen, async, methodStart);
-      if (!code.legacyForTests() && ("eval".equals(id) || "arguments".equals(id)))
-        throw early("Restricted function name");
+      functionName(id, code);
       r = emit(Op.FUNCTION, builder.alloc(), 0, 0, id == null ? code : new NamedFunction(id, code));
     } else if (token.equals("typeof")
         || token.equals("void")
