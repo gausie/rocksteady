@@ -586,8 +586,17 @@ public final class Realm {
   /// that were calls made without a frame, `framedCalls` counts calls that ran in a frame, new or
   /// reused, `deoptimizations` counts failed type guards, `optimizedExits` counts handovers to
   /// baseline at an unsupported instruction, `moduleCodeHits` counts module loads that reused
-  /// compiled code instead of compiling, and `propertyCacheHits` counts property reads served by
-  /// inline caches.
+  /// compiled code instead of compiling, `propertyCacheHits` counts property reads served by inline
+  /// caches, `propertyCacheMisses` counts shaped lookups the site's cache could not answer, on a
+  /// first visit or after the site saw another shape, and `baselineCalls` counts framed calls that
+  /// found no optimized code.
+  ///
+  /// These count for the whole process, because compiled code is shared between realms:
+  /// `skippedBodies` and `tooLargeBodies` are functions left in baseline, the first without trying
+  /// because of their size and the second because the optimized method was too large;
+  /// `tooLargeSpeculations` counts specialized builds refused for size, which keep the generic
+  /// code; `optimizerBuilds` counts optimized builds; `optimizerNanos` and `baselineNanos` are the
+  /// time spent in each compiler.
   ///
   /// @return a snapshot of the counters since the realm was created, by name
   public Map<String, Long> diagnostics() {

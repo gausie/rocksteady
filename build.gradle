@@ -288,6 +288,18 @@ tasks.register('compareEngines', JavaExec) {
     systemProperty 'forks', providers.gradleProperty('forks').getOrElse('3')
 }
 
+// Octane and three real libraries on Rocksteady, Rhino and Nashorn: cold and warm times per
+// program, plus Rocksteady's compiler counters. Sources are downloaded at the pins in
+// src/test/compare/scripts/sources.txt into build/compare-scripts; see ScriptComparison.
+tasks.register('compareScripts', JavaExec) {
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'ie.gaus.rocksteady.ScriptComparison'
+    systemProperty 'forks', providers.gradleProperty('forks').getOrElse('3')
+    systemProperty 'programs', providers.gradleProperty('programs').getOrElse('')
+    systemProperty 'engines', providers.gradleProperty('engines').getOrElse('')
+    systemProperty 'timeout', providers.gradleProperty('timeout').getOrElse('300')
+}
+
 // Rocksteady-only micro rows for call shapes and built-in shortcuts; see MicroBench.
 tasks.register('microBench', JavaExec) {
     classpath = sourceSets.test.runtimeClasspath

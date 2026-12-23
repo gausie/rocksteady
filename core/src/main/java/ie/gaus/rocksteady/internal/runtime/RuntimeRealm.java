@@ -99,6 +99,10 @@ public final class RuntimeRealm {
   // path without one, whichever tier provided it.
   private long framedCalls;
   long optimizedRuns, deoptimizations, exits, framelessCalls;
+  // Framed calls that found no optimized code, so ran baseline from their first instruction.
+  private long baselineCalls;
+  // Shaped lookups an inline cache could not answer. Only counted where the cache is refilled.
+  public long cacheMisses;
 
   public long propertyCacheHits() {
     check();
@@ -115,6 +119,14 @@ public final class RuntimeRealm {
     counters.put("optimizedExits", exits);
     counters.put("moduleCodeHits", scripts.moduleCodeHits());
     counters.put("propertyCacheHits", cacheHits);
+    counters.put("propertyCacheMisses", cacheMisses);
+    counters.put("baselineCalls", baselineCalls);
+    counters.put("skippedBodies", CompiledBody.skippedBodies.get());
+    counters.put("tooLargeBodies", CompiledBody.tooLargeBodies.get());
+    counters.put("tooLargeSpeculations", CompiledBody.tooLargeSpeculations.get());
+    counters.put("optimizerBuilds", CompiledBody.optimizerBuilds.get());
+    counters.put("optimizerNanos", CompiledBody.optimizerNanos.get());
+    counters.put("baselineNanos", CompiledBody.baselineNanos.get());
     return Collections.unmodifiableMap(counters);
   }
 
@@ -2017,6 +2029,8 @@ public final class RuntimeRealm {
   private Frame prepare(Frame result, Closure c) {
     framedCalls++;
     result.opt = optimized(c.code, result.regs);
+    // Outside BASELINE only bodies the optimizer gave up on, which are slow anyway.
+    if (result.opt == null) baselineCalls++;
     if (c.code.arrow()) {
       result.receiver = c.lexicalThis;
       result.newTarget = c.lexicalTarget;

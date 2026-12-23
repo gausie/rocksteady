@@ -214,7 +214,10 @@ public final class PropertyCache {
       Hit hit = last;
       boolean known = hit != null && hit.shape == shape && hit.key.equals(key);
       int slot = known ? hit.slot : shape.index(key);
-      if (!known) last = new Hit(shape, key, slot);
+      if (!known) {
+        last = new Hit(shape, key, slot);
+        realm.cacheMisses++;
+      }
       if (slot < 0 || !plain(map.slots[slot])) return false;
       if (known) realm.cacheHits++;
       if (!realm.payAt(f, pc)) return false;
@@ -237,6 +240,7 @@ public final class PropertyCache {
           } else {
             slot = shape.index(key);
             last = new Hit(shape, key, slot);
+            realm.cacheMisses++;
           }
           if (slot >= 0 && plain(map.slots[slot])) {
             realm.next(f);
@@ -320,7 +324,10 @@ public final class PropertyCache {
         Hit hit = last;
         known = hit != null && hit.shape == shape && hit.key.equals(key);
         int slot = known ? hit.slot : shape.index(key);
-        if (!known) last = new Hit(shape, key, slot);
+        if (!known) {
+          last = new Hit(shape, key, slot);
+          realm.cacheMisses++;
+        }
         if (slot >= 0) {
           Object value = map.slots[slot];
           if (!plain(value)) return RuntimeRealm.DECLINED;
@@ -411,6 +418,7 @@ public final class PropertyCache {
           } else {
             slot = shape.index(key);
             last = new Hit(shape, key, slot);
+            realm.cacheMisses++;
           }
           Object value;
           if (slot >= 0 && plain(value = map.slots[slot])) {

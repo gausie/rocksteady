@@ -3,6 +3,7 @@ package ie.gaus.rocksteady.internal.bytecode;
 import ie.gaus.rocksteady.internal.compiler.Instructions.Code;
 import ie.gaus.rocksteady.internal.compiler.Instructions.Op;
 import java.util.BitSet;
+import java.util.concurrent.atomic.AtomicLong;
 
 /** JVM methods shared by all activations of one code body, including runs in other realms. */
 public final class CompiledBody {
@@ -169,16 +170,34 @@ public final class CompiledBody {
     return sites;
   }
 
+  // Process-wide counts for Realm.diagnostics(), since a body and its code serve every realm. They
+  // only move when something is compiled.
+  public static final AtomicLong skippedBodies = new AtomicLong(),
+      tooLargeBodies = new AtomicLong(),
+      tooLargeSpeculations = new AtomicLong(),
+      optimizerBuilds = new AtomicLong(),
+      optimizerNanos = new AtomicLong(),
+      baselineNanos = new AtomicLong();
+
   private OptimizedCode build(Code code, long params, BitSet sites) {
     if (!TierPolicy.optimizable(code)) {
       unoptimizable = true;
+      skippedBodies.incrementAndGet();
       return null;
     }
+    long start = System.nanoTime();
     try {
-      return OptimizedCode.compile(code, params, sites);
+      var built = OptimizedCode.compile(code, params, sites);
+      optimizerBuilds.incrementAndGet();
+      return built;
     } catch (OptimizingCompiler.TooLarge e) {
-      if (params == 0 && sites.isEmpty()) unoptimizable = true;
+      if (params == 0 && sites.isEmpty()) {
+        unoptimizable = true;
+        tooLargeBodies.incrementAndGet();
+      } else tooLargeSpeculations.incrementAndGet();
       return null;
+    } finally {
+      optimizerNanos.addAndGet(System.nanoTime() - start);
     }
   }
 
@@ -195,7 +214,11 @@ public final class CompiledBody {
     var ready = methods.baseline;
     if (ready != null) return ready;
     synchronized (methods) {
-      if (methods.baseline == null) methods.baseline = new BaselineCompiler(code);
+      if (methods.baseline == null) {
+        long start = System.nanoTime();
+        methods.baseline = new BaselineCompiler(code);
+        baselineNanos.addAndGet(System.nanoTime() - start);
+      }
       return methods.baseline;
     }
   }

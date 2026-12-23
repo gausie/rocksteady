@@ -1,0 +1,37 @@
+# Sources for compareScripts (see ScriptComparison). They are downloaded into build/compare-scripts
+# at these pins and checked against the SHA-256 before use. Never commit them.
+# Columns: local name, SHA-256, URL.
+#
+# Octane 2.0 at chromium/octane@570ad1ccfe86e3eecba0636c8f932ac08edec517. The suite is BSD-3-Clause
+# (LICENSE in that repo). Some programs keep their own licence: crypto (Tom Wu, BSD-style),
+# raytrace (MIT-style), box2d (zlib), mandreel (BSD-style), gbemu (GPL-2.0), pdfjs (GPL-2.0+),
+# typescript (Apache-2.0). All allow downloading and running them unmodified, which is all we do.
+octane/base.js 216612c2e7096a02b3e52b57e9cf9351bbaf180d60938d5c60b85fd756232733 https://raw.githubusercontent.com/chromium/octane/570ad1ccfe86e3eecba0636c8f932ac08edec517/base.js
+octane/richards.js 1246a64a24b931158bf01c24640343259fa74b0226e73bad630bd1f686aa0fa7 https://raw.githubusercontent.com/chromium/octane/570ad1ccfe86e3eecba0636c8f932ac08edec517/richards.js
+octane/deltablue.js 6c4784e82f3e8f5c18306d289653d08b17b38838f1bac16b38611d7318fa5a36 https://raw.githubusercontent.com/chromium/octane/570ad1ccfe86e3eecba0636c8f932ac08edec517/deltablue.js
+octane/raytrace.js 64b8ff90969966dd69659100e28754976dfc3e9a4f8ee55b9232f974c66ed08c https://raw.githubusercontent.com/chromium/octane/570ad1ccfe86e3eecba0636c8f932ac08edec517/raytrace.js
+octane/navier-stokes.js 27926de809451c60b0c49a4185c08f97081310d0db166a30c1d202fb656556a2 https://raw.githubusercontent.com/chromium/octane/570ad1ccfe86e3eecba0636c8f932ac08edec517/navier-stokes.js
+octane/crypto.js b01b6b3fe534327fdef05131162927bc5508f100a3208e185d0c5a4efb200a39 https://raw.githubusercontent.com/chromium/octane/570ad1ccfe86e3eecba0636c8f932ac08edec517/crypto.js
+octane/splay.js f9a6a60d8f205908f5542ad1180abc1902dcdab3dcb4278017c5ce179ee123f7 https://raw.githubusercontent.com/chromium/octane/570ad1ccfe86e3eecba0636c8f932ac08edec517/splay.js
+octane/earley-boyer.js 8dd28a505f7e705642f86816232b012fd3c770ec8afc9f719ce89ce772dab347 https://raw.githubusercontent.com/chromium/octane/570ad1ccfe86e3eecba0636c8f932ac08edec517/earley-boyer.js
+octane/regexp.js a292d6047900c5296ea9e2628453832cc3bfe397e49fddade8aff7b5876c8263 https://raw.githubusercontent.com/chromium/octane/570ad1ccfe86e3eecba0636c8f932ac08edec517/regexp.js
+octane/box2d.js 83b10c280f004e7b156a9e04d09ce4109892ea92788f7c6c963f7fadf29c7bd4 https://raw.githubusercontent.com/chromium/octane/570ad1ccfe86e3eecba0636c8f932ac08edec517/box2d.js
+octane/code-load.js 32fd38d49bb8794b40e947c70c0c51276bfc2588833a8451a25b1b2bfccad96c https://raw.githubusercontent.com/chromium/octane/570ad1ccfe86e3eecba0636c8f932ac08edec517/code-load.js
+octane/gbemu-part1.js 67ae8c639b7acc5ebbcf0995c8b68821251a629f72c604e74cae8526c8e85965 https://raw.githubusercontent.com/chromium/octane/570ad1ccfe86e3eecba0636c8f932ac08edec517/gbemu-part1.js
+octane/gbemu-part2.js acd923e085cf70fce8a15b1420d1fa489bd8315e4a8c066775aeaa7104e609d3 https://raw.githubusercontent.com/chromium/octane/570ad1ccfe86e3eecba0636c8f932ac08edec517/gbemu-part2.js
+octane/pdfjs.js ced89e66a178a4b63a69ea33fc6f47d405bf9bd379817be25f060a4b2dcce351 https://raw.githubusercontent.com/chromium/octane/570ad1ccfe86e3eecba0636c8f932ac08edec517/pdfjs.js
+octane/mandreel.js fc4a9516e8899bb33df63a69db30797959a138d33233e9fb1ccc57cb91dcd164 https://raw.githubusercontent.com/chromium/octane/570ad1ccfe86e3eecba0636c8f932ac08edec517/mandreel.js
+octane/zlib.js d8c4bca32e84b38f573d3ee50a38b194afc9fb4e2f79754d952524bff01a898c https://raw.githubusercontent.com/chromium/octane/570ad1ccfe86e3eecba0636c8f932ac08edec517/zlib.js
+octane/zlib-data.js b8d093321289574f36116e933e2b3b211bb98df9fe3e761ffb1be550d0e82aed https://raw.githubusercontent.com/chromium/octane/570ad1ccfe86e3eecba0636c8f932ac08edec517/zlib-data.js
+octane/typescript.js fbc5ec16d9c60b1bdcca7e7b9f66fba2fe46c0e04da64088203052e47922ff21 https://raw.githubusercontent.com/chromium/octane/570ad1ccfe86e3eecba0636c8f932ac08edec517/typescript.js
+octane/typescript-input.js e23d2fe7b3df9dc069c720ab3fb112006c235d0eb416556ecde7c3a2766a0396 https://raw.githubusercontent.com/chromium/octane/570ad1ccfe86e3eecba0636c8f932ac08edec517/typescript-input.js
+octane/typescript-compiler.js 9e99fe0ddfe48a2462eca622ade1e1ddd13bf49f8e461a6c53463bbbc1d5363a https://raw.githubusercontent.com/chromium/octane/570ad1ccfe86e3eecba0636c8f932ac08edec517/typescript-compiler.js
+#
+# Acorn 5.7.4, MIT. Its dist build is ES5.
+acorn-5.7.4.js f48029128fb190e51dcde6062c1519c4b0f5947b7bec4138510a3d95ae054180 https://cdn.jsdelivr.net/npm/acorn@5.7.4/dist/acorn.js
+# Esprima 4.0.1, BSD-2-Clause. Its dist build is ES5.
+esprima-4.0.1.js 6c36c0e60387f5398f98f68ac76ae832688b32fa9162eae4cc9b6b2cad5f554e https://cdn.jsdelivr.net/npm/esprima@4.0.1/dist/esprima.js
+# marked 0.8.2, MIT. Its lib build is ES5.
+marked-0.8.2.js 5a3dc4affce46544e13c8bd7b5f9ed96380ee8ac044a64b06eb13506bbfdc707 https://cdn.jsdelivr.net/npm/marked@0.8.2/lib/marked.js
+# CommonMark spec 0.30, CC BY-SA 4.0. Only used as marked's input document.
+commonmark-spec-0.30.txt b74aec17b162406c847fe0849aaee880c9bbba241e50e09ecb6664f13ce8a7a6 https://raw.githubusercontent.com/commonmark/commonmark-spec/0.30/spec.txt
