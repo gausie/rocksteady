@@ -170,7 +170,7 @@ public class Suite {
         meta.get("includes") instanceof List<?> deps && deps.contains("atomicsHelper.js")
             || source.contains("$262.agent");
     try (Agents agents = agentTest ? new Agents(execution) : null) {
-      realm.runtime.namespaceWithAgent(
+      realm.runtime.hostBridge.namespaceWithAgent(
           "$262",
           Map.of(
               "evalScript",
@@ -188,7 +188,7 @@ public class Suite {
                 return BinaryData.detach(a[0]);
               }),
           agents == null ? null : agents.install(realm));
-      realm.runtime.export(
+      realm.runtime.hostBridge.export(
           "print",
           a -> {
             if (a.length > 0 && a[0] instanceof String msg && msg.startsWith("Test262:AsyncTest"))
@@ -270,7 +270,8 @@ public class Suite {
             };
         if (profile != null) realm.runtime.legacyDynamicForTests = profile::dynamicFunction;
         if (module) realm.runModule(file.toString(), resolver);
-        else realm.runtime.run(script.code, script.dynamicImport, file.toString(), resolver);
+        else
+          realm.runtime.scripts.run(script.code, script.dynamicImport, file.toString(), resolver);
 
         if (async) {
           if (agents == null) realm.drainJobs();

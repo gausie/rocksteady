@@ -228,9 +228,9 @@ public final class Realm {
             builder.execution,
             builder.modules,
             builder.reuseModules);
-    if (builder.moduleCache != null) runtime.shareModuleCode(builder.moduleCache.store);
-    if (builder.commonJS) runtime.enableCommonJS();
-    runtime.unhandledRejection = builder.unhandledRejection;
+    if (builder.moduleCache != null) runtime.scripts.shareModuleCode(builder.moduleCache.store);
+    if (builder.commonJS) runtime.scripts.enableCommonJS();
+    runtime.jobQueue.unhandledRejection = builder.unhandledRejection;
     if (builder.captureStack) runtime.enableStack();
     runtime.interrupted = builder.interrupted;
   }
@@ -251,12 +251,13 @@ public final class Realm {
   /// @return the script's completion value: the value of its last expression statement
   /// @throws JsException if the script throws
   public Object run(CompiledScript script) {
-    if (script.id == null && runtime.configuredModules == null) return runtime.run(script.code);
-    return runtime.run(
+    if (script.id == null && runtime.configuredModules == null)
+      return runtime.scripts.run(script.code);
+    return runtime.scripts.run(
         script.code,
         script.dynamicImport,
         script.id == null ? "<script>" : script.id,
-        runtime.modules());
+        runtime.scripts.modules());
   }
 
   /// Compiles and runs one command, as in a REPL.
@@ -270,7 +271,8 @@ public final class Realm {
   /// @return the command's completion value
   /// @throws JsException if compilation or evaluation fails
   public Object runCommand(String source, String id) {
-    return runtime.evaluateCommand(Objects.requireNonNull(source), Objects.requireNonNull(id));
+    return runtime.scripts.evaluateCommand(
+        Objects.requireNonNull(source), Objects.requireNonNull(id));
   }
 
   /// Loads and evaluates an ES module through the resolver set with [Builder#modules].
@@ -281,7 +283,7 @@ public final class Realm {
   /// @return the module's exports, by name, as they were when evaluation finished
   /// @throws JsException if resolution, linking or evaluation fails
   public Map<String, Object> runModule(String id) {
-    return runtime.runModule(id, runtime.modules());
+    return runtime.scripts.runModule(id, runtime.scripts.modules());
   }
 
   /// Loads and evaluates an ES module in a new module graph, resolving it and its imports with
@@ -300,7 +302,7 @@ public final class Realm {
   /// @return the module's exports, by name, as they were when evaluation finished
   /// @throws JsException if resolution, linking or evaluation fails
   public Map<String, Object> runModule(String id, ModuleResolver resolver) {
-    return runtime.runModule(id, resolver);
+    return runtime.scripts.runModule(id, resolver);
   }
 
   /// Links and evaluates an already compiled module in a new module graph.
@@ -311,13 +313,13 @@ public final class Realm {
   /// @return the module's exports, by name, as they were when evaluation finished
   /// @throws JsException if resolution, linking or evaluation fails
   public Map<String, Object> runModule(String id, CompiledModule module, ModuleResolver resolver) {
-    return runtime.runModule(id, module.code, resolver);
+    return runtime.scripts.runModule(id, module.code, resolver);
   }
 
   /// Forgets modules kept by [Builder#reuseModules()] and the CommonJS `require` cache, so the next
   /// load evaluates every module again. Objects already handed out are unaffected.
   public void clearModules() {
-    runtime.clearModules();
+    runtime.scripts.clearModules();
   }
 
   /// Loads a CommonJS module as the main module, like `node entry`.
@@ -328,8 +330,8 @@ public final class Realm {
   /// @throws JsException if resolution or evaluation fails
   public CommonJSModule requireMain(String id) {
     runtime.check();
-    if (runtime.commonJS == null) throw new IllegalStateException("CommonJS is disabled");
-    var loader = runtime.commonJS;
+    if (runtime.scripts.commonJS == null) throw new IllegalStateException("CommonJS is disabled");
+    var loader = runtime.scripts.commonJS;
     return runtime.boundary(() -> loader.load(id));
   }
 
@@ -395,7 +397,7 @@ public final class Realm {
     /// @throws JsException of kind `TYPE_ERROR` if the entry point is not a function, or any error
     ///   the function throws
     public Object call(Object... args) {
-      return runtime.boundary(() -> runtime.invokeExport(target, receiver, name, args));
+      return runtime.boundary(() -> runtime.hostBridge.invokeExport(target, receiver, name, args));
     }
   }
 
@@ -425,7 +427,7 @@ public final class Realm {
   ///   error the function throws
   public Object callExport(CommonJSModule module, String name, Object... args) {
     Objects.requireNonNull(name);
-    return runtime.callExport(module.exports(), name, args);
+    return runtime.hostBridge.callExport(module.exports(), name, args);
   }
 
   /// Calls a function with one argument. Equivalent to [#call(Object, Object...)], without
@@ -470,7 +472,7 @@ public final class Realm {
   /// @param function a function from this realm
   /// @return an operator that calls the function
   public DoubleUnaryOperator bindUnary(Object function) {
-    return runtime.bindUnary(function);
+    return runtime.hostBridge.bindUnary(function);
   }
 
   /// Wraps a two-argument JavaScript function as a Java [DoubleBinaryOperator]. See [#bindUnary].
@@ -478,7 +480,7 @@ public final class Realm {
   /// @param function a function from this realm
   /// @return an operator that calls the function
   public DoubleBinaryOperator bindBinary(Object function) {
-    return runtime.bindBinary(function);
+    return runtime.hostBridge.bindBinary(function);
   }
 
   /// Runs queued promise reactions until none are left. Also runs `FinalizationRegistry` callbacks
@@ -488,7 +490,7 @@ public final class Realm {
   /// @throws IllegalStateException if called from inside a running script, such as from a callback
   /// @throws JsException if a reaction is cancelled or aborted
   public void drainJobs() {
-    runtime.drainJobs();
+    runtime.jobQueue.drainJobs();
   }
 
   /// Runs queued jobs like [#drainJobs()], then unwraps `result` if it is a promise.
@@ -507,7 +509,7 @@ public final class Realm {
   /// @throws IllegalStateException if the promise is still pending after the queue is empty. It can
   ///   be awaited again later.
   public Object await(Object result) {
-    return runtime.await(result);
+    return runtime.jobQueue.await(result);
   }
 
   /// Tells whether [#await] can unwrap a value without finding it pending. Runs no jobs.
@@ -515,7 +517,7 @@ public final class Realm {
   /// @param value a value returned by this realm
   /// @return `false` for a promise that is neither fulfilled nor rejected yet, otherwise `true`
   public boolean isSettled(Object value) {
-    return runtime.isSettled(value);
+    return runtime.jobQueue.isSettled(value);
   }
 
   /// Defines a global function implemented in Java. Scripts cannot reassign or delete it.
@@ -528,7 +530,7 @@ public final class Realm {
   /// @return this realm
   /// @throws IllegalArgumentException if the global is already defined
   public Realm function(String name, NativeModule.Function body) {
-    runtime.installGlobals(NativeModule.builder().function(name, body).build());
+    runtime.hostBridge.installGlobals(NativeModule.builder().function(name, body).build());
     return this;
   }
 
@@ -542,7 +544,7 @@ public final class Realm {
   /// @return this realm
   /// @throws IllegalArgumentException if the global is already defined
   public Realm numericFunction(String name, DoubleUnaryOperator body) {
-    runtime.numericFunction(name, body);
+    runtime.hostBridge.numericFunction(name, body);
     return this;
   }
 
@@ -553,7 +555,7 @@ public final class Realm {
   /// @throws IllegalArgumentException if any member's name is already a global; then none are
   ///   defined
   public Realm nativeGlobals(NativeModule module) {
-    runtime.installGlobals(Objects.requireNonNull(module));
+    runtime.hostBridge.installGlobals(Objects.requireNonNull(module));
     return this;
   }
 
@@ -565,7 +567,7 @@ public final class Realm {
   /// @return this realm
   /// @throws IllegalArgumentException if the global is already defined
   public Realm nativeGlobal(String name, NativeModule module) {
-    runtime.nativeGlobal(name, module);
+    runtime.hostBridge.nativeGlobal(name, module);
     return this;
   }
 
@@ -574,7 +576,7 @@ public final class Realm {
   ///
   /// @return the realm's native context
   public NativeContext nativeContext() {
-    return runtime.nativeBindings().context();
+    return runtime.hostBridge.nativeBindings().context();
   }
 
   /// Returns engine counters, for diagnostics and tests of an embedding. The keys and their meaning

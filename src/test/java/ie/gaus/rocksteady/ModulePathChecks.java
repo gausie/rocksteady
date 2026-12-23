@@ -191,7 +191,7 @@ final class ModulePathChecks {
                     .build())
             .build();
     var script = Files.writeString(root.resolve("plain.ts"), "const value: number = 42; value;");
-    eq(42d, allow.runtime.run(script));
+    eq(42d, allow.runtime.scripts.run(script));
     eq(List.of(script.toString()), decisions);
     decisions.clear();
     var entry =
@@ -199,7 +199,7 @@ final class ModulePathChecks {
     var dep = Files.writeString(root.resolve("component.js"), "export const x=42;");
     var events = new ArrayList<Object>();
     allow.function("record", (context, args) -> events.add(args.get(0)));
-    eq(Engine.UNDEFINED, allow.runtime.run(entry));
+    eq(Engine.UNDEFINED, allow.runtime.scripts.run(entry));
     eq(List.of(42d), events);
     eq(List.of(entry.toString(), dep.toString()), decisions);
 
@@ -231,7 +231,7 @@ final class ModulePathChecks {
         "ResolutionError",
         () -> {
           try {
-            realm.runtime.run(path);
+            realm.runtime.scripts.run(path);
           } catch (IOException e) {
             throw new AssertionError("Read file before authorization", e);
           }

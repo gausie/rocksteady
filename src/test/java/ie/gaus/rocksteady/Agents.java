@@ -97,7 +97,7 @@ final class Agents implements AutoCloseable {
           check();
           return reports.poll();
         });
-    r.runtime.export(
+    r.runtime.hostBridge.export(
         "setTimeout",
         a -> {
           timers.add(
@@ -162,7 +162,7 @@ final class Agents implements AutoCloseable {
               leaving = true;
               return UNDEFINED;
             });
-        realm.runtime.namespaceWithAgent("$262", Map.of(), agent);
+        realm.runtime.hostBridge.namespaceWithAgent("$262", Map.of(), agent);
         realm.run(Engine.compile(source));
         while (!leaving && !closed) {
           check();

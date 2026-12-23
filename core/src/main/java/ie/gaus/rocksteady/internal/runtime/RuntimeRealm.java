@@ -3,7 +3,6 @@ package ie.gaus.rocksteady.internal.runtime;
 import static ie.gaus.rocksteady.Engine.UNDEFINED;
 import static ie.gaus.rocksteady.Engine.display;
 import static ie.gaus.rocksteady.internal.runtime.Values.EMPTY;
-import static ie.gaus.rocksteady.internal.runtime.Values.HTML_DDA;
 import static ie.gaus.rocksteady.internal.runtime.Values.NO_ARGUMENTS;
 import static ie.gaus.rocksteady.internal.runtime.Values.arg;
 import static ie.gaus.rocksteady.internal.runtime.Values.integer;
@@ -46,7 +45,6 @@ import ie.gaus.rocksteady.internal.builtins.StringPadding;
 import ie.gaus.rocksteady.internal.builtins.SymbolBuiltins;
 import ie.gaus.rocksteady.internal.builtins.WeakRefBuiltins;
 import ie.gaus.rocksteady.internal.bytecode.CompiledBody;
-import ie.gaus.rocksteady.internal.bytecode.DiskCodeCache;
 import ie.gaus.rocksteady.internal.bytecode.HostNumbers;
 import ie.gaus.rocksteady.internal.bytecode.OptimizedCode;
 import ie.gaus.rocksteady.internal.bytecode.TierPolicy;
@@ -57,18 +55,12 @@ import ie.gaus.rocksteady.internal.compiler.Instructions.Instruction;
 import ie.gaus.rocksteady.internal.compiler.Instructions.Op;
 import ie.gaus.rocksteady.internal.compiler.ScriptCompiler;
 import ie.gaus.rocksteady.internal.compiler.ScriptCompiler.ClassBody;
-import ie.gaus.rocksteady.internal.compiler.ScriptCompiler.ModuleCode;
 import ie.gaus.rocksteady.internal.compiler.ScriptCompiler.NamedFunction;
 import ie.gaus.rocksteady.internal.compiler.ScriptCompiler.PrivateName;
 import ie.gaus.rocksteady.internal.compiler.ScriptCompiler.Template;
-import ie.gaus.rocksteady.internal.modules.CommonJS;
-import ie.gaus.rocksteady.internal.modules.ModuleAccess;
-import ie.gaus.rocksteady.internal.modules.ModuleCodeCache;
 import ie.gaus.rocksteady.internal.modules.ModuleGraph;
 import ie.gaus.rocksteady.internal.modules.ModuleInstance;
-import ie.gaus.rocksteady.internal.modules.ModuleLoader;
 import ie.gaus.rocksteady.internal.modules.ModuleNamespace;
-import ie.gaus.rocksteady.internal.modules.ModulePaths;
 import ie.gaus.rocksteady.internal.objects.ArgumentsObject;
 import ie.gaus.rocksteady.internal.objects.ArrayMap;
 import ie.gaus.rocksteady.internal.objects.CachePolicy;
@@ -94,8 +86,6 @@ import ie.gaus.rocksteady.internal.runtime.Functions.NativeBody;
 import ie.gaus.rocksteady.internal.runtime.Functions.NumericUnary;
 import ie.gaus.rocksteady.internal.runtime.Functions.TargetConstructor;
 import ie.gaus.rocksteady.internal.runtime.Values.SmallIntegers;
-import ie.gaus.rocksteady.nativeapi.NativeModule;
-import java.io.IOException;
 import java.math.BigInteger;
 import java.nio.file.*;
 import java.util.*;
@@ -123,7 +113,7 @@ public final class RuntimeRealm {
     counters.put("framedCalls", framedCalls);
     counters.put("deoptimizations", deoptimizations);
     counters.put("optimizedExits", exits);
-    counters.put("moduleCodeHits", moduleCodeHits());
+    counters.put("moduleCodeHits", scripts.moduleCodeHits());
     counters.put("propertyCacheHits", cacheHits);
     return Collections.unmodifiableMap(counters);
   }
@@ -324,57 +314,6 @@ public final class RuntimeRealm {
   public final JsObject promisePrototype = new JsObject(this, objectPrototype);
   public Builtin promiseConstructor;
 
-  public Consumer<Object> unhandledRejection;
-  private Set<Promise> unhandled;
-
-  public Object await(Object result) {
-    check();
-    var value = importValue(result);
-    var promise = value instanceof Promise p ? p : null;
-    checkpoint(promise);
-    if (promise == null) return value;
-    if (!promise.settled) throw new IllegalStateException("Promise is still pending");
-    if (promise.rejected)
-      throw GuestException.guest(promise.result).capture(errorStack(promise.result));
-    return promise.result;
-  }
-
-  public boolean isSettled(Object value) {
-    check();
-    return !(importValue(value) instanceof Promise promise) || promise.settled;
-  }
-
-  /** Runs a complete FIFO microtask checkpoint on the owning thread. */
-  public void drainJobs() {
-    checkpoint(null);
-  }
-
-  private void checkpoint(Promise awaited) {
-    check();
-    if (nesting != 0) throw new IllegalStateException("Checkpoint during evaluation");
-    boundary(
-        () -> {
-          if (finalizers != null) finalizers.enqueue(this, jobs);
-          do {
-            while (!jobs.isEmpty()) {
-              tick();
-              jobs.removeFirst().run();
-            }
-          } while (binary != null && binary.pollWaiters());
-          if (keptTargets != null) keptTargets.clear();
-          if (nativeBindings != null) nativeBindings.trimWrappers();
-          if (unhandled != null) {
-            // Detach before calling the host. Any new rejections belong to the next checkpoint.
-            var pending = unhandled;
-            unhandled = null;
-            for (Promise p : pending) {
-              if (p != awaited) unhandledRejection.accept(p.result);
-            }
-          }
-          return UNDEFINED;
-        });
-  }
-
   public final class Promise extends JsObject {
     final List<Runnable> reactions = new ArrayList<>();
     public boolean settled, rejected, locked;
@@ -386,7 +325,7 @@ public final class RuntimeRealm {
     }
 
     public void observe(Runnable action) {
-      if (rejected && unhandled != null) unhandled.remove(this);
+      if (rejected && jobQueue.unhandled != null) jobQueue.unhandled.remove(this);
       if (settled) jobs.addLast(action);
       else reactions.add(action);
     }
@@ -396,9 +335,9 @@ public final class RuntimeRealm {
       settled = true;
       result = value;
       rejected = failed;
-      if (failed && unhandledRejection != null && reactions.isEmpty()) {
-        if (unhandled == null) unhandled = new LinkedHashSet<>();
-        unhandled.add(this);
+      if (failed && jobQueue.unhandledRejection != null && reactions.isEmpty()) {
+        if (jobQueue.unhandled == null) jobQueue.unhandled = new LinkedHashSet<>();
+        jobQueue.unhandled.add(this);
       }
       jobs.addAll(reactions);
       reactions.clear();
@@ -1205,7 +1144,7 @@ public final class RuntimeRealm {
   }
 
   public int bufferLimit = BinaryData.MAX;
-  private BinaryData binary;
+  BinaryData binary;
   public long blockDeadline;
 
   public JsObject sharedBuffer(BinaryData.Shared memory) {
@@ -1223,66 +1162,10 @@ public final class RuntimeRealm {
   private boolean retired;
 
   public final ModuleResolver configuredModules;
-  private final boolean reuseModules;
-  private ModuleGraph instances;
-
-  private ModuleGraph graph(ModuleResolver resolver) {
-    if (!reuseModules || resolver != configuredModules) return new ModuleGraph(this, resolver);
-    if (instances == null) instances = new ModuleGraph(this, resolver, true);
-    return instances;
-  }
-
-  public void clearModules() {
-    check();
-    instances = null;
-    if (commonJS != null) enableCommonJS();
-  }
-
-  public CommonJS commonJS;
-
-  public void enableCommonJS() {
-    var resolver = modules();
-    commonJS =
-        new CommonJS(this, reuseModules ? graph(resolver) : new ModuleGraph(this, resolver, true));
-  }
-
-  public void executeCommonJS(
-      Code code,
-      Origin origin,
-      JsObject exports,
-      Builtin require,
-      JsObject module,
-      String directory) {
-    var env = new Environment(globals);
-    env.cells.put("@origin", new BindingCell(true, origin));
-    invokeCallback(
-        new Closure(this, code, env), exports, exports, require, module, origin.id, directory);
-  }
-
-  public Object callExport(Object exports, String name, Object[] arguments) {
-    return boundary(
-        () -> {
-          var object = requireObject(importValue(exports));
-          boolean member = object.owns(name);
-          boolean direct = !member && name.equals("default") && typeOf(object).equals("function");
-          Object target = member ? read(object, name) : direct ? object : UNDEFINED;
-          return invokeExport(target, direct ? UNDEFINED : object, name, arguments);
-        });
-  }
-
-  public Object invokeExport(Object target, Object receiver, String name, Object[] arguments) {
-    if (!typeOf(target).equals("function"))
-      throw new GuestException("TypeError", "Expected callable export " + name);
-    Object[] args = new Object[arguments.length];
-    for (int i = 0; i < args.length; i++) args[i] = importValue(arguments[i]);
-    if (target instanceof HostFunction host && !(target instanceof JsObject))
-      return invokeHost(host, args);
-    return invokeCallback(target, receiver, args);
-  }
-
-  public ModuleResolver modules() {
-    return configuredModules == null ? id -> null : configuredModules;
-  }
+  // Cold work for the host, kept apart so this class holds what guest code runs.
+  public final ScriptRunner scripts;
+  public final HostBridge hostBridge = new HostBridge(this);
+  public final JobQueue jobQueue = new JobQueue(this);
 
   public RuntimeRealm() {
     this(Limits.DEFAULT_BUDGET);
@@ -1301,7 +1184,7 @@ public final class RuntimeRealm {
   }
 
   // WeakRef targets are kept alive through the current job checkpoint.
-  private FinalizationRegistry finalizers;
+  FinalizationRegistry finalizers;
 
   private FinalizationRegistry finalizers() {
     if (finalizers == null) finalizers = new FinalizationRegistry(this);
@@ -1333,7 +1216,7 @@ public final class RuntimeRealm {
       boolean reuseModules) {
     this.configuredModules =
         reuseModules && configuredModules == null ? id -> null : configuredModules;
-    this.reuseModules = reuseModules;
+    this.scripts = new ScriptRunner(this, reuseModules);
     this.execution = Objects.requireNonNull(execution);
     if (budget < 1 || cleanupSteps < 0 || cleanupSteps >= budget)
       throw new IllegalArgumentException("Expected 0 <= cleanupSteps < budget");
@@ -1422,49 +1305,12 @@ public final class RuntimeRealm {
 
   // Lightweight host callbacks have no object owner. Only explicitly exported callbacks
   // can return through the public value API, including as arguments of a native function.
-  private IdentityHashMap<HostFunction, Boolean> exportedCallbacks;
-
-  private void checkCallback(HostFunction callback) {
-    if (callback instanceof JsObject object && object.owner != this)
-      throw new IllegalArgumentException("Foreign callback");
-  }
-
-  private void registerCallback(HostFunction callback) {
-    if (exportedCallbacks == null) exportedCallbacks = new IdentityHashMap<>(2);
-    exportedCallbacks.put(callback, Boolean.TRUE);
-  }
+  IdentityHashMap<HostFunction, Boolean> exportedCallbacks;
 
   private boolean exportedCallback(Object value) {
     return value instanceof HostFunction
         && exportedCallbacks != null
         && exportedCallbacks.containsKey(value);
-  }
-
-  public void export(String name, HostFunction host) {
-    checkCallback(host);
-    bind(name, Objects.requireNonNull(host));
-    registerCallback(host);
-  }
-
-  public void numericFunction(String name, DoubleUnaryOperator callback) {
-    // Compiled code calls the NumericUnary directly, bypassing the function object.
-    Objects.requireNonNull(name);
-    Objects.requireNonNull(callback);
-    DoubleUnaryOperator target = callback;
-    if (interrupted != null)
-      target =
-          x -> {
-            var previous = beforeCallback();
-            try {
-              return callback.applyAsDouble(x);
-            } finally {
-              afterCallback(previous);
-            }
-          };
-    check();
-    if (globals.cells.containsKey(name) || globalObject.owns(name))
-      throw new IllegalArgumentException("Already defined " + name);
-    installGlobal(name, new Builtin(this, name, 1, new NumericUnary(target)));
   }
 
   public Map<String, Symbol> symbolRegistry;
@@ -1475,7 +1321,7 @@ public final class RuntimeRealm {
   }
 
   public String scriptId;
-  private ModuleResolver scriptResolver;
+  ModuleResolver scriptResolver;
   public JsObject shadowPrototype;
   private Frame shadowCaller;
 
@@ -1518,7 +1364,7 @@ public final class RuntimeRealm {
     child.globalEvalForTests = globalEvalForTests;
     child.indirectEvalForTests = indirectEvalForTests;
     child.family = family;
-    child.namespaceWithAgent(
+    child.hostBridge.namespaceWithAgent(
         "$262",
         Map.of(
             "createRealm",
@@ -1526,7 +1372,7 @@ public final class RuntimeRealm {
             "detachArrayBuffer",
             a -> BinaryData.detach(arg(a, 0)),
             "evalScript",
-            a -> child.run(new ScriptCompiler(string(arg(a, 0))).compile())),
+            a -> child.scripts.run(new ScriptCompiler(string(arg(a, 0))).compile())),
         null);
     child.symbolRegistry = symbolRegistry();
     JsObject record = new JsObject(this, objectPrototype);
@@ -1535,7 +1381,7 @@ public final class RuntimeRealm {
         record,
         "evalScript",
         1,
-        (self, args) -> child.run(new ScriptCompiler(string(arg(args, 0))).compile()));
+        (self, args) -> child.scripts.run(new ScriptCompiler(string(arg(args, 0))).compile()));
     return record;
   }
 
@@ -1570,46 +1416,6 @@ public final class RuntimeRealm {
       inheritSteps(target);
       target.nesting = suspended;
     }
-  }
-
-  public NativeDefinition.Registry nativeBindings;
-
-  public NativeDefinition.Registry nativeBindings() {
-    check();
-    if (nativeBindings == null) nativeBindings = NativeDefinition.FACTORY.createRegistry(this);
-    return nativeBindings;
-  }
-
-  public Map<String, Object> nativeExports(NativeModule module) {
-    return nativeBindings().exports(module);
-  }
-
-  /** Install a read-only namespace as a global without exposing any host class members. */
-  public RuntimeRealm nativeGlobal(String name, NativeModule module) {
-    Objects.requireNonNull(module);
-    NativeDefinition.Registry registry = nativeBindings();
-    Objects.requireNonNull(name);
-    if (globalObject.has(name)) throw new IllegalArgumentException("Already defined " + name);
-    bind(name, registry.global(module));
-    return this;
-  }
-
-  /** Check the complete set before publishing any binding. Inherited names may be shadowed. */
-  public void installGlobals(NativeModule module) {
-    var exports = nativeExports(module);
-    for (var name : exports.keySet()) {
-      if (globals.cells.containsKey(name) || globalObject.owns(name))
-        throw new IllegalArgumentException("Already defined " + name);
-    }
-    exports.forEach(this::installGlobal);
-  }
-
-  private void installGlobal(String name, Object value) {
-    var binding = new BindingCell(true, value);
-    globals.cells.put(name, binding);
-    bindingsChanged();
-    globalObject.putOwn(name, binding);
-    globalObject.setAttributes(name, PropertyAttributes.FIXED);
   }
 
   public Builtin sourceConstructor;
@@ -1648,19 +1454,6 @@ public final class RuntimeRealm {
       sourceConstructor.properties.put("prototype", proto);
     }
     return sourceConstructor;
-  }
-
-  public void namespaceWithAgent(String name, Map<String, HostFunction> methods, JsObject agent) {
-    Map<String, Object> entries = new HashMap<>(methods);
-    if (agent != null) entries.put("agent", agent);
-    entries.put("IsHTMLDDA", new Builtin(this, "", 0, HTML_DDA));
-    entries.put("AbstractModuleSource", sourceConstructor());
-    // Test262 installs its host namespace as a writable global var.
-    BindingCell cell = new BindingCell(false, new HostNamespace(Map.copyOf(entries)));
-    cell.variable = true;
-    if (globals.cells.putIfAbsent(name, cell) != null) throw new IllegalArgumentException(name);
-    bindingsChanged();
-    globalObject.properties.put(name, cell);
   }
 
   public void bind(String name, Object value) {
@@ -1712,7 +1505,7 @@ public final class RuntimeRealm {
   private void retire() {
     retired = true;
     jobs.clear();
-    unhandled = null;
+    jobQueue.unhandled = null;
   }
 
   public void cancel() {
@@ -1806,53 +1599,6 @@ public final class RuntimeRealm {
 
   public static final BindingCell AMBIGUOUS = new BindingCell(true, EMPTY);
 
-  private ModuleCodeCache moduleCode;
-
-  public void shareModuleCode(ModuleCodeCache.Store store) {
-    moduleCode = new ModuleCodeCache(store);
-  }
-
-  public ModuleCodeCache moduleCode() {
-    if (moduleCode == null) moduleCode = new ModuleCodeCache();
-    return moduleCode;
-  }
-
-  public long moduleCodeHits() {
-    check();
-    return moduleCode == null ? 0 : moduleCode.hits();
-  }
-
-  /** Link a graph supplied by the host. No file or network access is implicit. */
-  public Map<String, Object> runModule(String entry, ModuleResolver resolver) {
-    return runModule(entry, null, resolver);
-  }
-
-  public Map<String, Object> runModule(String entry, ModuleCode compiled, ModuleResolver resolver) {
-    check();
-    try (var _ = new ScriptScope(entry, resolver)) {
-      var graph = compiled == null ? graph(resolver) : new ModuleGraph(this, resolver);
-      return ModuleLoader.runGraph(this, entry, compiled, graph);
-    }
-  }
-
-  // Capture only the previous origin. This scope stays local to each Java
-  // entry, including on reentry, without wrapping hot module loads in a lambda.
-  private final class ScriptScope implements AutoCloseable {
-    private final String previousId = scriptId;
-    private final ModuleResolver previousResolver = scriptResolver;
-
-    ScriptScope(String id, ModuleResolver resolver) {
-      scriptId = id;
-      scriptResolver = resolver;
-    }
-
-    @Override
-    public void close() {
-      scriptId = previousId;
-      scriptResolver = previousResolver;
-    }
-  }
-
   public record DataModule(String id, String type) {}
 
   // The host entry point alone pumps jobs. An import job must never drain
@@ -1941,108 +1687,6 @@ public final class RuntimeRealm {
     } catch (GuestException e) {
       reject(p, e);
     }
-  }
-
-  public static boolean isTypeScript(String id) {
-    return id.endsWith(".ts") || id.endsWith(".mts") || id.endsWith(".cts");
-  }
-
-  /** Execute a file, resolving explicit relative module paths inside its directory. */
-  public Object run(Path file) throws IOException {
-    check();
-    var cache = DiskCodeCache.open();
-    try {
-      return ScopedValue.where(DiskCodeCache.ACTIVE, cache).call(() -> runFile(file));
-    } finally {
-      cacheHitsOnDisk += cache.hits();
-      cacheMissesOnDisk += cache.misses();
-    }
-  }
-
-  private long cacheHitsOnDisk, cacheMissesOnDisk;
-
-  public long diskCacheHits() {
-    check();
-    return cacheHitsOnDisk;
-  }
-
-  public long diskCacheMisses() {
-    check();
-    return cacheMissesOnDisk;
-  }
-
-  private Object runFile(Path file) throws IOException {
-    Path path = file.toRealPath();
-    String id = path.toString();
-    var resolver = new ModulePaths.FileEntry(this, path);
-    String source = resolver.source(id);
-    if (!id.endsWith(".mts") && !id.endsWith(".mjs")) {
-      ScriptCompiler parser = null;
-      Code script = null;
-      try {
-        parser = new ScriptCompiler(source, isTypeScript(id));
-        script = parser.compile();
-      } catch (GuestException e) {
-        if (parser == null || !parser.moduleSyntax) throw e.inSource(id, source, false);
-      }
-      if (script != null) return runScript(script, parser.dynamicImport, id, resolver);
-    }
-    try (var _ = new ScriptScope(id, resolver)) {
-      resolver.runModule(this);
-      return UNDEFINED;
-    }
-  }
-
-  public Object run(Code script, boolean dynamicImport, String id, ModuleResolver resolver) {
-    check();
-    ModuleAccess.suppliedEntry(this, resolver, id);
-    return runScript(script, dynamicImport, id, resolver);
-  }
-
-  private Object runScript(Code script, boolean dynamicImport, String id, ModuleResolver resolver) {
-    try (var _ = new ScriptScope(id, resolver)) {
-      if (!dynamicImport && trace == null) return run(script);
-      return boundary(
-          () -> {
-            // Each script captures its own resolver, while global declarations
-            // remain visible to other scripts and indirect eval in this realm.
-            Environment origin = new Environment(null);
-            origin.cells.put("@origin", new BindingCell(true, new Origin(graph(resolver), id)));
-            Environment env = new Environment(origin, globals.cells);
-            Frame f = new Frame(script, env, Frame.SCRIPT);
-            f.receiver = globalObject;
-            return execute(f);
-          });
-    }
-  }
-
-  public Object evaluateCommand(String source, String id) {
-    check();
-    var resolver = modules();
-    ModuleAccess.suppliedEntry(this, resolver, id);
-    Code script;
-    try {
-      script = new ScriptCompiler(source).compile();
-    } catch (GuestException e) {
-      throw e.inSource(id, source, false);
-    }
-    return boundary(
-        () -> {
-          var env = new Environment(globals);
-          env.cells.put("@origin", new BindingCell(true, new Origin(graph(resolver), id)));
-          var frame = new Frame(script, env, Frame.SCRIPT);
-          frame.receiver = globalObject;
-          return execute(frame);
-        });
-  }
-
-  public Object run(Code script) {
-    return boundary(
-        () -> {
-          Frame scriptFrame = new Frame(script, globals, Frame.SCRIPT);
-          scriptFrame.receiver = globalObject;
-          return execute(scriptFrame);
-        });
   }
 
   // One and two arguments go without a varargs array.
@@ -2164,7 +1808,7 @@ public final class RuntimeRealm {
 
   // bindUnary and bindBinary: numbers in and out, through the typed entry if there is one. The
   // closure was checked when bound; what can change is checked here, as hostTarget would.
-  private double hostNumber(Closure c, CompiledBody body, int passed, double x, double y) {
+  double hostNumber(Closure c, CompiledBody body, int passed, double x, double y) {
     OptimizedCode code = trace == null && shadowPrototype == null ? body.host() : null;
     HostNumbers numbers = code == null ? null : code.hostNumbers(passed);
     if (numbers == null)
@@ -2280,32 +1924,6 @@ public final class RuntimeRealm {
           }
           return start(frame(function, args, Frame.HOST_CALL));
         });
-  }
-
-  public DoubleUnaryOperator bindUnary(Object function) {
-    Closure c = bound(function, 1);
-    CompiledBody body = c.code.methods();
-    return x -> hostNumber(c, body, 1, x, 0);
-  }
-
-  public DoubleBinaryOperator bindBinary(Object function) {
-    Closure c = bound(function, 2);
-    CompiledBody body = c.code.methods();
-    return (x, y) -> hostNumber(c, body, 2, x, y);
-  }
-
-  // A bound function takes numbers, so it is specialized for them at once, as eager mode would on
-  // its first call.
-  private Closure bound(Object function, int arity) {
-    check();
-    Closure c = localClosure(function);
-    if (c == null) throw new GuestException("TypeError", "Expected local function");
-    Instruction first = c.code.instructions().getFirst();
-    if (execution == ExecutionMode.BASELINE || first.op() != Op.LOCALS) return c;
-    Object[] regs = new Object[c.code.registers()];
-    for (int k = 0; k < Math.min(arity, c.code.params().size()); k++) regs[first.left() + k] = 0d;
-    c.code.methods().optimized(c.code, regs, true);
-    return c;
   }
 
   Object invokeHost(HostFunction h, Object... args) {
@@ -2565,7 +2183,7 @@ public final class RuntimeRealm {
   }
 
   // A function of this realm that can be called without new, or null.
-  private Closure localClosure(Object fn) {
+  Closure localClosure(Object fn) {
     return fn instanceof Closure c && c.owner == this && !c.classConstructor ? c : null;
   }
 

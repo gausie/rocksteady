@@ -1,6 +1,6 @@
 package ie.gaus.rocksteady.internal.modules;
 
-import static ie.gaus.rocksteady.internal.runtime.RuntimeRealm.isTypeScript;
+import static ie.gaus.rocksteady.internal.runtime.ScriptRunner.isTypeScript;
 
 import ie.gaus.rocksteady.ModuleResolver.Request;
 import ie.gaus.rocksteady.ModuleResolver.Resolution;
@@ -68,11 +68,12 @@ public final class ModuleLoader {
     if (depth > 128) throw new GuestException("RangeError", "Module depth limit");
     if (graph.containsKey(input.id())) return graph.get(input.id());
     if (input.module() != null) {
-      Map<String, Object> values = realm.nativeExports(input.module());
+      Map<String, Object> values = realm.hostBridge.nativeExports(input.module());
       Map<String, String> names = new LinkedHashMap<>();
       values.keySet().forEach(key -> names.put(key, key));
       var module = ModuleInstance.synthetic(realm, names);
-      if (realm.commonJS != null) module.namespace = realm.commonJS.nativeNamespace(input.module());
+      if (realm.scripts.commonJS != null)
+        module.namespace = realm.scripts.commonJS.nativeNamespace(input.module());
       values.forEach(
           (key, value) -> {
             var cell = new BindingCell(true, value);
@@ -90,7 +91,7 @@ public final class ModuleLoader {
       parsed =
           compiled != null
               ? compiled
-              : realm.moduleCode().compile(source, isTypeScript(input.id()));
+              : realm.scripts.moduleCode().compile(source, isTypeScript(input.id()));
     } catch (GuestException error) {
       if (source != null) error.inSource(input.id(), source, false);
       if (depth == 0 || error.origin != GuestException.Origin.EARLY) throw error;

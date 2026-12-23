@@ -2,7 +2,10 @@
 
 Start with [Main](cli/Main.java) for the CLI or [Engine](Engine.java) for compilation.
 A [Realm](Realm.java) delegates to [RuntimeRealm](internal/runtime/RuntimeRealm.java), which owns
-globals, intrinsic objects, jobs and execution limits.
+globals, intrinsic objects, jobs and execution limits. The host's cold entry points live in three
+collaborators: [ScriptRunner](internal/runtime/ScriptRunner.java) runs scripts, modules and files,
+[HostBridge](internal/runtime/HostBridge.java) installs Java functions and native modules, and
+[JobQueue](internal/runtime/JobQueue.java) runs checkpoints.
 A [CompiledScript](CompiledScript.java) can run in more than one realm.
 
 ## How does a script run?
@@ -40,7 +43,8 @@ when adding features to [RuntimeRealm](internal/runtime/RuntimeRealm.java).
   cleanup may spend the remaining budget. `propagateAbort` retires the
   realm at the outer boundary. Keep the nesting counter, budget and pending
   abort together. Test changes with [AbortChecks](../../../../../../../src/test/java/ie/gaus/rocksteady/AbortChecks.java).
-- **Jobs.** Only a host outside evaluation can start a `checkpoint`.
+- **Jobs.** Only a host outside evaluation can start a `checkpoint` in
+  [JobQueue](internal/runtime/JobQueue.java).
   It queues finalizers, drains jobs in order, polls waiters, releases kept
   targets and trims wrapper caches. It detaches the current rejection list
   before reporting it. A callback can create a new rejection for the next

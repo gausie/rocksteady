@@ -25,7 +25,7 @@ public final class Compatibility {
           for (Object v : a.toArray()) lines.add(Engine.display(v));
           return Engine.UNDEFINED;
         });
-    realm.runtime.run(ROOT.resolve(path));
+    realm.runtime.scripts.run(ROOT.resolve(path));
     realm.drainJobs();
     Checks.eq(List.of(expected), lines);
     System.out.println("PASS " + path);

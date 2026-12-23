@@ -22,7 +22,7 @@ public class Main {
                   Engine.compile(
                       new String(
                           System.in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8)))
-              : RealmAccess.runtime(realm).run(Path.of(args[0]));
+              : RealmAccess.runtime(realm).scripts.run(Path.of(args[0]));
       realm.drainJobs();
       if (value != Engine.UNDEFINED) System.out.println(Engine.display(value));
     } catch (JsException e) {

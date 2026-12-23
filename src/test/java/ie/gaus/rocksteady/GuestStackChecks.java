@@ -13,7 +13,7 @@ final class GuestStackChecks {
     Files.writeString(file, first + last);
     var realm = Realm.builder().captureStack().build();
     try {
-      realm.await(realm.runtime.run(file));
+      realm.await(realm.runtime.scripts.run(file));
       throw new AssertionError("Expected " + kind);
     } catch (JsException e) {
       eq(kind, e.kind().jsName());

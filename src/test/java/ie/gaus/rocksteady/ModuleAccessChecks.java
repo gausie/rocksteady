@@ -111,7 +111,7 @@ final class ModuleAccessChecks {
   // resolver per entry on one realm.
   private static Object run(Realm realm, String source, String id, ModuleResolver resolver) {
     var script = Engine.compile(source);
-    return realm.runtime.run(script.code, script.dynamicImport, id, resolver);
+    return realm.runtime.scripts.run(script.code, script.dynamicImport, id, resolver);
   }
 
   private static void restoreOrigin() {

@@ -40,13 +40,14 @@ public class Checks {
       case "benchmark" -> benchmark();
       case "fileCache" -> {
         var realm = new Realm();
-        eq(Double.valueOf(args[2]), realm.runtime.run(Path.of(args[1])));
+        eq(Double.valueOf(args[2]), realm.runtime.scripts.run(Path.of(args[1])));
         if (Files.isDirectory(Path.of(System.getProperty("rocksteady.cacheDir")))) {
           eq(
               true,
               args[3].equals("hit")
-                  ? realm.runtime.diskCacheHits() > 0 && realm.runtime.diskCacheMisses() == 0
-                  : realm.runtime.diskCacheMisses() > 0);
+                  ? realm.runtime.scripts.diskCacheHits() > 0
+                      && realm.runtime.scripts.diskCacheMisses() == 0
+                  : realm.runtime.scripts.diskCacheMisses() > 0);
         }
       }
       default -> verify();
@@ -1652,7 +1653,7 @@ public class Checks {
         freshFile(file, cache, "20", "miss");
       }
       System.setProperty("rocksteady.cacheDir", "");
-      eq(20d, new Realm().runtime.run(file));
+      eq(20d, new Realm().runtime.scripts.run(file));
       typeStripping();
     } finally {
       if (previous == null) System.clearProperty("rocksteady.cacheDir");
@@ -1672,7 +1673,7 @@ public class Checks {
           printed.add(args.get(0));
           return Engine.UNDEFINED;
         });
-    r.runtime.run(Path.of("examples/pricing.ts"));
+    r.runtime.scripts.run(Path.of("examples/pricing.ts"));
     eq(List.of(108d), printed);
     eq(
         42d,
@@ -1707,14 +1708,14 @@ public class Checks {
           main,
           "import type {Missing} from './absent.ts'; import {type N, inc} from"
               + " './dep.ts';print(inc(41));");
-      r.runtime.run(main);
+      r.runtime.scripts.run(main);
       eq(List.of(108d, 42d), printed);
       Files.writeString(main, "import('./dep.ts').then(ns=>print(ns.inc(9)));");
-      r.runtime.run(main);
+      r.runtime.scripts.run(main);
       r.drainJobs();
       eq(List.of(108d, 42d, 10d), printed);
       Files.writeString(main, "export const result=await Promise.resolve(11);print(result);");
-      r.runtime.run(main);
+      r.runtime.scripts.run(main);
       eq(List.of(108d, 42d, 10d, 11d), printed);
     } finally {
       Files.deleteIfExists(dep);

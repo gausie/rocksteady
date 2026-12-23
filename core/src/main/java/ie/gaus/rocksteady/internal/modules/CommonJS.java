@@ -10,6 +10,7 @@ import ie.gaus.rocksteady.internal.objects.JsObject;
 import ie.gaus.rocksteady.internal.runtime.Functions.Builtin;
 import ie.gaus.rocksteady.internal.runtime.GuestException;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
+import ie.gaus.rocksteady.internal.runtime.ScriptRunner;
 import ie.gaus.rocksteady.nativeapi.NativeModule;
 import java.util.*;
 
@@ -76,7 +77,10 @@ public final class CommonJS {
     if (id.endsWith(".tsx") || id.endsWith(".d.ts"))
       throw new GuestException("SyntaxError", "Unsupported TypeScript file " + id);
     var wrapper =
-        realm.moduleCode().commonJS(id, ModuleAccess.source(input), RuntimeRealm.isTypeScript(id));
+        realm
+            .scripts
+            .moduleCode()
+            .commonJS(id, ModuleAccess.source(input), ScriptRunner.isTypeScript(id));
     var exports = new JsObject(realm, realm.objectPrototype);
     var module = new JsObject(realm, realm.objectPrototype);
     module.write("exports", exports);
@@ -103,7 +107,7 @@ public final class CommonJS {
     modules.put(id, new Loaded(module, wrapper.declaredNames()));
     boolean done = false;
     try {
-      realm.executeCommonJS(
+      realm.scripts.executeCommonJS(
           wrapper.code(), realm.new Origin(graph, id, true), exports, local, module, dir);
       Object result = realm.read(module, "exports");
       done = true;
