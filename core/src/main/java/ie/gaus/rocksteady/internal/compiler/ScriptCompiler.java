@@ -96,8 +96,28 @@ public final class ScriptCompiler extends Lexer {
     return probe(
         () -> {
           advance();
-          return identifier(token) || token.equals("[") || token.equals("{");
+          return identifier(token) && !token.equals("in") && !token.equals("instanceof")
+              || token.equals("[")
+              || token.equals("{");
         });
+  }
+
+  // A let that a single statement cannot hold. After a line break only let [ is a declaration;
+  // otherwise let is a name and the statement ends there.
+  private boolean letInSingleStatement() {
+    return probe(
+        () -> {
+          advance();
+          return token.equals("[")
+              || !lineBefore && (identifier(token) && !token.equals("in") || token.equals("{"));
+        });
+  }
+
+  // var, const, or a let that starts a declaration rather than naming a variable.
+  private boolean declarationStart() {
+    return token.equals("var")
+        || token.equals("const")
+        || token.equals("let") && (strict() || letDeclaration());
   }
 
   private boolean reserved(String id) {
@@ -1291,14 +1311,14 @@ public final class ScriptCompiler extends Lexer {
 
   public record CommonJSCode(Code code, Set<String> declaredNames) {}
 
-  public static CommonJSCode commonJS(String id, String body, boolean typescript) {
+  public static CommonJSCode commonJS(String id, String body, boolean typescript, boolean strict) {
     if (body.startsWith("\ufeff")) body = body.substring(1);
     if (body.startsWith("#!")) body = "//" + body.substring(2);
     // Parse exactly one function. Extra statements cannot escape the wrapper.
     String prefix = "(exports,require,module,__filename,__dirname){\n";
     String source = prefix + body + "\n}";
     try {
-      var parser = new ScriptCompiler(source, typescript);
+      var parser = new ScriptCompiler(source, typescript, !strict);
       parser.sourceStart = prefix.length();
       parser.commonJSBody = true;
       var code = parser.function(false, false, 0);
@@ -1315,12 +1335,12 @@ public final class ScriptCompiler extends Lexer {
   }
 
   public static Code dynamicFunction(
-      String parameters, String body, boolean generator, boolean async, boolean legacy) {
+      String parameters, String body, boolean generator, boolean async, boolean sloppy) {
     String prefix = "(" + parameters + "\n)";
-    ScriptCompiler check = new ScriptCompiler(prefix, false, legacy);
+    ScriptCompiler check = new ScriptCompiler(prefix, false, sloppy);
     check.parameters();
     if (!check.token.isEmpty()) throw check.syntax("Invalid function parameters");
-    ScriptCompiler parser = new ScriptCompiler(prefix + "{\n" + body + "\n}", false, legacy);
+    ScriptCompiler parser = new ScriptCompiler(prefix + "{\n" + body + "\n}", false, sloppy);
     Code code = parser.function(generator, async, 0);
     if (!parser.token.isEmpty()) throw parser.syntax("Invalid function body");
     String full =
@@ -1469,8 +1489,7 @@ public final class ScriptCompiler extends Lexer {
 
   private void forEachLoop(
       boolean await, boolean resource, boolean asyncResource, List<String> labels) {
-    String mode =
-        resource ? "const" : Set.of("let", "var", "const").contains(token) ? advance() : "assign";
+    String mode = resource ? "const" : declarationStart() ? advance() : "assign";
     int lhs = pos;
     scanLoopTarget(!mode.equals("assign"));
     boolean keys = take("in");
@@ -1601,7 +1620,7 @@ public final class ScriptCompiler extends Lexer {
     if (!declarations
         && (token.equals("class")
             || token.equals("const")
-            || token.equals("let") && letDeclaration()))
+            || token.equals("let") && letInSingleStatement()))
       throw early("Lexical declaration in single statement");
     if (token.equals("break") || token.equals("continue")) {
       boolean leave = advance().equals("break");
@@ -1645,7 +1664,7 @@ public final class ScriptCompiler extends Lexer {
               })) throw early("Invalid let loop target");
       if (probe(
           () -> {
-            boolean declaration = !resource && Set.of("let", "var", "const").contains(token);
+            boolean declaration = !resource && declarationStart();
             if (declaration) advance();
             scanLoopTarget(declaration);
             return token.equals("in") || take("of") && !token.equals("=>");
@@ -2660,6 +2679,8 @@ public final class ScriptCompiler extends Lexer {
         r = emit(Op.MOVE, builder.alloc(), r, 0, null);
       }
       if (token.equals(";")) throw early("Statement in parentheses");
+      // Sloppy code reads yield as a name, so (yield x) stops here.
+      if (!ts && identifier(token)) throw early("Invalid parenthesized continuation");
       need(")");
       var ref = builder.instructions.getLast();
       if (ref.op() == Op.PROPERTY && ref.dest() == r)
@@ -2694,7 +2715,11 @@ public final class ScriptCompiler extends Lexer {
       String id =
           token.equals("(") || ts && token.equals("<")
               ? null
-              : token.equals("await") && !async && dependencies == null ? advance() : name();
+              : token.equals("await") && !async && dependencies == null
+                      // Only a generator expression's own name is in its yield context.
+                      || token.equals("yield") && !gen && !strict()
+                  ? advance()
+                  : name();
       if (gen && "yield".equals(id)) throw early("Generator expression named yield");
       var code = function(gen, async, methodStart);
       functionName(id, code);

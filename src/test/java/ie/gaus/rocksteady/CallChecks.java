@@ -95,6 +95,7 @@ final class CallChecks {
               Engine.compile(
                   """
                   [,1,,4,2].reduce(function (total, value, index) {
+                    "use strict";
                     if (this !== undefined || scratch !== undefined) throw "stale";
                     var scratch = total * 10 + value;
                     return scratch + index;

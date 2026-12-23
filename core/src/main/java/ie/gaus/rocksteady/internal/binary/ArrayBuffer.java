@@ -30,7 +30,7 @@ public final class ArrayBuffer extends JsObject {
 
   ArrayBuffer(RuntimeRealm r, JsObject proto, int length, int max, boolean shared) {
     super(r, proto);
-    if (length < 0 || length > r.bufferLimit || max >= 0 && length > max) throw range();
+    if (length < 0 || length > BinaryData.MAX || max >= 0 && length > max) throw range();
     bytes = shared ? null : new byte[length];
     memory = shared ? new Shared(new byte[length], max) : null;
     maximum = max;

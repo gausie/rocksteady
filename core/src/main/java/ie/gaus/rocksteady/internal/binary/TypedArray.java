@@ -93,12 +93,18 @@ public final class TypedArray extends DataView {
       super.write(key, v);
       return;
     }
-    if (buffer.immutable) throw type();
+    if (!store(key, v)) throw type();
+  }
+
+  // Writes an element. False for an immutable buffer, which fails without converting the value.
+  public boolean store(Object key, Object v) {
+    if (buffer.immutable) return false;
     long bits = kind.encode(v);
     if (validIndex(key))
       kind.store(
           buffer.access(ByteOrder.nativeOrder() == ByteOrder.LITTLE_ENDIAN),
           offset + (int) index(key) * kind.bytes,
           bits);
+    return true;
   }
 }

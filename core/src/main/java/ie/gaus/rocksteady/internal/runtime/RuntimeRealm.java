@@ -862,11 +862,8 @@ public final class RuntimeRealm {
   }
 
   public Builtin intrinsicFunction, defaultHasInstance;
-  // Optional Test262 instrumentation. Absent in normal realms.
-  public String legacyHarnessForTests;
-  public BooleanSupplier indirectEvalForTests;
-  public BooleanSupplier legacyShadowForTests;
-  public BooleanSupplier legacyDynamicForTests;
+  // Set once by the host before any code runs, and inherited by related and shadow realms.
+  public boolean forceStrict;
 
   public Builtin dynamicConstructor(boolean generator, boolean async) {
     Builtin functionConstructor =
@@ -880,11 +877,7 @@ public final class RuntimeRealm {
               String body = a.length == 0 ? "" : string(a[a.length - 1]);
               Code code =
                   ScriptCompiler.dynamicFunction(
-                      params.toString(),
-                      body,
-                      generator,
-                      async,
-                      legacyDynamicForTests != null && legacyDynamicForTests.getAsBoolean());
+                      params.toString(), body, generator, async, !forceStrict);
               Closure fn = new Closure(this, code, globals);
               fn.properties.put("name", "anonymous");
               if (!generator && !async) fn.get("prototype");
@@ -1116,20 +1109,17 @@ public final class RuntimeRealm {
 
   private Builtin evalFunction;
 
+  // Scripts that the realm compiles itself, such as a related realm's evalScript.
+  public Code scriptCode(String source) {
+    return new ScriptCompiler(source, false, !forceStrict).compile();
+  }
+
   private Object evaluate(Object source, Frame caller) {
     if (!(source instanceof String text)) return source;
     return callbackBoundary(
         () -> {
           ScriptCompiler parser =
-              new ScriptCompiler(
-                  text,
-                  false,
-                  caller == null
-                      ? indirectEvalForTests != null && indirectEvalForTests.getAsBoolean()
-                      : !strict(caller)
-                          || legacyHarnessForTests != null
-                              && caller.code.span() != null
-                              && caller.code.span().source() == legacyHarnessForTests);
+              new ScriptCompiler(text, false, caller == null ? !forceStrict : !strict(caller));
           if (caller != null) {
             Set<String> privateNames = new HashSet<>();
             for (Environment e = caller.env; e != null; e = e.parent)
@@ -1144,24 +1134,15 @@ public final class RuntimeRealm {
             parser.allowSuperCall = caller.receiver instanceof DerivedThis;
           }
           Code code = parser.compile();
-          Environment parent = caller == null ? globals : caller.env;
-          boolean persist =
-              !code.strict()
-                  && ((Map<?, ?>) code.instructions().getFirst().data())
-                      .values().stream().allMatch(v -> ((Binding) v).function() != null);
-          Environment scope = persist ? parent : new Environment(parent);
-          Frame frame = new Frame(code, scope, Frame.SCRIPT);
+          Frame frame = EvalScope.frame(this, code, caller);
           if (caller != null) frame.newTarget = caller.newTarget;
           frame.evalHome = caller == null ? null : caller.home();
           if (caller != null) sloppyThis(caller);
           frame.receiver = caller == null ? globalObject : caller.receiver;
-          frame.pc = 1;
-          enter(frame, code.instructions().getFirst(), true);
           return execute(frame);
         });
   }
 
-  public int bufferLimit = BinaryData.MAX;
   BinaryData binary;
   public long blockDeadline;
 
@@ -1284,7 +1265,8 @@ public final class RuntimeRealm {
     bind("Infinity", Double.POSITIVE_INFINITY);
     for (String id : List.of("undefined", "NaN", "Infinity")) {
       globalObject.setAttributes(id, PropertyAttributes.FIXED);
-      globals.cells.get(id).variable = true;
+      // Non-writable global properties: sloppy assignment leaves them alone.
+      globals.cells.get(id).variable = globals.cells.get(id).silent = true;
     }
     defer(
         "ArrayBuffer SharedArrayBuffer DataView Int8Array Uint8Array Uint8ClampedArray Int16Array"
@@ -1359,6 +1341,7 @@ public final class RuntimeRealm {
               parent.configuredModules,
               false);
       child.interrupted = parent.interrupted;
+      child.forceStrict = parent.forceStrict;
       child.symbolRegistry = parent.symbolRegistry();
       var site = parent.shadowCaller == null ? null : parent.shadowCaller.env.find("@origin");
       var origin = site == null ? null : (Origin) site.value;
@@ -1367,9 +1350,6 @@ public final class RuntimeRealm {
       graph = child.scriptResolver == null ? null : new ModuleGraph(child, child.scriptResolver);
     }
   }
-
-  // Package-private hook for isolated Test262 diagnostics. No public configuration.
-  public java.util.function.BiPredicate<String, Code> globalEvalForTests;
 
   private RuntimeRealm family = this;
 
@@ -1380,9 +1360,7 @@ public final class RuntimeRealm {
   public JsObject createRelatedRealm() {
     check();
     RuntimeRealm child = new RuntimeRealm(budget, cleanupSteps, execution, null, false);
-    child.legacyDynamicForTests = legacyDynamicForTests;
-    child.globalEvalForTests = globalEvalForTests;
-    child.indirectEvalForTests = indirectEvalForTests;
+    child.forceStrict = forceStrict;
     child.family = family;
     child.hostBridge.namespaceWithAgent(
         "$262",
@@ -1392,7 +1370,7 @@ public final class RuntimeRealm {
             "detachArrayBuffer",
             a -> BinaryData.detach(arg(a, 0)),
             "evalScript",
-            a -> child.scripts.run(new ScriptCompiler(string(arg(a, 0))).compile())),
+            a -> child.scripts.run(child.scriptCode(string(arg(a, 0))))),
         null);
     child.symbolRegistry = symbolRegistry();
     JsObject record = new JsObject(this, objectPrototype);
@@ -1401,7 +1379,7 @@ public final class RuntimeRealm {
         record,
         "evalScript",
         1,
-        (self, args) -> child.scripts.run(new ScriptCompiler(string(arg(args, 0))).compile()));
+        (self, args) -> child.scripts.run(child.scriptCode(string(arg(args, 0)))));
     return record;
   }
 
@@ -1577,18 +1555,15 @@ public final class RuntimeRealm {
     throw new GuestException("Cancelled", "Execution limit exceeded");
   }
 
-  public void enter(Frame f, Instruction instruction) {
-    enter(f, instruction, false);
-  }
-
-  // Eval code declares deletable global vars; a script's are permanent.
+  // Declarations of a script, function, block or strict eval. Sloppy eval code uses EvalScope.
   @SuppressWarnings("unchecked")
-  public void enter(Frame f, Instruction instruction, boolean eval) {
+  public void enter(Frame f, Instruction instruction) {
     var bindings = (Map<String, Binding>) instruction.data();
     boolean parameterBody = instruction.left() != 0;
     boolean instantiateVars =
         (parameterBody || f.pc == 1 && instruction.right() == 0) && !f.code.vars().isEmpty();
-    if (bindings.isEmpty() && !instantiateVars) return;
+    // A parameter body always gets its scope: sloppy eval code in it declares vars there.
+    if (bindings.isEmpty() && !instantiateVars && !parameterBody) return;
     // Bindings added to an environment that already exists can shadow cached lookups.
     if (f.pc != 1) f.env = new Environment(f.env);
     else bindingsChanged();
@@ -1637,7 +1612,7 @@ public final class RuntimeRealm {
         if (global) {
           if (!globalObject.properties.containsKey(id)) {
             globalObject.properties.put(id, variable);
-            globalObject.setAttributes(id, new PropertyAttributes(true, true, eval));
+            globalObject.setAttributes(id, new PropertyAttributes(true, true, false));
           }
         }
       }
@@ -2474,6 +2449,7 @@ public final class RuntimeRealm {
         f.result = UNDEFINED;
         if (h.name() != null) {
           f.env = new Environment(f.env);
+          f.env.catchClause = true;
           f.env.cells.put(h.name(), new BindingCell(false, reason(guest)));
         }
         return null;
@@ -3320,7 +3296,8 @@ public final class RuntimeRealm {
       return;
     }
     if (o instanceof TypedArray t && t.indexed(key)) {
-      t.write(key, r[b]);
+      if (!t.store(key, r[b]) && strict(f))
+        throw new GuestException("TypeError", "Immutable typed array");
       return;
     }
     if (o instanceof ModuleNamespace) {
@@ -3372,8 +3349,10 @@ public final class RuntimeRealm {
       if (!o.attributes(key).writable()) throw new GuestException("TypeError", "Private method");
       o.properties.put(key, r[b]);
     } else if ((o.extensible || o.properties.containsKey(key)) && o.writable(key)) {
-      if (o.array) o.write(key, r[b], true);
-      else o.write(key, r[b]);
+      if (o.array) {
+        if (!o.write(key, r[b], false) && strict(f))
+          throw new GuestException("TypeError", "Read-only array length");
+      } else o.write(key, r[b]);
     } else if (strict(f)) throw new GuestException("TypeError", "Read-only property");
   }
 
@@ -3776,13 +3755,20 @@ public final class RuntimeRealm {
 
     // Identifier deletion is emitted only for non-strict code.
     if (a < 0) {
-      for (Environment env = f.env; env != null && env != globals; env = env.parent) {
-        if (env.cells.containsKey(data)) {
-          r[d] = false;
-          return;
+      for (Environment env = f.env; env != null && env.cells != globals.cells; env = env.parent) {
+        BindingCell cell = env.cells.get(data);
+        if (cell == null) continue;
+        r[d] = cell.deletable;
+        if (cell.deletable) {
+          env.cells.remove(data);
+          bindingsChanged();
         }
+        return;
       }
-      if (!globalObject.attributes(data).configurable()) {
+      BindingCell global = globals.cells.get(data);
+      // A lexical declaration is not a global object property and cannot be deleted.
+      if (global != null && globalObject.properties.get(data) != global
+          || !globalObject.attributes(data).configurable()) {
         r[d] = false;
         return;
       }

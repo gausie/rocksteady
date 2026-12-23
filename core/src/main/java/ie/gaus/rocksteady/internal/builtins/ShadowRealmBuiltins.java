@@ -10,13 +10,12 @@ import ie.gaus.rocksteady.JsException;
 import ie.gaus.rocksteady.ModuleResolver.Kind;
 import ie.gaus.rocksteady.ModuleResolver.Request;
 import ie.gaus.rocksteady.internal.compiler.Instructions.Code;
-import ie.gaus.rocksteady.internal.compiler.ScriptCompiler;
 import ie.gaus.rocksteady.internal.modules.ModuleInstance;
 import ie.gaus.rocksteady.internal.objects.JsObject;
 import ie.gaus.rocksteady.internal.objects.PropertyAttributes;
 import ie.gaus.rocksteady.internal.objects.Symbol;
 import ie.gaus.rocksteady.internal.runtime.BindingCell;
-import ie.gaus.rocksteady.internal.runtime.Environment;
+import ie.gaus.rocksteady.internal.runtime.EvalScope;
 import ie.gaus.rocksteady.internal.runtime.Frame;
 import ie.gaus.rocksteady.internal.runtime.Functions.Builtin;
 import ie.gaus.rocksteady.internal.runtime.GuestException;
@@ -85,12 +84,9 @@ public final class ShadowRealmBuiltins {
     }
   }
 
-  static Object shadowEval(RuntimeRealm realm, Code code, boolean global) {
-    Frame frame =
-        new Frame(code, global ? realm.globals : new Environment(realm.globals), Frame.SCRIPT);
+  static Object shadowEval(RuntimeRealm realm, Code code) {
+    Frame frame = EvalScope.frame(realm, code, null);
     frame.receiver = realm.globalObject;
-    frame.pc = 1;
-    realm.enter(frame, code.instructions().getFirst(), true);
     return realm.execute(frame);
   }
 
@@ -119,16 +115,8 @@ public final class ShadowRealmBuiltins {
         (s, a) -> {
           if (!(s instanceof Shadow shadow) || !(arg(a, 0) instanceof String text))
             throw shadowType();
-          Code code =
-              new ScriptCompiler(
-                      text,
-                      false,
-                      realm.legacyShadowForTests != null
-                          && realm.legacyShadowForTests.getAsBoolean())
-                  .compile();
-          boolean global =
-              realm.globalEvalForTests != null && realm.globalEvalForTests.test(text, code);
-          return shadowCall(realm, shadow.child, () -> shadowEval(shadow.child, code, global));
+          Code code = shadow.child.scriptCode(text);
+          return shadowCall(realm, shadow.child, () -> shadowEval(shadow.child, code));
         });
     realm.method(
         proto,

@@ -81,27 +81,32 @@ public class JsObject {
     write(key, value, true);
   }
 
-  public void write(Object key, Object value, boolean strict) {
+  // Returns false if a non-strict write failed.
+  public boolean write(Object key, Object value, boolean strict) {
     if (this instanceof Builtin && key.equals("prototype") && !properties.containsKey(key))
       setAttributes(key, PropertyAttributes.DEFAULT);
     if (array) {
       if (key.equals("length")) {
-        if (!writeLength(value, strict) && strict)
-          throw new GuestException("TypeError", "Read-only length");
-        return;
+        if (!attributes("length").writable()) {
+          arrayLength(value);
+          if (strict) throw new GuestException("TypeError", "Read-only length");
+          return false;
+        }
+        return writeLength(value, strict);
       } else {
         long i = index(key);
         if (i >= (double) properties.get("length")) {
           // An index at or past a read-only length cannot be added at all.
           if (!attributes("length").writable()) {
             if (strict) throw new GuestException("TypeError", "Read-only array length");
-            return;
+            return false;
           }
           properties.put("length", i + 1d);
         }
       }
     }
     putOwn(key, value);
+    return true;
   }
 
   // Built-ins and host wrappers can start without an own property table.
@@ -111,11 +116,11 @@ public class JsObject {
     properties.put(key, value);
   }
 
+  // False if the length is read-only, or if a non-configurable element stopped the truncation.
   public boolean writeLength(Object value, boolean strict) {
     double length = arrayLength(value);
     if (!attributes("length").writable()) return false;
-    setLength(length, strict, false);
-    return true;
+    return setLength(length, strict, false);
   }
 
   static double arrayLength(Object value) {
@@ -126,7 +131,7 @@ public class JsObject {
     return size;
   }
 
-  void setLength(Object value, boolean strict, boolean lock) {
+  boolean setLength(Object value, boolean strict, boolean lock) {
     double size = (double) value;
     if (size < (double) properties.get("length")) {
       long barrier = -1;
@@ -141,10 +146,11 @@ public class JsObject {
         properties.put("length", limit);
         if (lock) setAttributes("length", PropertyAttributes.FIXED);
         if (strict) throw new GuestException("TypeError", "Cannot delete array element");
-        return;
+        return false;
       }
     }
     properties.put("length", size + 0d);
+    return true;
   }
 
   public static final Map<Object, Object> EMPTY_PROPERTIES = Collections.emptyMap();

@@ -30,19 +30,6 @@ def read(report):
     return rows
 
 
-def strict_results(raw, decisions):
-    strict = {key: status for key, status in raw.items() if key[1] in ('strict', 'module')}
-    for key, decision in decisions.items():
-        original, result, reason = decision.split('\t', 2)
-        if strict.get(key) != original or not reason or result.startswith('runner-'):
-            raise ValueError(f'Invalid compatibility evidence for {key}')
-        if result == 'excluded':
-            del strict[key]
-        else:
-            strict[key] = result
-    return strict
-
-
 def negative_tests(raw, negatives):
     tests = set()
     for key, evidence in negatives.items():
@@ -65,18 +52,15 @@ def failures(rows):
     return {key for key, value in rows.items() if value != PASS}
 
 
-def expectations(revision, raw, strict, negatives):
-    excluded = {k for k in raw if k[1] in ('strict', 'module') and k not in strict}
-    return dict(test262=revision, inventory=fingerprint(raw), excluded=fingerprint(excluded),
-                negatives=fingerprint(negatives))
+def expectations(revision, raw, negatives):
+    return dict(test262=revision, inventory=fingerprint(raw), negatives=fingerprint(negatives))
 
 
-def compare(revision, raw, decisions, evidence, expected, unresolved):
-    strict = strict_results(raw, decisions)
+def compare(revision, raw, evidence, expected, unresolved):
     negatives = negative_tests(raw, evidence)
     # A newly passing negative may add evidence. Previously verified negatives must all remain.
     retained = {row for row in negatives if row[:2] not in unresolved}
-    actual = expectations(revision, raw, strict, retained)
+    actual = expectations(revision, raw, retained)
     differences = [name for name in actual if actual[name] != expected[name]]
     if not unresolved <= raw.keys():
         differences.append('missing known variants')
@@ -86,17 +70,15 @@ def compare(revision, raw, decisions, evidence, expected, unresolved):
     # async test, a broken harness or an unverified negative.
     incomplete = {k for k in failed & unresolved
                   if raw[k] not in ('fail', 'compile-error', 'runtime-error', 'resolution-error')}
-    incompatible = failures(strict)
     gains = unresolved - failed
     return dict(test262=revision, counts=Counter(raw.values()), variants=len(raw),
-                strict_profile=len(strict), verified_negative=len(negatives),
-                changed=differences, gained=sorted(gains), lost=sorted(lost),
-                incompatible=sorted(incompatible), incomplete=sorted(incomplete))
+                verified_negative=len(negatives), changed=differences, gained=sorted(gains),
+                lost=sorted(lost), incomplete=sorted(incomplete))
 
 
 def require_pass(report):
     errors = [f'Baseline mismatch in {field}' for field in report['changed']]
-    for group in ('lost', 'incompatible', 'incomplete'):
+    for group in ('lost', 'incomplete'):
         keys = report[group]
         if keys:
             errors.append(f'{len(keys)} {group} variant' + ('s' if len(keys) != 1 else ''))
@@ -122,10 +104,9 @@ def baseline(folder=BASELINE):
     return expected, set(entries)
 
 
-def write_baseline(folder, revision, raw, decisions, evidence):
-    strict = strict_results(raw, decisions)
+def write_baseline(folder, revision, raw, evidence):
     negatives = negative_tests(raw, evidence)
-    expected = expectations(revision, raw, strict, negatives)
+    expected = expectations(revision, raw, negatives)
     folder.mkdir(exist_ok=True)
     (folder / 'baseline.json').write_text(json.dumps(expected, indent=2) + '\n')
     with (folder / 'unresolved.tsv').open('w', encoding='utf-8') as stream:
@@ -139,10 +120,9 @@ def pinned():
     if revision != Path('test262.rev').read_text().strip():
         raise ValueError('Test262 checkout does not match test262.rev')
     raw = read(directory / 'suite.tsv')
-    decisions = read(directory / 'suite.tsv.profile.tsv')
     evidence = read(directory / 'suite.tsv.negative.tsv')
-    write_baseline(directory / 'test262-baseline', revision, raw, decisions, evidence)
-    report = compare(revision, raw, decisions, evidence, *baseline())
+    write_baseline(directory / 'test262-baseline', revision, raw, evidence)
+    report = compare(revision, raw, evidence, *baseline())
     (directory / 'test262.json').write_text(json.dumps(report, indent=2) + '\n')
     print(f"Test262 {revision[:10]}  {report['counts'][PASS]:,} / {len(raw):,} upstream, "
           f"{len(report['gained'])} gained, {len(report['lost'])} lost, "

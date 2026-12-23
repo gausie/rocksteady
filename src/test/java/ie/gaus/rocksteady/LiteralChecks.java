@@ -85,7 +85,8 @@ final class LiteralChecks {
     eq(9d, eval("let o={x:1};Object.defineProperty(o,'x',{value:9});o.x;"));
     eq(true, eval("let a={x:1};let b={...a};delete a.x;b.x===1&&!('x' in a);"));
     eq(true, eval("let a={x:1};Object.setPrototypeOf(a,{y:2});a.y===2&&a.x===1;"));
-    fails("TypeError", () -> eval("let o={v:1};Object.freeze(o);o.v=3;"));
+    fails("TypeError", () -> eval("'use strict';let o={v:1};Object.freeze(o);o.v=3;"));
+    eq(1d, eval("let o={v:1};Object.freeze(o);o.v=3;o.v;"));
     fails(
         "Cancelled",
         () -> Realm.builder().budget(6).build().run(Engine.compile("({a:1,b:2,c:3});")));

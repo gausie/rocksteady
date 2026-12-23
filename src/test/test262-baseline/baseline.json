@@ -4,12 +4,8 @@
     "count": 103958,
     "sha256": "f873a7bab3e707e9c499784077452b92c4dae944812249952b17477f50e3ef94"
   },
-  "excluded": {
-    "count": 29,
-    "sha256": "004b0ed3f262d83eecfd67a83303549d9b310b43df1f740703484037fb7945c2"
-  },
   "negatives": {
-    "count": 9064,
-    "sha256": "6c74174408d297f359e472e12424beb82be0b199e2a69c0a996333de77796c76"
+    "count": 9065,
+    "sha256": "c651717b846ed77616549649100bc934764ecdbd4b4f80013139acbcc89baa7d"
   }
 }

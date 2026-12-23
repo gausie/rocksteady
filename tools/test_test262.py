@@ -13,13 +13,12 @@ class RegressionChecks(unittest.TestCase):
         self.root = Path(folder.name)
         self.raw = {('a.js', 'default'): PASS, ('a.js', 'strict'): 'fail',
                     ('b.js', 'default'): 'fail', ('c.js', 'module'): PASS}
-        self.profile = {('a.js', 'strict'): 'fail\tharness-pass\thelper'}
         self.negatives = {('c.js', 'module'): 'parse\tSyntaxError\tEARLY\tSyntaxError: test'}
-        write_baseline(self.root, 'pin', self.raw, self.profile, self.negatives)
+        write_baseline(self.root, 'pin', self.raw, self.negatives)
         self.floor = baseline(self.root)
 
     def check(self, revision='pin'):
-        report = compare(revision, self.raw, self.profile, self.negatives, *self.floor)
+        report = compare(revision, self.raw, self.negatives, *self.floor)
         require_pass(report)
         return report
 
@@ -40,7 +39,7 @@ class RegressionChecks(unittest.TestCase):
         self.raw['b.js', 'default'] = PASS
         self.negatives['b.js', 'default'] = 'runtime\tTypeError\tGUEST_ERROR\tTypeError: test'
         self.assertEqual(self.check()['gained'], [('b.js', 'default')])
-        write_baseline(self.root, 'pin', self.raw, self.profile, self.negatives)
+        write_baseline(self.root, 'pin', self.raw, self.negatives)
         self.floor = baseline(self.root)
         self.assertEqual(self.check()['gained'], [])
         del self.negatives['b.js', 'default']
@@ -55,15 +54,6 @@ class RegressionChecks(unittest.TestCase):
             self.check()
         self.raw['a.js', 'raw'] = PASS
         with self.assertRaisesRegex(ValueError, 'inventory'):
-            self.check()
-
-    def test_profile_loss_exclusion_or_inconsistent_original(self):
-        for decision in ('fail\tfail\thelper', 'fail\texcluded\tnew', 'bad\tharness-pass\thelper'):
-            with self.subTest(decision=decision), self.assertRaises(ValueError):
-                self.profile['a.js', 'strict'] = decision
-                self.check()
-        self.profile.clear()
-        with self.assertRaisesRegex(ValueError, 'incompatible'):
             self.check()
 
     def test_negative_evidence_is_tied_to_the_case_phase_and_type(self):

@@ -466,7 +466,8 @@ final class OptimizedChecks {
     // Frozen, sealed and non-writable slots reject the cached write, which strict code reports.
     script(
         "TypeError:1,s2,TypeError:3,TypeError:4,TypeError:false",
-        reader
+        "'use strict';"
+            + reader
             + """
             function attempt(o, v) { try { return write(o, v); } catch (e) { return e.name + ':' + o.x; } }
             const frozen = {x: 1, y: 1};
@@ -886,6 +887,7 @@ final class OptimizedChecks {
     script(
         "TypeError|2|1-2|false|TypeError|2|false|undefined|9-2|TypeError|2|TypeError|9-2|TypeError|9-|TypeError|1|TypeError|TypeError|0|1|TypeError|0",
         """
+        "use strict";
         const out = [];
         function attempt(f) { try { return String(f()); } catch (e) { return e.name; } }
         const fixed = [1, 2];
@@ -1310,6 +1312,7 @@ final class OptimizedChecks {
     recursion(
         "z12345|zz12345|new1.3|TypeError|strict1",
         """
+        "use strict";
         function leaf(n) { return n; }
         function rec(n) { return n === 0 ? leaf('z') : rec(n - 1) + n; }
         var out = [];
@@ -1689,6 +1692,7 @@ final class OptimizedChecks {
     recursion(
         "true|true",
         """
+        "use strict";
         function plain() { return this; }
         var o = { m: function () { return () => this; } };
         var arrow = o.m(), out;
@@ -1699,6 +1703,7 @@ final class OptimizedChecks {
     recursion(
         "57|31|200|30|1-2-3|oldoldold|desserts|number|21|97,98,99|9|p|kind|G|TypeError|3|kind,set2,set1|oldoldold",
         """
+        "use strict";
         class Node {
           constructor(v, l, r) { this.v = v; this.l = l; this.r = r; this.seen = 0; }
           sum() { return this.v + (this.l === null ? 0 : this.l.sum()) + (this.r === null ? 0 : this.r.sum()); }

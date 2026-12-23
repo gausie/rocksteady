@@ -39,6 +39,11 @@ public final class Limits {
   // running the JVM out of memory.
   public static final int MAX_STRING = 16_777_216;
 
+  // Largest ArrayBuffer, SharedArrayBuffer or typed array, in bytes. Emscripten programs such as
+  // Octane's zlib allocate their 128 MiB heap as one buffer. Larger requests throw a RangeError.
+  // Twice this value must still fit in an int.
+  public static final int MAX_BUFFER = 256 * 1024 * 1024;
+
   // Nesting JSON.parse and JSON.stringify accept, which recurse on the JVM stack.
   public static final int JSON_DEPTH = 256;
 }

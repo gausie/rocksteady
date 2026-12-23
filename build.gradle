@@ -388,7 +388,7 @@ def suiteClasspath = { name ->
         files(installations[name].collect { artifacts[it] })
 }
 
-// Compare the exact outcomes, profile decisions and error evidence under each configuration.
+// Compare the exact outcomes and error evidence under each configuration.
 ['Generic', 'Eager', 'Components'].each { mode ->
     def label = mode.toLowerCase(Locale.ROOT)
     tasks.register("verify${mode}", JavaExec) {
@@ -404,7 +404,7 @@ def suiteClasspath = { name ->
         args "${label}.tsv"
         doFirst { logger.quiet("Test262 · ${label}") }
         doLast {
-            ['', '.profile.tsv', '.negative.tsv'].each { suffix ->
+            ['', '.negative.tsv'].each { suffix ->
                 def expected = file("build/suite.tsv${suffix}").toPath()
                 def actual = file("build/${label}.tsv${suffix}").toPath()
                 if (Files.mismatch(expected, actual) != -1L) {
@@ -435,12 +435,6 @@ tasks.register('compatibility', JavaExec) {
     mainClass = 'ie.gaus.rocksteady.Compatibility'
 }
 check.dependsOn compatibility
-
-tasks.register('shadowDiagnostic', JavaExec) {
-    classpath = sourceSets.test.runtimeClasspath
-    mainClass = 'ie.gaus.rocksteady.Suite'
-    args '--shadow-diagnostic'
-}
 
 // Excess retention must fail in a long-lived realm even on machines with a large default heap.
 tasks.register('verifyNativeLifetime', JavaExec) {

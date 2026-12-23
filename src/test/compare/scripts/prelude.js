@@ -1,7 +1,5 @@
-// Loaded before every program. Rocksteady runs every script as strict code, so globals that the
-// harnesses assign without declaring are declared here; declaring them changes nothing for the
-// other engines. Octane only logs to the console, and zlib's Emscripten shell code expects d8's
-// print and read, which it never calls with anything that matters.
+// Loaded before every program. Octane only logs to the console, and zlib's Emscripten shell code
+// expects d8's print and read, which it never calls with anything that matters.
 var alert;
 var console = typeof console == 'undefined' ? { log: function () {} } : console;
 var print = typeof print == 'function' ? print : function () {};

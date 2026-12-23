@@ -159,7 +159,8 @@ public final class ScriptRunner {
       ScriptCompiler parser = null;
       Code script = null;
       try {
-        parser = new ScriptCompiler(source, isTypeScript(id));
+        boolean typeScript = isTypeScript(id);
+        parser = new ScriptCompiler(source, typeScript, !typeScript && !realm.forceStrict);
         script = parser.compile();
       } catch (GuestException e) {
         if (parser == null || !parser.moduleSyntax) throw e.inSource(id, source, false);
@@ -202,7 +203,7 @@ public final class ScriptRunner {
     ModuleAccess.suppliedEntry(realm, resolver, id);
     Code script;
     try {
-      script = new ScriptCompiler(source).compile();
+      script = realm.scriptCode(source);
     } catch (GuestException e) {
       throw e.inSource(id, source, false);
     }

@@ -3,7 +3,6 @@ package ie.gaus.rocksteady;
 import static ie.gaus.rocksteady.Checks.eq;
 import static ie.gaus.rocksteady.Checks.fails;
 
-import ie.gaus.rocksteady.internal.compiler.ScriptCompiler;
 import java.util.*;
 import java.util.function.Function;
 
@@ -16,6 +15,7 @@ final class SloppyChecks {
     receivers();
     implicitGlobals();
     silentFailures();
+    evalDeclarations();
     deletion();
     names();
     classes();
@@ -26,7 +26,7 @@ final class SloppyChecks {
   }
 
   static CompiledScript sloppy(String source) {
-    return new CompiledScript(new ScriptCompiler(source, false, true), null);
+    return Engine.compile(source);
   }
 
   private static Realm realm(ExecutionMode mode) {
@@ -124,6 +124,76 @@ final class SloppyChecks {
         [frozen.x, fixed.x, getter.x, String(sealed.y), String(proxy.x), array[0], check(),
          named == 'function' ? 0 : 1].join(' ')
         """);
+    // Array lengths, read-only globals and redefined global properties fail silently too.
+    script(
+        "2 3 undefined NaN 1 1",
+        """
+        var short = [1, 2];
+        Object.defineProperty(short, 'length', { writable: false });
+        short[5] = 1;
+        var pinned = [0, 1, 2];
+        Object.defineProperty(pinned, '2', { value: 2, configurable: false });
+        pinned.length = 1;
+        undefined = 1; NaN = 1;
+        implicit = 1;
+        Object.defineProperty(this, 'implicit', { writable: false, configurable: true });
+        implicit = 2;
+        var declared = 1;
+        Object.defineProperty(this, 'declared', { writable: false });
+        declared = 2;
+        [short.length, pinned.length, typeof undefined, NaN, implicit, declared].join(' ')
+        """);
+    fails(
+        "TypeError",
+        () ->
+            realm(ExecutionMode.TIERED)
+                .run(
+                    sloppy(
+                        "var v = 1; Object.defineProperty(this, 'v', { writable: false });"
+                            + " (function () { 'use strict'; v = 2; })();")));
+  }
+
+  // Sloppy eval code declares var and function names in its caller's variable scope.
+  private static void evalDeclarations() {
+    script(
+        "1 true undefined 3 2 f SyntaxError SyntaxError SyntaxError",
+        """
+        function declares() { eval('var x = 1'); return x; }
+        function deletes() { eval('var x = 1'); return delete x && typeof x; }
+        function nested() { eval("eval('var y = 3')"); return y; }
+        function inBlock() { { eval('var z = 2'); } return z; }
+        function hoisted() { eval('function f() { return "f"; }'); return f(); }
+        function lexical() { let x; try { eval('var x'); } catch (e) { return e.name; } }
+        function parameters(a = eval('var arguments')) {}
+        function caught() { try { throw 0; } catch (e) { eval('var e = 1'); return e; } }
+        let globalLet;
+        var shadow;
+        try { parameters(); } catch (e) { shadow = e.name; }
+        var globalError;
+        try { eval('var globalLet'); } catch (e) { globalError = e.name; }
+        [declares(), deletes() === 'undefined', typeof x, nested(), inBlock(), hoisted(),
+         lexical(), shadow, globalError].join(' ') + (caught() === 1 ? '' : ' catch')
+        """);
+    script(
+        "true true number undefined",
+        """
+        (0, eval)('var indirect = 1; function made() {}');
+        var fn = Object.getOwnPropertyDescriptor(globalThis, 'made').configurable;
+        var both = Object.getOwnPropertyDescriptor(globalThis, 'indirect').configurable && fn;
+        var kind = typeof indirect;
+        delete indirect;
+        [both, fn, kind, typeof indirect].join(' ')
+        """);
+    script(
+        "undefined",
+        """
+        function strictEval() { 'use strict'; eval('var x = 1'); return typeof x; }
+        strictEval()
+        """);
+    // A command keeps its own vars, and so does eval code that it runs.
+    var commands = realm(ExecutionMode.TIERED);
+    eq(1d, commands.runCommand("eval('var kept = 1'); kept", "first"));
+    eq("undefined", commands.runCommand("typeof kept", "second"));
   }
 
   private static void deletion() {
@@ -217,7 +287,7 @@ final class SloppyChecks {
       var framed = new ArrayList<Long>();
       for (boolean strict : List.of(true, false)) {
         var realm = realm(mode);
-        realm.run(strict ? Engine.compile(source) : sloppy(source));
+        realm.run(strict ? Engine.compileStrict(source) : sloppy(source));
         for (int i = 0; i < 200; i++) eq(strict ? 1350d : 1300d, realm.run(sloppy("check()")));
         long before = Checks.framed(realm);
         for (int i = 0; i < 20; i++) realm.run(sloppy("check()"));
@@ -254,10 +324,10 @@ final class SloppyChecks {
                   var realm = Realm.builder().budget(limit).execution(mode).build();
                   realm.function(
                       "mark", (context, args) -> marks.add(args.get(0) + ":" + args.get(2)));
-                  realm.run(strict ? Engine.compile(source) : sloppy(source));
+                  realm.run(strict ? Engine.compileStrict(source) : sloppy(source));
                   fails(
                       "Cancelled",
-                      () -> realm.run(strict ? Engine.compile("work()") : sloppy("work()")));
+                      () -> realm.run(strict ? Engine.compileStrict("work()") : sloppy("work()")));
                   marks.add("|");
                 }
                 return marks;
@@ -289,7 +359,7 @@ final class SloppyChecks {
                 traces.add(context.stackTrace());
                 return null;
               });
-          realm.run(new CompiledScript(new ScriptCompiler(source, false, true), "stack.js"));
+          realm.run(Engine.compile(source, "stack.js"));
           Object outer = realm.run(sloppy("outer"));
           for (int i = 0; i < 100; i++) eq(8d, realm.call(outer, 1));
           eq(16d, realm.call(outer, 3));

@@ -2,9 +2,7 @@ package ie.gaus.rocksteady;
 
 import static ie.gaus.rocksteady.internal.runtime.Values.string;
 
-import ie.gaus.rocksteady.StrictProfile.Run;
 import ie.gaus.rocksteady.internal.binary.BinaryData;
-import ie.gaus.rocksteady.internal.compiler.Instructions;
 import ie.gaus.rocksteady.internal.compiler.ScriptCompiler;
 import ie.gaus.rocksteady.internal.objects.JsObject;
 import ie.gaus.rocksteady.internal.runtime.GuestException;
@@ -106,16 +104,6 @@ public class Suite {
 
   static String run(
       String source, Map<String, Object> meta, List<?> flags, Path file, StringBuilder evidence) {
-    return run(source, meta, flags, file, evidence, null);
-  }
-
-  static String run(
-      String source,
-      Map<String, Object> meta,
-      List<?> flags,
-      Path file,
-      StringBuilder evidence,
-      StrictProfile.Run profile) {
     Map<?, ?> negative = (Map<?, ?>) meta.getOrDefault("negative", Map.of());
     Object phase = negative.get("phase");
     boolean module = flags.contains("module");
@@ -138,34 +126,6 @@ public class Suite {
     var execution =
         Boolean.getBoolean("rocksteady.eager") ? ExecutionMode.EAGER : ExecutionMode.TIERED;
     var realm = Realm.builder().budget(stepBudget(file, meta)).execution(execution).build();
-    if (file.startsWith(root.resolve("staging/sm/extensions")))
-      realm.runtime.bufferLimit = 32 * 1024 * 1024;
-    if (shadowDiagnostic) realm.runtime.globalEvalForTests = Suite::globalFunctionScript;
-    else if (profile != null)
-      realm.runtime.globalEvalForTests =
-          (text, code) -> {
-            if (!globalFunctionScript(text, code)
-                && !(text.stripLeading().startsWith("var ")
-                    && !code.vars().isEmpty()
-                    && ((Map<?, ?>) code.instructions().getFirst().data()).isEmpty())) return false;
-            profile.invokedGlobal = true;
-            if (profile.adapted) profile.used.add("global declarations");
-            return profile.adapted;
-          };
-    if (profile != null)
-      realm.runtime.legacyShadowForTests =
-          () -> {
-            profile.invokedGlobal = true;
-            if (profile.adapted) profile.used.add("ShadowRealm evaluate");
-            return profile.adapted;
-          };
-    if (profile != null)
-      realm.runtime.indirectEvalForTests =
-          () -> {
-            profile.invokedGlobal = true;
-            if (profile.adapted) profile.used.add("indirect eval");
-            return profile.adapted;
-          };
     boolean agentTest =
         meta.get("includes") instanceof List<?> deps && deps.contains("atomicsHelper.js")
             || source.contains("$262.agent");
@@ -205,17 +165,8 @@ public class Suite {
           harnessErrorPrototype = realm.run(Engine.compile("Test262Error.prototype"));
         if (async) realm.run(include("doneprintHandle.js"));
         try {
-          for (Object name : (List<?>) meta.getOrDefault("includes", List.of())) {
-            String path = "harness/" + name;
-            if (profile != null) profile.observe(path);
-            if (profile != null && profile.adapted && path.equals(StrictProfile.HELPER))
-              realm.runtime.legacyDynamicForTests = () -> true;
-            if (profile != null && profile.adapted && path.equals(StrictProfile.STRICT_SHELL)) {
-              realm.runtime.legacyHarnessForTests = profile.shell();
-              realm.run(Engine.compile(realm.runtime.legacyHarnessForTests));
-            } else realm.run(include(name.toString()));
-            realm.runtime.legacyDynamicForTests = null;
-          }
+          for (Object name : (List<?>) meta.getOrDefault("includes", List.of()))
+            realm.run(include(name.toString()));
         } catch (GuestException e) {
           return "unsupported-harness";
         }
@@ -254,13 +205,6 @@ public class Suite {
               public String source(String id) {
                 if (id.equals(file.toString())) return source;
                 try {
-                  if (profile != null) {
-                    profile.observe(
-                        "test/"
-                            + root.relativize(Path.of(id))
-                                .toString()
-                                .replace(java.io.File.separatorChar, '/'));
-                  }
                   var path = Path.of(id).toRealPath();
                   return path.startsWith(root.toRealPath()) ? Files.readString(path) : null;
                 } catch (java.io.IOException e) {
@@ -268,7 +212,6 @@ public class Suite {
                 }
               }
             };
-        if (profile != null) realm.runtime.legacyDynamicForTests = profile::dynamicFunction;
         if (module) realm.runModule(file.toString(), resolver);
         else
           realm.runtime.scripts.run(script.code, script.dynamicImport, file.toString(), resolver);
@@ -333,43 +276,34 @@ public class Suite {
     return meta.get("includes") instanceof List<?> includes && includes.contains("regExpUtils.js");
   }
 
-  // Independent Unicode scans and Atomics tests run concurrently. Emit the three logs in
+  // Independent Unicode scans and Atomics tests run concurrently. Emit both logs in
   // original traversal order, with bounded lookahead even for very long cases.
   private static final class Rows {
-    StringBuilder out = new StringBuilder(),
-        verified = new StringBuilder(),
-        differences = new StringBuilder();
+    StringBuilder out = new StringBuilder(), verified = new StringBuilder();
 
-    void write(java.io.Writer results, java.io.Writer evidence, java.io.Writer profile)
-        throws java.io.IOException {
+    void write(java.io.Writer results, java.io.Writer evidence) throws java.io.IOException {
       results.append(out);
       evidence.append(verified);
-      profile.append(differences);
     }
 
     void evaluate(
-        StrictProfile profile,
-        StrictProfile.Variant variant,
+        String path,
         Path file,
         String mode,
         String source,
         Map<String, Object> meta,
         List<?> flags) {
-      var original =
-          profile != null && (mode.equals("strict") || mode.equals("module"))
-              ? profile.new Run(false)
-              : null;
       String input = mode.equals("strict") ? "'use strict';\n" + source : source;
       String status;
       StringBuilder evidence = meta.containsKey("negative") ? new StringBuilder() : null;
       try {
-        status = run(input, meta, flags, file, evidence, original);
+        status = run(input, meta, flags, file, evidence);
       } catch (RuntimeException | StackOverflowError e) {
         status = "runner-" + e.getClass().getSimpleName();
       }
       if (status.equals("harness-pass") && meta.get("negative") instanceof Map<?, ?> negative)
         verified.append(
-            variant.path()
+            path
                 + "\t"
                 + mode
                 + "\t"
@@ -379,53 +313,16 @@ public class Suite {
                 + "\t"
                 + evidence
                 + "\n");
-      out.append(variant.path() + "\t" + mode + "\t" + status + "\n");
-      if (original == null) return;
-      String prefix = variant.path() + "\t" + mode + "\t" + status + "\t";
-      if (profile.exclusions.containsKey(variant)) {
-        synchronized (profile.seen) {
-          profile.seen.add(variant);
-        }
-        differences.append(prefix + "excluded\t" + profile.exclusions.get(variant) + "\n");
-      } else if (!original.used.isEmpty()
-          || (original.invokedFunction || original.invokedGlobal)
-              && !status.equals("harness-pass")) {
-        var shadow = profile.new Run(true);
-        shadow.dynamicBody =
-            original.used.contains(StrictProfile.STRICT_SHELL)
-                || original.invokedFunction && !status.equals("harness-pass")
-                || original.used.stream().anyMatch(path -> path.startsWith("test/"));
-        String actual = run(input, meta, flags, file, null, shadow);
-        differences.append(prefix + actual + "\t" + String.join(",", shadow.used) + "\n");
-      }
+      out.append(path + "\t" + mode + "\t" + status + "\n");
     }
   }
 
-  private static boolean shadowDiagnostic;
-
-  // A leading function declaration precludes a directive prologue. Never persist lexicals.
-  static boolean globalFunctionScript(String text, Instructions.Code code) {
-    if (!text.stripLeading().startsWith("function ") || !code.vars().isEmpty()) return false;
-    var declarations = (Map<?, ?>) code.instructions().getFirst().data();
-    return !declarations.isEmpty()
-        && declarations.values().stream()
-            .allMatch(binding -> ((Instructions.Binding) binding).function() != null);
-  }
-
   public static void main(String[] args) throws Exception {
-    shadowDiagnostic = Arrays.equals(args, new String[] {"--shadow-diagnostic"});
-    var output =
-        Path.of(
-            "build",
-            shadowDiagnostic ? "shadow-diagnostic.tsv" : args.length == 0 ? "suite.tsv" : args[0]);
-    // An independent checkout has no reviewed hashes or exclusions. Run it upstream only.
-    var profile = System.getProperty("rocksteady.test262") == null ? new StrictProfile() : null;
+    var output = Path.of("build", args.length == 0 ? "suite.tsv" : args[0]);
     var pending = new ArrayDeque<FutureTask<Rows>>();
     try (var workers =
             Executors.newFixedThreadPool(Math.min(6, Runtime.getRuntime().availableProcessors()));
         var out = Files.newBufferedWriter(output);
-        var differences =
-            Files.newBufferedWriter(output.resolveSibling(output.getFileName() + ".profile.tsv"));
         var verified =
             Files.newBufferedWriter(output.resolveSibling(output.getFileName() + ".negative.tsv"));
         var optional =
@@ -433,7 +330,7 @@ public class Suite {
                 ? Files.newBufferedWriter(
                     output.resolveSibling(output.getFileName() + ".optional.tsv"))
                 : null;
-        var files = Files.walk(shadowDiagnostic ? root.resolve("built-ins/ShadowRealm") : root)) {
+        var files = Files.walk(root)) {
       for (var file :
           files
               .filter(f -> f.toString().endsWith(".js") && !f.toString().endsWith("_FIXTURE.js"))
@@ -464,12 +361,11 @@ public class Suite {
                             ? List.of("default")
                             : List.of("default", "strict");
         for (String mode : modes) {
-          var variant = new StrictProfile.Variant(path, mode);
           var task =
               new FutureTask<Rows>(
                   () -> {
                     Rows rows = new Rows();
-                    rows.evaluate(profile, variant, file, mode, source, meta, flags);
+                    rows.evaluate(path, file, mode, source, meta, flags);
                     return rows;
                   });
           if (largeUnicodeInput(meta)
@@ -480,12 +376,10 @@ public class Suite {
             workers.execute(task);
           else task.run();
           pending.addLast(task);
-          if (pending.size() >= 24) pending.removeFirst().get().write(out, verified, differences);
+          if (pending.size() >= 24) pending.removeFirst().get().write(out, verified);
         }
       }
-      while (!pending.isEmpty()) pending.removeFirst().get().write(out, verified, differences);
+      while (!pending.isEmpty()) pending.removeFirst().get().write(out, verified);
     }
-    if (!shadowDiagnostic && profile != null && !profile.seen.equals(profile.exclusions.keySet()))
-      throw new IllegalStateException("Review missing excluded variants");
   }
 }

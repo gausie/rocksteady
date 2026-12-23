@@ -13,8 +13,12 @@ import java.util.Objects;
 /// Compilation does not depend on a realm. You can run a [CompiledScript] or a [CompiledModule] in
 /// many realms and on any thread. It keeps its generated JVM code between runs.
 ///
-/// The engine compiles all source as strict-mode code. The engine accepts TypeScript only in its
-/// erasable form. The engine removes these items and does not check the types:
+/// The engine compiles a JavaScript script as sloppy-mode code, unless the script starts with a
+/// `"use strict"` directive. Modules and TypeScript are always strict-mode code. To compile a
+/// script as strict-mode code without the directive, use [#compileStrict(String)].
+///
+/// The engine accepts TypeScript only in its erasable form. The engine removes these items and does
+/// not check the types:
 ///
 /// - Type annotations, interfaces, aliases and generics.
 /// - `as`, `satisfies` and non-null assertions.
@@ -33,13 +37,14 @@ public final class Engine {
   /// The JavaScript `undefined` value.
   public static final Undefined UNDEFINED = Undefined.INSTANCE;
 
-  /// Compiles a JavaScript script.
+  /// Compiles a JavaScript script. The script is sloppy-mode code, unless it starts with a `"use
+  /// strict"` directive.
   ///
   /// @param source the script text
   /// @return the compiled script
   /// @throws JsException of kind `SYNTAX_ERROR` if the parser cannot parse the source
   public static CompiledScript compile(String source) {
-    return new CompiledScript(new ScriptCompiler(source), null);
+    return new CompiledScript(new ScriptCompiler(source, false, true), null);
   }
 
   /// Compiles a JavaScript script and gives it an ID.
@@ -53,10 +58,37 @@ public final class Engine {
   /// @return the compiled script
   /// @throws JsException of kind `SYNTAX_ERROR` if the parser cannot parse the source
   public static CompiledScript compile(String source, String id) {
-    return compile(source, Objects.requireNonNull(id), false);
+    return compile(source, Objects.requireNonNull(id), false, false);
   }
 
-  /// Compiles a TypeScript script. The engine erases the types of the script.
+  /// Compiles a JavaScript script as strict-mode code. The result is the same as when the script
+  /// starts with a `"use strict"` directive.
+  ///
+  /// Use this method to keep the behavior of strict mode for scripts that do not have the
+  /// directive. For example, an assignment to an undeclared name then throws a `ReferenceError`. It
+  /// does not create a global. To make the code that a realm compiles while it runs also strict,
+  /// use [Realm.Builder#forceStrict()].
+  ///
+  /// @param source the script text
+  /// @return the compiled script
+  /// @throws JsException of kind `SYNTAX_ERROR` if the parser cannot parse the source
+  public static CompiledScript compileStrict(String source) {
+    return new CompiledScript(new ScriptCompiler(source), null);
+  }
+
+  /// Compiles a JavaScript script as strict-mode code and gives it an ID. Refer to
+  /// [#compileStrict(String)] and [#compile(String, String)].
+  ///
+  /// @param source the script text
+  /// @param id the ID of the script, for example a file name
+  /// @return the compiled script
+  /// @throws JsException of kind `SYNTAX_ERROR` if the parser cannot parse the source
+  public static CompiledScript compileStrict(String source, String id) {
+    return compile(source, Objects.requireNonNull(id), false, true);
+  }
+
+  /// Compiles a TypeScript script. The engine erases the types of the script. The script is always
+  /// strict-mode code.
   ///
   /// @param source the script text
   /// @return the compiled script
@@ -75,12 +107,13 @@ public final class Engine {
   /// @throws JsException of kind `SYNTAX_ERROR` if the parser cannot parse the source, or if the
   ///   source uses TypeScript syntax that needs code generation
   public static CompiledScript compileTypeScript(String source, String id) {
-    return compile(source, Objects.requireNonNull(id), true);
+    return compile(source, Objects.requireNonNull(id), true, true);
   }
 
-  private static CompiledScript compile(String source, String id, boolean typeScript) {
+  private static CompiledScript compile(
+      String source, String id, boolean typeScript, boolean strict) {
     try {
-      return new CompiledScript(new ScriptCompiler(source, typeScript), id);
+      return new CompiledScript(new ScriptCompiler(source, typeScript, !strict), id);
     } catch (GuestException e) {
       throw e.inSource(id, source, false);
     }

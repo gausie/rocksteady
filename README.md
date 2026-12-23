@@ -3,8 +3,7 @@
 # Rocksteady
 
 Rocksteady is a JavaScript and TypeScript engine for Java 25. It has no dependencies. It runs
-strict-mode ES2025 with `Intl` and `Temporal`. Scripts can get access only to the Java that you
-expose.
+ES2025 with `Intl` and `Temporal`. Scripts can get access only to the Java that you expose.
 
 - Rocksteady runs erasable TypeScript directly. You do not need a build step.
 - It loads ES modules, and CommonJS if you enable it, only through a resolver that you configure.
@@ -53,25 +52,27 @@ modules, limits and the native API.
 We test Rocksteady with [Test262](https://github.com/tc39/test262), the official ECMAScript
 conformance suite. A test counts as a pass only if it passes in all the modes that it runs in.
 
-| Edition | All tests | Strict-mode tests |
-| --- | ---: | ---: |
-| ES5–ES2015 | 95.9% | 99.6% |
-| ES2016 | 100% | 100% |
-| ES2017 | 98.6% | 100% |
-| ES2018 | 99.0% | 100% |
-| ES2019 | 100% | 100% |
-| ES2020 | 92.6% | 98.7% |
-| ES2021 | 100% | 100% |
-| ES2022 | 99.9% | 100% |
-| ES2023 | 97.5% | 100% |
-| ES2024 | 100% | 100% |
-| ES2025 | 99.5% | 100% |
-| Annex B | 39.7% | 100% |
-| `Intl` (ECMA-402) | 100% | 100% |
-| `Temporal` | 100% | 100% |
+| Edition | Tests passed |
+| --- | ---: |
+| ES5–ES2015 | 99.4% |
+| ES2016 | 100% |
+| ES2017 | 100% |
+| ES2018 | 100% |
+| ES2019 | 100% |
+| ES2020 | 100% |
+| ES2021 | 100% |
+| ES2022 | 100% |
+| ES2023 | 100% |
+| ES2024 | 100% |
+| ES2025 | 100% |
+| Annex B | 63.4% |
+| `Intl` (ECMA-402) | 100% |
+| `Temporal` | 100% |
 
-Rocksteady always runs code in strict mode. Thus, it intentionally does not support sloppy-mode
-features. The strict-mode column counts only the tests that run in strict mode or as modules.
+Scripts run in sloppy mode, unless they start with `"use strict"`. Modules and TypeScript always
+run in strict mode. Some sloppy-mode features are not complete at this time: the `with` statement,
+`arguments` objects that follow changes to parameters, and the Annex B rules for functions in
+blocks. To run all code in strict mode, use `Engine.compileStrict` and `Realm.Builder.forceStrict`.
 
 ## Performance
 

@@ -208,6 +208,7 @@ final class LibraryChecks {
     var script =
         Engine.compile(
             """
+            "use strict";
             const C = %s, args = [%s];
             const make = () => new C(...args);
             const a = make(), b = make(), key = Symbol();

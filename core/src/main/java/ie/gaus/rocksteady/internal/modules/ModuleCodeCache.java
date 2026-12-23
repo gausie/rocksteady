@@ -7,7 +7,7 @@ import java.util.LinkedHashMap;
 
 /** Per-realm accounting for a private or explicitly shared store of successful compilations. */
 public final class ModuleCodeCache {
-  private record Key(String source, boolean typescript, boolean commonJS) {}
+  private record Key(String source, boolean typescript, boolean commonJS, boolean strict) {}
 
   private record Entry(ModuleCode module, CommonJSCode wrapper) {}
 
@@ -62,11 +62,12 @@ public final class ModuleCodeCache {
   }
 
   public ModuleCode compile(String source, boolean typescript) {
-    return load(new Key(source, typescript, false), null).module;
+    return load(new Key(source, typescript, false, true), null).module;
   }
 
-  public CommonJSCode commonJS(String id, String source, boolean typescript) {
-    return load(new Key(source, typescript, true), id).wrapper;
+  // A shared store can serve realms that differ in forceStrict, so strictness is part of the key.
+  public CommonJSCode commonJS(String id, String source, boolean typescript, boolean strict) {
+    return load(new Key(source, typescript, true, strict || typescript), id).wrapper;
   }
 
   // Always resolve and read before lookup. Compile outside the lock. Concurrent misses may
@@ -82,7 +83,7 @@ public final class ModuleCodeCache {
     }
     var result =
         key.commonJS
-            ? new Entry(null, ScriptCompiler.commonJS(id, key.source, key.typescript))
+            ? new Entry(null, ScriptCompiler.commonJS(id, key.source, key.typescript, key.strict))
             : new Entry(new ScriptCompiler(key.source, key.typescript).module(), null);
     return fits ? store.remember(key, result) : result;
   }

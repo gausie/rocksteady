@@ -1,9 +1,7 @@
 package ie.gaus.rocksteady;
 
-import ie.gaus.rocksteady.StrictProfile.Run;
 import ie.gaus.rocksteady.internal.bytecode.BytecodeLinkageChecks;
 import ie.gaus.rocksteady.internal.compiler.LexerChecks;
-import ie.gaus.rocksteady.internal.compiler.ScriptCompiler;
 import java.nio.file.*;
 import java.util.*;
 import java.util.function.IntToDoubleFunction;
@@ -32,6 +30,11 @@ public class Checks {
 
   static Object eval(String js) {
     return new Realm().run(Engine.compile(js));
+  }
+
+  // Checks of strict-mode errors in scripts that have no directive.
+  static Object strict(String js) {
+    return Realm.builder().forceStrict().build().run(Engine.compileStrict(js));
   }
 
   public static void main(String[] args) throws Exception {
@@ -780,7 +783,9 @@ public class Checks {
     eq(true, liveImports.run(Engine.compile("seen;")));
     eq("number", eval("globalThis.added=1;added++;typeof added;"));
     fails(
-        "ReferenceError", () -> eval("globalThis.removed=1;delete globalThis.removed;removed=2;"));
+        "ReferenceError",
+        () -> strict("globalThis.removed=1;delete globalThis.removed;removed=2;"));
+    eq(2d, eval("globalThis.removed=1;delete globalThis.removed;removed=2;globalThis.removed;"));
     var importsRealm =
         Realm.builder().modules(id -> "export function toString(){return 'ok'}").build();
     importsRealm.run(
@@ -815,8 +820,12 @@ public class Checks {
     eq(1d, eval("for(let x=(1 in {});x;){} 1;"));
     eq(3d, eval("let x={a:3,b(){return this.a}};(x?.b)?.();"));
     eq(4d, eval("let x={set a(v){this.b=v}}, y={__proto__:x,f(){super.a=4}};y.f();y.b;"));
-    eq(2d, eval("Object.defineProperty(Number.prototype,'n',{get(){return this}}); (2).n;"));
-    fails("TypeError", () -> eval("Math.PI=0;"));
+    eq(2d, strict("Object.defineProperty(Number.prototype,'n',{get(){return this}}); (2).n;"));
+    eq(
+        "object",
+        eval("Object.defineProperty(Number.prototype,'n',{get(){return this}}); typeof (2).n;"));
+    fails("TypeError", () -> strict("Math.PI=0;"));
+    eq(Math.PI, eval("Math.PI=0;Math.PI;"));
     String byteImport = "import data from 'bytes' with {type:'bytes'};";
     eq(
         195d,
@@ -840,7 +849,7 @@ public class Checks {
     eq("a", eval("let s='',obj={a:1,b:2};for(let k in obj){delete obj.b;s+=k} s;"));
     eq(Engine.UNDEFINED, eval("do{try{39}finally{break}}while(false)"));
     fails("ReferenceError", () -> eval("switch(0){default:let x=1;} x;"));
-    fails("ReferenceError", () -> eval("x=(globalThis.x=1);"));
+    fails("ReferenceError", () -> strict("x=(globalThis.x=1);"));
     eq(3d, eval("let x; x=(globalThis.x=1)+2;x;"));
     eq(
         true,
@@ -936,33 +945,28 @@ public class Checks {
                 + " r.evaluate('globalThis.x=42');r.evaluate('f=>f(x)')(n=>n+1);"));
     fails("TypeError", () -> eval("new ShadowRealm().evaluate('()=>({})')();"));
     fails("TypeError", () -> eval("new ShadowRealm().evaluate('o=>1')({});"));
-    if (!"undefined"
-        .equals(
-            eval("const r=new ShadowRealm();r.evaluate('function f(){}');r.evaluate('typeof f');")))
-      throw new AssertionError("Strict ShadowRealm declaration escaped");
-    if (!Suite.globalFunctionScript(
-        "function f(){}", new ScriptCompiler("function f(){}").compile()))
-      throw new AssertionError("Missing diagnostic function scope");
-    for (String source :
-        List.of("'use strict';function f(){}", "function f(){} let x;", "function f(){} var y;"))
-      if (Suite.globalFunctionScript(source, new ScriptCompiler(source).compile()))
-        throw new AssertionError("Unsafe diagnostic scope: " + source);
+    String shadowDeclaration =
+        "const r=new ShadowRealm();r.evaluate('function f(){}');r.evaluate('typeof f');";
+    eq("function", eval(shadowDeclaration));
+    eq("undefined", strict(shadowDeclaration));
     eq(
         true,
-        eval(
+        strict(
             "let ok=false;try{Function('eval=1')}catch(e){ok=SyntaxError.prototype.isPrototypeOf(e)}ok;"));
-    fails("ReferenceError", () -> eval("(0,eval)('unboundName=2');"));
-    fails("SyntaxError", () -> eval("Function('010');"));
+    fails("ReferenceError", () -> strict("(0,eval)('unboundName=2');"));
+    fails("SyntaxError", () -> strict("Function('010');"));
+    eq(8d, eval("Function('return 010')();"));
     fails("SyntaxError", () -> eval("Function('for (x => 0 in 1;;) break;');"));
-    fails("TypeError", () -> eval("delete 'abc'[0];"));
-    eq("undefined", eval("(0,eval)('var hidden=1');typeof hidden;"));
-    fails("SyntaxError", () -> eval("new ShadowRealm().evaluate('var public=1');"));
+    fails("TypeError", () -> strict("delete 'abc'[0];"));
+    eq("undefined", strict("(0,eval)('var hidden=1');typeof hidden;"));
+    eq("number", eval("(0,eval)('var hidden=1');typeof hidden;"));
+    fails("SyntaxError", () -> strict("new ShadowRealm().evaluate('var public=1');"));
     eq(
         1d,
         eval(
             "let n=0;Iterator.from(new Proxy({next(){}},{getPrototypeOf(t){n++;return"
                 + " null;}}));n;"));
-    fails("SyntaxError", () -> eval("new ShadowRealm().evaluate('with({}){}');"));
+    fails("SyntaxError", () -> strict("new ShadowRealm().evaluate('with({}){}');"));
     fails(
         "Cancelled",
         () ->
@@ -1217,10 +1221,12 @@ public class Checks {
     fails("TypeError", () -> eval("function f(){}f.arguments=42;"));
     eq(42d, eval("const o={caller:42};o.caller;"));
     fails(
-        "TypeError", () -> eval("function f(){return f.caller;}function g(){return f();}g()===g;"));
+        "TypeError",
+        () -> strict("function f(){return f.caller;}function g(){return f();}g()===g;"));
     fails(
         "TypeError",
-        () -> eval("function f(){return f.caller;}function g(){'use strict';return f();}g();"));
+        () -> strict("function f(){return f.caller;}function g(){'use strict';return f();}g();"));
+    eq(null, eval("function f(){return f.caller;}function g(){return f();}g();"));
     eq(45d, eval("let total=0;for(var i=0;i<10;i++){total+=i;}total;"));
     eq(3d, eval("let n=0;switch(1){case 1:n+=1;case missing():n+=2;break;default:n=9;}n;"));
     eq(4d, eval("let n=0;switch(5){case 1:n=1;break;default:n=4;break;case 2:n=2;}n;"));
@@ -1305,15 +1311,17 @@ public class Checks {
     eq(true, reactions.run(Engine.compile("seen;")));
     jobs.drainJobs();
     eq(List.of(1d, 2d, 3d, 4d, 5d, 6d), events);
-    eq(1d, eval("function f(a){arguments[0]=3;return a;}f(1);"));
-    eq(1d, eval("function f(a){a=2;return arguments[0];}f(1);"));
+    eq(1d, strict("function f(a){arguments[0]=3;return a;}f(1);"));
+    eq(1d, strict("function f(a){a=2;return arguments[0];}f(1);"));
     eq(1d, eval("function f(a){'use strict';a=2;return arguments[0];}f(1);"));
     eq(2d, eval("function f(){return arguments.length;}f(1,2);"));
-    eq(Engine.UNDEFINED, eval("function f(){return this;}f();"));
+    eq(Engine.UNDEFINED, strict("function f(){return this;}f();"));
+    eq(true, eval("function f(){return this;}f()===globalThis;"));
     eq(Engine.UNDEFINED, eval("function f(){'use strict';return this;}f();"));
     eq(4d, eval("var x=2;globalThis.x=4;x;"));
     eq(Engine.UNDEFINED, eval("let x=3;globalThis.x;"));
-    fails("TypeError", () -> eval("this.undefined=42;this.undefined;"));
+    fails("TypeError", () -> strict("this.undefined=42;this.undefined;"));
+    eq(Engine.UNDEFINED, eval("this.undefined=42;this.undefined;"));
     fails("TypeError", () -> eval("'use strict';this.Infinity=42;"));
     var graph =
         Map.of(
@@ -1382,8 +1390,11 @@ public class Checks {
     eq(2d, eval("const a=[1,2];delete a[1];a.length;"));
     eq(false, eval("const a={x:1};delete a.x;'x' in a;"));
     eq("b", eval("const o={b:1};Object.defineProperty(o,'a',{value:3});Object.keys(o).join();"));
-    fails("TypeError", () -> eval("const o={};Object.defineProperty(o,'x',{value:3});o.x=4;o.x;"));
-    fails("TypeError", () -> eval("const o={};Object.defineProperty(o,'x',{value:3});delete o.x;"));
+    fails(
+        "TypeError", () -> strict("const o={};Object.defineProperty(o,'x',{value:3});o.x=4;o.x;"));
+    fails(
+        "TypeError", () -> strict("const o={};Object.defineProperty(o,'x',{value:3});delete o.x;"));
+    eq(3d, eval("const o={};Object.defineProperty(o,'x',{value:3});o.x=4;delete o.x;o.x;"));
     eq(
         "bound f:1",
         eval("function f(a,b){}const bound=f.bind(null,0);bound.name+':'+bound.length;"));
@@ -1416,17 +1427,23 @@ public class Checks {
     eq(3d, eval("function f(x){return eval('arguments[0]');}f(3);"));
     eq("undefined", eval("function f(){'use strict';eval('var x=1');return typeof x;}f();"));
     eq(2d, eval("const x=2;function f(){const x=4;const indirect=eval;return indirect('x');}f();"));
-    fails("SyntaxError", () -> eval("function f(eval){return eval(3);} f(x=>x+1);"));
-    eq("undefined", eval("Object.preventExtensions(this);eval('var newGlobal');typeof newGlobal;"));
-    eq("undefined", eval("function f(){eval('var x=1');return typeof x;}f();"));
-    fails("SyntaxError", () -> eval("with({}){}"));
-    fails("SyntaxError", () -> eval("delete x;"));
-    fails("SyntaxError", () -> eval("function f(a,a){}"));
-    fails("SyntaxError", () -> eval("Function('with({}){}');"));
+    fails("SyntaxError", () -> strict("function f(eval){return eval(3);} f(x=>x+1);"));
+    eq(4d, eval("function f(eval){return eval(3);} f(x=>x+1);"));
+    eq(
+        "undefined",
+        strict("Object.preventExtensions(this);eval('var newGlobal');typeof newGlobal;"));
+    fails("TypeError", () -> eval("Object.preventExtensions(this);eval('var newGlobal');"));
+    eq("undefined", strict("function f(){eval('var x=1');return typeof x;}f();"));
+    fails("SyntaxError", () -> strict("with({}){}"));
+    fails("SyntaxError", () -> strict("delete x;"));
+    eq(true, eval("delete x;"));
+    fails("SyntaxError", () -> strict("function f(a,a){}"));
+    eq(2d, eval("function f(a,a){return a;}f(1,2);"));
+    fails("SyntaxError", () -> strict("Function('with({}){}');"));
     eq(4294967295d, eval("let n=-1;n>>>=32;n;"));
     eq(16d, eval("2<<1+2;"));
     eq(-1d, eval("~NaN;"));
-    fails("SyntaxError", () -> eval("var eval=x=>x+1;eval(3);"));
+    fails("SyntaxError", () -> strict("var eval=x=>x+1;eval(3);"));
     fails("ReferenceError", () -> eval("eval('missing <<= 1');"));
     eq(false, eval("Object.keys(globalThis).includes('eval');"));
     eq(
@@ -1858,7 +1875,6 @@ public class Checks {
     eq("harness-pass", Suite.run("throw new Test262Error();", harnessNegative, List.of()));
     eq("fail", Suite.run("throw {name:'Test262Error'};", harnessNegative, List.of()));
     var diagnostic = new Realm();
-    diagnostic.runtime.legacyDynamicForTests = () -> true;
     eq(
         true,
         diagnostic.run(
@@ -1882,11 +1898,12 @@ public class Checks {
     fails(
         "SyntaxError",
         () -> diagnostic.run(Engine.compile("Function(\"function eval(){'use strict';}\");")));
-    diagnostic.runtime.legacyDynamicForTests = null;
-    fails("SyntaxError", () -> diagnostic.run(Engine.compile("Function('with({}){}');")));
-    fails("RangeError", () -> diagnostic.run(Engine.compile("new ArrayBuffer(20*1024*1024);")));
-    fails("SyntaxError", () -> diagnostic.run(Engine.compile("Function('a','a','return a');")));
-    eq(true, diagnostic.run(Engine.compile("Function('return this')() === undefined;")));
+    var forced = Realm.builder().forceStrict().build();
+    fails("SyntaxError", () -> forced.run(Engine.compile("Function('with({}){}');")));
+    fails("RangeError", () -> diagnostic.run(Engine.compile("new ArrayBuffer(256*1024*1024+1);")));
+    eq(134217728d, diagnostic.run(Engine.compile("new ArrayBuffer(128*1024*1024).byteLength;")));
+    fails("SyntaxError", () -> forced.run(Engine.compile("Function('a','a','return a');")));
+    eq(true, forced.run(Engine.compile("Function('return this')() === undefined;")));
     eq(
         "harness-pass",
         Suite.run(
@@ -1909,22 +1926,14 @@ public class Checks {
             """,
             Map.of(),
             List.of()));
-    var profile = new StrictProfile();
     var includes = Map.<String, Object>of("includes", List.of("fnGlobalObject.js"));
-    String check =
-        "assert.sameValue(fnGlobalObject(),globalThis);assert.sameValue(Function('return"
-            + " this;')(),undefined);";
-    eq("fail", Suite.run(check, includes, List.of()));
     eq(
         "harness-pass",
         Suite.run(
-            check,
+            "assert.sameValue(fnGlobalObject(),globalThis);"
+                + "assert.sameValue(Function('\"use strict\";return this;')(),undefined);",
             includes,
-            List.of(),
-            Suite.root.resolve("entry.js"),
-            null,
-            profile.new Run(true)));
-    eq("fail", Suite.run(check, includes, List.of()));
+            List.of()));
     eq(
         "harness-pass",
         Suite.run(

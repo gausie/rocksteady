@@ -166,6 +166,18 @@ public final class PropertyDescriptors {
         && JsObject.index(key) >= (double) target.properties.get("length")
         && !target.attributes("length").writable())
       throw new GuestException("TypeError", "Read-only array length");
+    // A global var or implicit global keeps its cell while it stays a writable data property.
+    // Otherwise the name must resolve through the property, so the cell goes.
+    if (previous instanceof BindingCell cell && target == target.owner.globalObject) {
+      Object next = value == previous ? cell.get() : value;
+      if (writable && !(next instanceof PropertyAccessor)) {
+        cell.value = next;
+        value = cell;
+      } else {
+        target.owner.globalRemoved(key, cell);
+        value = next;
+      }
+    }
     if (target.array && key.equals("length")) target.setLength(value, true, !writable);
     else target.write(key, value);
     target.setAttributes(key, new PropertyAttributes(writable, enumerable, configurable));

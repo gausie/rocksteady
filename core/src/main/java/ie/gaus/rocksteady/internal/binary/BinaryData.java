@@ -16,7 +16,7 @@ import java.util.*;
 
 public final class BinaryData {
   public static final Object NUMERIC_SORT = new Object();
-  public static final int MAX = 16 * 1024 * 1024;
+  public static final int MAX = ie.gaus.rocksteady.internal.runtime.Limits.MAX_BUFFER;
   final RuntimeRealm r;
   final JsObject bufferProto, sharedProto, viewProto, typedProto;
   final Map<ElementType, JsObject> intrinsicConstructors = new EnumMap<>(ElementType.class);

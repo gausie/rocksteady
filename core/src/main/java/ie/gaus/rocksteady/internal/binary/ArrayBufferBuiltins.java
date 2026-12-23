@@ -38,7 +38,7 @@ final class ArrayBufferBuiltins {
                   prototype = shared ? data.sharedProto : data.bufferProto;
                 }
               }
-              if (size > binary.r.bufferLimit || maximum > binary.r.bufferLimit) throw range();
+              if (size > BinaryData.MAX || maximum > BinaryData.MAX) throw range();
               return new ArrayBuffer(binary.r, prototype, (int) size, (int) maximum, shared);
             });
     binary.getter(ctor, binary.r.speciesKey, (s, a) -> s);

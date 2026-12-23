@@ -88,8 +88,14 @@ final class NativeValueChecks {
         try {visit(v => {throw v;}, Counter.defaultValue)} catch(e) {e === Counter.defaultValue}
         """)));
     fails("TypeError", () -> realm.run(Engine.compile("classes = null")));
-    fails("TypeError", () -> realm.run(Engine.compile("Counter.defaultValue = 1")));
-    fails("TypeError", () -> realm.run(Engine.compile("Counter.defaultValue.extra = 1")));
+    fails("TypeError", () -> realm.run(Engine.compileStrict("Counter.defaultValue = 1")));
+    fails("TypeError", () -> realm.run(Engine.compileStrict("Counter.defaultValue.extra = 1")));
+    eq(
+        true,
+        realm.run(
+            Engine.compile(
+                "let v = Counter.defaultValue; Counter.defaultValue = 1; v.extra = 1;"
+                    + " Counter.defaultValue === v && !('extra' in v)")));
     eq(true, realm.run(Engine.compile("Object.isSealed(Counter.defaultValue)")));
     var body = ctx.wrap(type, initial);
     realm.function("twice", (c, args) -> 2 * args.getDouble(0));

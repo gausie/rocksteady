@@ -80,7 +80,8 @@ public final class CommonJS {
         realm
             .scripts
             .moduleCode()
-            .commonJS(id, ModuleAccess.source(input), ScriptRunner.isTypeScript(id));
+            .commonJS(
+                id, ModuleAccess.source(input), ScriptRunner.isTypeScript(id), realm.forceStrict);
     var exports = new JsObject(realm, realm.objectPrototype);
     var module = new JsObject(realm, realm.objectPrototype);
     module.write("exports", exports);

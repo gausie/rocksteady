@@ -97,6 +97,7 @@ public final class Realm {
     private ModuleCache moduleCache;
     private boolean reuseModules;
     private boolean commonJS;
+    private boolean forceStrict;
     private boolean captureStack;
     private BooleanSupplier interrupted;
     private Consumer<Object> unhandledRejection;
@@ -208,12 +209,33 @@ public final class Realm {
     }
 
     /// Enables CommonJS. This enables [Realm#requireMain] and `require` in loaded files. The realm
-    /// wraps each module as a strict function and keeps it in a cache that only this realm uses.
+    /// wraps each module in a function and keeps it in a cache that only this realm uses. As in
+    /// Node.js, the function is sloppy-mode code, unless the module starts with a `"use strict"`
+    /// directive or [#forceStrict()] applies. TypeScript modules are always strict-mode code.
     /// Resolution uses the resolver that [#modules] sets.
     ///
     /// @return this builder
     public Builder commonJS() {
       commonJS = true;
+      return this;
+    }
+
+    /// Compiles all the code that the realm compiles by itself as strict-mode code. This applies to
+    /// these items:
+    ///
+    /// - The `Function`, `GeneratorFunction`, `AsyncFunction` and `AsyncGeneratorFunction`
+    ///   constructors.
+    /// - Indirect `eval` and `ShadowRealm.prototype.evaluate`.
+    /// - CommonJS modules.
+    /// - Commands that [Realm#runCommand] runs.
+    ///
+    /// Direct `eval` always has the mode of the code that calls it. This option does not change a
+    /// [CompiledScript], because the engine sets its mode when it compiles it. To keep all code in
+    /// strict mode, also compile scripts with [Engine#compileStrict(String)].
+    ///
+    /// @return this builder
+    public Builder forceStrict() {
+      forceStrict = true;
       return this;
     }
 
@@ -243,6 +265,7 @@ public final class Realm {
             builder.execution,
             builder.modules,
             builder.reuseModules);
+    runtime.forceStrict = builder.forceStrict;
     if (builder.moduleCache != null) runtime.scripts.shareModuleCode(builder.moduleCache.store);
     if (builder.commonJS) runtime.scripts.enableCommonJS();
     runtime.jobQueue.unhandledRejection = builder.unhandledRejection;

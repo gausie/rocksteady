@@ -107,10 +107,15 @@ final class CommonJSChecks {
     eq(a, realm.callExport(exported, "loaded"));
     var other = Realm.builder().modules(resolver).commonJS().build();
     eq(false, a == other.requireMain("a").exports());
+    files.put("sloppy", "with ({}) undeclared = 1; module.exports = globalThis.undeclared;");
+    eq(1d, realm.requireMain("sloppy").exports());
+    var strict = Realm.builder().modules(resolver).commonJS().forceStrict().build();
     files.put("strict", "with ({}) {}");
+    fails("SyntaxError", () -> strict.requireMain("strict"));
+    files.put("strict", "'use strict'; with ({}) {}");
     fails("SyntaxError", () -> realm.requireMain("strict"));
     files.put("strict", "undeclared = 1;");
-    fails("ReferenceError", () -> realm.requireMain("strict"));
+    fails("ReferenceError", () -> strict.requireMain("strict"));
     files.put("strict", "} print('must not escape'); {");
     fails("SyntaxError", () -> realm.requireMain("strict"));
     files.put("strict", "exports.x=1; throw new Error('fail');");
@@ -174,7 +179,11 @@ final class CommonJSChecks {
             exports.value = 40;
             exports.default = function(n) { return this.value + n; };
             """,
-            "direct", "module.exports = function(n) { return this === undefined ? n : -1; };",
+            "direct",
+                """
+            "use strict";
+            module.exports = function(n) { return this === undefined ? n : -1; };
+            """,
             "missing", "exports.default = () => 1;",
             "declared", "exports.main = undefined;",
             "plain", "module.exports = null;",

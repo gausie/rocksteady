@@ -11,6 +11,8 @@ public final class Environment {
   public final Map<String, BindingCell> cells;
   // Bindings come from an object, so they can change without any environment changing.
   boolean dynamic;
+  // The scope of a catch parameter, which sloppy eval code can redeclare with var (Annex B.3.4).
+  boolean catchClause;
 
   public Environment(Environment parent) {
     this(parent, new HashMap<>());

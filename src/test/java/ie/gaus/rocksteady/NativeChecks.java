@@ -150,7 +150,7 @@ final class NativeChecks {
             "Reflect.construct(host.Counter, [1], Array)",
             "new host.Counter(2.5)",
             "host.shared().add('1')")) {
-      fails("TypeError", () -> realm.run(Engine.compile(script)));
+      fails("TypeError", () -> realm.run(Engine.compileStrict(script)));
     }
     eq(
         "Native callback failed",
