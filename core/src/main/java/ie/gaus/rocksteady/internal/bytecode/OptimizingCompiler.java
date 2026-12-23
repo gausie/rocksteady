@@ -5,7 +5,6 @@ import static ie.gaus.rocksteady.internal.bytecode.BytecodeLinkage.Optimized.*;
 import static java.lang.constant.ConstantDescs.*;
 
 import ie.gaus.rocksteady.Engine;
-import ie.gaus.rocksteady.internal.compiler.Instructions;
 import ie.gaus.rocksteady.internal.compiler.Instructions.Code;
 import ie.gaus.rocksteady.internal.compiler.Instructions.Handler;
 import ie.gaus.rocksteady.internal.compiler.Instructions.Instruction;
@@ -47,8 +46,7 @@ final class OptimizingCompiler {
     EXIT
   }
 
-  private static final boolean CACHES = !Instructions.GENERIC;
-  private static final int MAX_CODE = 7900;
+  private static final boolean CACHES = !TierPolicy.GENERIC;
   private static final SequencedMap<String, OptimizedCode> compiled =
       new LinkedHashMap<>(256, .75f, true);
 
@@ -171,8 +169,6 @@ final class OptimizingCompiler {
   private int[] slot;
   private final BitSet entries = new BitSet(), starts = new BitSet();
   private int tempD, tempO, tempF, tempC, tempL, tempX;
-  // Back edges in one run of generic code before asking for specialized code.
-  private static final int LOOP = 1000;
   private boolean counting;
   // Calls whose arguments cannot be spread markers.
   private boolean spreads;
@@ -289,7 +285,7 @@ final class OptimizingCompiler {
             entry, direct, typed, resumes, params != 0 || !spec.isEmpty(), payload[2] != 0);
     synchronized (compiled) {
       compiled.putIfAbsent(key, result);
-      if (compiled.size() > 512) compiled.pollFirstEntry();
+      if (compiled.size() > TierPolicy.OPTIMIZED_CACHE) compiled.pollFirstEntry();
     }
     return result;
   }
@@ -318,7 +314,7 @@ final class OptimizingCompiler {
   // so a hit cannot capture another script's globals. Strings are length-prefixed.
   private String key() {
     var key =
-        new StringBuilder("optimized/15/")
+        new StringBuilder("optimized/15/" + TierPolicy.CODE_KEY + "/")
             .append(CACHES)
             .append('/')
             .append(code.async())
@@ -1285,7 +1281,7 @@ final class OptimizingCompiler {
     }
     // HotSpot does not JIT very large methods, which would be slower than baseline chunks.
     for (var method : ClassFile.of().parse(bytes).methods())
-      if (((CodeAttribute) method.code().orElseThrow()).codeLength() > MAX_CODE)
+      if (((CodeAttribute) method.code().orElseThrow()).codeLength() > TierPolicy.MAX_METHOD_BYTES)
         throw new TooLarge();
     return bytes;
   }
@@ -1572,7 +1568,7 @@ final class OptimizingCompiler {
         && i.op() == Op.CALL
         && !spreads
         && i.data() instanceof List<?> args
-        && args.size() <= MAX_FRAMELESS_ARITY;
+        && args.size() <= TierPolicy.MAX_FRAMELESS_ARITY;
   }
 
   private boolean returnsCall(int pc) {
@@ -1781,7 +1777,7 @@ final class OptimizingCompiler {
           // A loop in generic code that runs long enough is worth specializing now, rather
           // than after enough calls. Hand the frame over at the loop header if that worked.
           Label go = out.newLabel();
-          out.iinc(tempL, 1).iload(tempL).loadConstant(LOOP).if_icmplt(go);
+          out.iinc(tempL, 1).iload(tempL).loadConstant(TierPolicy.LOOP_HANDOVER).if_icmplt(go);
           spillAll(in[t], live[t]);
           setPc(t);
           out.aload(0).aload(1);
@@ -1988,7 +1984,6 @@ final class OptimizingCompiler {
       F_RECEIVER = 6,
       F_CODE = 7,
       F_ARGS = 8;
-  private static final int MAX_FRAMELESS_ARITY = 16;
   private int arity;
   // Instructions the frameless entry runs itself, or null if the body has no such entry.
   private BitSet frameless;
@@ -2059,7 +2054,7 @@ final class OptimizingCompiler {
         || code.usesArguments()
         || code.async()
         || code.generator()
-        || arity > MAX_FRAMELESS_ARITY
+        || arity > TierPolicy.MAX_FRAMELESS_ARITY
         || base + arity > registers) return;
     BitSet own = new BitSet(), leave = new BitSet(), seen = new BitSet();
     boolean returns = false;

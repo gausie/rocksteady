@@ -9,10 +9,6 @@ import java.util.concurrent.ConcurrentHashMap;
  * remember a slot for a shape. Shapes hold nothing but strings, so one tree serves all realms.
  */
 public final class Shape {
-  // Beyond these an object keeps its properties in a hash table instead. They bound the tree
-  // when objects are used as dictionaries with arbitrary keys.
-  static final int MAX_KEYS = 48, MAX_TRANSITIONS = 64;
-
   public static final Shape ROOT = new Shape(new String[0]);
 
   final String[] keys;
@@ -38,7 +34,7 @@ public final class Shape {
 
   /** The shape after adding a key this shape lacks, or null if the object should stop sharing. */
   Shape with(String key) {
-    if (keys.length >= MAX_KEYS || JsObject.index(key) >= 0) return null;
+    if (keys.length >= CachePolicy.SHAPE_KEYS || JsObject.index(key) >= 0) return null;
     var ref = transitions.get(key);
     Shape next = ref == null ? null : ref.get();
     if (next != null) return next;
@@ -46,9 +42,9 @@ public final class Shape {
       ref = transitions.get(key);
       next = ref == null ? null : ref.get();
       if (next != null) return next;
-      if (transitions.size() >= MAX_TRANSITIONS) {
+      if (transitions.size() >= CachePolicy.SHAPE_TRANSITIONS) {
         transitions.values().removeIf(r -> r.get() == null);
-        if (transitions.size() >= MAX_TRANSITIONS) return null;
+        if (transitions.size() >= CachePolicy.SHAPE_TRANSITIONS) return null;
       }
       String[] grown = java.util.Arrays.copyOf(keys, keys.length + 1);
       grown[keys.length] = key;

@@ -1,6 +1,7 @@
 package ie.gaus.rocksteady;
 
 import ie.gaus.rocksteady.internal.objects.JsObject;
+import ie.gaus.rocksteady.internal.runtime.Limits;
 import ie.gaus.rocksteady.internal.runtime.RealmAccess;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
 import ie.gaus.rocksteady.internal.runtime.Values;
@@ -84,7 +85,7 @@ public final class Realm {
   ///     .build();
   /// }
   public static final class Builder {
-    private long budget = RuntimeRealm.DEFAULT_BUDGET;
+    private long budget = Limits.DEFAULT_BUDGET;
     private long cleanupSteps;
     private ExecutionMode execution = ExecutionMode.TIERED;
     private ModuleResolver modules;

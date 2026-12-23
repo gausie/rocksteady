@@ -6,7 +6,6 @@ import java.util.*;
 
 /** Optional synchronous source stacks. Only immutable locations escape an activation. */
 final class GuestStack {
-  private static final int LIMIT = 32;
   final Deque<Activation> callers = new ArrayDeque<>();
   Activation active;
 
@@ -15,14 +14,14 @@ final class GuestStack {
     var frames = new ArrayList<JsFrame>();
     append(frames, active);
     for (var parent : callers) {
-      if (frames.size() == LIMIT) break;
+      if (frames.size() == Limits.STACK_FRAMES) break;
       append(frames, parent);
     }
     return List.copyOf(frames);
   }
 
   private static void append(List<JsFrame> result, Activation frame) {
-    for (; frame != null && result.size() < LIMIT; frame = frame.caller) {
+    for (; frame != null && result.size() < Limits.STACK_FRAMES; frame = frame.caller) {
       var binding = frame.scope().find("@origin");
       var origin = binding != null && binding.value instanceof Origin o ? o : null;
       String id = origin == null ? "<script>" : origin.id;

@@ -17,6 +17,7 @@ import ie.gaus.rocksteady.internal.objects.PropertyAccessor;
 import ie.gaus.rocksteady.internal.objects.PropertyAttributes;
 import ie.gaus.rocksteady.internal.runtime.Functions.Builtin;
 import ie.gaus.rocksteady.internal.runtime.GuestException;
+import ie.gaus.rocksteady.internal.runtime.Limits;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm.Cursor;
 import java.util.*;
@@ -247,7 +248,7 @@ public final class IteratorBuiltins {
                   case "join" -> {
                     if (index > 0) text.append(fn);
                     if (v != null && v != UNDEFINED) text.append(string(v));
-                    if (text.length() > 16777216)
+                    if (text.length() > Limits.MAX_STRING)
                       throw new GuestException("RangeError", "String length limit");
                   }
                   case "toArray" -> list.write(Long.toString(index), v);

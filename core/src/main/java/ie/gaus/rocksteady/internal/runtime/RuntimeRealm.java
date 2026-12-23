@@ -49,6 +49,7 @@ import ie.gaus.rocksteady.internal.bytecode.CompiledBody;
 import ie.gaus.rocksteady.internal.bytecode.DiskCodeCache;
 import ie.gaus.rocksteady.internal.bytecode.HostNumbers;
 import ie.gaus.rocksteady.internal.bytecode.OptimizedCode;
+import ie.gaus.rocksteady.internal.bytecode.TierPolicy;
 import ie.gaus.rocksteady.internal.compiler.Instructions.Binding;
 import ie.gaus.rocksteady.internal.compiler.Instructions.Code;
 import ie.gaus.rocksteady.internal.compiler.Instructions.Handler;
@@ -70,6 +71,7 @@ import ie.gaus.rocksteady.internal.modules.ModuleNamespace;
 import ie.gaus.rocksteady.internal.modules.ModulePaths;
 import ie.gaus.rocksteady.internal.objects.ArgumentsObject;
 import ie.gaus.rocksteady.internal.objects.ArrayMap;
+import ie.gaus.rocksteady.internal.objects.CachePolicy;
 import ie.gaus.rocksteady.internal.objects.IndexWatch;
 import ie.gaus.rocksteady.internal.objects.JsObject;
 import ie.gaus.rocksteady.internal.objects.PropertyAccessor;
@@ -225,7 +227,7 @@ public final class RuntimeRealm {
     long left = remaining + laterSlices;
     if (left < 0) exhaustBudget();
     if (retired || Thread.currentThread().isInterrupted()) cancel();
-    remaining = Math.min(8192, left);
+    remaining = Math.min(Limits.STEP_SLICE, left);
     laterSlices = left - remaining;
     pollInterrupt();
   }
@@ -1220,7 +1222,6 @@ public final class RuntimeRealm {
   public int nesting;
   private boolean retired;
 
-  public static final long DEFAULT_BUDGET = 1_000_000;
   public final ModuleResolver configuredModules;
   private final boolean reuseModules;
   private ModuleGraph instances;
@@ -1284,7 +1285,7 @@ public final class RuntimeRealm {
   }
 
   public RuntimeRealm() {
-    this(DEFAULT_BUDGET);
+    this(Limits.DEFAULT_BUDGET);
   }
 
   public RuntimeRealm(long budget) {
@@ -1686,7 +1687,7 @@ public final class RuntimeRealm {
         laterSlices = budget - cleanupSteps;
       }
     }
-    if (nesting >= 48) cancel();
+    if (nesting >= Limits.HOST_NESTING) cancel();
     nesting++;
   }
 
@@ -2255,9 +2256,10 @@ public final class RuntimeRealm {
     return boundary(
         () -> {
           if (localClosure(function) instanceof Closure c) {
-            OptimizedCode code = args.length <= 8 ? hostTarget(c) : null;
-            if (code == null && args.length <= 8 && execution == ExecutionMode.EAGER)
-              code = eagerTarget(c, args, 0);
+            OptimizedCode code = args.length <= TierPolicy.MAX_HOST_ARITY ? hostTarget(c) : null;
+            if (code == null
+                && args.length <= TierPolicy.MAX_HOST_ARITY
+                && execution == ExecutionMode.EAGER) code = eagerTarget(c, args, 0);
             if (code != null)
               return enterHost(
                   code,
@@ -2410,19 +2412,12 @@ public final class RuntimeRealm {
     return code.methods().optimized(code, regs, execution == ExecutionMode.EAGER);
   }
 
-  // Bounds the JVM stack used by optimized activations calling each other directly. Deeper
-  // calls go through the trampoline, which enforces the guest depth limit as before.
-  private static final int DIRECT_NESTING = 96;
-
-  // Guest frames one trampoline will run. The next call is cancelled, well before the JVM stack
-  // would overflow. Every path that calls without a frame checks it the same way.
-  private static final int GUEST_DEPTH = 4096;
   // The deepest caller that may still call: its callee is the last frame allowed.
-  private static final int CALLER_DEPTH = GUEST_DEPTH - 1;
+  private static final int CALLER_DEPTH = Limits.GUEST_DEPTH - 1;
 
   // Whether a caller this deep may call on the JVM stack rather than through the trampoline.
   private static boolean nests(int depth, int nesting) {
-    return nesting < DIRECT_NESTING && depth <= CALLER_DEPTH;
+    return nesting < Limits.JVM_NESTING && depth <= CALLER_DEPTH;
   }
 
   // Run an optimized callee as a JVM call. If it pushes a frame of its own, deoptimizes or
@@ -3354,9 +3349,7 @@ public final class RuntimeRealm {
           f.regs[f.code.instructions().get(f.pc++).dest()] = value;
           return;
         }
-      } else if (++hit.misses > 8) {
-        // A scope made afresh on every pass through a loop never hits. A function's own scope
-        // is new on every call but then hits for the rest of the call.
+      } else if (++hit.misses > CachePolicy.NAME_MISSES) {
         opGET(f);
         return;
       }
@@ -3468,7 +3461,7 @@ public final class RuntimeRealm {
       if (!constructor(base)) throw new GuestException("TypeError", "Invalid base constructor");
       value = constructReflect(base, args, target);
     } else if (base instanceof Closure c) {
-      if (superDepth >= 128) cancel();
+      if (superDepth >= Limits.SUPER_DEPTH) cancel();
       superDepth++;
       try {
         Frame call = frame(c, args, Frame.DISCARD);
@@ -4172,7 +4165,9 @@ public final class RuntimeRealm {
   // A loop in code still running in baseline, either because it had not been compiled when the
   // activation began or because it left optimized code. Enter optimized code at the loop header.
   private void backEdge(Frame f) {
-    if (f.yieldSlot >= 0 || ++f.loops < (f.callee == null ? 64 : 16)) return;
+    if (f.yieldSlot >= 0
+        || ++f.loops < (f.callee == null ? TierPolicy.SCRIPT_LOOPS : TierPolicy.FUNCTION_LOOPS))
+      return;
     f.loops = 0;
     var code = optimized(f.code, f.regs);
     if (code != null && code.enters(f.pc)) f.opt = code;
@@ -4236,7 +4231,7 @@ public final class RuntimeRealm {
       top = next;
     }
     while (true) {
-      if (depth > GUEST_DEPTH) cancel();
+      if (depth > Limits.GUEST_DEPTH) cancel();
       Frame f = top;
       if (trace != null) trace.active = f;
 

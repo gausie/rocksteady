@@ -1,6 +1,7 @@
 package ie.gaus.rocksteady.internal.builtins;
 
 import ie.gaus.rocksteady.internal.runtime.GuestException;
+import ie.gaus.rocksteady.internal.runtime.Limits;
 import java.util.*;
 
 /** One JSON grammar for guest objects and host data. The caller chooses storage and limits. */
@@ -115,7 +116,7 @@ abstract class JsonReader<C> {
 
   final Object parseValue(int depth, C holder, String key, boolean save) {
     step();
-    if (depth > 256) throw limit();
+    if (depth > Limits.JSON_DEPTH) throw limit();
     ws();
     if (pos == text.length()) throw syntax();
     int start = pos;

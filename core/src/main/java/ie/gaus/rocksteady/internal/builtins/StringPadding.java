@@ -5,6 +5,7 @@ import static ie.gaus.rocksteady.internal.runtime.Values.number;
 import static ie.gaus.rocksteady.internal.runtime.Values.string;
 
 import ie.gaus.rocksteady.internal.runtime.GuestException;
+import ie.gaus.rocksteady.internal.runtime.Limits;
 
 public enum StringPadding {
   START,
@@ -18,7 +19,7 @@ public enum StringPadding {
     if (!(target > text.length())) return text;
     String fill = args.length < 2 || args[1] == UNDEFINED ? " " : string(args[1]);
     if (fill.isEmpty()) return text;
-    if (target > 16_777_216) throw new GuestException("RangeError", "String length limit");
+    if (target > Limits.MAX_STRING) throw new GuestException("RangeError", "String length limit");
     int extra = (int) target - text.length();
     String padding = fill.repeat(extra / fill.length()) + fill.substring(0, extra % fill.length());
     return this == START ? padding + text : text + padding;

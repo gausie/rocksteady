@@ -24,6 +24,7 @@ import ie.gaus.rocksteady.internal.objects.Symbol;
 import ie.gaus.rocksteady.internal.runtime.Functions.Builtin;
 import ie.gaus.rocksteady.internal.runtime.GuestException;
 import ie.gaus.rocksteady.internal.runtime.HostFunction;
+import ie.gaus.rocksteady.internal.runtime.Limits;
 import ie.gaus.rocksteady.internal.runtime.OptionalLibraries;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm.Cursor;
@@ -467,7 +468,8 @@ public final class ArrayBuiltins {
       else if (fn instanceof HostFunction) params = new Object[0];
       else params = NO_ARGUMENTS;
       out.append(string(realm.invokeCallback(fn, value, params)));
-      if (out.length() > 16777216) throw new GuestException("RangeError", "String length limit");
+      if (out.length() > Limits.MAX_STRING)
+        throw new GuestException("RangeError", "String length limit");
     }
     return out.toString();
   }
@@ -586,7 +588,7 @@ public final class ArrayBuiltins {
         case "join" -> {
           if (i != 0) joined.append(separator);
           if (value != null && value != UNDEFINED) joined.append(string(value));
-          if (joined.length() > 16_777_216)
+          if (joined.length() > Limits.MAX_STRING)
             throw new GuestException("RangeError", "String length limit");
         }
         case "reduce" -> {

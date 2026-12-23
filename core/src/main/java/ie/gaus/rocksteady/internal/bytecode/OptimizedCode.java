@@ -56,11 +56,11 @@ public final class OptimizedCode {
 
   // Entries for a call from the host or a built-in: the function, the realm, the receiver and the
   // arguments. The call has no caller and no call instruction, as one made with a frame.
-  private final MethodHandle[] host = new MethodHandle[9];
+  private final MethodHandle[] host = new MethodHandle[TierPolicy.MAX_HOST_ARITY + 1];
   private HostNumbers numbers1, numbers2;
   private final boolean[] noHostNumbers = new boolean[3];
 
-  /** The frameless entry for a host call with this many arguments, up to 8. */
+  /** The frameless entry for a host call with this many arguments, up to MAX_HOST_ARITY. */
   public MethodHandle host(int passed) {
     var h = host[passed];
     if (h == null) {
@@ -332,7 +332,6 @@ public final class OptimizedCode {
   // argument, unboxed if it takes a number. It answers DECLINED, before anything has happened,
   // for a callee the caller must call the usual way.
   private static final class FramelessSite extends MutableCallSite {
-    private static final int KEPT = 4, RELINKS = 16, MISSES = 1024;
     // OptimizedCode, or the operation of a built-in of one number.
     private final List<Object> callees = new ArrayList<>();
     private final MethodHandle miss, decline;
@@ -444,12 +443,14 @@ public final class OptimizedCode {
       if (code == null && !tail && type().parameterCount() == FRAMELESS_PREFIX + 1)
         code = realm.unaryTarget(fn);
       // A callee already linked got here because the call is too deep for now.
-      if (code == null ? ++misses > MISSES : !callees.contains(code) && ++relinks > RELINKS) {
+      if (code == null
+          ? ++misses > TierPolicy.SITE_MISSES
+          : !callees.contains(code) && ++relinks > TierPolicy.SITE_RELINKS) {
         // Too many callees, or never one that can run without a frame.
         setTarget(decline);
         callees.clear();
       } else if (code != null && !callees.contains(code)) {
-        if (callees.size() == KEPT) callees.removeFirst();
+        if (callees.size() == TierPolicy.SITE_TARGETS) callees.removeFirst();
         callees.add(code);
         MethodHandle target = miss;
         for (var callee : callees)

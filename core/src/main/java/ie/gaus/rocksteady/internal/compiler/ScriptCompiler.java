@@ -7,6 +7,7 @@ import static ie.gaus.rocksteady.internal.compiler.Lexer.terminator;
 import ie.gaus.rocksteady.Engine;
 import ie.gaus.rocksteady.ModuleResolver.Kind;
 import ie.gaus.rocksteady.internal.builtins.BigInt;
+import ie.gaus.rocksteady.internal.bytecode.TierPolicy;
 import ie.gaus.rocksteady.internal.compiler.Instructions.Binding;
 import ie.gaus.rocksteady.internal.compiler.Instructions.Code;
 import ie.gaus.rocksteady.internal.compiler.Instructions.Handler;
@@ -107,7 +108,7 @@ public final class ScriptCompiler extends Lexer {
     return advance();
   }
 
-  static final boolean SPECIALIZE = !Instructions.GENERIC;
+  static final boolean SPECIALIZE = !TierPolicy.GENERIC;
 
   private int emit(Op op, int dest, int left, int right, Object data) {
     return emitAt(pos, op, dest, left, right, data);

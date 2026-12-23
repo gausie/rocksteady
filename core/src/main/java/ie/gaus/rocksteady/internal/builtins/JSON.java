@@ -14,6 +14,7 @@ import ie.gaus.rocksteady.internal.objects.PropertyCache;
 import ie.gaus.rocksteady.internal.objects.ShapedMap;
 import ie.gaus.rocksteady.internal.objects.Symbol;
 import ie.gaus.rocksteady.internal.runtime.GuestException;
+import ie.gaus.rocksteady.internal.runtime.Limits;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
 import ie.gaus.rocksteady.internal.runtime.Values;
 import java.math.BigInteger;
@@ -95,7 +96,7 @@ public final class JSON extends JsonReader<JsObject> {
 
   private Object revive(JsObject holder, String key, Object fn, int depth) {
     r.tick();
-    if (depth > 256) throw limit();
+    if (depth > Limits.JSON_DEPTH) throw limit();
     Object v = r.read(holder, key);
     JsObject ctx = new JsObject(r, r.objectPrototype);
     Source src = sources.getOrDefault(holder, Collections.emptyMap()).get(key);
@@ -222,7 +223,7 @@ public final class JSON extends JsonReader<JsObject> {
   // value has no JSON form. A value already read can be passed in.
   private boolean encode(StringBuilder out, JsObject parent, String key, Object v, int depth) {
     r.tick();
-    if (depth > 256) throw limit();
+    if (depth > Limits.JSON_DEPTH) throw limit();
     if (v == null) v = r.read(parent, key);
     if (v instanceof JsObject || v instanceof BigInteger) {
       Object fn =
@@ -280,7 +281,7 @@ public final class JSON extends JsonReader<JsObject> {
         out.append("null");
         first = false;
       } else out.setLength(mark);
-      if (out.length() > 16777216) throw limit();
+      if (out.length() > Limits.MAX_STRING) throw limit();
     }
     stack.remove(o);
     if (!first && !gap.isEmpty()) out.append((char) 10).append(gap.repeat(depth));

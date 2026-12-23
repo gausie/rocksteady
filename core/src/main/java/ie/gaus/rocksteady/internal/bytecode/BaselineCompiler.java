@@ -20,10 +20,9 @@ import java.util.*;
  * suspension, guest calls, control transfers and exception handling.
  */
 public final class BaselineCompiler {
-  private static final int WIDTH = 128;
   private static final MethodTypeDesc ENTRY = MethodTypeDesc.of(CD_void, REALM, FRAME, CD_int);
   private static final MethodTypeDesc READ = MethodTypeDesc.of(CD_void, REALM, FRAME);
-  private static final boolean CACHES = !Instructions.GENERIC;
+  private static final boolean CACHES = !TierPolicy.GENERIC;
   // No guest literals, closures, or realm objects are retained in this cache.
   private static final SequencedMap<List<Op>, MethodHandle> cache =
       new LinkedHashMap<>(256, .75f, true);
@@ -77,23 +76,24 @@ public final class BaselineCompiler {
   public BaselineCompiler(Code code) {
     if (!code.async() && !code.generator()) tailCalls(code);
     var ins = code.instructions();
-    chunks = new MethodHandle[Math.ceilDiv(ins.size(), WIDTH)];
+    chunks = new MethodHandle[Math.ceilDiv(ins.size(), TierPolicy.BASELINE_CHUNK)];
     for (int k = 0; k < chunks.length; k++) {
-      int start = k * WIDTH;
+      int start = k * TierPolicy.BASELINE_CHUNK;
       var ops =
-          ins.subList(start, Math.min(start + WIDTH, ins.size())).stream()
+          ins.subList(start, Math.min(start + TierPolicy.BASELINE_CHUNK, ins.size())).stream()
               .map(Instructions.Instruction::op)
               .toList();
       synchronized (cache) {
         chunks[k] = cache.computeIfAbsent(ops, BaselineCompiler::generate);
-        if (cache.size() > 2048) cache.pollFirstEntry();
+        if (cache.size() > TierPolicy.BASELINE_CACHE) cache.pollFirstEntry();
       }
     }
   }
 
   public void run(RuntimeRealm realm, Frame frame) {
     try {
-      chunks[frame.pc / WIDTH].invokeExact(realm, frame, frame.pc % WIDTH);
+      chunks[frame.pc / TierPolicy.BASELINE_CHUNK].invokeExact(
+          realm, frame, frame.pc % TierPolicy.BASELINE_CHUNK);
     } catch (RuntimeException | Error e) {
       throw e;
     } catch (Throwable e) {

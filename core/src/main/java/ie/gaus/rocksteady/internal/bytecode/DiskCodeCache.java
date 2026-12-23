@@ -15,7 +15,6 @@ import java.util.zip.CRC32C;
  */
 public final class DiskCodeCache {
   public static final ScopedValue<DiskCodeCache> ACTIVE = ScopedValue.newInstance();
-  private static final int LIMIT = 65536;
   private static final Set<PosixFilePermission> PRIVATE =
       PosixFilePermissions.fromString("rwx------");
   private static final Set<OpenOption> WRITE_OPTIONS =
@@ -74,14 +73,14 @@ public final class DiskCodeCache {
     byte[] id =
         ("rocksteady/2/" + Runtime.version().feature() + "/" + key)
             .getBytes(StandardCharsets.UTF_8);
-    if (id.length > LIMIT) return generate.get();
+    if (id.length > TierPolicy.DISK_ENTRY_BYTES) return generate.get();
     CRC32C crc = new CRC32C();
     crc.update(id);
-    Path file = dir.resolve((crc.getValue() & 4095) + ".bin");
+    Path file = dir.resolve((crc.getValue() & (TierPolicy.DISK_SLOTS - 1)) + ".bin");
     int header = 8 + id.length;
     try {
       if (Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)
-          && Files.size(file) <= LIMIT + header) {
+          && Files.size(file) <= TierPolicy.DISK_ENTRY_BYTES + header) {
         byte[] data = Files.readAllBytes(file);
         if (data.length > header
             && ByteBuffer.wrap(data).getInt() == id.length
@@ -98,7 +97,7 @@ public final class DiskCodeCache {
     }
     misses++;
     byte[] bytes = generate.get();
-    if (bytes.length > LIMIT) return bytes;
+    if (bytes.length > TierPolicy.DISK_ENTRY_BYTES) return bytes;
     // Written in place: a reader that sees a torn or interleaved entry fails the key or checksum
     // comparison and treats it as a miss, so a rename buys nothing but start-up time.
     crc.reset();

@@ -1,0 +1,41 @@
+package ie.gaus.rocksteady.internal.runtime;
+
+/**
+ * Limits that keep guest code from exhausting the JVM or the host, each failing cleanly before the
+ * resource it protects runs out. Limits local to one parser or built-in decision stay with it.
+ */
+public final class Limits {
+  private Limits() {}
+
+  // Guest frames one trampoline will run. The next call is cancelled with a clean error well
+  // before the JVM stack would overflow. Every path that calls without a frame checks it too.
+  static final int GUEST_DEPTH = 4096;
+
+  // Optimized activations calling each other on the JVM stack. Each takes far more native stack
+  // than a guest frame on the trampoline, so deeper calls go through the trampoline instead.
+  static final int JVM_NESTING = 96;
+
+  // Host calls into the realm nested inside guest calls. Each one is a fresh trampoline on the
+  // same JVM stack.
+  static final int HOST_NESTING = 48;
+
+  // Nested super() calls into closures, each of which recurses on the JVM stack.
+  static final int SUPER_DEPTH = 128;
+
+  // Frames in a captured guest stack or an error's stack text. Deeper frames are dropped.
+  static final int STACK_FRAMES = 32;
+
+  // Steps between polls of a host interrupt predicate: short enough that an interrupt lands
+  // promptly, long enough that refilling the slice costs nothing measurable.
+  static final int STEP_SLICE = 8192;
+
+  // Steps a realm may take when the host does not choose a budget.
+  public static final long DEFAULT_BUDGET = 1_000_000;
+
+  // Longest string built-ins will produce, in UTF-16 units. They throw a RangeError instead of
+  // running the JVM out of memory.
+  public static final int MAX_STRING = 16_777_216;
+
+  // Nesting JSON.parse and JSON.stringify accept, which recurse on the JVM stack.
+  public static final int JSON_DEPTH = 256;
+}

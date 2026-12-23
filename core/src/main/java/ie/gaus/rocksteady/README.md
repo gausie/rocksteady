@@ -18,6 +18,9 @@ A [CompiledScript](CompiledScript.java) can run in more than one realm.
 3. Hot functions go to [OptimizingCompiler](internal/bytecode/OptimizingCompiler.java), which
    specializes them on the types they have seen, with guards that hand over to baseline. Calls
    between them are plain JVM calls without frames.
+   When to compile, and how large code and caches may grow, is in [TierPolicy](internal/bytecode/TierPolicy.java).
+   Safety limits are in [Limits](internal/runtime/Limits.java), and shape and name cache limits in
+   [CachePolicy](internal/objects/CachePolicy.java).
 
 To trace the `.price` in `order.price`, start with `Op.PROPERTY` in the compiler.
 The baseline compiler can link the read to `ReadSite.read` in [PropertyCache](internal/objects/PropertyCache.java).
@@ -93,7 +96,9 @@ on both the classpath and module path.
 
 Bump the ABI prefix in [DiskCodeCache](internal/bytecode/DiskCodeCache.java)
 when existing cached code would reference a different class, method or calling
-convention.
+convention. A threshold in [TierPolicy](internal/bytecode/TierPolicy.java) that
+changes generated classes belongs in its `CODE_KEY`, which is part of the
+optimized cache key.
 
 ## Where should I look?
 

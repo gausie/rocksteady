@@ -1,6 +1,7 @@
 package ie.gaus.rocksteady.internal.builtins;
 
 import ie.gaus.rocksteady.internal.runtime.GuestException;
+import ie.gaus.rocksteady.internal.runtime.Limits;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
 import java.nio.charset.StandardCharsets;
 
@@ -43,7 +44,8 @@ final class UriCodec {
     StringBuilder out = new StringBuilder();
     for (int i = 0; i < text.length(); i++) {
       if ((i & 255) == 0) r.tick();
-      if (out.length() > 16777216) throw new GuestException("RangeError", "URI length limit");
+      if (out.length() > Limits.MAX_STRING)
+        throw new GuestException("RangeError", "URI length limit");
       char c = text.charAt(i);
       if (unescape) {
         if (c == '%') {

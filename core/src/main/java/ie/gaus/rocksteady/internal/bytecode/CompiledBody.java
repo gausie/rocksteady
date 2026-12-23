@@ -35,10 +35,10 @@ public final class CompiledBody {
     }
   }
 
-  // Generic code runs from the first call. After HOT calls, or at once in eager mode, the body
-  // is compiled again with guards on the types seen so far. Each failed guard removes its
-  // speculation; after SPECULATIONS attempts the body keeps its generic code.
-  private static final int HOT = 64, SPECULATIONS = 4;
+  // Generic code runs from the first call. Once TierPolicy finds the body hot, or at once in
+  // eager mode, the body is compiled again with guards on the types seen so far. Each failed guard
+  // removes its speculation; once TierPolicy stops further attempts the body keeps its generic
+  // code.
   private volatile OptimizedCode generic, speculative;
   private volatile boolean unoptimizable, settled;
   private int heat, attempts;
@@ -105,7 +105,7 @@ public final class CompiledBody {
     if (unoptimizable) return null;
     var ready = speculative;
     if (ready != null) return ready;
-    if (!settled && (eager || ++heat >= HOT)) {
+    if (!settled && (eager || TierPolicy.hot(++heat))) {
       synchronized (this) {
         if (speculative == null && !settled) speculate(code, regs);
         if (speculative != null) return speculative;
@@ -140,7 +140,7 @@ public final class CompiledBody {
   }
 
   private void speculating(Code code, Object[] regs) {
-    if (attempts >= SPECULATIONS) {
+    if (!TierPolicy.mayRespeculate(attempts)) {
       settled = true;
       return;
     }
@@ -154,7 +154,7 @@ public final class CompiledBody {
         int r = first.left() + k;
         if (wanted.get(r) && !failed.get(k) && regs[r] instanceof Double) params |= 1L << k;
       }
-    if (params == 0 && sites.isEmpty()) {
+    if (!TierPolicy.worthSpeculating(params, sites)) {
       settled = true;
       return;
     }
@@ -170,7 +170,7 @@ public final class CompiledBody {
   }
 
   private OptimizedCode build(Code code, long params, BitSet sites) {
-    if (code.legacyForTests() || (long) code.registers() * code.instructions().size() > 400_000) {
+    if (!TierPolicy.optimizable(code)) {
       unoptimizable = true;
       return null;
     }

@@ -13,6 +13,7 @@ import ie.gaus.rocksteady.internal.objects.PropertyAttributes;
 import ie.gaus.rocksteady.internal.regexp.RegExp;
 import ie.gaus.rocksteady.internal.runtime.Functions.Builtin;
 import ie.gaus.rocksteady.internal.runtime.GuestException;
+import ie.gaus.rocksteady.internal.runtime.Limits;
 import ie.gaus.rocksteady.internal.runtime.OptionalLibraries;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm.Cursor;
@@ -77,8 +78,6 @@ public final class JsString {
     }
     return mapped.toString().toLowerCase(locale);
   }
-
-  private static final int LIMIT = 16_777_216;
 
   // Even without Intl, canonically equivalent strings must compare equal.
   private static int compareCanonical(String left, String right) {
@@ -180,7 +179,8 @@ public final class JsString {
                 attribute == null
                     ? ""
                     : " " + attribute + "=\"" + string(arg(args, 0)).replace("\"", "&quot;") + "\"";
-            if ((long) text.length() + attr.length() + 2 * tag.length() + 5 > LIMIT) throw range();
+            if ((long) text.length() + attr.length() + 2 * tag.length() + 5 > Limits.MAX_STRING)
+              throw range();
             return "<" + tag + attr + ">" + text + "</" + tag + ">";
           });
     }
@@ -239,13 +239,14 @@ public final class JsString {
                 StringBuilder b = new StringBuilder(s);
                 for (Object v : args) {
                   b.append(string(v));
-                  if (b.length() > LIMIT) throw range();
+                  if (b.length() > Limits.MAX_STRING) throw range();
                 }
                 yield b.toString();
               }
               case "repeat" -> {
                 double d = number(first);
-                if (d <= -1 || Double.isInfinite(d) || n * (long) (int) d > LIMIT) throw range();
+                if (d <= -1 || Double.isInfinite(d) || n * (long) (int) d > Limits.MAX_STRING)
+                  throw range();
                 yield n == 0 ? "" : s.repeat((int) d);
               }
               case "lastIndexOf" -> {
@@ -322,7 +323,7 @@ public final class JsString {
             r.tick();
             if (i > 0 && i < a.length) b.append(string(a[i]));
             b.append(string(r.read(raw, Integer.toString(i))));
-            if (b.length() > LIMIT) throw range();
+            if (b.length() > Limits.MAX_STRING) throw range();
           }
           return b.toString();
         });
@@ -385,7 +386,7 @@ public final class JsString {
         b.append(string(r.invokeCallback(replacement, UNDEFINED, needle, (double) i, s)));
       else
         for (int j = 0; j < text.length(); j++) {
-          if (b.length() > LIMIT) throw range();
+          if (b.length() > Limits.MAX_STRING) throw range();
           char c = text.charAt(j);
           if (c != '$' || j + 1 == text.length()) {
             b.append(c);
@@ -402,7 +403,7 @@ public final class JsString {
             }
           }
         }
-      if (b.length() > LIMIT) throw range();
+      if (b.length() > Limits.MAX_STRING) throw range();
       if (!all) break;
       search = i + Math.max(1, needle.length());
     }

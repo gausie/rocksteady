@@ -41,7 +41,9 @@ public final class Errors {
 
     void capture(Activation frame) {
       var text = heading();
-      for (int depth = 0; frame != null && depth < 32; frame = frame.caller, depth++) {
+      for (int depth = 0;
+          frame != null && depth < Limits.STACK_FRAMES;
+          frame = frame.caller, depth++) {
         Object name = frame.callee == null ? "<script>" : frame.callee.properties.get("name");
         text.append("\n    at ")
             .append(name instanceof String id && !id.isEmpty() ? id : "<anonymous>");

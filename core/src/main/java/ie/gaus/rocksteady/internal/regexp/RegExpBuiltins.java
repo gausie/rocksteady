@@ -23,6 +23,7 @@ import ie.gaus.rocksteady.internal.regexp.RegExp.Legacy;
 import ie.gaus.rocksteady.internal.runtime.Functions.Builtin;
 import ie.gaus.rocksteady.internal.runtime.Functions.TargetConstructor;
 import ie.gaus.rocksteady.internal.runtime.GuestException;
+import ie.gaus.rocksteady.internal.runtime.Limits;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
 import java.util.*;
 
@@ -158,7 +159,8 @@ public final class RegExpBuiltins {
         out.append(text, last, start).append(insert);
         last = end;
       }
-      if (out.length() > 16777216) throw new GuestException("RangeError", "Excessive output");
+      if (out.length() > Limits.MAX_STRING)
+        throw new GuestException("RangeError", "Excessive output");
     }
     return out.append(text, last, text.length()).toString();
   }
@@ -174,7 +176,8 @@ public final class RegExpBuiltins {
     if (replacement.indexOf('$') < 0) return replacement;
     StringBuilder out = new StringBuilder();
     for (int i = 0; i < replacement.length(); i++) {
-      if (out.length() > 16777216) throw new GuestException("RangeError", "Excessive output");
+      if (out.length() > Limits.MAX_STRING)
+        throw new GuestException("RangeError", "Excessive output");
       char c = replacement.charAt(i);
       if (c != '$' || i + 1 == replacement.length()) {
         out.append(c);
