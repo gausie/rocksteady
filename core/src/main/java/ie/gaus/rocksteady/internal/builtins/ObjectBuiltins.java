@@ -473,27 +473,15 @@ public final class ObjectBuiltins {
         (fn, a) -> {
           if (!typeOf(fn).equals("function"))
             throw new GuestException("TypeError", "Expected callable");
-          Object input = arg(a, 1);
-          if (input == null || input == UNDEFINED) return realm.invokeCallback(fn, arg(a, 0));
-          JsObject list = realm.requireObject(input);
-          long length = realm.lengthOf(list);
-          if (length > 65536) throw new GuestException("RangeError", "Too many arguments");
-          Object[] args = new Object[(int) length];
-          for (int k = 0; k < length; k++) {
-            realm.tick();
-            args[k] = realm.read(list, Integer.toString(k));
-          }
-          return realm.invokeCallback(fn, arg(a, 0), args);
+          return realm.invokeCallback(fn, arg(a, 0), applied(realm, arg(a, 1)));
         });
     realm.method(
         realm.functionPrototype,
         "call",
         1,
-        (fn, args) ->
-            realm.invokeCallback(
-                fn,
-                arg(args, 0),
-                args.length < 2 ? new Object[0] : Arrays.copyOfRange(args, 1, args.length)));
+        (fn, args) -> realm.invokeCallback(fn, arg(args, 0), called(args)));
+    ((Builtin) realm.functionPrototype.properties.get("apply")).callsThrough = Builtin.APPLY;
+    ((Builtin) realm.functionPrototype.properties.get("call")).callsThrough = Builtin.CALL;
     realm.method(
         realm.functionPrototype,
         "bind",
@@ -532,5 +520,16 @@ public final class ObjectBuiltins {
                 (ignored, rest) -> realm.constructReflect(target, combine.apply(rest), target);
           return bound;
         });
+  }
+
+  /** The arguments Function.prototype.apply passes on from its second argument. */
+  public static Object[] applied(RuntimeRealm realm, Object input) {
+    if (input == null || input == UNDEFINED) return new Object[0];
+    return JsProxy.args(realm, input);
+  }
+
+  /** The arguments Function.prototype.call passes on from its own. */
+  public static Object[] called(Object[] args) {
+    return args.length < 2 ? new Object[0] : Arrays.copyOfRange(args, 1, args.length);
   }
 }

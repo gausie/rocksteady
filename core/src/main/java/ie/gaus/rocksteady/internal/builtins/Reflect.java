@@ -17,6 +17,7 @@ import static ie.gaus.rocksteady.internal.runtime.Values.typeOf;
 
 import ie.gaus.rocksteady.internal.objects.JsObject;
 import ie.gaus.rocksteady.internal.objects.PropertyAttributes;
+import ie.gaus.rocksteady.internal.runtime.Functions.Builtin;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
 import java.util.*;
 
@@ -80,5 +81,6 @@ final class Reflect {
             };
           });
     }
+    ((Builtin) reflect.properties.get("apply")).callsThrough = Builtin.REFLECT_APPLY;
   }
 }

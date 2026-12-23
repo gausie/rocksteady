@@ -466,10 +466,11 @@ public final class RuntimeRealm {
     if (fn instanceof JsObject foreign && foreign.owner != this && !(fn instanceof JsProxy))
       return callRelated(foreign, receiver, args, false);
     if (fn instanceof JsProxy proxy)
-      return boundary(() -> proxy.invoke(this, receiver, args, false, proxy));
-    if (fn instanceof Builtin nativeFn) return boundary(() -> nativeFn.body.apply(receiver, args));
+      return callbackBoundary(() -> proxy.invoke(this, receiver, args, false, proxy));
+    if (fn instanceof Builtin nativeFn)
+      return callbackBoundary(() -> nativeFn.body.apply(receiver, args));
     if (fn instanceof HostFunction h) return invokeHost(h, args);
-    return boundary(
+    return callbackBoundary(
         () -> {
           Frame called = frame(fn, args, Frame.DISCARD);
           if (!called.code.arrow()) called.receiver = receiver;
@@ -513,7 +514,7 @@ public final class RuntimeRealm {
     if (arity > 2) r[base + 2] = z;
     if (arity > 3) r[base + 3] = w;
     framedCalls++;
-    Object result = boundary(() -> execute(f));
+    Object result = callbackBoundary(() -> execute(f));
     int locals = base + arity;
     Arrays.fill(r, 0, locals, null);
     Arrays.fill(r, locals, r.length, EMPTY);
@@ -573,7 +574,7 @@ public final class RuntimeRealm {
 
   public Object constructReflect(JsObject fn, Object[] args, JsObject newTarget) {
     if (fn instanceof JsProxy p)
-      return boundary(() -> p.invoke(this, UNDEFINED, args, true, newTarget));
+      return callbackBoundary(() -> p.invoke(this, UNDEFINED, args, true, newTarget));
     if (fn.owner != this) return callRelated(fn, UNDEFINED, args, newTarget);
     if (fn instanceof Bound bound && bound.target instanceof JsObject target)
       return constructReflect(
@@ -680,7 +681,7 @@ public final class RuntimeRealm {
         || c.code.async()
         || c.code.generator()
         || c.code.arrow()) throw new GuestException("TypeError", "Expected constructor");
-    return boundary(
+    return callbackBoundary(
         () -> {
           Frame called = frame(fn, args, Frame.DISCARD);
           prepareConstruction(called, args, target == null ? c : target);
@@ -1113,7 +1114,7 @@ public final class RuntimeRealm {
 
   private Object evaluate(Object source, Frame caller) {
     if (!(source instanceof String text)) return source;
-    return boundary(
+    return callbackBoundary(
         () -> {
           ScriptCompiler parser =
               new ScriptCompiler(
@@ -1171,6 +1172,8 @@ public final class RuntimeRealm {
   public final Environment globals = new Environment(null);
   private final long budget, cleanupSteps;
   public int nesting;
+  // Those of the nested calls that guest code made through built-ins; the rest are the host's.
+  int callbacks;
   private boolean retired;
 
   public final ModuleResolver configuredModules;
@@ -1410,8 +1413,9 @@ public final class RuntimeRealm {
       throw new GuestException("TypeError", "Not a constructor");
     // Nested realm calls share the caller's remaining steps and nesting limit,
     // including callbacks that re-enter a suspended realm.
-    int suspended = target.nesting;
+    int suspended = target.nesting, suspendedCallbacks = target.callbacks;
     target.nesting = nesting;
+    target.callbacks = callbacks;
     target.inheritSteps(this);
     try {
       if (construct) return target.boundary(() -> target.constructReflect(fn, args, newTarget));
@@ -1427,6 +1431,7 @@ public final class RuntimeRealm {
     } finally {
       inheritSteps(target);
       target.nesting = suspended;
+      target.callbacks = suspendedCallbacks;
     }
   }
 
@@ -1492,8 +1497,50 @@ public final class RuntimeRealm {
         laterSlices = budget - cleanupSteps;
       }
     }
-    if (nesting >= Limits.HOST_NESTING) cancel();
+    if (nesting - callbacks >= Limits.HOST_NESTING) {
+      retire();
+      throw new GuestException("Cancelled", "Host calls nested too deeply");
+    }
     nesting++;
+  }
+
+  // Guest code calling a closure through a built-in or an accessor is recursion, not the host
+  // nesting calls, so it is limited like guest frames and fails with an error scripts can catch.
+  private void enterCallback() {
+    if (nesting == 0) begin();
+    else {
+      check();
+      if (callbacks >= Limits.GUEST_DEPTH) throw tooDeep();
+      nesting++;
+    }
+    callbacks++;
+  }
+
+  private void leaveCallback() {
+    callbacks--;
+    nesting--;
+  }
+
+  static GuestException tooDeep() {
+    return new GuestException("RangeError", "Maximum call stack size exceeded");
+  }
+
+  // As boundary, for a call of a closure on behalf of guest code. Each one nests on the JVM
+  // stack, and a thread with a small stack can run out before the limit: that fails the same
+  // way, though not at the same depth in every mode.
+  public <T> T callbackBoundary(Supplier<T> action) {
+    enterCallback();
+    try {
+      T v = action.get();
+      check();
+      return v;
+    } catch (HostAbort abort) {
+      throw propagateAbort(abort);
+    } catch (StackOverflowError e) {
+      throw tooDeep();
+    } finally {
+      leaveCallback();
+    }
   }
 
   public <T> T boundary(Supplier<T> action) {
@@ -1851,7 +1898,7 @@ public final class RuntimeRealm {
       Object y,
       Object z,
       Object w) {
-    begin();
+    enterCallback();
     try {
       Object result =
           switch (passed) {
@@ -1867,19 +1914,21 @@ public final class RuntimeRealm {
       return result;
     } catch (HostAbort abort) {
       throw propagateAbort(abort);
+    } catch (StackOverflowError e) {
+      throw tooDeep();
     } catch (RuntimeException | Error e) {
       throw e;
     } catch (Throwable e) {
       throw new AssertionError(e);
     } finally {
-      nesting--;
+      leaveCallback();
     }
   }
 
   // hostTyped for a built-in. A copy, so that the JIT's profile of the entries a host calls is
   // not mixed with those of every callback.
   public double callbackTyped(HostNumbers numbers, Closure c, double x, double y) {
-    begin();
+    enterCallback();
     try {
       double value = numbers.call(c, this, x, y);
       if (Double.doubleToRawLongBits(value) == PASSED && passed == SUSPENDED) value = resume();
@@ -1887,8 +1936,10 @@ public final class RuntimeRealm {
       return value;
     } catch (HostAbort abort) {
       throw propagateAbort(abort);
+    } catch (StackOverflowError e) {
+      throw tooDeep();
     } finally {
-      nesting--;
+      leaveCallback();
     }
   }
 
@@ -2077,6 +2128,7 @@ public final class RuntimeRealm {
   public Object hostCall(Activation f, Object fn, Object receiver, Object arg, int pc) {
     if (!(fn instanceof Builtin builtin)
         || builtin.owner != this
+        || builtin.callsThrough != 0
         || shadowPrototype != null
         || arg instanceof Spread) return DECLINED;
     f.pc = pc;
@@ -2517,7 +2569,7 @@ public final class RuntimeRealm {
         // the result. Keep the actual iterator for mutation, manual next() and closing.
         if (iterator instanceof KeyedCollection.KeyIterator it
             && it.usesIntrinsicNext(RuntimeRealm.this, advance)) {
-          Object value = boundary(it::nextValue);
+          Object value = callbackBoundary(it::nextValue);
           done = it.exhausted();
           stepping = false;
           return skip ? UNDEFINED : value;
@@ -3093,7 +3145,7 @@ public final class RuntimeRealm {
       if (!constructor(base)) throw new GuestException("TypeError", "Invalid base constructor");
       value = constructReflect(base, args, target);
     } else if (base instanceof Closure c) {
-      if (superDepth >= Limits.SUPER_DEPTH) cancel();
+      if (superDepth >= Limits.SUPER_DEPTH) throw tooDeep();
       superDepth++;
       try {
         Frame call = frame(c, args, Frame.DISCARD);
@@ -3474,7 +3526,7 @@ public final class RuntimeRealm {
     if (fn instanceof JsObject foreign && foreign.owner != this && !(foreign instanceof JsProxy))
       r[d] = callRelated(foreign, receiver, args, construct);
     else if (fn instanceof JsProxy proxy)
-      r[d] = boundary(() -> proxy.invoke(this, receiver, args, construct, proxy));
+      r[d] = callbackBoundary(() -> proxy.invoke(this, receiver, args, construct, proxy));
     else if (fn instanceof Builtin builtin) callBuiltin(f, i, builtin, receiver, args);
     else if (fn instanceof ErrorConstructor ctor) {
       ErrorValue error = (ErrorValue) ctor.invoke(args);
@@ -3496,9 +3548,36 @@ public final class RuntimeRealm {
     else if (construct && fn == promiseConstructor)
       r[d] = PromiseBuiltins.constructPromise(this, arg(args, 0));
     else if (construct && fn.construct != null) r[d] = fn.construct.apply(UNDEFINED, args);
+    else if (fn.callsThrough != 0 && i.op() == Op.CALL && callThrough(f, d, fn, receiver, args))
+      return;
     else if (!construct || fn == arrayConstructor || fn == objectConstructor)
       r[d] = fn.body.apply(receiver, args);
     else constructFrame(f, fn, args, d);
+  }
+
+  // Function.prototype.call and apply and Reflect.apply run an ordinary closure as the caller's
+  // callee on this trampoline, as the spec's tail call in them allows, rather than on a nested
+  // one. Recursion through them then goes as deep as plain recursion and costs no JVM stack.
+  // False before anything has happened for other targets, which take the built-in's own path.
+  private boolean callThrough(Frame f, int d, Builtin fn, Object receiver, Object[] args) {
+    boolean reflect = fn.callsThrough == Builtin.REFLECT_APPLY;
+    if (!((reflect ? arg(args, 0) : receiver) instanceof Closure c)
+        || c.owner != this
+        || c.classConstructor
+        || c.code.async()
+        || c.code.generator()) return false;
+    Object self = arg(args, reflect ? 1 : 0);
+    Object[] list =
+        switch (fn.callsThrough) {
+          case Builtin.CALL -> ObjectBuiltins.called(args);
+          case Builtin.APPLY -> ObjectBuiltins.applied(this, arg(args, 1));
+          default -> JsProxy.args(this, arg(args, 2));
+        };
+    var called = frame(c, list, d);
+    if (!c.code.arrow()) called.receiver = self;
+    called.caller = f;
+    f.child = called;
+    return true;
   }
 
   // The one-argument built-ins that need no argument array, or EMPTY for any other call.
@@ -3546,7 +3625,7 @@ public final class RuntimeRealm {
     int d = i.dest();
     var called = frame(fn, args, d);
     if (i.right() >= 0 && !called.code.arrow()) called.receiver = f.regs[i.right()];
-    if (called.code.async()) f.regs[d] = boundary(() -> start(called));
+    if (called.code.async()) f.regs[d] = callbackBoundary(() -> start(called));
     else if (called.code.generator()) f.regs[d] = GeneratorBuiltins.generator(this, called);
     else if (called.opt != null
         && i.op() == Op.CALL
@@ -3863,11 +3942,12 @@ public final class RuntimeRealm {
       top = next;
     }
     while (true) {
-      if (depth > Limits.GUEST_DEPTH) cancel();
       Frame f = top;
       if (trace != null) trace.active = f;
 
       try {
+        // The callee has not started, so its caller is the first that can catch this.
+        if (depth > Limits.GUEST_DEPTH) throw tooDeep();
         // Completion errors from a derived constructor belong to its caller.
         if (f.pc == f.code.instructions().size()) {
           tick();

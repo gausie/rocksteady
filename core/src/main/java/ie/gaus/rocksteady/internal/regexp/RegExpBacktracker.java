@@ -20,6 +20,8 @@ final class RegExpBacktracker {
   private final int count;
   private final Map<String, List<Integer>> named = new LinkedHashMap<>();
   private final Node root;
+  // Where a match can start, judged from the pattern's text, so that find skips the rest.
+  private final int anchor, first;
 
   private record State(int at, int[] spans) {
     State move(int end) {
@@ -85,6 +87,56 @@ final class RegExpBacktracker {
     root = alternatives();
     this.regex = null;
     if (pos != source.length() || count != groups) throw new IllegalArgumentException();
+    anchor = anchor(source, (flags & Pattern.MULTILINE) != 0);
+    first = anchor == ANYWHERE ? firstChar(source, insensitive) : -1;
+  }
+
+  static final int ANYWHERE = 0, INPUT_START = 1, LINE_START = 2;
+
+  // INPUT_START or LINE_START when every match begins at a ^ outside any alternative. Not for
+  // the v flag, whose nested classes this scan does not follow.
+  static int anchor(String source, boolean multiline) {
+    if (!source.startsWith("^") || alternatives(source)) return ANYWHERE;
+    return multiline ? LINE_START : INPUT_START;
+  }
+
+  // A character every match begins with, when the pattern begins with a plain one that must
+  // appear at least once. -1 if there is none, or case may differ.
+  private static int firstChar(String source, boolean insensitive) {
+    if (insensitive || source.isEmpty() || alternatives(source)) return -1;
+    char c = source.charAt(0);
+    if ("\\^$.|?*+()[]{}".indexOf(c) >= 0 || Character.isSurrogate(c)) return -1;
+    if (source.length() > 1 && "*?{".indexOf(source.charAt(1)) >= 0) return -1;
+    return c;
+  }
+
+  // Whether the pattern has a | outside groups and classes.
+  private static boolean alternatives(String source) {
+    int depth = 0;
+    boolean cls = false;
+    for (int i = 0; i < source.length(); i++) {
+      char c = source.charAt(i);
+      if (c == '\\') i++;
+      else if (cls) cls = c != ']';
+      else if (c == '[') cls = true;
+      else if (c == '(') depth++;
+      else if (c == ')') depth--;
+      else if (c == '|' && depth == 0) return true;
+    }
+    return false;
+  }
+
+  // The first position from i where a match could start, or -1.
+  private int candidate(String input, int i) {
+    return switch (anchor) {
+      case INPUT_START -> i == 0 ? 0 : -1;
+      case LINE_START -> {
+        for (; i <= input.length(); i++)
+          if (i == 0 || "\n\r\u2028\u2029".indexOf(input.charAt(i - 1)) >= 0) yield i;
+        yield -1;
+      }
+      default -> first < 0 ? i : input.indexOf(first, i);
+    };
   }
 
   void names(Map<String, String> output) {
@@ -95,6 +147,7 @@ final class RegExpBacktracker {
     int[] slots = new int[2 * (count + 1)];
     Arrays.fill(slots, -1);
     for (int i = start; i <= input.length(); ) {
+      if (!sticky && (i = candidate(input, i)) < 0) break;
       owner.tick();
       State found = root.run(input, new State(i, slots), 1, ACCEPT);
       if (found != null) return new Result(input, found.capture(0, i).spans);

@@ -75,6 +75,9 @@ public final class Functions {
     public final String initialName;
     public final NativeBody body;
     public NativeBody construct;
+    // Function.prototype.call and apply and Reflect.apply, which guest code calls through.
+    public static final byte CALL = 1, APPLY = 2, REFLECT_APPLY = 3;
+    public byte callsThrough;
 
     public Builtin(RuntimeRealm realm, String name, int length, NativeBody body) {
       super(

@@ -351,7 +351,7 @@ public final class JsProxy extends JsObject {
     return o instanceof JsObject obj && obj.array;
   }
 
-  static Object[] args(RuntimeRealm r, Object source) {
+  public static Object[] args(RuntimeRealm r, Object source) {
     JsObject o = r.requireObject(source);
     long n = r.lengthOf(o);
     if (n > 65536) throw new GuestException("RangeError", "Too many arguments");

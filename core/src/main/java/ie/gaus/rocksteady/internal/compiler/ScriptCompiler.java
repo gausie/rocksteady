@@ -1714,8 +1714,16 @@ public final class ScriptCompiler extends Lexer {
         }
         if (fallthrough >= 0) patch(fallthrough, mark());
         while (!Set.of("case", "default", "}").contains(token)) {
-          if (take("break")) {
-            if (!take(";") && !token.equals("}")) throw syntax("Expected ;");
+          // A plain break straight in a clause is a jump. A labelled one, or anything malformed,
+          // takes the general path.
+          if (token.equals("break")
+              && probe(
+                  () -> {
+                    advance();
+                    return lineBefore || token.equals(";") || token.equals("}");
+                  })) {
+            advance();
+            take(";");
             exits.add(mark());
             emit(Op.JUMP, 0, 0, 0, null);
           } else statement(true);

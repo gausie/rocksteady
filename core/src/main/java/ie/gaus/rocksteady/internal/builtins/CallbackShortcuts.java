@@ -130,6 +130,6 @@ final class CallbackShortcuts {
         || !test.property().equals(method.initialName)
         || !StringBuiltins.isSearch(method)
         || !realm.chargeWhole(c.code.instructions().size() + 1)) return EMPTY;
-    return realm.boundary(() -> method.body.apply(value, new Object[] {test.argument()}));
+    return realm.callbackBoundary(() -> method.body.apply(value, new Object[] {test.argument()}));
   }
 }

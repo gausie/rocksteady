@@ -19,6 +19,7 @@ final class OptimizedChecks {
     stacks();
     redefinedCallee();
     deepRecursion();
+    builtinRecursion();
     shapeGuards();
     localObjects();
     cachedGlobals();
@@ -356,6 +357,67 @@ final class OptimizedChecks {
           eq(2, outcome.size());
           return outcome;
         });
+  }
+
+  // Recursion through built-ins that call closures is guest recursion, not host nesting: it goes
+  // as deep as plain recursion and stops with a RangeError a script can catch, at the same point
+  // and with the same steps and stack in every mode. The thread has room for the deepest it may
+  // go.
+  private static void builtinRecursion() {
+    String source =
+        """
+        function viaCall(n) { return n === 0 ? 0 : 1 + viaCall.call(null, n - 1); }
+        function viaApply(n) { return n === 0 ? 0 : 1 + viaApply.apply(null, [n - 1]); }
+        function viaReflect(n) { return n === 0 ? 0 : 1 + Reflect.apply(viaReflect, null, [n - 1]); }
+        function viaMap(n) { return n === 0 ? 0 : [n - 1].map(viaMap)[0] + 1; }
+        function plain(n) { return n === 0 ? 0 : 1 + plain(n - 1); }
+        var count = 0, out = [];
+        function deep(f) {
+          for (var i = 0; i < 30; i++) f(20);
+          out.push(f(1000));
+          try { f(1e6); out.push('no limit'); }
+          catch (e) { out.push(e instanceof RangeError, e.message, e.stack.split('\\n').slice(0, 3)); }
+        }
+        """;
+    for (String f : List.of("viaCall", "viaApply", "viaReflect", "viaMap", "plain")) {
+      each(
+          mode -> {
+            var outcome = new ArrayList<Object>();
+            var worker =
+                new Thread(
+                    null,
+                    () -> {
+                      var realm =
+                          Realm.builder()
+                              .budget(50_000_000, 400)
+                              .execution(mode)
+                              .captureStack()
+                              .build();
+                      realm.function("mark", (context, args) -> outcome.add(args.get(0)));
+                      realm.run(Engine.compile(source));
+                      fails(
+                          "Cancelled",
+                          () ->
+                              realm.run(
+                                  Engine.compile(
+                                      "try { deep("
+                                          + f
+                                          + "); for (;;) count++; } finally { mark(out.join() +"
+                                          + " ' ' + count); }")));
+                    },
+                    "deep",
+                    256L * 1024 * 1024);
+            worker.start();
+            try {
+              worker.join();
+            } catch (InterruptedException e) {
+              throw new AssertionError(e);
+            }
+            eq(1, outcome.size());
+            eq(true, outcome.getFirst().toString().startsWith("1000,true,Maximum call stack"));
+            return outcome;
+          });
+    }
   }
 
   // Property sites cached on a hot shape must notice every change that makes the slot unsafe.

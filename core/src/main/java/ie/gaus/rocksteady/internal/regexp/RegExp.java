@@ -75,7 +75,7 @@ public final class RegExp extends JsObject {
   boolean legacyEnabled = true;
   Pattern pattern;
   RegExpBacktracker captures;
-  boolean checkPairs;
+  boolean checkPairs, startOnly;
   int compileFlags;
   private static final Pattern CAPTURE_FEATURES =
       Pattern.compile("\\\\[1-9]|\\)[+*?{]|\\(\\?<([=!])|\\\\k<");
@@ -118,6 +118,8 @@ public final class RegExp extends JsObject {
         pattern =
             Pattern.compile(
                 RegExpCompiler.translate(this, text, flag('u') || flag('v'), flag('i')), flags);
+      startOnly =
+          !flag('v') && RegExpBacktracker.anchor(text, flag('m')) == RegExpBacktracker.INPUT_START;
     } catch (IllegalArgumentException e) {
       throw syntax();
     } catch (StackOverflowError e) {
@@ -253,6 +255,8 @@ public final class RegExp extends JsObject {
       }
       if (captures != null) return captures.find(text, start, sticky);
       Matcher m = pattern.matcher(new Input(owner, text));
+      // A pattern that only matches at the input start is tried there alone.
+      if (!sticky && startOnly) return start == 0 && m.lookingAt() ? m : null;
       if (!sticky) return m.find(start) ? m : null;
       return m.region(start, text.length())
               .useTransparentBounds(true)

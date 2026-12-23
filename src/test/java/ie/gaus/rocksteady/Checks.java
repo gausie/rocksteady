@@ -1011,6 +1011,7 @@ public class Checks {
     eq("abc", eval("/[\\q{a|abc}]/v.exec('abc')[0];"));
     eq(true, eval("/^\\p{RGI_Emoji}$/v.test('👩‍🚀');"));
     fails("SyntaxError", () -> eval("/[a&&b--c]/v;"));
+    anchoredSearches();
     eq(
         "PT2H0S",
         eval(
@@ -1222,6 +1223,12 @@ public class Checks {
     eq(45d, eval("let total=0;for(var i=0;i<10;i++){total+=i;}total;"));
     eq(3d, eval("let n=0;switch(1){case 1:n+=1;case missing():n+=2;break;default:n=9;}n;"));
     eq(4d, eval("let n=0;switch(5){case 1:n=1;break;default:n=4;break;case 2:n=2;}n;"));
+    eq(1d, eval("let n=0;a:{switch(1){case 1:n=1;break a;}n=2;}n;"));
+    eq(3d, eval("let n=0;switch(1){case 1:n=3;break\ncase 2:n=4}n;"));
+    eq(5d, eval("let n=0;switch(1){case 1:n=5;break\ndefault:n=6}n;"));
+    eq(2d, eval("let n=0;for(const x of [1,2]){switch(x){case 1:continue\ncase 2:n+=x}}n;"));
+    eq(7d, eval("function f(){switch(1){case 1:return 7\ncase 2:return 8}}f();"));
+    fails("SyntaxError", () -> Engine.compile("switch(1){case 1:break 2;}"));
     eq(1d, eval("let i='1';i++;"));
     var owner = new Realm();
     var identity = owner.run(Engine.compile("(function(x){return x;});"));
@@ -1529,6 +1536,43 @@ public class Checks {
     fails("Error", () -> orders.call(fn, 2, 1));
     eq(List.of(0d, 0d, 1d, 2d), ids);
     System.out.println("Engine checks passed");
+  }
+
+  // A pattern that can only match at the input start, at a line start or at one character is not
+  // tried anywhere else, so a search of a long input costs steps for the places it can match.
+  // A search everywhere would take a step per position and run out of this budget.
+  private static void anchoredSearches() {
+    var realm = Realm.builder().budget(100_000).build();
+    String text = "c".repeat(1 << 20);
+    realm.function("big", (context, args) -> text);
+    eq(
+        "null|null|null|null|ab:2|xa:1048576|ab:0|null|null|ab:3|aab",
+        realm.run(
+            Engine.compile(
+                """
+                const s = big(), out = [];
+                const show = m => m === null ? 'null' : m[0] + ':' + m.index;
+                out.push(show(/^(a)+b/.exec(s)), show(/^(a)+b/m.exec(s)), show(/^ab/.exec(s)));
+                out.push(show(/x(a)+/.exec(s)), show(/^(a)+b/m.exec('x\\nab')));
+                out.push(show(/x(a)+/.exec(s + 'xa')), show(/^(a)+b/.exec('ab')));
+                const g = /^(a)+b/g;
+                g.lastIndex = 1;
+                out.push(show(g.exec('ab')), show(/^ab|^cd/.exec('xcd')), show(/ab|^cd/.exec('xcdab')));
+                out.push(/a(a)+b|^q/.exec('qaab') && /^q|a(a)+b/.exec('xaab')[0]);
+                out.join('|');
+                """)));
+    // The plain java.util.regex path has no step per position to count, so time it: a search
+    // everywhere takes about a millisecond here, the anchored one almost nothing.
+    var plain = new Realm();
+    plain.function("big", (context, args) -> text);
+    long start = System.nanoTime();
+    eq(
+        false,
+        plain.run(
+            Engine.compile(
+                "const s = big(); let hit = false; for (let i = 0; i < 2000; i++) hit ||="
+                    + " /^ab/.test(s); hit;")));
+    eq(true, System.nanoTime() - start < 1_000_000_000L);
   }
 
   private static void systemTimeZones() {

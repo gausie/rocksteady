@@ -7,8 +7,10 @@ package ie.gaus.rocksteady.internal.runtime;
 public final class Limits {
   private Limits() {}
 
-  // Guest frames one trampoline will run. The next call is cancelled with a clean error well
-  // before the JVM stack would overflow. Every path that calls without a frame checks it too.
+  // Guest frames one trampoline will run, and separately the closures guest code may have running
+  // through built-ins, accessors and other calls the engine makes for it, each of which nests on
+  // the JVM stack. Past either the next call throws a RangeError. Every path that calls without a
+  // frame checks it too.
   static final int GUEST_DEPTH = 4096;
 
   // Optimized activations calling each other on the JVM stack. Each takes far more native stack
@@ -16,10 +18,11 @@ public final class Limits {
   static final int JVM_NESTING = 96;
 
   // Host calls into the realm nested inside guest calls. Each one is a fresh trampoline on the
-  // same JVM stack.
+  // same JVM stack. Past this the realm is cancelled.
   static final int HOST_NESTING = 48;
 
-  // Nested super() calls into closures, each of which recurses on the JVM stack.
+  // Nested super() calls into closures, each of which recurses on the JVM stack. Past this the
+  // next one throws a RangeError.
   static final int SUPER_DEPTH = 128;
 
   // Frames in a captured guest stack or an error's stack text. Deeper frames are dropped.

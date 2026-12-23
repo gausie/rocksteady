@@ -139,7 +139,7 @@ public final class GeneratorBuiltins {
             (receiver, args) -> {
               if (!(receiver instanceof Generator g) || g.async || g.owner != realm || g.running)
                 throw new GuestException("TypeError", "Invalid or executing generator");
-              return realm.boundary(() -> resume(realm, g, name, arg(args, 0)));
+              return realm.callbackBoundary(() -> resume(realm, g, name, arg(args, 0)));
             });
       }
     }
@@ -150,7 +150,7 @@ public final class GeneratorBuiltins {
     if (!frame.code.params().isEmpty()
         && (frame.code.params().getFirst().startsWith("@")
             || frame.code.params().getFirst().startsWith("..."))) {
-      realm.boundary(() -> realm.execute(frame));
+      realm.callbackBoundary(() -> realm.execute(frame));
       frame.yieldSlot = -1;
     }
     Generator result = new Generator(realm, frame);
@@ -174,7 +174,7 @@ public final class GeneratorBuiltins {
   static void resumeAsync(
       RuntimeRealm realm, Generator g, String operation, Object input, Promise response) {
     try {
-      JsObject item = (JsObject) realm.boundary(() -> resume(realm, g, operation, input));
+      JsObject item = (JsObject) realm.callbackBoundary(() -> resume(realm, g, operation, input));
       Frame frame = g.suspended;
       Object value = item.get("value");
       if (frame != null && "await".equals(frame.suspension().data())) {
