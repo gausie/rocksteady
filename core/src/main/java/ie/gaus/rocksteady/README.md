@@ -17,7 +17,7 @@ A [CompiledScript](CompiledScript.java) can run in more than one realm.
    and exception handlers needed to resume execution.
 3. Hot functions go to [OptimizingCompiler](internal/bytecode/OptimizingCompiler.java), which
    specializes them on the types they have seen, with guards that hand over to baseline. Calls
-   between them are plain JVM calls without frames.
+   between them are plain JVM calls without frames, through a [FramelessSite](internal/bytecode/FramelessSite.java).
    When to compile, and how large code and caches may grow, is in [TierPolicy](internal/bytecode/TierPolicy.java).
    Safety limits are in [Limits](internal/runtime/Limits.java), and shape and name cache limits in
    [CachePolicy](internal/objects/CachePolicy.java).
