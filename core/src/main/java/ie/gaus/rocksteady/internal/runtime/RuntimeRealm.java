@@ -2246,10 +2246,10 @@ public final class RuntimeRealm {
     try {
       Object result =
           switch (passed) {
-            case 0 -> (Object) code.host(0).invokeExact(c, this);
-            case 1 -> (Object) code.host(1).invokeExact(c, this, x);
-            case 2 -> (Object) code.host(2).invokeExact(c, this, x, y);
-            default -> (Object) code.host(passed).invokeExact(c, this, rest);
+            case 0 -> (Object) code.host(0).invokeExact(c, this, (Object) UNDEFINED);
+            case 1 -> (Object) code.host(1).invokeExact(c, this, (Object) UNDEFINED, x);
+            case 2 -> (Object) code.host(2).invokeExact(c, this, (Object) UNDEFINED, x, y);
+            default -> (Object) code.host(passed).invokeExact(c, this, (Object) UNDEFINED, rest);
           };
       return result == SUSPENDED ? execute(takeHanded()) : result;
     } catch (RuntimeException | Error e) {
@@ -2280,6 +2280,69 @@ public final class RuntimeRealm {
       return number(passed == 1 ? call(c, (Object) x) : call(c, (Object) x, (Object) y));
     double value = hostTyped(numbers, c, x, y);
     return Double.doubleToRawLongBits(value) == PASSED ? number(taken()) : value;
+  }
+
+  /** A function of this realm that can be called without new, or null. */
+  public Closure callbackClosure(Object fn) {
+    return localClosure(fn);
+  }
+
+  // A call from a built-in through the entry a host call takes. Null if the function has none
+  // yet: calls with frames warm it up, as host calls do. Traces need frames.
+  public OptimizedCode callbackEntry(Closure c) {
+    return trace == null && shadowPrototype == null ? c.code.methods().host() : null;
+  }
+
+  // A built-in's call through the frameless entry, with the arguments the callee declares. The
+  // built-in runs inside a boundary already, so the values are this realm's.
+  public Object callFrameless(
+      OptimizedCode code,
+      Closure c,
+      Object receiver,
+      int passed,
+      Object x,
+      Object y,
+      Object z,
+      Object w) {
+    begin();
+    try {
+      Object result =
+          switch (passed) {
+            case 0 -> (Object) code.host(0).invokeExact(c, this, receiver);
+            case 1 -> (Object) code.host(1).invokeExact(c, this, receiver, x);
+            case 2 -> (Object) code.host(2).invokeExact(c, this, receiver, x, y);
+            case 3 -> (Object) code.host(3).invokeExact(c, this, receiver, new Object[] {x, y, z});
+            default ->
+                (Object) code.host(4).invokeExact(c, this, receiver, new Object[] {x, y, z, w});
+          };
+      if (result == SUSPENDED) result = execute(takeHanded());
+      check();
+      return result;
+    } catch (HostAbort abort) {
+      throw propagateAbort(abort);
+    } catch (RuntimeException | Error e) {
+      throw e;
+    } catch (Throwable e) {
+      throw new AssertionError(e);
+    } finally {
+      nesting--;
+    }
+  }
+
+  // hostTyped for a built-in. A copy, so that the JIT's profile of the entries a host calls is
+  // not mixed with those of every callback.
+  public double callbackTyped(HostNumbers numbers, Closure c, double x, double y) {
+    begin();
+    try {
+      double value = numbers.call(c, this, x, y);
+      if (Double.doubleToRawLongBits(value) == PASSED && passed == SUSPENDED) value = resume();
+      check();
+      return value;
+    } catch (HostAbort abort) {
+      throw propagateAbort(abort);
+    } finally {
+      nesting--;
+    }
   }
 
   // A host call with numbers into the typed entry. Anything but a number comes back as PASSED,

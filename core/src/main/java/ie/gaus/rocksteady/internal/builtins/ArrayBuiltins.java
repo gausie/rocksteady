@@ -183,7 +183,8 @@ public final class ArrayBuiltins {
           if (copy || source.has(key)) values.add(realm.read(source, key));
         }
         int subtract = realm.subtractingComparator(first);
-        // The comparator runs in one activation reused for every comparison.
+        Callback comparator = new Callback(realm, first, UNDEFINED);
+        // Until then the comparator runs in one activation reused for every comparison.
         Frame[] prepared = new Frame[1];
         int[] calls = new int[1];
         try {
@@ -201,6 +202,8 @@ public final class ArrayBuiltins {
                     && x instanceof Double a
                     && y instanceof Double b
                     && realm.chargeComparator(first)) return (int) Math.signum(subtract * (a - b));
+                int sign = comparator.compare(x, y);
+                if (sign != Callback.DECLINED) return sign;
                 if (prepared[0] == null && ++calls[0] == 2)
                   prepared[0] = realm.arrayCallback(first, UNDEFINED);
                 Object order =
@@ -576,6 +579,7 @@ public final class ArrayBuiltins {
           case "includes", "find", "findIndex", "join" -> true;
           default -> false;
         };
+    Callback call = new Callback(realm, first, name.equals("reduce") ? UNDEFINED : second);
     Frame callback = null;
     int calls = 0;
     int kept = 0;
@@ -607,22 +611,30 @@ public final class ArrayBuiltins {
         case "reduce" -> {
           if (acc == EMPTY) acc = value;
           else {
-            if (++calls == 2) callback = realm.arrayCallback(first, UNDEFINED);
-            acc =
-                callback == null
-                    ? realm.callback(first, acc, value, Values.boxedNumber(i), source)
-                    : realm.visitArray(callback, acc, value, i, source);
+            Object next = call.reduce(acc, value, i, source);
+            if (next != EMPTY) acc = next;
+            else {
+              if (callback == null && ++calls == 2)
+                callback = realm.arrayCallback(first, UNDEFINED);
+              acc =
+                  callback == null
+                      ? realm.callback(first, acc, value, Values.boxedNumber(i), source)
+                      : realm.visitArray(callback, acc, value, i, source);
+            }
           }
         }
         default -> {
           Object answer = value instanceof String text ? realm.tryStringTest(first, text) : EMPTY;
           if (answer == EMPTY) {
-            // Many predicates stop at the first element. Prepare a frame on the second visit.
-            if (callback == null && ++calls == 2) callback = realm.arrayCallback(first, second);
-            answer =
-                callback == null
-                    ? realm.invokeCallback(first, second, value, Values.boxedNumber(i), source)
-                    : realm.visitArray(callback, EMPTY, value, i, source);
+            answer = call.visit(value, i, source);
+            if (answer == EMPTY) {
+              // Many predicates stop at the first element. Prepare a frame on the second visit.
+              if (callback == null && ++calls == 2) callback = realm.arrayCallback(first, second);
+              answer =
+                  callback == null
+                      ? realm.invokeCallback(first, second, value, Values.boxedNumber(i), source)
+                      : realm.visitArray(callback, EMPTY, value, i, source);
+            }
             if (value instanceof String && answer instanceof Boolean)
               realm.observeStringTest(first);
           }

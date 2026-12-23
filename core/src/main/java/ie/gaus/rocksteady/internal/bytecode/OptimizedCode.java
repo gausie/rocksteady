@@ -54,8 +54,8 @@ public final class OptimizedCode {
     return direct != null;
   }
 
-  // Entries for a call from the host: the function, the realm and the arguments. The call has no
-  // caller and no call instruction, as one made with a frame.
+  // Entries for a call from the host or a built-in: the function, the realm, the receiver and the
+  // arguments. The call has no caller and no call instruction, as one made with a frame.
   private final MethodHandle[] host = new MethodHandle[9];
   private HostNumbers numbers1, numbers2;
   private final boolean[] noHostNumbers = new boolean[3];
@@ -64,7 +64,7 @@ public final class OptimizedCode {
   public MethodHandle host(int passed) {
     var h = host[passed];
     if (h == null) {
-      h = hostEntry(direct, passed, Object.class);
+      h = hostEntry(direct, passed, Object.class, true);
       if (passed > 2) h = h.asSpreader(Object[].class, passed);
       host[passed] = h;
     }
@@ -82,7 +82,7 @@ public final class OptimizedCode {
 
   // Out of line, so that a host call inlining hostNumbers compiles to as little as possible.
   private HostNumbers linkHostNumbers(int passed) {
-    var h = typed == null ? null : hostEntry(typed, passed, double.class);
+    var h = typed == null ? null : hostEntry(typed, passed, double.class, false);
     if (h == null) {
       noHostNumbers[passed] = true;
       return null;
@@ -109,22 +109,24 @@ public final class OptimizedCode {
   }
 
   // Missing arguments are undefined and extra ones, of this type, are dropped. Null if a missing
-  // one would have to be a number.
-  private MethodHandle hostEntry(MethodHandle entry, int passed, Class<?> extra) {
-    var h =
-        MethodHandles.insertArguments(
-            entry, 2, null, RuntimeRealm.HOST_PC, 1, 1, Engine.UNDEFINED, this);
-    int declared = h.type().parameterCount() - 2;
+  // one would have to be a number. Without a receiver parameter the receiver is undefined.
+  private MethodHandle hostEntry(MethodHandle entry, int passed, Class<?> extra, boolean receiver) {
+    var h = MethodHandles.insertArguments(entry, 2, null, RuntimeRealm.HOST_PC, 1, 1);
+    h =
+        receiver
+            ? MethodHandles.insertArguments(h, 3, this)
+            : MethodHandles.insertArguments(h, 2, Engine.UNDEFINED, this);
+    int first = receiver ? 3 : 2, declared = h.type().parameterCount() - first;
     for (int k = passed; k < declared; k++)
-      if (h.type().parameterType(2 + k) != Object.class) return null;
+      if (h.type().parameterType(first + k) != Object.class) return null;
     if (passed < declared) {
       Object[] missing = new Object[declared - passed];
       Arrays.fill(missing, Engine.UNDEFINED);
-      h = MethodHandles.insertArguments(h, 2 + passed, missing);
+      h = MethodHandles.insertArguments(h, first + passed, missing);
     } else if (passed > declared)
       h =
           MethodHandles.dropArguments(
-              h, 2 + declared, Collections.nCopies(passed - declared, extra));
+              h, first + declared, Collections.nCopies(passed - declared, extra));
     return h;
   }
 

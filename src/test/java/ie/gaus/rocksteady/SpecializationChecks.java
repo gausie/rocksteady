@@ -52,8 +52,9 @@ final class SpecializationChecks {
     eq(true, a.call(search, "abc", a.run(Engine.compile("({toString:key})"))));
     eq(1, coercions[0]);
     fails("TypeError", () -> a.call(search, "abc", a.run(Engine.compile("/a/"))));
-    // None of these are strings, so every callback ran in a frame.
-    eq(hits + 7, framed(a));
+    // None of these are strings, so no callback was skipped. Each ran in a frame, but for the one
+    // eager mode had compiled by then, which ran without.
+    eq(hits + (mode == ExecutionMode.EAGER ? 6 : 7), framed(a));
 
     // The same body can have unrelated methods and captured values in another realm.
     var b = Realm.builder().budget(100_000).execution(mode).build();

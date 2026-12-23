@@ -14,6 +14,7 @@ final class OptimizedChecks {
     typeChangeInLoop();
     typeChangeInRecursion();
     budgetParity();
+    callbackBudgetParity();
     interruptInLoop();
     stacks();
     redefinedCallee();
@@ -186,6 +187,43 @@ final class OptimizedChecks {
                     realm.run(
                         Engine.compile(
                             "try { work() } finally { for (let i = 0; ; i++) mark(-i, 0, 0) }")));
+            return marks;
+          });
+    }
+  }
+
+  // Built-ins charge a callback the same steps whether it runs with a frame or without, and
+  // whether it is compared or visited. The callbacks count, and the cleanup reports the count.
+  private static void callbackBudgetParity() {
+    String source =
+        """
+        var count = 0;
+        function walk() {
+          var list = [];
+          for (var i = 0; i < 40; i++) list.push((i * 7) % 13);
+          var words = list.map(String);
+          for (var k = 0; ; k++) {
+            list.map(function (x) { count = count + 1; return x * 2; });
+            list.reduce(function (a, b) { count = count + 1; return a + b; }, k);
+            list.slice().sort(function (a, b) { count = count + 1; return a < b ? -1 : a > b ? 1 : 0; });
+            list.slice().sort(function (a, b) { return b - a; });
+            list.forEach(x => { count = count + x; });
+            list.filter(function (x, i) { return x > i % 13; }, {});
+            words.filter(function (x) { return x.includes('1'); });
+          }
+        }
+        """;
+    for (int budget = 30000; budget < 30060; budget++) {
+      int limit = budget;
+      each(
+          mode -> {
+            var marks = new ArrayList<Object>();
+            var realm = Realm.builder().budget(limit, 400).execution(mode).build();
+            realm.function("mark", (context, args) -> marks.add(args.get(0)));
+            realm.run(Engine.compile(source));
+            fails(
+                "Cancelled",
+                () -> realm.run(Engine.compile("try { walk() } finally { mark(count) }")));
             return marks;
           });
     }
