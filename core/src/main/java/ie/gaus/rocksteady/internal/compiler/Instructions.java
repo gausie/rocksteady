@@ -84,6 +84,7 @@ public final class Instructions {
 
   public record Binding(boolean constant, Code function) {}
 
+  // strictPcs lists the instructions of sloppy code that a class inside it makes strict.
   public record Code(
       List<String> params,
       boolean generator,
@@ -92,6 +93,7 @@ public final class Instructions {
       boolean arrow,
       boolean classInitializer,
       boolean strict,
+      BitSet strictPcs,
       Set<String> vars,
       int registers,
       List<Instruction> instructions,
@@ -105,6 +107,7 @@ public final class Instructions {
         boolean arrow,
         boolean classInitializer,
         boolean strict,
+        BitSet strictPcs,
         Set<String> vars,
         int registers,
         List<Instruction> instructions,
@@ -117,6 +120,7 @@ public final class Instructions {
           arrow,
           classInitializer,
           strict,
+          strictPcs,
           vars,
           registers,
           instructions,
@@ -133,6 +137,7 @@ public final class Instructions {
           arrow,
           classInitializer,
           strict,
+          strictPcs,
           vars,
           registers,
           instructions,

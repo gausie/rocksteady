@@ -11,7 +11,9 @@ import java.util.*;
 class InstructionBuilder {
   boolean classInitializer, method, derivedConstructor, nonSimple, formal, noIn;
   // Set from the parent when created and by a "use strict" directive.
-  boolean strict;
+  boolean strict, yieldRestricted;
+  // In sloppy code, the instructions a class makes strict.
+  BitSet strictPcs;
   Map<String, Loop> labels;
   List<String> pendingLabels;
   Loop iteration;

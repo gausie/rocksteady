@@ -91,9 +91,18 @@ public final class ScriptCompiler extends Lexer {
     if (!take(s)) throw syntax("Expected " + s);
   }
 
+  // Sloppy code reads let as a name unless a binding follows it.
+  private boolean letDeclaration() {
+    return probe(
+        () -> {
+          advance();
+          return identifier(token) || token.equals("[") || token.equals("{");
+        });
+  }
+
   private boolean reserved(String id) {
     return switch (id) {
-      case "yield" -> strict() || builder.generator;
+      case "yield" -> strict() || builder.generator || builder.yieldRestricted;
       case "await" -> builder.async || builder.awaitRestricted || dependencies != null;
       case "let",
           "static",
@@ -134,6 +143,10 @@ public final class ScriptCompiler extends Lexer {
     if ((op == Op.GET || op == Op.SET) && "arguments".equals(data)) {
       if (builder.classInitializer) throw early("Arguments in class initializer");
       builder.usesArguments = true;
+    }
+    if (!builder.strict && (strictRegion > 0 || builder.strictPcs != null)) {
+      if (builder.strictPcs == null) builder.strictPcs = new BitSet();
+      builder.strictPcs.set(builder.instructions.size(), strictRegion > 0);
     }
     builder.instructions.add(new Instruction(op, dest, left, right, data, offset));
     return dest;
@@ -492,9 +505,16 @@ public final class ScriptCompiler extends Lexer {
   }
 
   private Code finish(List<String> params) {
+    // A parameter or top-level lexical binding named arguments replaces the arguments object.
+    if (builder.usesArguments
+        && !builder.arrow
+        && (params.contains("arguments")
+            || ((Map<?, ?>) builder.instructions.getFirst().data()).containsKey("arguments")))
+      builder.usesArguments = false;
     LocalLowering.lowerLocals(this, params);
     // Transfer the completed instruction buffer. No builder can patch it after this point.
     List<Instruction> body = Collections.unmodifiableList(builder.instructions);
+    BitSet strictPcs = strictPcs(body.size());
     builder.instructions = List.of();
     return new Code(
         List.copyOf(params),
@@ -504,10 +524,19 @@ public final class ScriptCompiler extends Lexer {
         builder.arrow,
         builder.classInitializer,
         strict(),
+        strictPcs,
         Set.copyOf(builder.vars),
         builder.registers,
         body,
         null);
+  }
+
+  // Instructions of a class heritage or computed key that run in a sloppy function's frame.
+  private BitSet strictPcs(int size) {
+    var pcs = builder.strictPcs;
+    if (pcs == null || builder.strict) return null;
+    pcs.clear(size, Math.max(pcs.length(), size));
+    return pcs.isEmpty() ? null : pcs;
   }
 
   private void declare(String id, Binding binding) {
@@ -820,6 +849,7 @@ public final class ScriptCompiler extends Lexer {
         if (!annotations.isEmpty()) throw early("Decorated static block");
         InstructionBuilder parent = builder;
         builder = new InstructionBuilder();
+        builder.strict = true;
         builder.classInitializer = true;
         builder.awaitRestricted = true;
         block(false);
@@ -873,6 +903,7 @@ public final class ScriptCompiler extends Lexer {
         if (take("=")) {
           InstructionBuilder parent = builder;
           builder = new InstructionBuilder();
+          builder.strict = true;
           builder.classInitializer = true;
           emit(Op.ENTER, 0, 0, 0, Map.of());
           int val = named(InferredName.FIELD);
@@ -920,6 +951,7 @@ public final class ScriptCompiler extends Lexer {
               false,
               false,
               true,
+              null,
               Set.of(),
               0,
               List.of(new Instruction(Op.ENTER, 0, 0, 0, Map.of(), pos)),
@@ -1043,6 +1075,8 @@ public final class ScriptCompiler extends Lexer {
       }
       case "assign" -> emit(Op.SET, 0, input, 0, id);
       default -> {
+        if ((mode.equals("let") || mode.equals("const")) && id.equals("let"))
+          throw early("Lexical binding named let");
         declare(id, new Binding(mode.equals("const"), null));
         emit(Op.INIT, 0, input, 0, id);
       }
@@ -1542,7 +1576,8 @@ public final class ScriptCompiler extends Lexer {
       if (builder.labels.putIfAbsent(label, target) != null) throw early("Duplicate label");
       if (builder.pendingLabels == null) builder.pendingLabels = new ArrayList<>();
       builder.pendingLabels.add(label);
-      statement(legacyDeclaration());
+      // A labelled function is never the body of an if or a loop, however many labels it has.
+      statement(declarations && (legacyDeclaration() || identifier(token) && labelAhead()));
       for (int exit : target.exits) patch(exit, mark());
       builder.labels.remove(label);
       return;
@@ -1555,7 +1590,7 @@ public final class ScriptCompiler extends Lexer {
     if (token.equals("with")) {
       if (strict()) throw early("Strict with statement");
       advance();
-      need("(");
+      if (!take("(")) throw early("Missing opening parenthesis in statement");
       int obj = sequence();
       need(")");
       emit(Op.ENTER, 0, -1, obj, Map.of());
@@ -1566,12 +1601,8 @@ public final class ScriptCompiler extends Lexer {
     if (!declarations
         && (token.equals("class")
             || token.equals("const")
-            || token.equals("let")
-                && probe(
-                    () -> {
-                      advance();
-                      return identifier(token) || token.equals("[") || token.equals("{");
-                    }))) throw early("Lexical declaration in single statement");
+            || token.equals("let") && letDeclaration()))
+      throw early("Lexical declaration in single statement");
     if (token.equals("break") || token.equals("continue")) {
       boolean leave = advance().equals("break");
       Loop loop = leave ? builder.loop : builder.iteration;
@@ -1636,7 +1667,10 @@ public final class ScriptCompiler extends Lexer {
       var outer = scope;
       List<Cleanup> resources = resource ? new ArrayList<>() : null;
       builder.noIn = true;
-      boolean lexical = resource || token.equals("let") || token.equals("const");
+      boolean lexical =
+          resource
+              || token.equals("let") && (strict() || letDeclaration())
+              || token.equals("const");
       int before = captureSites, firstRebind = -1;
       if (lexical) {
         scope = new LinkedHashMap<>();
@@ -1678,7 +1712,7 @@ public final class ScriptCompiler extends Lexer {
       emit(Op.JUMP, 0, 0, 0, test);
       patch(body, mark());
       loopBody(step, done, labels, lexical ? scope.keySet() : Set.of());
-      if (firstRebind >= 0 && SPECIALIZE && strict() && before == captureSites) {
+      if (firstRebind >= 0 && SPECIALIZE && before == captureSites) {
         // No closure or direct eval can observe the identity of this iteration's bindings.
         skipRebind(firstRebind);
         skipRebind(step);
@@ -1806,7 +1840,7 @@ public final class ScriptCompiler extends Lexer {
           emit(Op.ENTER, 0, 0, 0, null);
           int input = emit(Op.GET, builder.alloc(), 0, 0, param);
           seek(patternStart);
-          unpack(input, "let");
+          unpack(input, "catch");
           patch(catcher, Map.copyOf(scope));
           seek(body);
         }
@@ -1903,7 +1937,8 @@ public final class ScriptCompiler extends Lexer {
         }
       } while (take(","));
     } else if (declarations
-        && (token.equals("let") && source.startsWith("let", pos) || token.equals("const"))) {
+        && (token.equals("let") && source.startsWith("let", pos) && (strict() || letDeclaration())
+            || token.equals("const"))) {
       boolean constant = advance().equals("const");
       do {
         if (pattern()) {
@@ -1911,6 +1946,7 @@ public final class ScriptCompiler extends Lexer {
           continue;
         }
         String id = name();
+        if (id.equals("let")) throw early("Lexical binding named let");
         TypeScriptSyntax.annotation(this);
         declare(id, new Binding(constant, null));
         if (constant && !token.equals("=")) throw early("Missing const initializer");
@@ -1985,14 +2021,16 @@ public final class ScriptCompiler extends Lexer {
     builder.formal = true;
     builder.awaitRestricted =
         parent.async || parent.awaitRestricted || parent.classInitializer && !parent.arrow;
+    // Arrow parameters keep the enclosing generator's yield, the body does not.
+    builder.yieldRestricted = parent.generator || parent.yieldRestricted;
     if (params.isEmpty()) {
       if (token.equals("(")) params.addAll(parameters());
       else params.add(name());
     }
     builder.formal = false;
-    builder.awaitRestricted = false;
+    builder.awaitRestricted = builder.yieldRestricted = false;
     TypeScriptSyntax.annotation(this);
-    if (params.contains("eval") || params.contains("arguments"))
+    if (strict() && (params.contains("eval") || params.contains("arguments")))
       throw early("Restricted arrow parameter");
     need("=>");
     if (take("{")) {
@@ -2627,7 +2665,14 @@ public final class ScriptCompiler extends Lexer {
       if (ref.op() == Op.PROPERTY && ref.dest() == r)
         receiver = ref.right() > 0 ? ref.right() - 1 : ref.left();
     } else if (take("this"))
-      r = emit(Op.THIS, builder.alloc(), 0, 0, strict() || builder.arrow ? null : Boolean.TRUE);
+      // The function's this binding, which a class heritage or computed key inside it shares.
+      r =
+          emit(
+              Op.THIS,
+              builder.alloc(),
+              0,
+              0,
+              builder.strict || builder.arrow ? null : Boolean.TRUE);
     else if (take("[")) r = arrayLiteral();
     else if (take("{")) r = objectLiteral();
     else if (token.equals("@")) r = decoratedClass(false);
@@ -2650,6 +2695,7 @@ public final class ScriptCompiler extends Lexer {
           token.equals("(") || ts && token.equals("<")
               ? null
               : token.equals("await") && !async && dependencies == null ? advance() : name();
+      if (gen && "yield".equals(id)) throw early("Generator expression named yield");
       var code = function(gen, async, methodStart);
       functionName(id, code);
       r = emit(Op.FUNCTION, builder.alloc(), 0, 0, id == null ? code : new NamedFunction(id, code));

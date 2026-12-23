@@ -494,11 +494,15 @@ public final class RuntimeRealm {
   // call gets its own. Register-only functions cannot leak their local slots. Null for others.
   public Frame reusableFrame(Closure c, Object receiver) {
     if (c.code.usesArguments()
-        || !c.code.strict()
         || c.code.async()
         || c.code.generator()
         || c.code.params().size() > 4
         || c.code.instructions().getFirst().op() != Op.LOCALS) return null;
+    // Sloppy code boxes a primitive receiver afresh on every call, so it cannot keep one.
+    if (!c.code.strict() && !c.code.arrow() && !(receiver instanceof JsObject)) {
+      if (receiver != null && receiver != UNDEFINED) return null;
+      receiver = globalObject;
+    }
     Frame f = frame(c, NO_ARGUMENTS, Frame.DISCARD);
     if (!c.code.arrow()) f.receiver = receiver;
     return f;
@@ -1122,7 +1126,7 @@ public final class RuntimeRealm {
                   false,
                   caller == null
                       ? indirectEvalForTests != null && indirectEvalForTests.getAsBoolean()
-                      : !caller.code.strict()
+                      : !strict(caller)
                           || legacyHarnessForTests != null
                               && caller.code.span() != null
                               && caller.code.span().source() == legacyHarnessForTests);
@@ -1149,9 +1153,10 @@ public final class RuntimeRealm {
           Frame frame = new Frame(code, scope, Frame.SCRIPT);
           if (caller != null) frame.newTarget = caller.newTarget;
           frame.evalHome = caller == null ? null : caller.home();
+          if (caller != null) sloppyThis(caller);
           frame.receiver = caller == null ? globalObject : caller.receiver;
           frame.pc = 1;
-          enter(frame, code.instructions().getFirst());
+          enter(frame, code.instructions().getFirst(), true);
           return execute(frame);
         });
   }
@@ -1572,8 +1577,13 @@ public final class RuntimeRealm {
     throw new GuestException("Cancelled", "Execution limit exceeded");
   }
 
-  @SuppressWarnings("unchecked")
   public void enter(Frame f, Instruction instruction) {
+    enter(f, instruction, false);
+  }
+
+  // Eval code declares deletable global vars; a script's are permanent.
+  @SuppressWarnings("unchecked")
+  public void enter(Frame f, Instruction instruction, boolean eval) {
     var bindings = (Map<String, Binding>) instruction.data();
     boolean parameterBody = instruction.left() != 0;
     boolean instantiateVars =
@@ -1627,7 +1637,7 @@ public final class RuntimeRealm {
         if (global) {
           if (!globalObject.properties.containsKey(id)) {
             globalObject.properties.put(id, variable);
-            globalObject.setAttributes(id, new PropertyAttributes(true, true, !f.code.strict()));
+            globalObject.setAttributes(id, new PropertyAttributes(true, true, eval));
           }
         }
       }
@@ -2356,10 +2366,14 @@ public final class RuntimeRealm {
     return null;
   }
 
-  // The receiver as opTHIS gives it, unless that would replace it with a boxed one.
+  // The receiver as opTHIS gives it, unless that would box a primitive: the box must be the
+  // same object for the whole call. The global object for a missing one is always the same.
   public Object framelessThis(Activation f, Object receiver, boolean boxes, int pc) {
     if (receiver instanceof DerivedThis || receiver == EMPTY) return DECLINED;
-    if (boxes && !(receiver instanceof JsObject)) return DECLINED;
+    if (boxes && !(receiver instanceof JsObject)) {
+      if (receiver != null && receiver != UNDEFINED) return DECLINED;
+      receiver = globalObject;
+    }
     return payAt(f, pc) ? receiver : DECLINED;
   }
 
@@ -3075,22 +3089,58 @@ public final class RuntimeRealm {
     var data = i.data();
     var r = f.regs;
 
-    if (i.right() != 0 && Boolean.FALSE.equals(r[i.right() - 1]) && !f.code.strict()) {
-      JsProxy.put(this, globalObject, data, r[a], globalObject);
-      return;
-    }
-    if (i.right() != 0 && Boolean.FALSE.equals(r[i.right() - 1]))
+    if (i.right() != 0 && Boolean.FALSE.equals(r[i.right() - 1])) {
+      if (!strict(f)) {
+        implicitGlobal((String) data, r[a]);
+        return;
+      }
       throw new GuestException(
           "ReferenceError", "Unresolvable assignment " + data, GuestException.Origin.UNBOUND_WRITE);
+    }
     var cell = f.env.writable((String) data);
     if (cell == null) {
-      if (!globalObject.has(data)) throw new GuestException("ReferenceError", "Unknown " + data);
-      if (!JsProxy.put(this, globalObject, data, r[a], globalObject))
+      if (!globalObject.has(data) && strict(f))
+        throw new GuestException("ReferenceError", "Unknown " + data);
+      if (!JsProxy.put(this, globalObject, data, r[a], globalObject) && strict(f))
         throw new GuestException("TypeError", "Global assignment rejected");
       return;
     }
-    if (cell.constant) throw new GuestException("TypeError", "Assignment to constant " + data);
-    cell.set(r[a], f.code.strict());
+    if (cell.constant) {
+      if (cell.silent && !strict(f)) return;
+      throw new GuestException("TypeError", "Assignment to constant " + data);
+    }
+    cell.set(r[a], strict(f));
+  }
+
+  // Whether the instruction just fetched is strict. A class heritage or computed key in sloppy
+  // code runs in the enclosing frame but is strict code.
+  private static boolean strict(Frame f) {
+    var code = f.code;
+    return code.strict() || code.strictPcs() != null && code.strictPcs().get(f.pc - 1);
+  }
+
+  // A sloppy assignment to an unresolvable name. The binding is a deletable global property,
+  // kept in a cell like a var so that later reads hit the name caches.
+  private void implicitGlobal(String name, Object value) {
+    if (!globalObject.extensible) return;
+    BindingCell cell = new BindingCell(false, value);
+    cell.intrinsic = cell.variable = true;
+    globals.cells.put(name, cell);
+    globalObject.properties.put(name, cell);
+    bindingsChanged();
+  }
+
+  // Forgets a deleted global property's binding, so the name no longer resolves.
+  public void globalRemoved(Object key, BindingCell cell) {
+    if (key instanceof String name && globals.cells.remove(name, cell)) bindingsChanged();
+  }
+
+  // Sloppy code sees an object as this. The frame keeps the box, so this is one object for the
+  // whole call and for any arrow or eval that captures it.
+  private void sloppyThis(Frame f) {
+    Object receiver = f.receiver;
+    if (receiver instanceof JsObject || f.code.strict() || f.code.arrow()) return;
+    f.receiver = receiver == null || receiver == UNDEFINED ? globalObject : box(receiver);
   }
 
   public void opARRAY(Frame f) {
@@ -3201,9 +3251,10 @@ public final class RuntimeRealm {
     var i = next(f);
     var d = i.dest();
     var r = f.regs;
-    if (i.data() == Boolean.TRUE && !(receiver instanceof JsObject))
-      f.receiver =
-          receiver = receiver == null || receiver == UNDEFINED ? globalObject : box(receiver);
+    if (i.data() == Boolean.TRUE && !(receiver instanceof JsObject)) {
+      sloppyThis(f);
+      receiver = f.receiver;
+    }
     r[d] = receiver;
   }
 
@@ -3254,24 +3305,17 @@ public final class RuntimeRealm {
       if (!(r[a] instanceof JsObject receiver) || !receiver.properties.containsKey(key))
         throw new GuestException("TypeError", "Invalid private receiver");
     }
-    if (!f.code.strict()
-        && !(key instanceof Brand)
-        && !(r[a] instanceof JsObject mapped
-            && mapped.properties.get(key) instanceof BindingCell)) {
-      Object receiver = i.dest() > 0 ? r[i.dest() - 1] : r[a];
-      JsProxy.put(this, box(r[a]), key, r[b], receiver);
-      return;
-    }
+    // Sloppy code ignores a failed assignment. It reads its mode only where strict code throws.
     if (i.dest() > 0 || !(r[a] instanceof JsObject)) {
       Object receiver = i.dest() > 0 ? r[i.dest() - 1] : r[a];
       JsObject base = i.dest() > 0 ? requireObject(r[a]) : box(r[a]).prototype;
-      if (!JsProxy.put(this, base, key, r[b], receiver))
+      if (!JsProxy.put(this, base, key, r[b], receiver) && strict(f))
         throw new GuestException("TypeError", "Property assignment rejected");
       return;
     }
     JsObject o = (JsObject) r[a];
     if (!(key instanceof Brand) && o instanceof JsProxy proxy) {
-      if (!JsProxy.put(this, proxy, key, r[b], proxy))
+      if (!JsProxy.put(this, proxy, key, r[b], proxy) && strict(f))
         throw new GuestException("TypeError", "Proxy rejected assignment");
       return;
     }
@@ -3279,12 +3323,15 @@ public final class RuntimeRealm {
       t.write(key, r[b]);
       return;
     }
-    if (o instanceof ModuleNamespace) throw new GuestException("TypeError", "Read-only namespace");
+    if (o instanceof ModuleNamespace) {
+      if (!strict(f)) return;
+      throw new GuestException("TypeError", "Read-only namespace");
+    }
     if (!(key instanceof Brand) && !o.properties.containsKey(key)) {
       JsObject proto = o.prototype;
       for (; proto != null; proto = proto.prototype) {
         if (proto instanceof JsProxy || proto instanceof TypedArray typed && typed.indexed(key)) {
-          if (!JsProxy.put(this, proto, key, r[b], o))
+          if (!JsProxy.put(this, proto, key, r[b], o) && strict(f))
             throw new GuestException("TypeError", "Property assignment rejected");
           return;
         }
@@ -3299,6 +3346,7 @@ public final class RuntimeRealm {
     Object current = key instanceof Brand ? o.properties.get(key) : o.get(key);
     if (current instanceof BindingCell mapped) {
       if (mapped.constant) {
+        if (!strict(f)) return;
         throw new GuestException("TypeError", "Read-only property");
       }
       if (o.properties.containsKey(key)) mapped.value = r[b];
@@ -3307,6 +3355,7 @@ public final class RuntimeRealm {
     }
     if (current instanceof PropertyAccessor acc) {
       if (acc.write() == null) {
+        if (!strict(f)) return;
         throw new GuestException("TypeError", "No setter");
       }
       if (!(acc.write() instanceof Closure setterFn) || setterFn.owner != this) {
@@ -3325,7 +3374,7 @@ public final class RuntimeRealm {
     } else if ((o.extensible || o.properties.containsKey(key)) && o.writable(key)) {
       if (o.array) o.write(key, r[b], true);
       else o.write(key, r[b]);
-    } else throw new GuestException("TypeError", "Read-only property");
+    } else if (strict(f)) throw new GuestException("TypeError", "Read-only property");
   }
 
   public void opPROTO(Frame f) {
@@ -3364,7 +3413,14 @@ public final class RuntimeRealm {
       if (!(r[a] instanceof JsObject receiver) || !receiver.properties.containsKey(key))
         throw new GuestException("TypeError", "Invalid private receiver");
     }
-    if ("caller".equals(key) && r[a] instanceof Closure fn && !fn.code.strict()) {
+    // Only a plain sloppy function has the legacy caller. Arrows and methods are restricted.
+    if ("caller".equals(key)
+        && r[a] instanceof Closure fn
+        && !fn.code.strict()
+        && !fn.code.arrow()
+        && !fn.method
+        && !fn.code.generator()
+        && !fn.code.async()) {
       Activation active = f;
       while (active != null && active.callee != fn) active = active.caller;
       Activation caller = active == null ? null : active.caller;
@@ -3474,12 +3530,15 @@ public final class RuntimeRealm {
     if (data instanceof NamedFunction named) {
       Environment lexical = new Environment(f.env);
       fn = new Closure(this, named.code(), lexical);
-      lexical.cells.put(named.id(), new BindingCell(true, fn));
+      BindingCell self = new BindingCell(true, fn);
+      self.silent = true;
+      lexical.cells.put(named.id(), self);
       fn.properties.put("name", named.id());
     } else fn = new Closure(this, (Code) data, f.env);
     fn.method = i.right() != 0;
     if (fn.method) fn.home = (JsObject) r[i.left()];
     if (fn.code.arrow()) {
+      if (!(f.receiver instanceof JsObject)) sloppyThis(f);
       fn.lexicalThis = f.receiver;
       fn.lexicalTarget = f.newTarget;
       fn.home = f.home();
@@ -3715,7 +3774,7 @@ public final class RuntimeRealm {
     var data = i.data();
     var r = f.regs;
 
-    // Identifier deletion is emitted only for non-strict test code.
+    // Identifier deletion is emitted only for non-strict code.
     if (a < 0) {
       for (Environment env = f.env; env != null && env != globals; env = env.parent) {
         if (env.cells.containsKey(data)) {
@@ -3742,20 +3801,20 @@ public final class RuntimeRealm {
     }
     if (r[a] == null || r[a] == UNDEFINED)
       throw new GuestException("TypeError", "Missing receiver");
-    if (!f.code.strict()) {
-      r[d] = JsProxy.delete(box(r[a]), key);
-      return;
-    }
+    // Sloppy code answers false where strict code throws, and reads its mode only there.
     if (r[a] instanceof JsProxy proxy) {
       boolean ok = JsProxy.delete(proxy, key);
-      if (!ok) throw new GuestException("TypeError", "Proxy rejected deletion");
+      if (!ok && strict(f)) throw new GuestException("TypeError", "Proxy rejected deletion");
       r[d] = ok;
       return;
     }
     if (r[a] instanceof String text
         && (key.equals("length")
-            || JsObject.index(key) >= 0 && JsObject.index(key) < text.length()))
-      throw new GuestException("TypeError", "String property is not configurable");
+            || JsObject.index(key) >= 0 && JsObject.index(key) < text.length())) {
+      if (strict(f)) throw new GuestException("TypeError", "String property is not configurable");
+      r[d] = false;
+      return;
+    }
     if (r[a] instanceof JsObject target) {
       target.materializePrototype(key);
       if (target instanceof TypedArray t && t.validIndex(key)
@@ -3763,7 +3822,8 @@ public final class RuntimeRealm {
           || target == globalObject
               && target.properties.get(key) instanceof BindingCell c
               && !c.intrinsic) {
-        throw new GuestException("TypeError", "Cannot delete property");
+        if (strict(f)) throw new GuestException("TypeError", "Cannot delete property");
+        r[d] = false;
       } else {
         if (target == globalObject) {
           globals.cells.remove(key);

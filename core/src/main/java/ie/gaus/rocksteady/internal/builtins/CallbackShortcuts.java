@@ -93,8 +93,7 @@ final class CallbackShortcuts {
         || code.params().size() != 1
         || code.usesArguments()
         || code.async()
-        || code.generator()
-        || !code.strict()) return;
+        || code.generator()) return;
     var entry = ops.get(0);
     var receiver = ops.get(1);
     var property = ops.get(2);

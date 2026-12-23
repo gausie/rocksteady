@@ -90,7 +90,7 @@ public final class ShadowRealmBuiltins {
         new Frame(code, global ? realm.globals : new Environment(realm.globals), Frame.SCRIPT);
     frame.receiver = realm.globalObject;
     frame.pc = 1;
-    realm.enter(frame, code.instructions().getFirst());
+    realm.enter(frame, code.instructions().getFirst(), true);
     return realm.execute(frame);
   }
 

@@ -62,7 +62,7 @@ final class LocalLowering {
     var builder = parser.builder;
     if (builder == parser.root
         || builder.usesArguments && builder.arrow
-        || !builder.vars.isEmpty() && (!SPECIALIZE || !parser.strict())) return;
+        || !builder.vars.isEmpty() && !SPECIALIZE) return;
     var code = builder.instructions;
     var bindings = (Map<String, Binding>) code.getFirst().data();
     for (var binding : bindings.values()) if (binding.function() != null) return;
@@ -75,7 +75,7 @@ final class LocalLowering {
           if (ins.left() != 0 || ins.right() != 0) return;
           var block = (Map<String, Binding>) ins.data();
           if (!block.isEmpty()) {
-            if (!SPECIALIZE || !parser.strict()) return;
+            if (!SPECIALIZE) return;
             for (var binding : block.values()) if (binding.function() != null) return;
             nested = true;
             depth++;
@@ -86,7 +86,6 @@ final class LocalLowering {
         }
         case FUNCTION -> {
           if (!SPECIALIZE
-              || !parser.strict()
               || builder.usesArguments
               || !builder.vars.isEmpty()
               || !bindings.isEmpty()
@@ -217,6 +216,14 @@ final class LocalLowering {
     }
     target[original.size()] = kept.size();
     parser.builder.instructions = kept;
+    var strict = parser.builder.strictPcs;
+    if (strict != null) {
+      var moved = new BitSet();
+      for (int pc = strict.nextSetBit(0);
+          pc >= 0 && pc < original.size();
+          pc = strict.nextSetBit(pc + 1)) if (target[pc + 1] > target[pc]) moved.set(target[pc]);
+      parser.builder.strictPcs = moved;
+    }
     for (int i = 0; i < kept.size(); i++) {
       var ins = kept.get(i);
       switch (ins.op()) {

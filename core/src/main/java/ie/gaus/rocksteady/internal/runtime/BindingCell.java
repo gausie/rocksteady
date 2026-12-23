@@ -13,6 +13,8 @@ public class BindingCell {
   }
 
   boolean variable, intrinsic;
+  // An immutable binding that sloppy assignment leaves alone: a function expression's own name.
+  boolean silent;
   public final boolean constant;
   public Object value;
 

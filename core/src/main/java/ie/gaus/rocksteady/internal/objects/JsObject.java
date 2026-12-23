@@ -54,7 +54,9 @@ public class JsObject {
   }
 
   public void remove(Object key) {
-    properties.remove(key);
+    // A global binding goes with its property, however the property was deleted.
+    if (properties.remove(key) instanceof BindingCell cell && this == owner.globalObject)
+      owner.globalRemoved(key, cell);
     if (flags != null) flags.remove(key);
   }
 
