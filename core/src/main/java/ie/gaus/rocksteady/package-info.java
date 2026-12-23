@@ -1,6 +1,6 @@
-/// Compile and run JavaScript and TypeScript from Java.
+/// Compiles and runs JavaScript and TypeScript from Java.
 ///
-/// Compile source with [Engine], then run it in a [Realm]:
+/// Compile the source with [Engine]. Then run it in a [Realm]:
 ///
 /// {@snippet :
 /// var realm = new Realm();
@@ -8,31 +8,34 @@
 /// Object result = realm.run(Engine.compile("double(21)")); // 42.0
 /// }
 ///
-/// - [Engine] compiles scripts and modules, independently of any realm.
-/// - [Realm] runs them, and holds globals, loaded modules and the promise job queue.
-/// - [ModuleResolver] decides where modules come from and which may load.
-/// - [JsException] reports compilation and runtime errors.
+/// - [Engine] compiles scripts and modules. It does not need a realm.
+/// - [Realm] runs scripts and modules. It holds globals, loaded modules and the promise job queue.
+/// - [ModuleResolver] sets where modules come from and which modules can load.
+/// - [JsException] reports compilation errors and runtime errors.
 ///
-/// To expose Java classes and objects to scripts, see [ie.gaus.rocksteady.nativeapi].
+/// To make Java classes and objects available to scripts, refer to [ie.gaus.rocksteady.nativeapi].
 ///
 /// ## Values
 ///
-/// JavaScript values reach Java as follows. The same representations are accepted when passing
-/// values in.
+/// The table shows how JavaScript values come to Java. When Java gives values to JavaScript, the
+/// realm accepts the same representations.
 ///
 /// | JavaScript | Java |
 /// | --- | --- |
 /// | `undefined` | [Engine#UNDEFINED] |
 /// | `null` | `null` |
 /// | boolean | [Boolean] |
-/// | number | [Double]; any other [Number] passed in is converted |
+/// | number | [Double]. The realm converts each other [Number] that Java gives. |
 /// | bigint | [java.math.BigInteger] |
 /// | string | [String] |
 /// | symbol, object, array, function | an opaque handle |
 ///
-/// Handles belong to the realm that created them. Pass them back to that realm, for example to
-/// [Realm#call(Object, Object...)], or inspect them with
-/// [ie.gaus.rocksteady.nativeapi.NativeContext]. Other Java objects cannot be passed: a realm
-/// method throws [IllegalArgumentException], and a callback returning one fails the call with a
-/// JavaScript error. Expose them through a [ie.gaus.rocksteady.nativeapi.NativeType] instead.
+/// Handles belong to the realm that created them. Give them back only to that realm, for example to
+/// [Realm#call(Object, Object...)]. To examine them, use
+/// [ie.gaus.rocksteady.nativeapi.NativeContext]. You cannot give other Java objects to a realm:
+///
+/// - A realm method throws [IllegalArgumentException].
+/// - If a callback returns such an object, the call fails with a JavaScript error.
+///
+/// To make these objects available to scripts, use a [ie.gaus.rocksteady.nativeapi.NativeType].
 package ie.gaus.rocksteady;

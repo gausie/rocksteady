@@ -8,15 +8,20 @@ import ie.gaus.rocksteady.internal.runtime.HostFunction;
 import ie.gaus.rocksteady.internal.runtime.Values;
 import java.util.Objects;
 
-/// Entry points for compiling source.
+/// Entry points that compile source.
 ///
-/// Compilation is independent of any realm. A [CompiledScript] or [CompiledModule] can be run in
-/// many realms, on any thread, and keeps its generated JVM code between runs.
+/// Compilation does not depend on a realm. You can run a [CompiledScript] or a [CompiledModule] in
+/// many realms and on any thread. It keeps its generated JVM code between runs.
 ///
-/// All source is compiled as strict-mode code. TypeScript is accepted only in its erasable form:
-/// type annotations, interfaces, aliases, generics, `as`, `satisfies`, non-null assertions and
-/// type-only imports are removed without type checking. Enums, namespaces with runtime code,
-/// parameter properties, decorators and TSX are rejected.
+/// The engine compiles all source as strict-mode code. The engine accepts TypeScript only in its
+/// erasable form. The engine removes these items and does not check the types:
+///
+/// - Type annotations, interfaces, aliases and generics.
+/// - `as`, `satisfies` and non-null assertions.
+/// - Type-only imports.
+///
+/// The engine rejects enums, namespaces with runtime code, parameter properties, decorators and
+/// TSX.
 ///
 /// {@snippet :
 /// var script = Engine.compile("[1, 2, 3].map(n => n * 2).join()");
@@ -32,42 +37,43 @@ public final class Engine {
   ///
   /// @param source the script text
   /// @return the compiled script
-  /// @throws JsException of kind `SYNTAX_ERROR` if the source does not parse
+  /// @throws JsException of kind `SYNTAX_ERROR` if the parser cannot parse the source
   public static CompiledScript compile(String source) {
     return new CompiledScript(new ScriptCompiler(source), null);
   }
 
   /// Compiles a JavaScript script and gives it an ID.
   ///
-  /// The ID names the script in stack traces and is the base for its dynamic `import()` calls. A
-  /// syntax error reports the ID and position in [JsException#frames()].
+  /// Stack traces use the ID as the name of the script. The dynamic `import()` calls of the script
+  /// use the ID as their base. For a syntax error, [JsException#frames()] gives the ID and the
+  /// position.
   ///
   /// @param source the script text
-  /// @param id the script's ID, such as a file name
+  /// @param id the ID of the script, for example a file name
   /// @return the compiled script
-  /// @throws JsException of kind `SYNTAX_ERROR` if the source does not parse
+  /// @throws JsException of kind `SYNTAX_ERROR` if the parser cannot parse the source
   public static CompiledScript compile(String source, String id) {
     return compile(source, Objects.requireNonNull(id), false);
   }
 
-  /// Compiles a TypeScript script by erasing its types.
+  /// Compiles a TypeScript script. The engine erases the types of the script.
   ///
   /// @param source the script text
   /// @return the compiled script
-  /// @throws JsException of kind `SYNTAX_ERROR` if the source does not parse or uses TypeScript
-  ///   syntax that needs code generation
+  /// @throws JsException of kind `SYNTAX_ERROR` if the parser cannot parse the source, or if the
+  ///   source uses TypeScript syntax that needs code generation
   public static CompiledScript compileTypeScript(String source) {
     return new CompiledScript(new ScriptCompiler(source, true), null);
   }
 
-  /// Compiles a TypeScript script by erasing its types, and gives it an ID. See [#compile(String,
-  /// String)].
+  /// Compiles a TypeScript script and gives it an ID. The engine erases the types of the script.
+  /// Refer to [#compile(String, String)].
   ///
   /// @param source the script text
-  /// @param id the script's ID, such as a file name
+  /// @param id the ID of the script, for example a file name
   /// @return the compiled script
-  /// @throws JsException of kind `SYNTAX_ERROR` if the source does not parse or uses TypeScript
-  ///   syntax that needs code generation
+  /// @throws JsException of kind `SYNTAX_ERROR` if the parser cannot parse the source, or if the
+  ///   source uses TypeScript syntax that needs code generation
   public static CompiledScript compileTypeScript(String source, String id) {
     return compile(source, Objects.requireNonNull(id), true);
   }
@@ -80,34 +86,34 @@ public final class Engine {
     }
   }
 
-  /// Compiles a JavaScript ES module. Imports are resolved later, when the module is linked in a
-  /// realm with [Realm#runModule(String, CompiledModule, ModuleResolver)].
+  /// Compiles a JavaScript ES module. The imports are resolved later, when a realm links the module
+  /// with [Realm#runModule(String, CompiledModule, ModuleResolver)].
   ///
   /// @param source the module text
   /// @return the compiled module
-  /// @throws JsException of kind `SYNTAX_ERROR` if the source does not parse
+  /// @throws JsException of kind `SYNTAX_ERROR` if the parser cannot parse the source
   public static CompiledModule compileModule(String source) {
     return new CompiledModule(new ScriptCompiler(source));
   }
 
-  /// Compiles a TypeScript ES module by erasing its types.
+  /// Compiles a TypeScript ES module. The engine erases the types of the module.
   ///
   /// @param source the module text
   /// @return the compiled module
-  /// @throws JsException of kind `SYNTAX_ERROR` if the source does not parse or uses TypeScript
-  ///   syntax that needs code generation
+  /// @throws JsException of kind `SYNTAX_ERROR` if the parser cannot parse the source, or if the
+  ///   source uses TypeScript syntax that needs code generation
   public static CompiledModule compileTypeScriptModule(String source) {
     return new CompiledModule(new ScriptCompiler(source, true));
   }
 
-  /// Formats a value for diagnostics without running any JavaScript.
+  /// Formats a value for diagnostics. This method does not run JavaScript.
   ///
-  /// Numbers use JavaScript formatting, so `42.0` becomes `42`. An `Error` shows its intrinsic kind
-  /// and own string message, even if the script replaced `toString` or installed throwing getters.
-  /// Functions show as `[function]`. Use [ie.gaus.rocksteady.nativeapi.NativeContext#string] when
-  /// you want JavaScript's own string conversion instead.
+  /// Numbers use JavaScript formatting. For example, `42.0` becomes `42`. An `Error` shows its
+  /// intrinsic kind and its own string message. This is also true if the script replaced `toString`
+  /// or installed getters that throw. Functions show as `[function]`. If you want the string
+  /// conversion of JavaScript, use [ie.gaus.rocksteady.nativeapi.NativeContext#string].
   ///
-  /// @param v any value returned by or passed to JavaScript
+  /// @param v a value that JavaScript returned, or a value that the host gave to JavaScript
   /// @return a short description of the value
   public static String display(Object v) {
     if (v instanceof ErrorValue error) return error.diagnostic();

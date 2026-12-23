@@ -3,11 +3,11 @@ package ie.gaus.rocksteady;
 import ie.gaus.rocksteady.internal.compiler.Instructions.Code;
 import ie.gaus.rocksteady.internal.compiler.ScriptCompiler;
 
-/// A compiled script, created by [Engine#compile(String)] or [Engine#compileTypeScript(String)].
+/// A compiled script. [Engine#compile(String)] and [Engine#compileTypeScript(String)] create it.
 ///
-/// A compiled script holds no realm state. Run it in any number of realms with [Realm#run]; each
-/// run declares its globals in, and reads globals from, the realm it runs in. Instances are
-/// immutable and safe to share between threads.
+/// A compiled script holds no realm state. You can run it in many realms with [Realm#run]. Each run
+/// declares its globals in the realm that it runs in, and reads globals from that realm. Instances
+/// are immutable, and different threads can share them safely.
 public final class CompiledScript {
   final Code code;
   final boolean dynamicImport;

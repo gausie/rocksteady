@@ -10,11 +10,11 @@ import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
 import ie.gaus.rocksteady.internal.runtime.Values;
 import java.util.*;
 
-/// Creates, inspects and calls JavaScript values from Java, for one realm.
+/// Lets Java make, examine and call JavaScript values for one realm.
 ///
-/// Native callbacks receive the context of the realm they run in. Java code outside a callback can
-/// get it with [ie.gaus.rocksteady.Realm#nativeContext()]. A context belongs to its realm's thread,
-/// and values it returns belong to its realm.
+/// Native callbacks get the context of the realm that they run in. Java code outside a callback can
+/// get the context with [ie.gaus.rocksteady.Realm#nativeContext()]. A context is part of the thread
+/// of its realm. The values that it returns are part of its realm.
 ///
 /// {@snippet :
 /// var ctx = realm.nativeContext();
@@ -22,11 +22,13 @@ import java.util.*;
 /// var total = realm.call(priceOrder, order);
 /// }
 ///
-/// Methods that read properties or convert values run JavaScript, such as getters, proxy traps and
-/// `toString` methods. They count against the step budget and can throw [JsException].
+/// Methods that read properties or convert values run JavaScript, for example getters, proxy traps
+/// and `toString` methods. These methods use steps from the step budget and can throw
+/// [JsException].
 ///
-/// The context also carries per-realm Java state for native callbacks, stored under a [Key]. This
-/// lets one [NativeModule] definition serve many realms, each with its own state.
+/// The context also keeps Java state for native callbacks, separately for each realm. It keeps each
+/// item of state with a [Key]. Thus, one [NativeModule] definition can operate for many realms, and
+/// each realm has its own state.
 ///
 /// {@snippet :
 /// var session = new NativeContext.Key<Session>();
@@ -42,8 +44,8 @@ public final class NativeContext {
   private IdentityHashMap<NativeType<?>, NativeType.Installed<?>> types;
   private IdentityHashMap<Key<?>, Object> bindings;
 
-  /// Identifies a piece of per-realm Java state. Keys are compared by identity, so create one per
-  /// kind of state and share it.
+  /// Identifies one item of Java state for each realm. The engine compares keys by identity. Thus,
+  /// create one key for each type of state and share it.
   ///
   /// @param <T> the type of the state
   public static final class Key<T> {
@@ -51,13 +53,13 @@ public final class NativeContext {
     public Key() {}
   }
 
-  /// Stores Java state for this realm under `key`. The realm keeps the value alive; scripts cannot
-  /// see it.
+  /// Keeps Java state for this realm with `key`. The realm keeps the value alive. Scripts cannot
+  /// see the value.
   ///
   /// @param <T> the type of the state
   /// @param key the key
   /// @param value the state
-  /// @throws IllegalStateException if the key is already bound in this realm
+  /// @throws IllegalStateException if the key is bound in this realm already
   public <T> void bind(Key<T> key, T value) {
     realm.check();
     Objects.requireNonNull(key);
@@ -67,7 +69,7 @@ public final class NativeContext {
       throw new IllegalStateException("Native key already bound");
   }
 
-  /// Returns the Java state stored under `key` in this realm.
+  /// Returns the Java state that this realm keeps with `key`.
   ///
   /// @param <T> the type of the state
   /// @param key the key
@@ -103,8 +105,8 @@ public final class NativeContext {
 
   /// Returns the JavaScript object for a Java object, as an instance of a native type.
   ///
-  /// The same Java object gets the same wrapper while the wrapper is reachable; see [NativeType].
-  /// The type does not need to be registered in the realm first.
+  /// A Java object gets the same wrapper while the wrapper is reachable. See [NativeType]. It is
+  /// not necessary to register the type in the realm before this call.
   ///
   /// @param <T> the Java type
   /// @param type the native type
@@ -115,8 +117,8 @@ public final class NativeContext {
     return type(type).wrap(value);
   }
 
-  /// Returns the current JavaScript call stack, innermost call first. Empty unless the realm was
-  /// built with [ie.gaus.rocksteady.Realm.Builder#captureStack()].
+  /// Returns the current JavaScript call stack, with the innermost call first. The stack is empty
+  /// if the realm was not built with [ie.gaus.rocksteady.Realm.Builder#captureStack()].
   ///
   /// @return the call stack
   public List<JsFrame> stackTrace() {
@@ -124,12 +126,12 @@ public final class NativeContext {
     return realm.stackTrace();
   }
 
-  /// Returns the call stack recorded when an `Error` was created, without running any JavaScript.
-  /// Empty for other values, and unless the realm was built with
-  /// [ie.gaus.rocksteady.Realm.Builder#captureStack()].
+  /// Returns the call stack that the engine recorded when it created an `Error`. This method does
+  /// not run JavaScript. The stack is empty for other values. It is also empty if the realm was not
+  /// built with [ie.gaus.rocksteady.Realm.Builder#captureStack()].
   ///
   /// @param value an error from this realm
-  /// @return the call stack at creation, innermost call first
+  /// @return the call stack when the engine created the error, with the innermost call first
   public List<JsFrame> stackTrace(Object value) {
     realm.check();
     return realm.errorStack(realm.importValue(value));
@@ -143,29 +145,29 @@ public final class NativeContext {
     return type(type).constructor;
   }
 
-  /// Returns the Java object behind a native type instance.
+  /// Returns the Java object of an instance of a native type.
   ///
   /// @param <T> the Java type
   /// @param type the native type
   /// @param value a value from this realm
   /// @return the Java object
-  /// @throws JsException of kind `TYPE_ERROR` if `value` is not an instance of `type` created in
-  ///   this realm
+  /// @throws JsException of kind `TYPE_ERROR` if `value` is not an instance of `type` that this
+  ///   realm created
   public <T> T unwrap(NativeType<T> type, Object value) {
     realm.check();
     return type.unwrap(this, value);
   }
 
-  /// Returns the Java object behind an instance of any of several native types, or `null`.
+  /// Returns the Java object of an instance of one of many native types, or `null`.
   ///
-  /// Use this when several registrations share a Java type. For repeated calls, pass a set made
-  /// with [Set#of] or [Set#copyOf], which avoids a copy.
+  /// Use this method if many registrations share a Java type. If you call this method many times,
+  /// give a set that [Set#of] or [Set#copyOf] made. Then this method does not copy the set.
   ///
   /// @param <T> a supertype of the Java types
-  /// @param types the accepted native types
+  /// @param types the native types that this method accepts
   /// @param value a value from this realm
-  /// @return the Java object, or `null` if `value` is not an instance of one of `types` created in
-  ///   this realm
+  /// @return the Java object, or `null` if `value` is not an instance of one of `types` that this
+  ///   realm created
   @SuppressWarnings("unchecked")
   public <T> T unwrapOrNull(Set<? extends NativeType<? extends T>> types, Object value) {
     realm.check();
@@ -177,17 +179,17 @@ public final class NativeContext {
     return null;
   }
 
-  /// Tells whether a value is an instance of a native type created in this realm.
+  /// Tells if a value is an instance of a native type that this realm created.
   ///
   /// @param type the native type
   /// @param value any value
-  /// @return `true` if [#unwrap] would succeed
+  /// @return `true` if [#unwrap] can succeed for the value
   public boolean isInstance(NativeType<?> type, Object value) {
     realm.check();
     return value instanceof NativeType.Wrapper w && w.owner == realm && w.binding.type == type;
   }
 
-  /// Tells whether a value is a JavaScript array, as `Array.isArray` does.
+  /// Tells if a value is a JavaScript array, as `Array.isArray` does.
   ///
   /// @param value a value from this realm
   /// @return `true` for arrays and proxies of arrays
@@ -196,7 +198,7 @@ public final class NativeContext {
     return JsProxy.isArray(realm.importValue(value));
   }
 
-  /// Tells whether a value is a function.
+  /// Tells if a value is a function.
   ///
   /// @param value a value from this realm
   /// @return `true` if `typeof value` is `"function"`
@@ -205,18 +207,20 @@ public final class NativeContext {
     return Values.typeOf(realm.importValue(value)).equals("function");
   }
 
-  /// Calls a function with `this` set to `undefined`. A call made from inside a callback shares the
-  /// budget of the running script. A returned promise is not awaited.
+  /// Calls a function with `this` set to `undefined`. If a callback makes the call, the call shares
+  /// the step budget of the script that runs. If the function returns a promise, this method does
+  /// not wait for it.
   ///
   /// @param function a function from this realm
   /// @param args the arguments
   /// @return the result
-  /// @throws JsException of kind `TYPE_ERROR` if `function` is not callable, or any error it throws
+  /// @throws JsException of kind `TYPE_ERROR` if `function` is not callable, or any error that the
+  ///   function throws
   public Object call(Object function, Object... args) {
     return realm.call(function, args);
   }
 
-  /// Tells whether a value is an object, including arrays and functions.
+  /// Tells if a value is an object. Arrays and functions are also objects.
   ///
   /// @param value a value from this realm
   /// @return `true` for objects
@@ -225,8 +229,9 @@ public final class NativeContext {
     return realm.importValue(value) instanceof JsObject;
   }
 
-  /// Tells whether an object has a property, own or inherited, like `name in value`. Use this to
-  /// tell a missing property from one set to `undefined`.
+  /// Tells if an object has a property, as `name in value` does. The property can be an own
+  /// property or an inherited property. Use this method to find the difference between a missing
+  /// property and a property with the value `undefined`.
   ///
   /// @param value an object from this realm
   /// @param name the property name
@@ -237,20 +242,20 @@ public final class NativeContext {
     return realm.boundary(() -> realm.requireObject(realm.importValue(value)).has(name));
   }
 
-  /// Reads a property, like `value[name]`. Getters run and prototypes are followed.
+  /// Reads a property, as `value[name]` does. This method runs getters and follows prototypes.
   ///
   /// @param value an object from this realm
   /// @param name the property name
   /// @return the value, or [ie.gaus.rocksteady.Engine#UNDEFINED] if there is no such property
-  /// @throws JsException of kind `TYPE_ERROR` if `value` is not an object, or any error a getter
-  ///   throws
+  /// @throws JsException of kind `TYPE_ERROR` if `value` is not an object, or any error that a
+  ///   getter throws
   public Object get(Object value, String name) {
     Objects.requireNonNull(name);
     return realm.boundary(() -> realm.read(realm.requireObject(realm.importValue(value)), name));
   }
 
-  /// Creates an array from a list. Elements are converted as callback results are; nested lists are
-  /// not copied. Use [#copyToGuest] for nested data.
+  /// Creates an array from a list. This method converts the elements in the same way as callback
+  /// results. It does not copy nested lists. For nested data, use [#copyToGuest].
   ///
   /// @param elements the elements
   /// @return a new array
@@ -264,10 +269,11 @@ public final class NativeContext {
     return array;
   }
 
-  /// Creates a plain object from a map. Values are converted as callback results are; nested maps
-  /// are not copied. A `__proto__` key is an ordinary property. Use [#copyToGuest] for nested data.
+  /// Creates a plain object from a map. This method converts the values in the same way as callback
+  /// results. It does not copy nested maps. A `__proto__` key is an ordinary property. For nested
+  /// data, use [#copyToGuest].
   ///
-  /// @param properties the properties, in the map's iteration order
+  /// @param properties the properties, in the iteration order of the map
   /// @return a new object
   /// @throws IllegalArgumentException if a value has no JavaScript representation
   public Object object(Map<String, ?> properties) {
@@ -278,13 +284,13 @@ public final class NativeContext {
     return result;
   }
 
-  /// Deeply copies Java lists and string-keyed maps into JavaScript arrays and objects.
+  /// Copies Java lists and string-keyed maps into JavaScript arrays and objects, at all levels.
   ///
-  /// A list or map that appears several times, including in a cycle, becomes one shared JavaScript
-  /// object. Other values are converted as callback results are, so values from this realm and
-  /// [#wrap]ped objects keep their identity. Other Java objects are rejected.
+  /// If a list or map occurs many times, also in a cycle, it becomes one shared JavaScript object.
+  /// This method converts other values in the same way as callback results. Thus, values from this
+  /// realm and [#wrap]ped objects keep their identity. This method rejects other Java objects.
   ///
-  /// @param value a list, map or any value a callback may return
+  /// @param value a list, a map or any value that a callback can return
   /// @return the copy
   /// @throws IllegalArgumentException if a map key is not a string or a value has no JavaScript
   ///   representation
@@ -336,8 +342,9 @@ public final class NativeContext {
     }
   }
 
-  /// Copies an array's elements into a Java list. Elements are read like `value[i]`, so holes read
-  /// through the prototype and getters run. Nested values are not copied.
+  /// Copies the elements of an array into a Java list. This method reads each element as `value[i]`
+  /// does. Thus, it reads holes through the prototype, and it runs getters. It does not copy nested
+  /// values.
   ///
   /// @param value an array from this realm
   /// @return a new list of the elements
@@ -361,8 +368,8 @@ public final class NativeContext {
         });
   }
 
-  /// Copies an object's enumerable own string-keyed properties into a Java map, in JavaScript
-  /// property order. Getters run once each. Nested values are not copied.
+  /// Copies the enumerable own string-keyed properties of an object into a Java map, in JavaScript
+  /// property order. This method runs each getter one time. It does not copy nested values.
   ///
   /// @param value an object from this realm
   /// @return a new map of the properties
@@ -380,8 +387,8 @@ public final class NativeContext {
         });
   }
 
-  /// Converts a value to a string as JavaScript's `String(value)` does, running `toString` and
-  /// `Symbol.toPrimitive` methods. For diagnostics that must not run JavaScript, use
+  /// Converts a value to a string, as the JavaScript `String(value)` does. This method runs
+  /// `toString` and `Symbol.toPrimitive` methods. For diagnostics that must not run JavaScript, use
   /// [ie.gaus.rocksteady.Engine#display].
   ///
   /// @param value a value from this realm
@@ -391,7 +398,7 @@ public final class NativeContext {
     return realm.boundary(() -> Values.string(realm.importValue(value)));
   }
 
-  /// Creates a JavaScript `Error` for a callback to throw. Scripts can catch it.
+  /// Creates a JavaScript `Error` that a callback can throw. Scripts can catch it.
   ///
   /// {@snippet :
   /// if (stock < 1) throw ctx.error("Out of stock");
@@ -403,19 +410,19 @@ public final class NativeContext {
     return new GuestException("Error", detail);
   }
 
-  /// Creates an exception that stops the running script, for a callback to throw.
+  /// Creates an exception that a callback can throw to stop the script that runs.
   ///
-  /// The abort cannot be caught by the script. Synchronous `finally` blocks still run, within the
-  /// budget's cleanup reserve if one is set, and the outer call then throws a [JsException] of kind
-  /// `ABORTED`. Discard the realm afterwards.
+  /// The script cannot catch the abort. Synchronous `finally` blocks continue to run. If the step
+  /// budget has a cleanup reserve, these blocks use only that reserve. Then the outer call throws a
+  /// [JsException] of kind `ABORTED`. After the abort, discard the realm.
   ///
-  /// @param detail the reason, reported to the host
+  /// @param detail the reason, which the engine reports to the host
   /// @return the exception to throw
   public JsException abort(String detail) {
     return new HostAbort(Objects.requireNonNull(detail), stackTrace());
   }
 
-  /// Creates a JavaScript `RangeError` for a callback to throw. Scripts can catch it.
+  /// Creates a JavaScript `RangeError` that a callback can throw. Scripts can catch it.
   ///
   /// @param detail the message scripts see
   /// @return the exception to throw
@@ -423,7 +430,7 @@ public final class NativeContext {
     return new GuestException("RangeError", detail);
   }
 
-  /// Creates a JavaScript `TypeError` for a callback to throw. Scripts can catch it.
+  /// Creates a JavaScript `TypeError` that a callback can throw. Scripts can catch it.
   ///
   /// @param detail the message scripts see
   /// @return the exception to throw

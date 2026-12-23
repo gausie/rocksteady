@@ -10,11 +10,11 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.regex.Pattern;
 
-/// Translates stack frames in generated JavaScript back to the original sources, using source maps.
+/// Uses source maps to translate stack frames in generated JavaScript to the original sources.
 ///
-/// Scripts announce their map with a trailing `//# sourceMappingURL=` comment. This class records
-/// those references as scripts are loaded, but reads and decodes maps only when [#original(List)]
-/// is called.
+/// A script identifies its map with a `//# sourceMappingURL=` comment at its end. This class
+/// records these references when the engine loads the scripts. It reads and decodes the maps only
+/// when you call [#original(List)].
 ///
 /// {@snippet :
 /// var maps = new SourceMaps(ModuleResolver.builder()
@@ -30,31 +30,31 @@ import java.util.regex.Pattern;
 /// }
 /// }
 ///
-/// The resolver passed to the constructor reads map files, with requests of kind
-/// [ModuleResolver.Kind#SOURCE_MAP]. Its access policy applies to maps separately from the policy
-/// for modules. For an inline `data:` map, the policy is called with the data URL as specifier and
-/// the generated script's ID. The original sources named in a map are used as labels only and are
-/// never read.
+/// The resolver that you give to the constructor reads map files, with requests of kind
+/// [ModuleResolver.Kind#SOURCE_MAP]. Its access policy applies to maps, separately from the policy
+/// for modules. For an inline `data:` map, this class calls the policy with the data URL as the
+/// specifier and the ID of the generated script. This class uses the original sources that a map
+/// names only as labels. It never reads them.
 ///
-/// Only version 3 maps with flat mappings are supported; index maps are not. Use an instance on one
-/// thread.
+/// This class supports only version 3 maps with flat mappings. It does not support index maps. Use
+/// an instance on one thread only.
 public final class SourceMaps {
   private final ModuleResolver resolver;
   private final Map<String, String> references = new HashMap<>();
 
   /// Creates an empty set of references.
   ///
-  /// @param resolver reads map files and decides which may be read
+  /// @param resolver reads map files and decides which map files this class can read
   public SourceMaps(ModuleResolver resolver) {
     this.resolver = Objects.requireNonNull(resolver);
   }
 
-  /// Records the source map reference of a script supplied directly, for example to
-  /// [Realm#runCommand]. Scripts read through a resolver built with
-  /// [ModuleResolver.Builder#sourceMaps] are recorded automatically. Registering an ID again
-  /// replaces its reference.
+  /// Records the source map reference of a script that you give directly, for example to
+  /// [Realm#runCommand]. This class records scripts automatically if a resolver that
+  /// [ModuleResolver.Builder#sourceMaps] configured reads them. If you register an ID again, the
+  /// new reference replaces the old reference.
   ///
-  /// @param id the ID the script runs under
+  /// @param id the ID that the script runs with
   /// @param source the exact source text that runs
   public void register(String id, String source) {
     Objects.requireNonNull(id);
@@ -91,11 +91,16 @@ public final class SourceMaps {
 
   /// Translates frames to positions in the original sources.
   ///
-  /// Each map is read at most once per call, and access is checked again on every call. A frame
-  /// stays unchanged when its script has no map, or the map is missing, denied, malformed or has no
-  /// mapping for the position. Function names are kept.
+  /// For each call, this method reads each map one time at most, and it does the access check
+  /// again. This method does not change a frame in these conditions:
   ///
-  /// @param frames frames from [JsException#frames()] or a native context's stack trace
+  /// - The script of the frame has no map.
+  /// - The map is missing, or the access policy refuses it.
+  /// - The map is not correctly formed, or has no mapping for the position.
+  ///
+  /// This method keeps the function names.
+  ///
+  /// @param frames frames from [JsException#frames()] or from the stack trace of a native context
   /// @return the translated frames, in the same order
   public List<JsFrame> original(List<JsFrame> frames) {
     if (frames.isEmpty() || references.isEmpty()) return List.copyOf(frames);

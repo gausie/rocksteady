@@ -6,11 +6,12 @@ import java.nio.file.Path;
 import java.util.*;
 import java.util.function.*;
 
-/// Finds and reads the modules a realm loads: ES module imports, CommonJS `require` calls and
-/// entries loaded from Java.
+/// Finds and reads the modules that a realm loads: ES module imports, CommonJS `require` calls and
+/// entries that Java loads.
 ///
-/// The simplest resolver is a lambda from module ID to source text, such as a map's `get`. It
-/// treats every specifier as an ID and returns `null` for modules it does not have:
+/// The simplest resolver is a lambda that changes a module ID into source text, for example the
+/// `get` method of a map. This resolver uses each specifier as an ID. It returns `null` for a
+/// module that it does not have:
 ///
 /// {@snippet :
 /// var sources = Map.of(
@@ -21,16 +22,17 @@ import java.util.function.*;
 ///
 /// For files, classpath resources, aliases, native modules and access control, use [#builder()].
 ///
-/// ## How a module is loaded
+/// ## How the engine loads a module
 ///
-/// 1. [#resolve(Request)] turns the request into a [Resolution]: a canonical ID plus where the
-///    module comes from. Two requests that resolve to the same ID share one module instance within
-///    a graph.
-/// 2. [#allows(Request, String)] decides whether the request may load that ID. It is checked before
-///    any source is read, every time, including for modules already loaded.
-/// 3. The engine reads the source from the resolution's provider and compiles it.
+/// 1. [#resolve(Request)] changes the request into a [Resolution]. The resolution has a canonical
+///    ID, and a provider or a native module. Two requests that resolve to the same ID share one
+///    module instance in a graph.
+/// 2. [#allows(Request, String)] decides if the request can load that ID. The engine calls this
+///    method on each load, before it reads a source. It also calls it for modules that it loaded
+///    before.
+/// 3. The engine reads the source from the provider of the resolution and compiles it.
 ///
-/// Implementations must be thread-safe if they are shared between realms on different threads.
+/// If realms on different threads share an implementation, the implementation must be thread-safe.
 @FunctionalInterface
 public interface ModuleResolver {
   /// Returns the source text for a module ID.
@@ -39,17 +41,17 @@ public interface ModuleResolver {
   /// @return the source text, or `null` if there is no such module
   String source(String id);
 
-  /// Tells whether `import source` may give scripts an opaque source object for this module. Off by
-  /// default.
+  /// Tells if `import source` can give scripts an opaque source object for this module. The default
+  /// is `false`.
   ///
   /// @param id a canonical module ID
-  /// @return `true` to allow source phase imports of the module
+  /// @return `true` to permit source phase imports of the module
   default boolean hasSourceObject(String id) {
     return false;
   }
 
-  /// Returns the module's raw bytes, for imports `with {type: "bytes"}`. By default this encodes
-  /// [#source(String)] as UTF-8.
+  /// Returns the raw bytes of the module, for imports `with {type: "bytes"}`. The default
+  /// implementation encodes [#source(String)] as UTF-8.
   ///
   /// @param id a canonical module ID
   /// @return the bytes, or `null` if there is no such module
@@ -58,19 +60,20 @@ public interface ModuleResolver {
     return text == null ? null : text.getBytes(java.nio.charset.StandardCharsets.UTF_8);
   }
 
-  /// Turns a specifier into a module ID. Called by the default [#resolve(Request)] for imports and
-  /// `require` calls, but not for entries loaded from Java. By default the specifier is the ID.
+  /// Changes a specifier into a module ID. The default [#resolve(Request)] calls this method for
+  /// imports and `require` calls, but not for entries that Java loads. The default implementation
+  /// returns the specifier as the ID.
   ///
-  /// @param from the ID of the importing module
-  /// @param specifier the specifier as written in the source
-  /// @return the module ID, or `null` if the specifier cannot be resolved
+  /// @param from the ID of the module that imports
+  /// @param specifier the specifier as the source shows it
+  /// @return the module ID, or `null` if the resolver cannot resolve the specifier
   default String resolve(String from, String specifier) {
     return specifier;
   }
 
-  /// What caused a module request.
+  /// The cause of a module request.
   enum Kind {
-    /// An ES module entry loaded from Java, by [Realm#runModule].
+    /// An ES module entry that Java loads with [Realm#runModule].
     ENTRY,
     /// `import ... from 'x'`.
     STATIC_IMPORT,
@@ -88,7 +91,7 @@ public interface ModuleResolver {
     DYNAMIC_SOURCE_IMPORT,
     /// `ShadowRealm.prototype.importValue`.
     SHADOW_IMPORT,
-    /// A CommonJS entry loaded from Java, by [Realm#requireMain].
+    /// A CommonJS entry that Java loads with [Realm#requireMain].
     REQUIRE_MAIN,
     /// `require('x')`.
     REQUIRE,
@@ -98,12 +101,13 @@ public interface ModuleResolver {
 
   /// A request to load a module.
   ///
-  /// @param importer the ID of the requesting module, or `null` for entries loaded from Java
-  /// @param specifier the specifier as written, or the ID passed from Java
-  /// @param kind what caused the request
-  /// @param attributes the import attributes, such as `type: "json"`
+  /// @param importer the ID of the module that makes the request, or `null` for entries that Java
+  ///   loads
+  /// @param specifier the specifier as the source shows it, or the ID that Java gives
+  /// @param kind the cause of the request
+  /// @param attributes the import attributes, for example `type: "json"`
   record Request(String importer, String specifier, Kind kind, Map<String, String> attributes) {
-    /// Creates a request, copying the attributes.
+    /// Creates a request and copies the attributes.
     ///
     /// @throws NullPointerException if `specifier`, `kind` or `attributes` is null
     public Request {
@@ -112,7 +116,7 @@ public interface ModuleResolver {
       attributes = Map.copyOf(attributes);
     }
 
-    /// Returns the `type` import attribute, such as `"json"`, `"text"` or `"bytes"`.
+    /// Returns the `type` import attribute, for example `"json"`, `"text"` or `"bytes"`.
     ///
     /// @return the type, or `null` for a JavaScript module
     public String type() {
@@ -120,25 +124,25 @@ public interface ModuleResolver {
     }
   }
 
-  /// The outcome of resolving a request: a canonical module ID and where the module comes from.
-  /// Exactly one of `provider` and `module` is set.
+  /// The result when a resolver resolves a request: a canonical module ID, and a provider or a
+  /// native module. Exactly one of `provider` and `module` has a value.
   ///
   /// @param id the canonical module ID
-  /// @param provider reads the module's source, or `null` for a native module
+  /// @param provider reads the source of the module, or `null` for a native module
   /// @param module the native module, or `null` for a source module
   record Resolution(String id, ModuleResolver provider, NativeModule module) {
     /// Creates a resolution.
     ///
     /// @throws NullPointerException if `id` is null
-    /// @throws IllegalArgumentException unless exactly one of `provider` and `module` is set
+    /// @throws IllegalArgumentException if not exactly one of `provider` and `module` has a value
     public Resolution {
       Objects.requireNonNull(id);
       if ((provider == null) == (module == null))
         throw new IllegalArgumentException("Expected one module provider");
     }
 
-    /// Resolves to a source module read from `provider`. Reading is deferred until access has been
-    /// checked.
+    /// Resolves to a source module that `provider` reads. The engine reads the source only after
+    /// the access check.
     ///
     /// @param id the canonical module ID
     /// @param provider reads the module's source
@@ -147,7 +151,7 @@ public interface ModuleResolver {
       return new Resolution(id, provider, null);
     }
 
-    /// Resolves to a source module whose text is already known.
+    /// Resolves to a source module with source text that you know already.
     ///
     /// @param id the canonical module ID
     /// @param text the source text
@@ -167,14 +171,15 @@ public interface ModuleResolver {
     }
   }
 
-  /// Resolves a request without reading the module.
+  /// Resolves a request, but does not read the module.
   ///
-  /// By default, entries loaded from Java use their specifier as the ID, other requests go through
-  /// [#resolve(String, String)], and the source is read with [#source(String)].
+  /// The default implementation uses the specifier as the ID for entries that Java loads. For other
+  /// requests, it calls [#resolve(String, String)]. The engine then reads the source with
+  /// [#source(String)].
   ///
   /// @param request the request
-  /// @return the resolution, or `null` if this resolver cannot resolve the request. The load then
-  ///   fails with a [JsException] of kind `RESOLUTION`.
+  /// @return the resolution, or `null` if this resolver cannot resolve the request. In that case,
+  ///   the load fails with a [JsException] of kind `RESOLUTION`.
   default Resolution resolve(Request request) {
     String id =
         request.kind() == Kind.ENTRY || request.kind() == Kind.REQUIRE_MAIN
@@ -183,28 +188,30 @@ public interface ModuleResolver {
     return id == null ? null : Resolution.from(id, this);
   }
 
-  /// Decides whether a request may load the module it resolved to. Called on every load, before the
-  /// source is read, a native module is instantiated or an already loaded module is returned.
-  /// Allows everything by default.
+  /// Decides if a request can load the module that it resolved to. The engine calls this method on
+  /// each load. It calls it before it reads the source, makes an instance of a native module or
+  /// returns a module that it loaded before. The default implementation permits all loads.
   ///
   /// @param request the original request
-  /// @param id the canonical ID it resolved to
-  /// @return `true` to allow the load; `false` fails it with a [JsException] of kind `RESOLUTION`
+  /// @param id the canonical ID that the request resolved to
+  /// @return `true` to permit the load, or `false` to make the load fail with a [JsException] of
+  ///   kind `RESOLUTION`
   default boolean allows(Request request, String id) {
     return true;
   }
 
-  /// Starts building a resolver from directories, classpath roots, native modules and custom
-  /// resolvers.
+  /// Starts a builder that makes a resolver from directories, classpath roots, native modules and
+  /// custom resolvers.
   ///
   /// @return a new builder
   static Builder builder() {
     return new Builder();
   }
 
-  /// Builds a [ModuleResolver] from a chain of sources and an access policy.
+  /// Builds a [ModuleResolver] from a chain of lookups and an access policy.
   ///
-  /// Sources are tried in the order they were added; the first to resolve a request wins.
+  /// The resolver tries the lookups in the sequence that you added them. The first lookup that
+  /// resolves a request gives the result.
   ///
   /// {@snippet :
   /// var modules = ModuleResolver.builder()
@@ -217,8 +224,8 @@ public interface ModuleResolver {
   /// var exports = realm.runModule("main.ts");
   /// }
   ///
-  /// Specifiers must be exact and include file extensions: there is no `node_modules` lookup or
-  /// extension probing. Files are read as UTF-8.
+  /// Specifiers must be exact and must include file extensions. The resolver does not look in
+  /// `node_modules` and does not try other extensions. The resolver reads files as UTF-8.
   final class Builder {
     private final List<ModulePaths.Lookup> resolvers = new ArrayList<>();
     private final Map<String, String> aliases = new HashMap<>();
@@ -227,8 +234,9 @@ public interface ModuleResolver {
 
     private Builder() {}
 
-    /// Adds a resolver function. If it returns `null`, the next source is tried. Once it returns a
-    /// resolution, the load either succeeds with it or fails.
+    /// Adds a resolver function. If the function returns `null`, the resolver tries the next
+    /// lookup. If the function returns a resolution, the resolver does not try other lookups. The
+    /// load then succeeds or fails with that resolution.
     ///
     /// @param resolver resolves requests
     /// @return this builder
@@ -238,11 +246,11 @@ public interface ModuleResolver {
       return this;
     }
 
-    /// Adds another resolver, such as a lambda from module ID to source text. If its
-    /// [ModuleResolver#resolve(Request)] returns `null`, the next source is tried.
+    /// Adds a different resolver, for example a lambda that changes a module ID into source text.
+    /// If its [ModuleResolver#resolve(Request)] returns `null`, the resolver tries the next lookup.
     ///
-    /// A resolver that only implements [ModuleResolver#source(String)] claims every request, so add
-    /// it last.
+    /// A resolver that implements only [ModuleResolver#source(String)] accepts all requests. Thus,
+    /// add it last.
     ///
     /// @param resolver the resolver to consult
     /// @return this builder
@@ -262,9 +270,9 @@ public interface ModuleResolver {
 
     /// Adds a directory of module files.
     ///
-    /// Entries and bare specifiers are paths relative to the directory; relative specifiers such as
-    /// `./x.js` are relative to the importing file. Module IDs are real file paths. Paths that
-    /// leave the directory, including through symbolic links, are rejected.
+    /// Entries and bare specifiers are paths relative to the directory. Relative specifiers, for
+    /// example `./x.js`, are relative to the file that imports. Module IDs are real file paths. The
+    /// resolver rejects paths that go out of the directory, also through symbolic links.
     ///
     /// @param directory the directory
     /// @return this builder
@@ -274,8 +282,8 @@ public interface ModuleResolver {
       return this;
     }
 
-    /// Adds classpath resources under `root`, loaded with the thread's context class loader. See
-    /// [#classpath(ClassLoader, String)].
+    /// Adds classpath resources below `root`. The context class loader of the current thread loads
+    /// them. See [#classpath(ClassLoader, String)].
     ///
     /// @param root the resource path prefix, such as `/scripts`
     /// @return this builder
@@ -284,10 +292,10 @@ public interface ModuleResolver {
       return classpath(loader != null ? loader : ModuleResolver.class.getClassLoader(), root);
     }
 
-    /// Adds classpath resources under `root`. Module IDs have the form `classpath:/root/name.js`.
-    /// Relative specifiers are relative to the importing resource.
+    /// Adds classpath resources below `root`. Module IDs have the form `classpath:/root/name.js`.
+    /// Relative specifiers are relative to the resource that imports.
     ///
-    /// @param loader loads the resources
+    /// @param loader the class loader that loads the resources
     /// @param root the resource path prefix, such as `/scripts`
     /// @return this builder
     public Builder classpath(ClassLoader loader, String root) {
@@ -295,21 +303,21 @@ public interface ModuleResolver {
       return this;
     }
 
-    /// Redirects an exact specifier to another. A relative target is resolved against the
-    /// configured directories and classpath roots, not against the importing module. Access
-    /// policies see the original specifier.
+    /// Sends an exact specifier to a different specifier. The resolver resolves a relative target
+    /// against the configured directories and classpath roots, not against the module that imports.
+    /// Access policies see the original specifier.
     ///
-    /// @param name the specifier to redirect
-    /// @param target the specifier to load instead
+    /// @param name the specifier to send to a different specifier
+    /// @param target the specifier that the resolver loads instead
     /// @return this builder
-    /// @throws IllegalArgumentException if `name` already has an alias
+    /// @throws IllegalArgumentException if `name` has an alias already
     public Builder alias(String name, String target) {
       if (aliases.putIfAbsent(Objects.requireNonNull(name), Objects.requireNonNull(target)) != null)
         throw new IllegalArgumentException("Duplicate module alias " + name);
       return this;
     }
 
-    /// Adds a native module under an exact specifier.
+    /// Adds a native module with an exact specifier.
     ///
     /// @param name the specifier, which is also the module ID
     /// @param module the native module
@@ -319,41 +327,42 @@ public interface ModuleResolver {
       return custom(req -> name.equals(req.specifier()) ? nativeModule : null);
     }
 
-    /// Adds a native module created separately for each realm, on its first permitted load. If the
-    /// factory throws, it is tried again on the next load.
+    /// Adds a native module that the factory makes separately for each realm, on the first
+    /// permitted load in that realm. If the factory throws an exception, the engine calls the
+    /// factory again on the next load.
     ///
     /// @param name the specifier, which is also the module ID
-    /// @param factory creates the module for a realm
+    /// @param factory makes the module for a realm
     /// @return this builder
     public Builder nativeModule(String name, NativeModule.Factory factory) {
       return nativeModule(name, NativeModule.perRealm(factory));
     }
 
-    /// Adds an access policy. A load is allowed only if every policy accepts it. See
+    /// Adds an access policy. The resolver permits a load only if all policies accept it. See
     /// [ModuleResolver#allows].
     ///
-    /// @param policy tests the original request and the canonical ID it resolved to
+    /// @param policy tests the original request and the canonical ID that it resolved to
     /// @return this builder
     public Builder allow(BiPredicate<Request, String> policy) {
       access = access.and(policy);
       return this;
     }
 
-    /// Records `sourceMappingURL` comments in the sources this resolver reads, so `maps` can later
-    /// translate stack frames. Reading the maps themselves is governed by the resolver given to
-    /// [SourceMaps], not by this one.
+    /// Records the `sourceMappingURL` comments in the sources that this resolver reads. Then `maps`
+    /// can translate stack frames. The resolver that you give to [SourceMaps] controls how the
+    /// engine reads the maps. This resolver does not control it.
     ///
-    /// @param maps where to record source map references
+    /// @param maps the object that records the source map references
     /// @return this builder
     public Builder sourceMaps(SourceMaps maps) {
       sourceMaps = Objects.requireNonNull(maps);
       return this;
     }
 
-    /// Creates the resolver. The builder can be reused afterwards.
+    /// Makes the resolver. You can use the builder again after this call.
     ///
     /// @return the resolver
-    /// @throws IllegalArgumentException if aliases form a cycle
+    /// @throws IllegalArgumentException if the aliases make a cycle
     public ModuleResolver build() {
       var chain = List.copyOf(resolvers);
       var policy = access;

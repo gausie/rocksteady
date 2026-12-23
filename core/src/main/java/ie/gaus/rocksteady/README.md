@@ -1,110 +1,132 @@
-# Finding your way around Rocksteady
+# A guide to the Rocksteady source code
 
-Start with [Main](cli/Main.java) for the CLI or [Engine](Engine.java) for compilation.
-A [Realm](Realm.java) delegates to [RuntimeRealm](internal/runtime/RuntimeRealm.java), which owns
-globals, intrinsic objects, jobs and execution limits. The host's cold entry points live in three
-collaborators: [ScriptRunner](internal/runtime/ScriptRunner.java) runs scripts, modules and files,
-[HostBridge](internal/runtime/HostBridge.java) installs Java functions and native modules, and
-[JobQueue](internal/runtime/JobQueue.java) runs checkpoints.
-A [CompiledScript](CompiledScript.java) can run in more than one realm.
+For the CLI, start with [Main](cli/Main.java). For compilation, start with [Engine](Engine.java).
+A [Realm](Realm.java) sends its work to [RuntimeRealm](internal/runtime/RuntimeRealm.java).
+RuntimeRealm owns the globals, the intrinsic objects, the jobs and the execution limits. Three
+helper classes contain the entry points that the host uses less frequently:
 
-## How does a script run?
+- [ScriptRunner](internal/runtime/ScriptRunner.java) runs scripts, modules and files.
+- [HostBridge](internal/runtime/HostBridge.java) installs Java functions and native modules.
+- [JobQueue](internal/runtime/JobQueue.java) runs checkpoints.
 
-1. [Lexer](internal/compiler/Lexer.java) tracks tokens and source offsets. [ScriptCompiler](internal/compiler/ScriptCompiler.java)
-   parses expressions and statements directly into [register instructions](internal/compiler/Instructions.java).
-   [TypeScriptSyntax](internal/compiler/TypeScriptSyntax.java) consumes erasable types.
-   [InstructionBuilder](internal/compiler/InstructionBuilder.java) collects the current function's instructions.
-   [LocalLowering](internal/compiler/LocalLowering.java) replaces eligible bindings with frame registers.
-2. [BaselineCompiler](internal/bytecode/BaselineCompiler.java) emits hidden JVM classes that invoke
-   operations on the realm. [Frame](internal/runtime/Frame.java) records the registers, program counter
-   and exception handlers needed to resume execution.
-3. Hot functions go to [OptimizingCompiler](internal/bytecode/OptimizingCompiler.java), which
-   specializes them on the types they have seen, with guards that hand over to baseline. Calls
-   between them are plain JVM calls without frames, through a [FramelessSite](internal/bytecode/FramelessSite.java).
-   When to compile, and how large code and caches may grow, is in [TierPolicy](internal/bytecode/TierPolicy.java).
-   Safety limits are in [Limits](internal/runtime/Limits.java), and shape and name cache limits in
-   [CachePolicy](internal/objects/CachePolicy.java).
+One [CompiledScript](CompiledScript.java) can run in more than one realm.
 
-To trace the `.price` in `order.price`, start with `Op.PROPERTY` in the compiler.
-The baseline compiler can link the read to `ReadSite.read` in [PropertyCache](internal/objects/PropertyCache.java).
-It falls back to `RuntimeRealm.opPROPERTY` when a read needs full JavaScript property semantics.
+## How a script runs
 
-## What belongs to a realm?
+1. [Lexer](internal/compiler/Lexer.java) reads tokens and records source offsets.
+   [ScriptCompiler](internal/compiler/ScriptCompiler.java) parses expressions and statements
+   directly into [register instructions](internal/compiler/Instructions.java).
+   [TypeScriptSyntax](internal/compiler/TypeScriptSyntax.java) reads and discards erasable types.
+   [InstructionBuilder](internal/compiler/InstructionBuilder.java) collects the instructions of the
+   current function. [LocalLowering](internal/compiler/LocalLowering.java) replaces applicable
+   bindings with frame registers.
+2. [BaselineCompiler](internal/bytecode/BaselineCompiler.java) generates hidden JVM classes that
+   call operations on the realm. [Frame](internal/runtime/Frame.java) records the registers, the
+   program counter and the exception handlers that are necessary to continue execution.
+3. When a function runs frequently, [OptimizingCompiler](internal/bytecode/OptimizingCompiler.java)
+   compiles it again. It specializes the function for the types that it received, with guards
+   that send execution back to baseline code. Calls between these functions are usual JVM calls
+   without frames, through a [FramelessSite](internal/bytecode/FramelessSite.java).
+   [TierPolicy](internal/bytecode/TierPolicy.java) sets when to compile and the maximum size of
+   code and caches. [Limits](internal/runtime/Limits.java) contains the safety limits.
+   [CachePolicy](internal/objects/CachePolicy.java) contains the limits for shape caches and name
+   caches.
 
-A compiled program can be shared. Its bindings, callback targets, jobs and
-interrupt state belong to one execution environment. Keep these boundaries
-when adding features to [RuntimeRealm](internal/runtime/RuntimeRealm.java).
+To follow the `.price` in `order.price`, start with `Op.PROPERTY` in the compiler. The baseline
+compiler can link the read to `ReadSite.read` in [PropertyCache](internal/objects/PropertyCache.java).
+If a read needs the full JavaScript property semantics, it uses `RuntimeRealm.opPROPERTY` instead.
 
-- **Execution and callback entry.** Only the outermost `begin` replenishes
-  the budget. Reentrant calls share it. With a host interrupt predicate,
-  `refill` grants at most 8,192 steps between polls. `beforeCallback` and
-  `afterCallback` also poll around user callbacks. They preserve a stop
-  from nested evaluation even if Java catches the exception. Synchronous
-  cleanup may spend the remaining budget. `propagateAbort` retires the
-  realm at the outer boundary. Keep the nesting counter, budget and pending
-  abort together. Test changes with [AbortChecks](../../../../../../../src/test/java/ie/gaus/rocksteady/AbortChecks.java).
-- **Jobs.** Only a host outside evaluation can start a `checkpoint` in
-  [JobQueue](internal/runtime/JobQueue.java).
-  It queues finalizers, drains jobs in order, polls waiters, releases kept
-  targets and trims wrapper caches. It detaches the current rejection list
-  before reporting it. A callback can create a new rejection for the next
-  checkpoint. Promise operations can evolve separately in
-  [PromiseBuiltins](internal/builtins/PromiseBuiltins.java). Preserve this
-  ordering and the realm's queue in [JobChecks](../../../../../../../src/test/java/ie/gaus/rocksteady/JobChecks.java).
-- **Globals and native definitions.** Intrinsic implementations and module
-  definitions can be shared. `defer` installs lazy bindings per realm.
-  Prototypes, constructors, native context data and wrapper identity must
-  follow the realm where the definition was installed. Use
-  [NativeChecks](../../../../../../../src/test/java/ie/gaus/rocksteady/NativeChecks.java) when moving setup.
-- **Compiled code.** Classes from [OptimizingCompiler](internal/bytecode/OptimizingCompiler.java)
-  are shared by every realm that runs the same body. Name caches stay on
-  the closure, and call sites check the callee's realm on every call. A call
-  without a frame declines before it has any effect, so the caller can make
-  it the ordinary way. After a callee has run, consume its actual result
-  once. Replaying the function would repeat effects.
+## What belongs to a realm
 
-## Where do source locations and types belong?
+Many realms can share a compiled program. But the bindings, callback targets, jobs and interrupt
+state of the program belong to one execution environment. When you add features to
+[RuntimeRealm](internal/runtime/RuntimeRealm.java), keep these boundaries.
 
-`ScriptCompiler.statement` owns control flow and declarations.
-`expression` and `primary` read the same token stream, returning registers
-as they emit instructions. Lookahead can resolve an arrow or an ambiguous
-TS production before committing to it. `declare` records hoisted functions
-that have no `FUNCTION` instruction. Both declaration and instruction
-emission must account for possible captures of a loop binding.
+### Execution and callback entry
 
-`finish` runs [LocalLowering](internal/compiler/LocalLowering.java) after
-the complete function is available. It can replace eligible lexical
-bindings with registers, preserving instruction positions for jumps, budgets
-and diagnostics. Direct eval or observable captures need environments.
-Keep optional TS hints beside the declaration they describe in the compiled
-program, and host signatures on their definitions. Neither changes how the
-parser resolves a name or how JavaScript converts an unexpected value.
+Only the outermost `begin` fills the budget again. Reentrant calls share the budget. If the host
+sets an interrupt predicate, `refill` gives a maximum of 8,192 steps between polls.
+`beforeCallback` and `afterCallback` also poll before and after user callbacks. They keep a stop
+from nested evaluation, also when Java catches the exception.
 
-Keep offsets in UTF-16 units in the original source. Skipping a TS annotation
-doesn't move subsequent tokens. Use `emitAt` when the token responsible
-for an operation precedes its operands. [GuestStack](internal/runtime/GuestStack.java)
-reads the last executed instruction and accounts for the CommonJS wrapper.
-Only immutable [JsFrame](JsFrame.java) locations escape a snapshot.
-Mapping those locations to another source belongs in diagnostic formatting,
-outside parsing, instruction dispatch and the mutable realm. See
+Synchronous cleanup can use the remaining budget. `propagateAbort` retires the realm at the outer
+boundary. Keep the nesting counter, the budget and the pending abort together. To test changes,
+use [AbortChecks](../../../../../../../src/test/java/ie/gaus/rocksteady/AbortChecks.java).
+
+### Jobs
+
+Only a host outside evaluation can start a `checkpoint` in
+[JobQueue](internal/runtime/JobQueue.java). The checkpoint does these steps:
+
+1. It queues finalizers.
+2. It runs the jobs in sequence until no jobs remain, and it polls waiters.
+3. It releases kept targets.
+4. It trims wrapper caches.
+5. It reports the current list of rejections.
+
+The checkpoint detaches the list of rejections before it reports it. Thus, a callback can make a
+new rejection for the next checkpoint. Promise operations can change independently in
+[PromiseBuiltins](internal/builtins/PromiseBuiltins.java). Do not change this sequence or the
+queue of each realm. [JobChecks](../../../../../../../src/test/java/ie/gaus/rocksteady/JobChecks.java) tests them.
+
+### Globals and native definitions
+
+Many realms can share intrinsic implementations and module definitions. `defer` installs lazy
+bindings for each realm. Prototypes, constructors, native context data and wrapper identity must
+belong to the realm in which the host installed the definition. If you move setup code, use
+[NativeChecks](../../../../../../../src/test/java/ie/gaus/rocksteady/NativeChecks.java) to test it.
+
+### Compiled code
+
+All realms that run the same body share the classes from
+[OptimizingCompiler](internal/bytecode/OptimizingCompiler.java). Name caches stay on the closure.
+Call sites check the realm of the callee on each call. A call without a frame stops before it has
+an effect. Then the caller can make the call in the usual way. After a callee has run, use its
+actual result one time only, because a second run of the function causes its effects again.
+
+## Source locations and types
+
+`ScriptCompiler.statement` owns control flow and declarations. `expression` and `primary` read the
+same token stream. They return registers while they emit instructions. Lookahead can resolve an
+arrow function or an ambiguous TS production before the parser commits to it. `declare` records
+hoisted functions that have no `FUNCTION` instruction. Declarations and emitted instructions must
+both handle possible captures of a loop binding.
+
+`finish` runs [LocalLowering](internal/compiler/LocalLowering.java) after the full function is
+available. LocalLowering can replace applicable lexical bindings with registers. It keeps the
+instruction positions for jumps, budgets and diagnostics. Direct eval and captures that code can
+observe need environments.
+
+Keep optional TS hints next to the declaration that they describe in the compiled program. Keep
+host signatures on their definitions. These hints and signatures do not change how the parser
+resolves a name. They also do not change how JavaScript converts an unexpected value.
+
+Keep offsets in UTF-16 units of the original source. When the parser skips a TS annotation, the
+tokens after it keep their offsets. If the token that causes an operation comes before the
+operands, use `emitAt`. [GuestStack](internal/runtime/GuestStack.java) reads the last instruction
+that executed, and it corrects for the CommonJS wrapper. Only immutable [JsFrame](JsFrame.java)
+locations go out of a snapshot.
+
+The mapping of these locations to a different source belongs in diagnostic formatting. Keep it out
+of parsing, instruction dispatch and the mutable realm. Refer to
 [GuestStackChecks](../../../../../../../src/test/java/ie/gaus/rocksteady/GuestStackChecks.java).
 
-## Changing generated calls
+## Changes to generated calls
 
-[BytecodeLinkage](internal/bytecode/BytecodeLinkage.java) defines the JVM targets shared by the emitters.
-Use a class literal to describe a runtime type. The default opcode target is
-`RuntimeRealm.opNAME(Frame)`. List any exceptions in `operation`. Add calls from the
-optimizing tier as `Optimized` targets so the [linkage checks](../../../../../../../src/test/java/ie/gaus/rocksteady/internal/bytecode/BytecodeLinkageChecks.java)
-resolve them during `./gradlew check`. The installation checks verify provider discovery
-on both the classpath and module path.
+[BytecodeLinkage](internal/bytecode/BytecodeLinkage.java) defines the JVM targets that the emitters
+share. To describe a runtime type, use a class literal. The default target for an opcode is
+`RuntimeRealm.opNAME(Frame)`. Put all exceptions to this rule in `operation`. Add calls from the
+optimizing tier as `Optimized` targets, so that the
+[linkage checks](../../../../../../../src/test/java/ie/gaus/rocksteady/internal/bytecode/BytecodeLinkageChecks.java)
+resolve them during `./gradlew check`. The installation checks make sure that provider discovery
+operates on the classpath and on the module path.
 
-Bump the ABI prefix in [DiskCodeCache](internal/bytecode/DiskCodeCache.java)
-when existing cached code would reference a different class, method or calling
-convention. A threshold in [TierPolicy](internal/bytecode/TierPolicy.java) that
-changes generated classes belongs in its `CODE_KEY`, which is part of the
-optimized cache key.
+If existing cached code refers to a class, method or calling convention that has changed,
+increase the ABI prefix in [DiskCodeCache](internal/bytecode/DiskCodeCache.java). If a threshold
+in [TierPolicy](internal/bytecode/TierPolicy.java) changes the generated classes, add it to
+`CODE_KEY`. `CODE_KEY` is part of the optimized cache key.
 
-## Where should I look?
+## Where to start for a task
 
 | Task | Start here |
 | --- | --- |
@@ -128,42 +150,42 @@ optimized cache key.
 
 ## Package boundaries
 
-The standalone module `ie.gaus.rocksteady` exports the embedding and native APIs.
-The component module `ie.gaus.rocksteady.core` exports the same API and grants
-the two optional providers access to specific internal packages through
-[qualified exports](../../../module-info.java). The [standalone descriptor](../../../../../../../src/main/java/module-info.java)
-combines their service declarations. Keep `META-INF/services` in each provider
-in sync for classpath applications.
+The standalone module `ie.gaus.rocksteady` exports the embedding API and the native API. The
+component module `ie.gaus.rocksteady.core` exports the same API. It also gives the two optional
+providers access to specific internal packages through [qualified exports](../../../module-info.java).
+The [standalone descriptor](../../../../../../../src/main/java/module-info.java) combines the service
+declarations of the providers. For classpath applications, make sure that `META-INF/services` in
+each provider agrees with these declarations.
 
-The bytecode emitters define hidden classes in `ie.gaus.rocksteady.internal.bytecode`.
-They invoke public operations inside the same module without reflective
-access or JVM command-line overrides. Run `./gradlew verifyInstallations`
-to check all five distributions and their encapsulation.
+The bytecode emitters define hidden classes in `ie.gaus.rocksteady.internal.bytecode`. These
+classes call public operations in the same module. They do not use reflective access or JVM
+command-line overrides. To check all five distributions and their encapsulation, run
+`./gradlew verifyInstallations`.
 
-The [core sources](.) and [Unicode tables](../../../../resources/ie/gaus/rocksteady/)
-compile independently of all three component directories. The following
-helpers and their data belong to the optional libraries.
+The [core sources](.) and [Unicode tables](../../../../resources/ie/gaus/rocksteady/) compile
+independently of the three component directories. These helpers and their data belong to the
+optional libraries:
 
 * [CalendarSystem](../../../../../../../time/src/main/java/ie/gaus/rocksteady/internal/time/CalendarSystem.java),
   [LunisolarCalendar](../../../../../../../time/src/main/java/ie/gaus/rocksteady/internal/time/LunisolarCalendar.java),
   [TimeZoneId](../../../../../../../time/src/main/java/ie/gaus/rocksteady/internal/time/TimeZoneId.java) and
   [DurationMath](../../../../../../../time/src/main/java/ie/gaus/rocksteady/internal/time/DurationMath.java)
   support Temporal and Intl. [TemporalFields](../../../../../../../time/src/main/java/ie/gaus/rocksteady/internal/time/TemporalFields.java)
-  lets them exchange temporal fields without calling JS getters.
-  [Calendar and zone data](../../../../../../../time/src/main/resources/ie/gaus/rocksteady/internal/time/) live in the same component.
+  permits them to exchange temporal fields without calls to JS getters.
+  [Calendar and zone data](../../../../../../../time/src/main/resources/ie/gaus/rocksteady/internal/time/) are in the same component.
 * [LocaleData](../../../../../../../intl/src/main/java/ie/gaus/rocksteady/internal/locale/LocaleData.java)
-  and [PluralRules](../../../../../../../intl/src/main/java/ie/gaus/rocksteady/internal/locale/PluralRules.java) provide
+  and [PluralRules](../../../../../../../intl/src/main/java/ie/gaus/rocksteady/internal/locale/PluralRules.java) supply
   locale preferences and plural rules. [Locale data](../../../../../../../intl/src/main/resources/ie/gaus/rocksteady/internal/locale/)
   belongs to Intl.
 
-Keep resource packages distinct across components to avoid JPMS split packages.
-The [installation checks](../../../../../../../src/test/java/ie/gaus/rocksteady/InstallationChecks.java)
-exercise each set of JARs in a separate JVM.
-For regression tests, see [Checks](../../../../../../../src/test/java/ie/gaus/rocksteady/Checks.java),
+To prevent JPMS split packages, use a different resource package in each component. The
+[installation checks](../../../../../../../src/test/java/ie/gaus/rocksteady/InstallationChecks.java) test each set
+of JARs in a separate JVM. [Suite](../../../../../../../src/test/java/ie/gaus/rocksteady/Suite.java) runs Test262.
+
+For regression tests, refer to [Checks](../../../../../../../src/test/java/ie/gaus/rocksteady/Checks.java),
 [LibraryChecks](../../../../../../../src/test/java/ie/gaus/rocksteady/LibraryChecks.java)
 and [NativeChecks](../../../../../../../src/test/java/ie/gaus/rocksteady/NativeChecks.java).
-[MyNativeDate](../../../../../../../src/test/java/embedding/MyNativeDate.java) shows a plain
-Java class. [LinkedDate](../../../../../../../src/test/java/embedding/LinkedDate.java) adds
-the optional weak link by extending [NativeObject](nativeapi/NativeObject.java). Both run in the
-[native lifetime test](../../../../../../../src/test/java/embedding/NativeLifetime.java).
-[Suite](../../../../../../../src/test/java/ie/gaus/rocksteady/Suite.java) runs Test262.
+[MyNativeDate](../../../../../../../src/test/java/embedding/MyNativeDate.java) shows a plain Java class.
+[LinkedDate](../../../../../../../src/test/java/embedding/LinkedDate.java) extends
+[NativeObject](nativeapi/NativeObject.java) to add the optional weak link. The
+[native lifetime test](../../../../../../../src/test/java/embedding/NativeLifetime.java) runs the two classes.

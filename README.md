@@ -2,15 +2,15 @@
 
 # Rocksteady
 
-Rocksteady is a JavaScript and TypeScript engine for Java 25. It has no dependencies, runs
-strict-mode ES2025 with `Intl` and `Temporal`, and scripts can only reach the Java you choose to
+Rocksteady is a JavaScript and TypeScript engine for Java 25. It has no dependencies. It runs
+strict-mode ES2025 with `Intl` and `Temporal`. Scripts can get access only to the Java that you
 expose.
 
-- Runs erasable TypeScript directly, with no build step.
-- ES modules, plus optional CommonJS, loaded only through a resolver you configure.
-- Expose Java functions and classes with a small builder API, or generate the bindings from
-  annotations.
-- Step budgets and interrupts for scripts that run too long.
+- Rocksteady runs erasable TypeScript directly. You do not need a build step.
+- It loads ES modules, and CommonJS if you enable it, only through a resolver that you configure.
+- You can expose Java functions and classes with a small builder API, or generate the bindings
+  from annotations.
+- Step budgets and interrupts stop scripts that run for too long.
 
 ## Usage
 
@@ -45,13 +45,13 @@ var exports = new Realm().runModule("main.ts", modules);
 exports.get("total"); // 10.5
 ```
 
-The [API reference](https://gausie.github.io/rocksteady/) covers realms, modules, limits and
-the native API in full.
+The [API reference](https://gausie.github.io/rocksteady/) gives full information about realms,
+modules, limits and the native API.
 
 ## Compliance
 
-Rocksteady is tested against [Test262](https://github.com/tc39/test262), the official ECMAScript
-conformance suite. A test counts as passing only if it passes in every mode it runs in.
+We test Rocksteady with [Test262](https://github.com/tc39/test262), the official ECMAScript
+conformance suite. A test counts as a pass only if it passes in all the modes that it runs in.
 
 | Edition | All tests | Strict-mode tests |
 | --- | ---: | ---: |
@@ -70,8 +70,8 @@ conformance suite. A test counts as passing only if it passes in every mode it r
 | `Intl` (ECMA-402) | 100% | 100% |
 | `Temporal` | 100% | 100% |
 
-Code always runs in strict mode, so sloppy-mode features are deliberately unsupported. The
-strict-mode column counts only tests that run in strict mode or as modules.
+Rocksteady always runs code in strict mode. Thus, it intentionally does not support sloppy-mode
+features. The strict-mode column counts only the tests that run in strict mode or as modules.
 
 ## Performance
 
@@ -91,14 +91,16 @@ strict-mode column counts only tests that run in strict mode or as modules.
 | `async`/`await` chain | 1.71 ms | n/a | n/a |
 | Cold start | 308 ms | 360 ms | 732 ms |
 
-Median time per run of each workload ([ES5](src/test/compare/workloads.js),
-[later syntax](src/test/compare/workloads-es2017.js)) after warmup, against Rhino 1.9.3 and
-Nashorn 15.7, over three fresh JVMs per engine on an Apple M5 Pro. Lower is better; n/a means the
-engine can't run that workload. Rerun with `./gradlew compareEngines`.
+The table shows the median time for one run of each workload
+([ES5](src/test/compare/workloads.js), [later syntax](src/test/compare/workloads-es2017.js)) after
+warmup. The other engines are Rhino 1.9.3 and Nashorn 15.7. Each engine ran in three new JVMs on
+an Apple M5 Pro. A lower time is better. "n/a" means that the engine cannot run that workload. To
+run the comparison again, use `./gradlew compareEngines`.
 
-Every function is compiled to JVM bytecode on its first call, so Rocksteady is in the same range as
-Rhino's compiled mode on most code. Tight numeric recursion is still about 1.6 times slower: each call checks
-its callee and keeps enough of a record for exact budgets and stack traces.
+Rocksteady compiles each function to JVM bytecode on its first call. On the small workloads in
+the table, its speed is near the speed of Rhino in compiled mode. On large programs, such as the
+Octane benchmarks, Rocksteady is at this time between 1.1 and 5 times slower than Rhino. To
+compare large programs, use `./gradlew compareScripts`.
 
 ## License
 

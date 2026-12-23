@@ -1,9 +1,9 @@
 /// Annotations that generate [ie.gaus.rocksteady.nativeapi.NativeModule] and
 /// [ie.gaus.rocksteady.nativeapi.NativeType] registrations at compile time.
 ///
-/// Add `rocksteady-bindings` as a compile-only dependency and annotation processor. It has no
-/// runtime role: the annotations are discarded after compilation, and the generated classes call
-/// your methods directly through the ordinary [ie.gaus.rocksteady.nativeapi] builders.
+/// Add `rocksteady-bindings` as a compile-only dependency and as an annotation processor. It has no
+/// function at runtime. The compiler discards the annotations, and the generated classes call your
+/// methods directly through the usual [ie.gaus.rocksteady.nativeapi] builders.
 ///
 /// {@snippet lang=groovy :
 /// dependencies {
@@ -12,13 +12,20 @@
 /// }
 /// }
 ///
-/// Annotated methods may use `int`, `double`, `boolean`, non-null [String], [JsType] classes and
-/// [Object] for any JavaScript value, as parameters and results. A `void` method returns
-/// `undefined`. A first parameter of type [ie.gaus.rocksteady.nativeapi.NativeContext] receives the
-/// realm's context. Other signatures are compile errors; use the builders for those.
+/// Annotated methods can use these types for parameters and results:
+///
+/// - `int`, `double` and `boolean`.
+/// - [String]. The value must not be null.
+/// - [JsType] classes.
+/// - [Object], for all JavaScript values.
+///
+/// A `void` method returns `undefined`. If the first parameter has the type
+/// [ie.gaus.rocksteady.nativeapi.NativeContext], it gets the context of the realm. The compiler
+/// gives an error for all other signatures. For these signatures, use the builders.
 ///
 /// ## TypeScript declarations
 ///
-/// Pass `-Arocksteady.typescript=true` to the compiler to also generate a `.d.ts` file for each
-/// module, under `META-INF/rocksteady/types/` in the class output, for use in TypeScript projects.
+/// To also generate a `.d.ts` file for each module, give the option `-Arocksteady.typescript=true`
+/// to the compiler. The processor writes these files to `META-INF/rocksteady/types/` in the class
+/// output. TypeScript projects can use them.
 package ie.gaus.rocksteady.bindings;

@@ -15,8 +15,8 @@ import ie.gaus.rocksteady.nativeapi.NativeModule.Overloads;
 import java.lang.ref.Reference;
 import java.util.*;
 
-/// A JavaScript class backed by a Java type: a constructor, methods and properties that operate on
-/// Java objects.
+/// A JavaScript class that a Java type supplies: a constructor, methods and properties that operate
+/// on Java objects.
 ///
 /// {@snippet :
 /// var counter = NativeType.<AtomicInteger>builder("Counter")
@@ -27,33 +27,33 @@ import java.util.*;
 /// var realm = new Realm().nativeGlobals(NativeModule.builder().type(counter).build());
 /// }
 ///
-/// Scripts see each Java object through a wrapper. Within one realm and registration, the same Java
-/// object always gets the same wrapper while that wrapper is reachable, so identity and any
-/// properties the script adds are preserved. A live wrapper keeps its Java object alive; the
-/// reverse does not hold, so a wrapper that the script no longer references can be collected and
-/// replaced by a fresh one later.
+/// Scripts see each Java object through a wrapper. In one realm and registration, a Java object
+/// always gets the same wrapper while that wrapper is reachable. Thus, the engine keeps the
+/// identity of the wrapper and all properties that the script adds. A live wrapper keeps its Java
+/// object alive. The opposite is not true. If the script has no reference to a wrapper, the garbage
+/// collector can remove the wrapper. Later, the engine can replace it with a new wrapper.
 ///
-/// The registration, not the Java class, identifies the type. Two registrations for the same class
-/// are different JavaScript classes, and an object from one realm is never accepted by another.
+/// The registration identifies the type, not the Java class. Two registrations for the same class
+/// are different JavaScript classes. A realm never accepts an object from a different realm.
 ///
-/// Like [NativeModule], a type is immutable and can be shared by all realms. Exceptions thrown by
-/// callbacks reach scripts as described there.
+/// Like a [NativeModule], a type is immutable and all realms can share it. Exceptions that
+/// callbacks throw get to scripts as [NativeModule] describes.
 ///
 /// @param <T> the Java type of the objects
 public final class NativeType<T> {
-  /// The implementation of a method, getter or setter. A setter receives the new value as its only
-  /// argument; its result is ignored.
+  /// The implementation of a method, getter or setter. A setter gets the new value as its only
+  /// argument. The engine ignores the result of a setter.
   ///
   /// @param <T> the Java type of the receiver
   @FunctionalInterface
   public interface Method<T> {
-    /// Runs the method on the realm's thread.
+    /// Runs the method on the thread of the realm.
     ///
-    /// @param receiver the Java object behind `this`
-    /// @param context the realm's context
+    /// @param receiver the Java object of `this`
+    /// @param context the context of the realm
     /// @param arguments the arguments
     /// @return the result
-    /// @throws Exception to fail the call
+    /// @throws Exception to make the call fail
     Object call(T receiver, NativeContext context, NativeArguments arguments) throws Exception;
   }
 
@@ -62,13 +62,13 @@ public final class NativeType<T> {
   /// @param <T> the Java type of the native type
   @FunctionalInterface
   public interface StaticGetter<T> {
-    /// Computes the property's value, each time it is read.
+    /// Calculates the value of the property each time a script reads it.
     ///
-    /// @param context the realm's context
-    /// @param type the type the property belongs to, for example to [NativeContext#wrap] an
+    /// @param context the context of the realm
+    /// @param type the type that the property is part of, for example to [NativeContext#wrap] an
     ///   instance
     /// @return the value
-    /// @throws Exception to fail the read
+    /// @throws Exception to make the read fail
     Object get(NativeContext context, NativeType<T> type) throws Exception;
   }
 
@@ -95,7 +95,7 @@ public final class NativeType<T> {
     b.methods.forEach((key, value) -> methods.put(key, new Overloads<>(value)));
   }
 
-  /// Starts building a type.
+  /// Starts a builder for a type.
   ///
   /// @param <T> the Java type of the objects
   /// @param name the JavaScript class name
@@ -104,8 +104,8 @@ public final class NativeType<T> {
     return new Builder<>(name);
   }
 
-  /// Builds a [NativeType]. Each name may be used once among instance members and once among static
-  /// members, except for overloads with different argument counts.
+  /// Builds a [NativeType]. You can use each name one time for instance members and one time for
+  /// static members. The exception is overloads with different numbers of arguments.
   ///
   /// @param <T> the Java type of the objects
   public static final class Builder<T> {
@@ -122,7 +122,7 @@ public final class NativeType<T> {
       this.name = Objects.requireNonNull(name);
     }
 
-    /// Prevents scripts from adding properties to instances. Registered setters still work.
+    /// Prevents scripts from adding properties to instances. Registered setters continue to work.
     ///
     /// @return this builder
     public Builder<T> sealed() {
@@ -130,16 +130,18 @@ public final class NativeType<T> {
       return this;
     }
 
-    /// Lets scripts create instances with `new`. Without a constructor, instances can only come
-    /// from Java through [NativeContext#wrap], and calling the class throws a `TypeError`.
+    /// Lets scripts create instances with `new`. If the type has no constructor, instances can come
+    /// only from Java through [NativeContext#wrap], and `new` throws a `TypeError`. A call to the
+    /// class without `new` always throws a `TypeError`.
     ///
-    /// The constructor must be called with exactly `arity` arguments. The type cannot be subclassed
-    /// in JavaScript.
+    /// A call to the constructor must have exactly `arity` arguments. JavaScript cannot make a
+    /// subclass of the type.
     ///
     /// @param arity the number of arguments
-    /// @param create creates the Java object
+    /// @param create makes the Java object
     /// @return this builder
-    /// @throws IllegalArgumentException if a constructor is already set or `arity` is negative
+    /// @throws IllegalArgumentException if the type has a constructor already or `arity` is
+    ///   negative
     public Builder<T> constructor(int arity, Factory<T> create) {
       if (factory != null || arity < 0) throw new IllegalArgumentException("Invalid constructor");
       Objects.requireNonNull(create);
@@ -148,24 +150,25 @@ public final class NativeType<T> {
       return this;
     }
 
-    /// Adds an instance method accepting any number of arguments.
+    /// Adds an instance method that accepts any number of arguments.
     ///
     /// @param name the method name
     /// @param fn the implementation
     /// @return this builder
-    /// @throws IllegalArgumentException if the name is taken or is `constructor`
+    /// @throws IllegalArgumentException if the name is in use or is `constructor`
     public Builder<T> method(String name, Method<T> fn) {
       return register(name, -1, fn);
     }
 
-    /// Adds an instance method, or an overload of one, for an exact number of arguments.
+    /// Adds an instance method, or an overload of a method, for an exact number of arguments.
     ///
     /// @param name the method name
-    /// @param arity the number of arguments this overload accepts
+    /// @param arity the number of arguments that this overload accepts
     /// @param fn the implementation
     /// @return this builder
-    /// @throws IllegalArgumentException if `arity` is negative, the name is `constructor` or a
-    ///   property, has a variable-argument method, or already has this arity
+    /// @throws IllegalArgumentException if `arity` is negative, if the name is `constructor` or a
+    ///   property, if the name has a variable-argument method, or if the name has this arity
+    ///   already
     public Builder<T> method(String name, int arity, Method<T> fn) {
       if (arity < 0) throw new IllegalArgumentException("Negative arity");
       return register(name, arity, fn);
@@ -178,12 +181,12 @@ public final class NativeType<T> {
       return this;
     }
 
-    /// Adds a read-only instance property. Assigning to it throws a `TypeError`.
+    /// Adds a read-only instance property. An assignment to the property throws a `TypeError`.
     ///
     /// @param name the property name
-    /// @param get computes the value on each read
+    /// @param get calculates the value on each read
     /// @return this builder
-    /// @throws IllegalArgumentException if the name is taken or is `constructor`
+    /// @throws IllegalArgumentException if the name is in use or is `constructor`
     public Builder<T> property(String name, Method<T> get) {
       return property(name, get, null);
     }
@@ -191,10 +194,10 @@ public final class NativeType<T> {
     /// Adds an instance property with a getter and an optional setter.
     ///
     /// @param name the property name
-    /// @param get computes the value on each read
-    /// @param set receives assigned values, or `null` for a read-only property
+    /// @param get calculates the value on each read
+    /// @param set gets the assigned values, or `null` for a read-only property
     /// @return this builder
-    /// @throws IllegalArgumentException if the name is taken or is `constructor`
+    /// @throws IllegalArgumentException if the name is in use or is `constructor`
     public Builder<T> property(String name, Method<T> get, Method<T> set) {
       if (name.equals("constructor")
           || methods.containsKey(name)
@@ -203,39 +206,40 @@ public final class NativeType<T> {
       return this;
     }
 
-    /// Adds a static function, on the class itself, accepting any number of arguments.
+    /// Adds a static function on the class that accepts any number of arguments.
     ///
     /// @param name the function name
     /// @param fn the implementation
     /// @return this builder
-    /// @throws IllegalArgumentException if the name is taken or is `name`, `prototype` or `length`
+    /// @throws IllegalArgumentException if the name is in use or is `name`, `prototype` or `length`
     public Builder<T> staticFunction(String name, Function fn) {
       checkStatic(name);
       statics.function(name, fn);
       return this;
     }
 
-    /// Adds a static function, or an overload of one, for an exact number of arguments.
+    /// Adds a static function, or an overload of a static function, for an exact number of
+    /// arguments.
     ///
     /// @param name the function name
-    /// @param arity the number of arguments this overload accepts
+    /// @param arity the number of arguments that this overload accepts
     /// @param fn the implementation
     /// @return this builder
-    /// @throws IllegalArgumentException if `arity` is negative, or the name is taken or is `name`,
-    ///   `prototype` or `length`
+    /// @throws IllegalArgumentException if `arity` is negative, or if the name is in use or is
+    ///   `name`, `prototype` or `length`
     public Builder<T> staticFunction(String name, int arity, Function fn) {
       checkStatic(name);
       statics.function(name, arity, fn);
       return this;
     }
 
-    /// Adds a read-only static property, computed on each read. The getter receives the type, so it
-    /// can return instances of it.
+    /// Adds a read-only static property. The getter calculates the value on each read. The getter
+    /// gets the type, and thus it can return instances of the type.
     ///
     /// @param name the property name
-    /// @param getter computes the value
+    /// @param getter calculates the value
     /// @return this builder
-    /// @throws IllegalArgumentException if the name is taken or is `name`, `prototype` or `length`
+    /// @throws IllegalArgumentException if the name is in use or is `name`, `prototype` or `length`
     public Builder<T> staticProperty(String name, StaticGetter<T> getter) {
       checkStatic(name);
       if (statics.contains(name)) throw NativeModule.duplicate(name);
@@ -243,13 +247,13 @@ public final class NativeType<T> {
       return this;
     }
 
-    /// Adds a static constant. See [NativeModule.Builder#constant] for the allowed values.
+    /// Adds a static constant. See [NativeModule.Builder#constant] for the permitted values.
     ///
     /// @param name the property name
     /// @param value the value
     /// @return this builder
-    /// @throws IllegalArgumentException if the name is taken, is `name`, `prototype` or `length`,
-    ///   or the value is not allowed
+    /// @throws IllegalArgumentException if the name is in use or is `name`, `prototype` or
+    ///   `length`, or if the value is not permitted
     public Builder<T> constant(String name, Object value) {
       checkStatic(name);
       statics.constant(name, value);
@@ -269,17 +273,17 @@ public final class NativeType<T> {
     }
   }
 
-  /// Creates the Java object for a `new` expression. See [Builder#constructor].
+  /// Makes the Java object for a `new` expression. See [Builder#constructor].
   ///
   /// @param <T> the Java type of the objects
   @FunctionalInterface
   public interface Factory<T> {
-    /// Creates the object.
+    /// Makes the object.
     ///
-    /// @param context the realm's context
+    /// @param context the context of the realm
     /// @param args the constructor arguments
     /// @return the new object, which must not be `null`
-    /// @throws Exception to fail the construction
+    /// @throws Exception to make the construction fail
     T create(NativeContext context, NativeArguments args) throws Exception;
   }
 

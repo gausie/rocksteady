@@ -1,8 +1,10 @@
 # Offline compatibility fixtures
 
-Run `./gradlew compatibility` or `./gradlew check`. The Java test loads three CommonJS packages through the public `requireMain` API. The TypeScript view imports the ESM files directly. The order calculator exercises type erasure, array methods and JSON. The fixtures are test-only and contribute no Test262 variants.
+To run these tests, use `./gradlew compatibility` or `./gradlew check`.
 
-Each versioned directory holds an unchanged entry file and license from the corresponding MIT-licensed npm tarball. Retrieve a tarball with `npm pack --ignore-scripts name@version`. The clsx entry comes from dist/clsx.mjs.
+The Java test loads three CommonJS packages through the public `requireMain` API. The TypeScript view (`view.mts`) imports the ESM files directly. The order calculator (`order.ts`) tests type erasure, array methods and JSON. Only the tests use these fixtures. They add no Test262 variants.
+
+Each directory with a version in its name contains an entry file and a license from the related npm tarball. These files are not changed. All of these packages have the MIT license. To get a tarball, use `npm pack --ignore-scripts name@version`. The clsx entry file comes from `dist/clsx.mjs`.
 
 | Package | Tarball SHA-256 |
 | --- | --- |

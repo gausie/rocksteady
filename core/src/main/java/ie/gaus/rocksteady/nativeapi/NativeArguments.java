@@ -5,9 +5,10 @@ import static ie.gaus.rocksteady.internal.runtime.Values.arg;
 
 /// The arguments of a call to a native function, method, constructor or accessor.
 ///
-/// The typed getters do not convert values the way JavaScript would. They accept only a value of
-/// the expected type and otherwise throw a `TypeError` into the script, naming the argument. A
-/// missing argument reads as [ie.gaus.rocksteady.Engine#UNDEFINED].
+/// The typed getters do not convert values as JavaScript does. They accept only a value of the
+/// expected type. For other values, they throw a `TypeError` into the script, and the error gives
+/// the position of the argument. A missing argument has the value
+/// [ie.gaus.rocksteady.Engine#UNDEFINED].
 ///
 /// {@snippet :
 /// NativeModule.builder()
@@ -15,7 +16,7 @@ import static ie.gaus.rocksteady.internal.runtime.Values.arg;
 ///     .build();
 /// }
 ///
-/// An instance is only valid during the call it was passed to.
+/// An instance is valid only during the call that it was given to.
 public final class NativeArguments {
   private final NativeContext context;
   private final Object[] values;
@@ -34,24 +35,24 @@ public final class NativeArguments {
     this.single = single;
   }
 
-  /// Returns the number of arguments the script passed.
+  /// Returns the number of arguments that the script gave.
   ///
   /// @return the argument count
   public int size() {
     return values == null ? 1 : values.length;
   }
 
-  /// Copies the arguments into a new array, for example to forward them.
+  /// Copies the arguments into a new array, for example to send them to a different call.
   ///
   /// @return a new array of the arguments
   public Object[] toArray() {
     return values == null ? new Object[] {single} : values.clone();
   }
 
-  /// Returns an argument without converting it.
+  /// Returns an argument, but does not convert it.
   ///
   /// @param index the zero-based position
-  /// @return the argument, or [ie.gaus.rocksteady.Engine#UNDEFINED] if it was not passed
+  /// @return the argument, or [ie.gaus.rocksteady.Engine#UNDEFINED] if the script did not give it
   /// @throws IndexOutOfBoundsException if `index` is negative
   public Object get(int index) {
     if (index < 0) throw new IndexOutOfBoundsException(index);
@@ -94,15 +95,15 @@ public final class NativeArguments {
   /// @param i the zero-based position
   /// @return the integer
   /// @throws ie.gaus.rocksteady.JsException of kind `TYPE_ERROR` if the argument is not a number,
-  ///   has a fractional part or is outside the `int` range
+  ///   has a fractional part or is not in the `int` range
   public int getInt(int i) {
     double n = getDouble(i);
     if (n == (int) n) return (int) n;
     throw expected(i, "integer");
   }
 
-  /// Returns the Java object behind an argument that must be an instance of a native type from this
-  /// realm.
+  /// Returns the Java object of an argument. The argument must be an instance of a native type from
+  /// this realm.
   ///
   /// @param <T> the Java type
   /// @param i the zero-based position

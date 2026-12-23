@@ -4,8 +4,8 @@ import java.lang.annotation.*;
 
 /// Exports a getter as a read-only property of a [JsType] instance.
 ///
-/// To make the property writable, also annotate a public `void` method taking one parameter of the
-/// getter's type, with the same JavaScript name:
+/// To make the property writable, also put this annotation on a setter, with the same JavaScript
+/// name. The setter must be a public `void` method that has one parameter of the getter's type:
 ///
 /// {@snippet :
 /// @JsProperty("quantity")
@@ -19,6 +19,6 @@ import java.lang.annotation.*;
 public @interface JsProperty {
   /// The JavaScript name.
   ///
-  /// @return the name, or an empty string to use the Java method name
+  /// @return the name, or an empty string to use the name of the Java method
   String value() default "";
 }

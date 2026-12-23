@@ -2,22 +2,25 @@ package ie.gaus.rocksteady;
 
 /// Controls how the engine compiles functions to JVM code.
 ///
-/// Each function is compiled to one JVM method when it is first called, with operations inlined and
-/// calls between compiled functions made directly. It can then be compiled again, specialized on
-/// the types it has seen, for example keeping numbers as primitive `double` values. Specialized
-/// code is guarded: if a value does not match its assumptions, the activation continues in general
-/// code from the same point with identical results. The mode changes performance, never behaviour:
-/// results, step counts and the point where a budget runs out are the same. Only the instruction at
-/// which an interrupted thread is noticed can differ, as [Realm] describes.
+/// When a function is called for the first time, the engine compiles it to one JVM method. This
+/// method has its operations inline, and calls between compiled functions go directly. The engine
+/// can then compile the function again, specialized for the types that it saw. For example, the
+/// specialized code can keep numbers as primitive `double` values.
+///
+/// Specialized code has guards. If a value does not agree with the assumptions of the code, the
+/// activation continues in general code from the same point, with the same results. The mode
+/// changes performance, but it does not change behaviour. The results, the step counts and the
+/// point where a script uses all its steps are the same in each mode. Only the instruction at which
+/// the realm finds a thread interrupt can be different, as [Realm] describes.
 ///
 /// @see Realm.Builder#execution
 public enum ExecutionMode {
-  /// Never compile whole functions. Every instruction runs through the general per-instruction
-  /// code. Mainly useful for comparison and testing.
+  /// Do not compile whole functions. Each instruction runs through the general code for that
+  /// instruction. This mode is mainly for comparison and tests.
   BASELINE,
-  /// Compile each function on its first call and specialize it once it has been called a number of
-  /// times. This is the default.
+  /// Compile each function on its first call. Specialize it after a number of calls. This is the
+  /// default.
   TIERED,
-  /// Specialize eligible functions on their first call.
+  /// Specialize the functions that are eligible on their first call.
   EAGER
 }

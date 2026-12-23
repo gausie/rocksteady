@@ -2,8 +2,8 @@ package ie.gaus.rocksteady.bindings;
 
 import java.lang.annotation.*;
 
-/// Lets scripts create instances of a [JsType] class with `new`, using this constructor. Without
-/// it, instances can only come from Java.
+/// Permits scripts to make instances of a [JsType] class with `new` through this constructor. If a
+/// class has no constructor with this annotation, only Java code can make its instances.
 @Target(ElementType.CONSTRUCTOR)
 @Retention(RetentionPolicy.SOURCE)
 public @interface JsConstructor {}

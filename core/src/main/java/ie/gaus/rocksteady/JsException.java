@@ -4,21 +4,25 @@ import ie.gaus.rocksteady.internal.runtime.GuestException;
 import ie.gaus.rocksteady.internal.runtime.HostAbort;
 import java.util.List;
 
-/// An error from compiling or running JavaScript.
+/// An error that occurs when the engine compiles or runs JavaScript.
 ///
-/// [#kind()] says what went wrong: a JavaScript error such as [Kind#TYPE_ERROR], a thrown value
-/// that is not an `Error`, or an engine condition such as [Kind#CANCELLED]. The message is
-/// `kind().jsName() + ": " + detail()`.
+/// [#kind()] tells what the problem is. It can be one of these:
 ///
-/// Scripts cannot catch [Kind#CANCELLED] and [Kind#ABORTED]. After either, [#terminated()] is
-/// `true` and the realm must be discarded.
+/// - A JavaScript error, for example [Kind#TYPE_ERROR].
+/// - A thrown value that is not an `Error`.
+/// - An engine condition, for example [Kind#CANCELLED].
 ///
-/// When a Java callback fails with an exception of its own, scripts see a generic `Error` without
-/// the Java details. If no script catches it, the original exception is the [#getCause() cause].
+/// The message is `kind().jsName() + ": " + detail()`.
+///
+/// Scripts cannot catch [Kind#CANCELLED] or [Kind#ABORTED]. After one of these kinds,
+/// [#terminated()] is `true`. You must then discard the realm.
+///
+/// If a Java callback fails with its own exception, scripts get a generic `Error` without the Java
+/// details. If no script catches this error, the original exception is the [#getCause() cause].
 public sealed class JsException extends RuntimeException permits GuestException, HostAbort {
-  /// What a [JsException] reports.
+  /// The types of problem that a [JsException] reports.
   public enum Kind {
-    /// A JavaScript `Error`, including instances of script-defined subclasses of it.
+    /// A JavaScript `Error`. This includes instances of subclasses of `Error` that scripts define.
     ERROR("Error"),
     /// A JavaScript `EvalError`.
     EVAL_ERROR("EvalError"),
@@ -26,7 +30,8 @@ public sealed class JsException extends RuntimeException permits GuestException,
     RANGE_ERROR("RangeError"),
     /// A JavaScript `ReferenceError`.
     REFERENCE_ERROR("ReferenceError"),
-    /// A JavaScript `SyntaxError`, from compilation or from code compiled while running.
+    /// A JavaScript `SyntaxError`, from compilation or from code that a script compiles while it
+    /// runs.
     SYNTAX_ERROR("SyntaxError"),
     /// A JavaScript `TypeError`.
     TYPE_ERROR("TypeError"),
@@ -36,11 +41,13 @@ public sealed class JsException extends RuntimeException permits GuestException,
     AGGREGATE_ERROR("AggregateError"),
     /// A JavaScript `SuppressedError`.
     SUPPRESSED_ERROR("SuppressedError"),
-    /// A thrown value that is not an `Error`, such as a string. See [JsException#thrownValue()].
+    /// A thrown value that is not an `Error`, for example a string. Refer to
+    /// [JsException#thrownValue()].
     THROWN("Throw"),
-    /// A module could not be resolved, read or accessed.
+    /// The realm could not resolve, read or access a module. The realm also uses this kind when it
+    /// cannot complete a module load, for example when a top-level `await` stays pending.
     RESOLUTION("ResolutionError"),
-    /// The step budget ran out. Discard the realm.
+    /// The script used all the steps of its step budget. Discard the realm.
     CANCELLED("Cancelled"),
     /// The host stopped the script. Discard the realm.
     ABORTED("Aborted");
@@ -51,9 +58,9 @@ public sealed class JsException extends RuntimeException permits GuestException,
       this.jsName = jsName;
     }
 
-    /// Returns the name that starts the exception message. For JavaScript errors it is the name of
-    /// the built-in error, such as `TypeError`. The other kinds use `Throw`, `ResolutionError`,
-    /// `Cancelled` and `Aborted`.
+    /// Returns the name at the start of the exception message. For JavaScript errors, this is the
+    /// name of the built-in error, for example `TypeError`. The other kinds use `Throw`,
+    /// `ResolutionError`, `Cancelled` and `Aborted`.
     ///
     /// @return the name
     public String jsName() {
@@ -67,7 +74,7 @@ public sealed class JsException extends RuntimeException permits GuestException,
   /// The message without the kind.
   private final String detail;
 
-  /// Creates an exception. Only the engine creates instances.
+  /// Creates an exception. Only the engine creates instances of this class.
   ///
   /// @param kind the error kind
   /// @param message the detail message
@@ -77,52 +84,53 @@ public sealed class JsException extends RuntimeException permits GuestException,
     this.detail = message;
   }
 
-  /// Returns what went wrong.
+  /// Returns the kind of problem.
   ///
-  /// An error object reports the built-in error it was created as, whatever its `name` property
-  /// says: an instance of `class Invalid extends TypeError` has kind [Kind#TYPE_ERROR].
+  /// An error object reports the built-in error that it was created as. The value of its `name`
+  /// property does not change this. For example, an instance of `class Invalid extends TypeError`
+  /// has the kind [Kind#TYPE_ERROR].
   ///
   /// @return the kind
   public final Kind kind() {
     return kind;
   }
 
-  /// Tells whether the script was stopped by the engine or the host, rather than failing by itself.
-  /// Discard the realm when this is `true`.
+  /// Tells if the engine or the host stopped the script. If this is `false`, the script failed
+  /// because of its own error. If this is `true`, discard the realm.
   ///
   /// @return `true` for [Kind#CANCELLED] and [Kind#ABORTED]
   public final boolean terminated() {
     return kind == Kind.CANCELLED || kind == Kind.ABORTED;
   }
 
-  /// Returns the message without the leading kind.
+  /// Returns the message without the kind at its start.
   ///
   /// @return the detail message
   public final String detail() {
     return detail;
   }
 
-  /// Returns the JavaScript call stack at the point of the error, innermost call first.
+  /// Returns the JavaScript call stack at the point of the error. The innermost call is first.
   ///
-  /// Frames are recorded only in realms built with [Realm.Builder#captureStack]; otherwise the list
-  /// is empty. At most 32 frames are kept.
+  /// Only realms that [Realm.Builder#captureStack] configures record frames. For other realms, the
+  /// list is empty. The realm keeps a maximum of 32 frames.
   ///
-  /// @return the guest frames, possibly empty
+  /// @return the guest frames. The list can be empty.
   public List<JsFrame> frames() {
     return List.of();
   }
 
-  /// Tells whether this exception carries a value thrown by the script or used to reject a promise.
-  /// That value may itself be `null` or `undefined`.
+  /// Tells if this exception contains a value that the script threw or that rejected a promise.
+  /// That value can be `null` or `undefined`.
   ///
   /// @return `true` if [#thrownValue] can be called
   public boolean hasThrownValue() {
     return false;
   }
 
-  /// Returns the value thrown by the script. Only use the value with the realm that threw it.
+  /// Returns the value that the script threw. Use the value only with the realm that threw it.
   ///
-  /// @return the thrown value, which may be `null`
+  /// @return the thrown value. This value can be `null`.
   /// @throws IllegalStateException if [#hasThrownValue] is `false`
   public Object thrownValue() {
     throw new IllegalStateException("No guest value");

@@ -18,24 +18,28 @@ import java.lang.annotation.*;
 /// var realm = Realm.builder().modules(modules).build();
 /// }
 ///
-/// For a class `Catalog` the processor generates `CatalogBindings` with:
+/// For a class `Catalog`, the processor generates the class `CatalogBindings`. This class has these
+/// members:
 ///
-/// - `ID`, the specifier to register it under, and
-/// - `create(Catalog)`, which builds the module around an instance. If the class only exports
-///   static methods, `create()` takes no arguments.
+/// - `ID`, the specifier that you use to register the module.
+/// - `create(Catalog)`, which makes the module for an instance of the class. If the class exports
+///   only static methods, `create()` has no parameters.
 ///
-/// The module exports the class's [JsFunction] and [JsStaticFunction] methods, the [JsType]
-/// classes nested directly inside it and the classes listed in [#types()].
+/// The module exports these items:
+///
+/// - The [JsFunction] and [JsStaticFunction] methods of the class.
+/// - The [JsType] classes that are nested directly in the class.
+/// - The classes in [#types()].
 @Target(ElementType.TYPE)
 @Retention(RetentionPolicy.SOURCE)
 public @interface JsModule {
   /// The module ID.
   ///
-  /// @return the ID, or an empty string to use the Java class name
+  /// @return the ID, or an empty string to use the name of the Java class
   String value() default "";
 
-  /// Further [JsType] classes to export, in addition to those nested in this class. They must be
-  /// compiled in the same compilation.
+  /// More [JsType] classes to export, in addition to the classes nested in this class. The
+  /// same compilation must compile these classes.
   ///
   /// @return the classes
   Class<?>[] types() default {};

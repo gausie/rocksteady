@@ -1,10 +1,10 @@
-/// Expose Java functions, objects and classes to JavaScript.
+/// Gives JavaScript access to Java functions, objects and classes.
 ///
-/// - [NativeModule] is a set of named functions, constants, values and types, importable as a
-///   module or installed as globals.
-/// - [NativeType] is a JavaScript class backed by a Java type.
-/// - [NativeContext] creates, inspects and calls JavaScript values from Java, and holds per-realm
-///   state for callbacks.
+/// - [NativeModule] is a set of named functions, constants, values and types. Scripts can import it
+///   as a module, or the host can install it as globals.
+/// - [NativeType] is a JavaScript class that a Java type supplies.
+/// - [NativeContext] lets Java make, examine and call JavaScript values. It also keeps the state of
+///   each realm for callbacks.
 /// - [NativeArguments] gives callbacks typed access to their arguments.
 ///
 /// {@snippet :
@@ -27,10 +27,10 @@
 /// var exports = new Realm().runModule("main", modules);
 /// }
 ///
-/// Scripts can only reach what is registered: there is no reflection and no access to other Java
-/// classes. Definitions are immutable and can be shared by realms on different threads; callbacks
-/// always run on the thread of the realm that calls them.
+/// Scripts can get access only to the items that you register. Scripts cannot use reflection, and
+/// they cannot get access to other Java classes. Definitions are immutable, and realms on different
+/// threads can share them. Callbacks always run on the thread of the realm that calls them.
 ///
 /// The `rocksteady-bindings` annotation processor can generate these registrations from annotated
-/// classes; see `ie.gaus.rocksteady.bindings`.
+/// classes. See `ie.gaus.rocksteady.bindings`.
 package ie.gaus.rocksteady.nativeapi;
