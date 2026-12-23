@@ -21,7 +21,6 @@ import ie.gaus.rocksteady.internal.objects.JsObject;
 import ie.gaus.rocksteady.internal.objects.PropertyAccessor;
 import ie.gaus.rocksteady.internal.objects.PropertyAttributes;
 import ie.gaus.rocksteady.internal.objects.Symbol;
-import ie.gaus.rocksteady.internal.runtime.Frame;
 import ie.gaus.rocksteady.internal.runtime.Functions.Builtin;
 import ie.gaus.rocksteady.internal.runtime.GuestException;
 import ie.gaus.rocksteady.internal.runtime.HostFunction;
@@ -182,11 +181,7 @@ public final class ArrayBuiltins {
           String key = Values.integerString(k);
           if (copy || source.has(key)) values.add(realm.read(source, key));
         }
-        int subtract = realm.subtractingComparator(first);
-        Callback comparator = new Callback(realm, first, UNDEFINED);
-        // Until then the comparator runs in one activation reused for every comparison.
-        Frame[] prepared = new Frame[1];
-        int[] calls = new int[1];
+        Callback comparator = Callback.comparator(realm, first);
         try {
           values.sort(
               (x, y) -> {
@@ -198,19 +193,7 @@ public final class ArrayBuiltins {
                       ? big.compareTo((BigInteger) y)
                       : Double.compare((Double) x, (Double) y);
                 if (first == UNDEFINED) return string(x).compareTo(string(y));
-                if (subtract != 0
-                    && x instanceof Double a
-                    && y instanceof Double b
-                    && realm.chargeComparator(first)) return (int) Math.signum(subtract * (a - b));
-                int sign = comparator.compare(x, y);
-                if (sign != Callback.DECLINED) return sign;
-                if (prepared[0] == null && ++calls[0] == 2)
-                  prepared[0] = realm.arrayCallback(first, UNDEFINED);
-                Object order =
-                    prepared[0] == null
-                        ? realm.callback(first, x, y)
-                        : realm.visitPair(prepared[0], x, y);
-                return (int) Math.signum(number(order));
+                return comparator.compare(x, y);
               });
         } catch (IllegalArgumentException invalid) {
           throw new GuestException("TypeError", "Inconsistent comparator");
@@ -580,8 +563,6 @@ public final class ArrayBuiltins {
           default -> false;
         };
     Callback call = new Callback(realm, first, name.equals("reduce") ? UNDEFINED : second);
-    Frame callback = null;
-    int calls = 0;
     int kept = 0;
     for (long cursor = from; cursor < end; cursor++) {
       long i = backward ? length - 1 - cursor : cursor;
@@ -609,35 +590,10 @@ public final class ArrayBuiltins {
             throw new GuestException("RangeError", "String length limit");
         }
         case "reduce" -> {
-          if (acc == EMPTY) acc = value;
-          else {
-            Object next = call.reduce(acc, value, i, source);
-            if (next != EMPTY) acc = next;
-            else {
-              if (callback == null && ++calls == 2)
-                callback = realm.arrayCallback(first, UNDEFINED);
-              acc =
-                  callback == null
-                      ? realm.callback(first, acc, value, Values.boxedNumber(i), source)
-                      : realm.visitArray(callback, acc, value, i, source);
-            }
-          }
+          acc = acc == EMPTY ? value : call.reduce(acc, value, i, source);
         }
         default -> {
-          Object answer = value instanceof String text ? realm.tryStringTest(first, text) : EMPTY;
-          if (answer == EMPTY) {
-            answer = call.visit(value, i, source);
-            if (answer == EMPTY) {
-              // Many predicates stop at the first element. Prepare a frame on the second visit.
-              if (callback == null && ++calls == 2) callback = realm.arrayCallback(first, second);
-              answer =
-                  callback == null
-                      ? realm.invokeCallback(first, second, value, Values.boxedNumber(i), source)
-                      : realm.visitArray(callback, EMPTY, value, i, source);
-            }
-            if (value instanceof String && answer instanceof Boolean)
-              realm.observeStringTest(first);
-          }
+          Object answer = call.visit(value, i, source);
           switch (name) {
             case "map" -> realm.createIndex(output, i, answer);
             case "filter" -> {

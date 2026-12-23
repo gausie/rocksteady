@@ -524,112 +524,50 @@ public final class RuntimeRealm {
         });
   }
 
-  public void observeStringTest(Object fn) {
-    if (execution != ExecutionMode.BASELINE && fn instanceof Closure c && c.owner == this)
-      c.code.methods().observeStringTest(c.code);
+  public ExecutionMode execution() {
+    return execution;
   }
 
-  // Check the actual prototype method before doing any observable work. Accessors and other
-  // receivers take the ordinary callback path.
-  public Object tryStringTest(Object fn, String value) {
-    Closure c = localClosure(fn);
-    if (execution == ExecutionMode.BASELINE || c == null) return EMPTY;
-    var test = c.code.methods().stringTest();
-    if (test == null
-        || !(stringPrototype.properties.get(test.property()) instanceof Builtin method)
-        || method.owner != this
-        || !test.property().equals(method.initialName)
-        || !StringBuiltins.isSearch(method)) return EMPTY;
-    // Use the ordinary path if an interruption poll can occur inside the callback.
-    int steps = c.code.instructions().size() + 1;
-    if (remaining < steps) return EMPTY;
-    return boundary(
-        () -> {
-          charge(steps);
-          return method.body.apply(value, new Object[] {test.argument()});
-        });
+  // Whether calls with frames still warm this function up towards a frameless entry.
+  public boolean warming(Closure c) {
+    return execution != ExecutionMode.BASELINE
+        && trace == null
+        && shadowPrototype == null
+        && c.code.methods().cold();
   }
 
-  // Keep one activation on this array walk's stack. A nested walk gets its own activation,
-  // even for the same function. Register-only functions cannot leak their local slots.
-  public Frame arrayCallback(Object fn, Object receiver) {
-    Closure c = localClosure(fn);
-    if (c == null
-        || c.code.usesArguments()
+  // One activation a built-in keeps for all its calls of a function that needs a frame. A nested
+  // call gets its own. Register-only functions cannot leak their local slots. Null for others.
+  public Frame reusableFrame(Closure c, Object receiver) {
+    if (c.code.usesArguments()
         || c.code.legacyForTests()
         || c.code.async()
         || c.code.generator()
-        || c.code.params().size() > 3
+        || c.code.params().size() > 4
         || c.code.instructions().getFirst().op() != Op.LOCALS) return null;
-
     Frame f = frame(c, NO_ARGUMENTS, Frame.DISCARD);
     if (!c.code.arrow()) f.receiver = receiver;
     return f;
   }
 
-  public Object visitArray(Frame f, Object accumulator, Object value, long index, JsObject source) {
+  // Runs that activation with the arguments it declares, and clears it for the next call.
+  public Object runReused(Frame f, Object x, Object y, Object z, Object w) {
     int arity = f.code.params().size();
     int base = f.code.instructions().getFirst().left();
-    int slot = base;
-    if (accumulator != EMPTY && arity > 0) f.regs[slot++] = accumulator;
-    if (slot < base + arity) f.regs[slot++] = value;
-    if (slot < base + arity) f.regs[slot++] = Values.boxedNumber(index);
-    if (slot < base + arity) f.regs[slot] = source;
+    Object[] r = f.regs;
+    if (arity > 0) r[base] = x;
+    if (arity > 1) r[base + 1] = y;
+    if (arity > 2) r[base + 2] = z;
+    if (arity > 3) r[base + 3] = w;
     framedCalls++;
     Object result = boundary(() -> execute(f));
-    resetCall(f, base);
+    int locals = base + arity;
+    Arrays.fill(r, 0, locals, null);
+    Arrays.fill(r, locals, r.length, EMPTY);
+    f.pc = 0;
+    f.result = UNDEFINED;
+    f.env = f.callee.outer;
     return result;
-  }
-
-  public Object visitPair(Frame f, Object x, Object y) {
-    int arity = f.code.params().size();
-    int base = f.code.instructions().getFirst().left();
-    if (arity > 0) f.regs[base] = x;
-    if (arity > 1) f.regs[base + 1] = y;
-    for (int k = 2; k < arity; k++) f.regs[base + k] = UNDEFINED;
-    framedCalls++;
-    Object result = boundary(() -> execute(f));
-    resetCall(f, base);
-    return result;
-  }
-
-  // A comparator that only subtracts one parameter from the other, as in (a, b) => a - b.
-  // Returns 1 for a - b, -1 for b - a and 0 for anything else.
-  public int subtractingComparator(Object fn) {
-    Closure c = localClosure(fn);
-    if (execution == ExecutionMode.BASELINE
-        || c == null
-        || c.code.async()
-        || c.code.generator()
-        || c.code.params().size() != 2) return 0;
-    var code = c.code.instructions();
-    if (code.size() != 5
-        || code.get(0).op() != Op.LOCALS
-        || code.get(1).op() != Op.MOVE
-        || code.get(2).op() != Op.MOVE
-        || code.get(3).op() != Op.BINARY
-        || !"-".equals(code.get(3).data())
-        || code.get(4).op() != Op.RETURN) return 0;
-    int base = code.get(0).left();
-    var first = code.get(1);
-    var second = code.get(2);
-    var minus = code.get(3);
-    if (minus.left() != first.dest()
-        || minus.right() != second.dest()
-        || first.dest() == second.dest()
-        || code.get(4).left() != minus.dest()) return 0;
-    if (first.left() == base && second.left() == base + 1) return 1;
-    if (first.left() == base + 1 && second.left() == base) return -1;
-    return 0;
-  }
-
-  // Runs a subtracting comparator on two numbers without a call. The steps are those of the
-  // call it replaces, and it declines whenever the budget could run out inside that call.
-  public boolean chargeComparator(Object fn) {
-    int steps = ((Closure) fn).code.instructions().size() + 1;
-    if (remaining < steps) return false;
-    charge(steps);
-    return true;
   }
 
   public Promise resolved(Object value) {
@@ -2132,10 +2070,6 @@ public final class RuntimeRealm {
     if (code == null && execution == ExecutionMode.EAGER)
       code = eagerTarget(fn, new Object[] {x}, 0);
     if (code != null) return hostFrameless(code, (Closure) fn, 1, x, null, null);
-    if (fn instanceof Closure c
-        && c.owner == this
-        && c.idleCall != null
-        && c.code.params().size() == 1) return reuseCall(c, x, null);
     return call(fn, new Object[] {x});
   }
 
@@ -2143,51 +2077,7 @@ public final class RuntimeRealm {
     if (code == null && execution == ExecutionMode.EAGER)
       code = eagerTarget(fn, new Object[] {x, y}, 0);
     if (code != null) return hostFrameless(code, (Closure) fn, 2, x, y, null);
-    if (fn instanceof Closure c
-        && c.owner == this
-        && c.idleCall != null
-        && c.code.params().size() == 2) return reuseCall(c, x, y);
     return call(fn, new Object[] {x, y});
-  }
-
-  // Detach before importing arguments. Even a Java Number conversion can reenter the realm.
-  // Failed calls discard their activation, as do calls with suspended or captured locals.
-  private Object reuseCall(Closure c, Object x, Object y) {
-    begin();
-    try {
-      Frame f = c.idleCall;
-      c.idleCall = null;
-      framedCalls++;
-      f.loops = 0;
-      int base = f.code.instructions().getFirst().left();
-      f.regs[base] = importValue(x);
-      if (f.code.params().size() == 2) f.regs[base + 1] = importValue(y);
-      // Speculation looks at the arguments.
-      f.opt = optimized(c.code, f.regs);
-      Object result = execute(f);
-      check();
-      clearCall(f, base);
-      return result;
-    } catch (HostAbort abort) {
-      throw propagateAbort(abort);
-    } finally {
-      nesting--;
-    }
-  }
-
-  // Only keep a completed synchronous host entry after clearing its arguments and locals.
-  private static void clearCall(Frame f, int base) {
-    resetCall(f, base);
-    f.callee.idleCall = f;
-  }
-
-  private static void resetCall(Frame f, int base) {
-    int locals = base + f.code.params().size();
-    Arrays.fill(f.regs, 0, locals, null);
-    Arrays.fill(f.regs, locals, f.regs.length, EMPTY);
-    f.pc = 0;
-    f.result = UNDEFINED;
-    f.env = f.callee.outer;
   }
 
   // The frameless entry a host call to this function can take, or null.
@@ -2386,22 +2276,7 @@ public final class RuntimeRealm {
             if (function instanceof HostFunction host) return invokeHost(host, converted);
             return invokeCallback(function, UNDEFINED, converted);
           }
-          Frame f = frame(function, args, Frame.HOST_CALL);
-          Object result = start(f);
-          Closure c = f.callee;
-          if (c.idleCall == null
-              && !c.code.usesArguments()
-              && !c.code.async()
-              && !c.code.generator()
-              && !c.classConstructor
-              && !c.code.legacyForTests()
-              && f.regs.length <= 128
-              && c.code.params().size() >= 1
-              && c.code.params().size() <= 2) {
-            Instruction first = c.code.instructions().getFirst();
-            if (first.op() == Op.LOCALS) clearCall(f, first.left());
-          }
-          return result;
+          return start(frame(function, args, Frame.HOST_CALL));
         });
   }
 

@@ -80,6 +80,15 @@ public final class OptimizedCode {
     return h != null || noHostNumbers[passed] ? h : linkHostNumbers(passed);
   }
 
+  /**
+   * hostNumbers(2) for a built-in's callback. A copy, so that host calls keep a profile in which
+   * linking is rare enough to compile out: hostcall1 slowed by a tenth after map without it.
+   */
+  public HostNumbers callbackNumbers() {
+    var h = numbers2;
+    return h != null || noHostNumbers[2] ? h : linkHostNumbers(2);
+  }
+
   // Out of line, so that a host call inlining hostNumbers compiles to as little as possible.
   private HostNumbers linkHostNumbers(int passed) {
     var h = typed == null ? null : hostEntry(typed, passed, double.class, false);

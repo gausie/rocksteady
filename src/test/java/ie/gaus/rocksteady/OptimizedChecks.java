@@ -25,6 +25,7 @@ final class OptimizedChecks {
     numberCalls();
     longLoopHandover();
     arrayGuards();
+    callbackPaths();
     sortCalls();
     jsonPaths();
     stringPaths();
@@ -607,8 +608,77 @@ final class OptimizedChecks {
         """);
   }
 
-  // Sorting with a reused comparator activation or a recognised subtraction keeps the general
-  // order, stability, coercion and exception behaviour.
+  // Built-ins call a callback through its frameless entry once it has one, with new frames while
+  // it warms up, and through one reused frame if it keeps needing one. Each gives the same values,
+  // receivers, coercions and stacks, and recursion through them still stops cleanly.
+  private static void callbackPaths() throws Exception {
+    script(
+        "316200|24,26,NaN,30,32,0,2,4,6,8,10,12,8,16|1179x1516012345648910111213141516"
+            + "0123456789101112131415160123456789101112|0,1,2,3,4,4,[object Object],5,5,6,6,7,"
+            + "8,8,9,9,10,10,11,12,13,x,11,12,13,14,15,15,16,16|RangeError: at 190\n"
+            + "    at boom (offset 789)|0,1,2,3,4,5,6,7,8,9|true|false|16",
+        """
+        const out = [];
+        const nums = [];
+        for (let i = 0; i < 200; i++) nums.push(i % 17);
+        let total = 0;
+        for (let r = 0; r < 5; r++) {
+          total += nums.map(x => x * 2)[7] + nums.reduce((a, b) => a + b, 0);
+          total += nums.reduce((a, b, i, arr) => a + i + arr.length, 0);
+          total += nums.map(function (x) { return this.k + x; }, {k: 3})[5];
+          total += nums.filter((x, i) => x > i % 5).length;
+          total += nums.slice().sort((a, b) => a < b ? -1 : a > b ? 1 : 0)[100];
+          nums.forEach(x => { total += x; });
+        }
+        out.push(total);
+        const mixed = nums.slice();
+        mixed[150] = 'x';
+        mixed[160] = {valueOf() { return 4; }};
+        out.push(mixed.map(x => x * 2).slice(148, 162).join(), mixed.reduce((a, b) => a + b, 0));
+        out.push(mixed.slice(140, 170).sort((a, b) => a < b ? -1 : a > b ? 1 : 0).join());
+        try {
+          nums.map(function boom(x, i) { if (i === 190) throw new RangeError('at ' + i); return x; });
+        } catch (e) { out.push(e.stack); }
+        out.push(nums.slice(0, 10).sort((a, b) => String(a - b)).join());
+        out.push(nums.some(x => x === 16), nums.every(x => x < 16), nums.findLast(x => x > 15));
+        out.join('|');
+        """);
+    each(
+        mode -> {
+          var outcome = new ArrayList<Object>();
+          var worker =
+              new Thread(
+                  null,
+                  () -> {
+                    var realm = realm(mode);
+                    realm.run(
+                        Engine.compile(
+                            "function deep(n) {"
+                                + " return n === 0 ? 0 : [n].map(x => deep(x - 1))[0] + 1; }"));
+                    Object deep = realm.run(Engine.compile("deep"));
+                    for (int i = 0; i < 100; i++) realm.call(deep, 5);
+                    outcome.add(realm.call(deep, 40));
+                    try {
+                      realm.call(deep, 100_000);
+                    } catch (JsException e) {
+                      outcome.add(e.kind().jsName() + ": " + e.detail());
+                    }
+                  },
+                  "deep",
+                  512 * 1024);
+          worker.start();
+          try {
+            worker.join();
+          } catch (InterruptedException e) {
+            throw new AssertionError(e);
+          }
+          eq(2, outcome.size());
+          return outcome;
+        });
+  }
+
+  // Sorting through the frameless entry, a reused activation or a recognised subtraction keeps the
+  // general order, stability, coercion and exception behaviour.
   private static void sortCalls() {
     script(
         "1,2,3,4,5|3,2,1|1,9,10|1,2,|-1,[object Object],1|true|0|29|RangeError|3,2,1|4|true|false|undefined|100,20,3|a,b|1,2,3|TypeError",

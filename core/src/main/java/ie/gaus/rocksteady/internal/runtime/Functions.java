@@ -108,7 +108,6 @@ public final class Functions {
   public static final class Closure extends JsObject {
     public final Code code;
     final Environment outer;
-    Frame idleCall;
     // Name lookups from optimized code, by site. See RuntimeRealm.cachedGet.
     Object[] names;
 

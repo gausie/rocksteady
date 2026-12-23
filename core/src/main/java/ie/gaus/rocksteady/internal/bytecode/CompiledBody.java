@@ -3,15 +3,13 @@ package ie.gaus.rocksteady.internal.bytecode;
 import ie.gaus.rocksteady.internal.compiler.Instructions.Code;
 import ie.gaus.rocksteady.internal.compiler.Instructions.Op;
 import java.util.BitSet;
-import java.util.List;
 
 /** JVM methods shared by all activations of one code body, including runs in other realms. */
 public final class CompiledBody {
   private volatile BaselineCompiler baseline;
 
-  // Feedback follows the body even when a loop creates a fresh closure on each visit.
-  // Save only the unbound form of x => x.method("constant"). The same shape with a variable key
-  // was a net loss once ordinary callbacks became cheap, so it takes the ordinary call.
+  // The string test a callback of this body was judged to be, by CallbackShortcuts. Feedback
+  // follows the body even when a loop creates a fresh closure on each visit.
   public record StringTest(String property, String argument) {}
 
   private volatile int stringSamples;
@@ -21,39 +19,20 @@ public final class CompiledBody {
     return stringTest;
   }
 
-  public void observeStringTest(Code code) {
-    if (stringSamples >= 64) return;
+  public void stringTest(StringTest test) {
+    stringTest = test;
+  }
+
+  public int stringSamples() {
+    return stringSamples;
+  }
+
+  /** Counts a sample, up to this many. True for the last one, which decides. */
+  public boolean sampleString(int samples) {
+    if (stringSamples >= samples) return false;
     synchronized (this) {
-      if (++stringSamples != 64) return;
+      return ++stringSamples == samples;
     }
-    var ops = code.instructions();
-    if (ops.size() != 6
-        || code.params().size() != 1
-        || code.usesArguments()
-        || code.async()
-        || code.generator()
-        || code.legacyForTests()) return;
-    var entry = ops.get(0);
-    var receiver = ops.get(1);
-    var property = ops.get(2);
-    var arg = ops.get(3);
-    var call = ops.get(4);
-    var result = ops.get(5);
-    if (entry.op() == Op.LOCALS
-        && receiver.op() == Op.MOVE
-        && receiver.left() == entry.left()
-        && property.op() == Op.PROPERTY
-        && property.data() instanceof String method
-        && property.left() == receiver.dest()
-        && property.right() == 0
-        && arg.op() == Op.VALUE
-        && arg.data() instanceof String key
-        && call.op() == Op.CALL
-        && call.left() == property.dest()
-        && call.right() == receiver.dest()
-        && call.data().equals(List.of(arg.dest()))
-        && result.op() == Op.RETURN
-        && result.left() == call.dest()) stringTest = new StringTest(method, key);
   }
 
   // Generic code runs from the first call. After HOT calls, or at once in eager mode, the body
