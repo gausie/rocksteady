@@ -215,7 +215,7 @@ public final class JSON extends JsonReader<JsObject> {
     if (o instanceof PropertyCache.Literal
         && o.flags == null
         && o.properties instanceof ShapedMap map
-        && map.shapedKeys() instanceof String[] keys) return Arrays.asList(keys);
+        && map.shapedKeys() instanceof List<String> keys) return keys;
     return o.ownNames().stream().filter(o::enumerable).toList();
   }
 

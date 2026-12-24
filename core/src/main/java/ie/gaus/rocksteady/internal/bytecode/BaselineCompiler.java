@@ -21,7 +21,8 @@ import java.util.*;
  */
 public final class BaselineCompiler {
   private static final MethodTypeDesc ENTRY = MethodTypeDesc.of(CD_void, REALM, FRAME, CD_int);
-  private static final MethodTypeDesc READ = MethodTypeDesc.of(CD_void, REALM, FRAME);
+  // The type of a property site, which reads its operands from the frame.
+  private static final MethodTypeDesc SITE = MethodTypeDesc.of(CD_void, REALM, FRAME);
   private static final boolean CACHES = !TierPolicy.GENERIC;
   // No guest literals, closures, or realm objects are retained in this cache.
   private static final SequencedMap<List<Op>, MethodHandle> cache =
@@ -114,7 +115,7 @@ public final class BaselineCompiler {
   private static MethodHandle generate(List<Op> ops) {
     byte[] bytes =
         DiskCodeCache.load(
-            () -> "baseline/3/" + CACHES + "/" + ops,
+            () -> "baseline/4/" + CACHES + "/" + ops,
             () ->
                 ClassFile.of()
                     .build(
@@ -148,7 +149,9 @@ public final class BaselineCompiler {
 
       out.labelBinding(cases.get(k).target()).aload(0).aload(1);
       if (CACHES && op == Op.PROPERTY)
-        out.invokedynamic(DynamicCallSiteDesc.of(LINK, "read" + k, READ));
+        out.invokedynamic(DynamicCallSiteDesc.of(LINK, "read" + k, SITE));
+      else if (CACHES && op == Op.PUT)
+        out.invokedynamic(DynamicCallSiteDesc.of(LINK, "write" + k, SITE));
       else {
         var target = targets.get(op);
         if (target == null) {

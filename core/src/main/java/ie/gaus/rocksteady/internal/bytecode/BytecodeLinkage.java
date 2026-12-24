@@ -86,6 +86,7 @@ final class BytecodeLinkage {
     static final ClassDesc JS_EXCEPTION = descriptor(ie.gaus.rocksteady.JsException.class);
     static final Target CAUGHT = realm("caught", CD_void, FRAME, JS_EXCEPTION);
     static final Target CACHED_GET = realm("cachedGet", CD_void, FRAME, CD_int, CD_int);
+    static final Target FRAMED_GET = realm("framedGet", CD_Object, FRAME, CD_int, CD_int);
     static final ClassDesc CODE = descriptor(OptimizedCode.class);
     static final Target ENTER_FRAMELESS =
         realm("enterFrameless", ACTIVATION, CLOSURE, ACTIVATION, CD_int);

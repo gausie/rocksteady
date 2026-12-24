@@ -567,25 +567,8 @@ final class FramelessEmitter extends OpEmitter {
         // could need a position.
         case PUT -> {
           out.aload(F_REALM).aload(act);
-          loadObject(i.left(), st[i.left()]);
-          boolean named = i.data() instanceof String;
-          if (named) out.ldc((String) i.data());
-          else loadObject((Integer) i.data(), st[(Integer) i.data()]);
-          loadObject(i.right(), st[i.right()]);
-          out.loadConstant(pc)
-              .invokedynamic(
-                  DynamicCallSiteDesc.of(
-                      LINK,
-                      (named ? "framelessPut" : "framelessPutAt") + pc,
-                      MethodTypeDesc.of(
-                          CD_boolean,
-                          REALM,
-                          ACTIVATION,
-                          CD_Object,
-                          named ? CD_String : CD_Object,
-                          CD_Object,
-                          CD_int)))
-              .ifeq(declined.computeIfAbsent(pc, k -> out.newLabel()));
+          writeSite(pc);
+          out.ifeq(declined.computeIfAbsent(pc, k -> out.newLabel()));
           continue;
         }
         case THIS -> {
@@ -600,22 +583,7 @@ final class FramelessEmitter extends OpEmitter {
         }
         case PROPERTY -> {
           out.aload(F_REALM).aload(act);
-          loadObject(i.left(), st[i.left()]);
-          boolean named = i.data() instanceof String;
-          if (named) out.ldc((String) i.data());
-          else loadObject((Integer) i.data(), st[(Integer) i.data()]);
-          out.loadConstant(pc)
-              .invokedynamic(
-                  DynamicCallSiteDesc.of(
-                      LINK,
-                      (named ? "frameless" : "framelessAt") + pc,
-                      MethodTypeDesc.of(
-                          CD_Object,
-                          REALM,
-                          ACTIVATION,
-                          CD_Object,
-                          named ? CD_String : CD_Object,
-                          CD_int)));
+          readSite(pc);
         }
         default -> {
           framelessCall(pc);

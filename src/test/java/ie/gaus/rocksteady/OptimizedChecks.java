@@ -2470,4 +2470,230 @@ final class OptimizedChecks {
           });
     }
   }
+
+  // Objects with many keys keep shapes. Shapes that share a long prefix of keys, then differ,
+  // keep their own keys. Order, deletion and JSON output stay as with a hash table.
+  @Test
+  void largeShapes() {
+    script(
+        "7140|120|k0,k1,k2|k61|61|false|-1||-1||60|z|p68,p69,y|false|133,134,NaN,133",
+        """
+        const o = {};
+        for (let k = 0; k < 120; k++) o['k' + k] = k;
+        function readAll(o) { let s = 0; for (let k = 0; k < 120; k++) s += o['k' + k]; return s; }
+        const out = [readAll(o), Object.keys(o).length, Object.keys(o).slice(0, 3).join()];
+        delete o.k60;
+        out.push(Object.keys(o)[60], o.k61, 'k60' in o);
+        function make(n, tag) { const o = {}; for (let k = 0; k < n; k++) o['p' + k] = k; o[tag] = -1; return o; }
+        const a = make(70, 'x'), b = make(70, 'y'), c = make(50, 'z'), d = make(70, 'x');
+        function pick(o) { return o.p65 + o.p69 + (o.x === undefined ? 0 : o.x); }
+        let t = [];
+        for (let i = 0; i < 300; i++) t = [pick(a), pick(b), pick(c), pick(d)];
+        out.push(a.x, b.x, b.y, c.p60, c.z === -1 ? 60 : 0, Object.keys(c)[50]);
+        out.push(Object.keys(b).slice(68).join(), 'y' in a, t.map(String).join());
+        out.join('|');
+        """);
+    // A frameless function that writes a field of an object with 300 fields needs no frame.
+    each(
+        mode -> {
+          var realm = realm(mode);
+          realm.run(
+              Engine.compile(
+                  """
+                  function Big() { for (let k = 0; k < 300; k++) this['f' + k] = k; }
+                  const big = new Big();
+                  function touch(o) { o.f250 = o.f250 + 1; return o.f10 + o.f299 + o.f250; }
+                  function many() { let r = 0; for (let i = 0; i < 100; i++) r = touch(big); return r; }
+                  for (let i = 0; i < 5; i++) many();
+                  """));
+          long before = Checks.framed(realm);
+          Object result = realm.run(Engine.compile("many()"));
+          assertThat(result).isEqualTo(10d + 299 + 850);
+          // Only the call of many from the script can need a frame.
+          if (mode != ExecutionMode.BASELINE)
+            assertThat(Checks.framed(realm)).isLessThanOrEqualTo(before + 1);
+          return result;
+        });
+  }
+
+  // A site that remembers a property of a prototype sees each later change on the way to it.
+  @Test
+  void prototypeHits() {
+    String classes =
+        """
+        function P() { this.a = 1; }
+        P.prototype.m = function () { return 'm1'; };
+        P.prototype.v = 10;
+        function Q() { P.call(this); this.b = 2; }
+        Q.prototype = Object.create(P.prototype);
+        Q.prototype.n = function () { return 'n1'; };
+        function R() { Q.call(this); }
+        R.prototype = Object.create(Q.prototype);
+        function readP(o) { return o.m() + ':' + o.v; }
+        function read(o) { return o.m() + ':' + o.v + ':' + o.n(); }
+        const p = new P(), q = new Q(), r = new R();
+        // A write to a captured variable makes the call need a frame, so this reads in a frame.
+        let framedCalls = 0;
+        function readF(o) { framedCalls++; return o.m() + ':' + o.v + ':' + o.n(); }
+        const out = [];
+        function warm() { for (let i = 0; i < 300; i++) { readP(p); read(q); read(r); readF(q); readF(r); } }
+        function all() {
+          warm();
+          const framed = readF(q) + readF(r);
+          out.push(readP(p) + '/' + read(q) + '/' + read(r) + (framed === read(q) + read(r) ? '' : '!' + framed));
+        }
+        all();
+        """;
+    script(
+        "m1:10/m1:10:n1/m1:10:n1|m2:10/m2:10:n1/m2:10:n1|m2:10/mq:10:n1/mq:10:n1"
+            + "|m2:g/mq:g:n1/mq:g:n1|m2:g/m2:g:n1/m2:g:n1|m2:g/m2:g:n1/own:g:n1"
+            + "|m2:g/swap:5:sn/own:g:n1|m2:g/swap:5:sn/own:7:n1|A,B,A,B|,late,late",
+        classes
+            + """
+            P.prototype.m = function () { return 'm2'; };
+            all();
+            Q.prototype.m = function () { return 'mq'; };
+            all();
+            Object.defineProperty(P.prototype, 'v', { get() { return 'g'; }, configurable: true });
+            all();
+            delete Q.prototype.m;
+            all();
+            r.m = () => 'own';
+            all();
+            Object.setPrototypeOf(q, { m() { return 'swap'; }, v: 5, n() { return 'sn'; } });
+            all();
+            Object.defineProperty(Q.prototype, 'v', { value: 7, writable: true, configurable: true });
+            all();
+            const A = { k: 'A' }, B = { k: 'B' };
+            function rk(o) { return o.k; }
+            const ka = Object.create(A), kb = Object.create(B);
+            let ks = [];
+            for (let i = 0; i < 300; i++) ks = [rk(ka), rk(kb), rk(Object.create(A)), rk(Object.create(B))];
+            out.push(ks.join());
+            function rz(o) { return o.zz; }
+            const zs = [];
+            for (let i = 0; i < 300; i++) rz(p);
+            zs.push(rz(p));
+            Object.prototype.zz = 'late';
+            zs.push(rz(p), rz({}));
+            delete Object.prototype.zz;
+            out.push(zs.join());
+            out.join('|');
+            """);
+    // An add that a cache knows must still see a setter or a read-only property that a prototype
+    // gains later, and a receiver that stops being extensible.
+    script(
+        "0,1|set:5|1|TypeError|x,y|false|cnt:1",
+        classes
+            + """
+            function setW(o, v) { o.w = v; return o.w; }
+            let w = [];
+            for (let i = 0; i < 300; i++) w = [setW(new P(), 0), setW(new P(), 1)];
+            out.length = 0;
+            out.push(w.join());
+            Object.defineProperty(P.prototype, 'w', { set(v) { this._w = 'set:' + v; }, get() { return this._w; }, configurable: true });
+            out.push(setW(new P(), 5));
+            function setU(o, v) { o.u = v; return o.u; }
+            function strictU(o, v) { 'use strict'; o.u = v; return o.u; }
+            for (let i = 0; i < 300; i++) { setU(new P(), 0); strictU(new P(), 0); }
+            Object.defineProperty(P.prototype, 'u', { value: 1, writable: false });
+            out.push(setU(new P(), 2));
+            try { strictU(new P(), 2); out.push('none'); } catch (e) { out.push(e.name); }
+            function addS(o) { o.s = 'y'; return Object.keys(o).join(); }
+            for (let i = 0; i < 300; i++) addS({ x: 1 });
+            out.push(addS({ x: 1 }).replace('s', 'y'));
+            const shut = Object.preventExtensions({ x: 1 });
+            addS(shut);
+            out.push('s' in shut);
+            let cnt = 0;
+            function addT(o) { o.t = 1; return o.t; }
+            for (let i = 0; i < 300; i++) addT({ x: 1 });
+            Object.defineProperty(Object.prototype, 't', { set(v) { cnt++; }, get() { return 'cnt:' + cnt; }, configurable: true });
+            out.push(addT({ x: 1 }));
+            delete Object.prototype.t;
+            out.join('|');
+            """);
+  }
+
+  // The framed entry asks a site first only for an instruction that has one. A generator that
+  // keeps no register in a JVM local still compiles.
+  @Test
+  void framedSites() {
+    script(
+        "true|99false,2",
+        """
+        function* g() { function h() { yield = 1; } }
+        function* values(o) { var t = this; yield o.x + String(t === undefined); yield Math.max(1, 2); }
+        var r = [];
+        for (var i = 0; i < 100; i++) r = [...values({ x: i })];
+        g().next().done + '|' + r.join();
+        """);
+  }
+
+  // A site with a few shapes keeps them all, so later reads and writes do not miss.
+  @Test
+  void polymorphicSites() {
+    each(
+        mode -> {
+          var realm = realm(mode);
+          realm.run(
+              Engine.compile(
+                  """
+                  const shapes = [{ x: 1 }, { y: 0, x: 2 }, { z: 0, x: 3 }, { w: 0, x: 4 }];
+                  function rx(o) { return o.x; }
+                  function wx(o, v) { o.x = v; }
+                  function run() { let s = 0; for (const o of shapes) { wx(o, o.x); s += rx(o); } return s; }
+                  for (let i = 0; i < 300; i++) run();
+                  """));
+          long misses = realm.diagnostics().get("propertyCacheMisses");
+          Object result =
+              realm.run(Engine.compile("let s = 0; for (let i = 0; i < 50; i++) s += run(); s"));
+          assertThat(result).isEqualTo(500d);
+          assertThat(realm.diagnostics().get("propertyCacheMisses")).isEqualTo(misses);
+          return result;
+        });
+  }
+
+  // Reads and writes through prototypes and many shapes stop at the same step, with the same
+  // stack, in every mode, in code with and without a frame.
+  @Test
+  void propertySiteStops() {
+    String work =
+        """
+        function P(i) { this.a = i; }
+        P.prototype.m = function () { return this.a; };
+        function Q(i) { P.call(this, i); this['b' + (i % 3)] = 1; }
+        Q.prototype = Object.create(P.prototype);
+        let captured = 0;
+        function framedUse(o) { captured++; o.c = o.m() + 1; return o.c; }
+        function use(o) { o.c = o.m() + 1; return o.c; }
+        function work() {
+          let r = 0;
+          for (let i = 0; ; i++) {
+            const o = i % 2 ? new Q(i) : new P(i);
+            r = r + use(o) + framedUse(o);
+            mark(i, r);
+          }
+        }
+        for (let i = 0; i < 300; i++) { use(new Q(i)); use(new P(i)); framedUse(new Q(i)); }
+        """;
+    for (int budget = 100_000; budget < 100_060; budget++) {
+      int limit = budget;
+      each(
+          mode -> {
+            var marks = new ArrayList<Object>();
+            var realm = Realm.builder().budget(limit, 5).execution(mode).captureStack().build();
+            realm.function("mark", (context, args) -> marks.add(args.get(0) + ":" + args.get(1)));
+            realm.run(Engine.compile(work, "stops.js"));
+            assertThatThrownBy(() -> realm.run(Engine.compile("work()")))
+                .isInstanceOfSatisfying(
+                    JsException.class,
+                    e -> {
+                      assertThat(e.kind().jsName()).isEqualTo("Cancelled");
+                      marks.add(e.frames());
+                    });
+            return marks;
+          });
+    }
+  }
 }

@@ -1,6 +1,8 @@
 package ie.gaus.rocksteady.internal.objects;
 
 import java.lang.ref.WeakReference;
+import java.util.Arrays;
+import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -9,35 +11,51 @@ import java.util.concurrent.ConcurrentHashMap;
  * remember a slot for a shape. Shapes hold nothing but strings, so one tree serves all realms.
  */
 public final class Shape {
-  public static final Shape ROOT = new Shape(new String[0]);
+  public static final Shape ROOT = new Shape(new Keys(new String[4], 0), 0);
 
-  final String[] keys;
+  // A shape and the first child that adds a key share one key array, and the child only adds a
+  // key at the end. A chain of n adds thus keeps n keys, not n * n / 2.
+  final Keys table;
+  // The first keys of the table that belong to this shape.
+  final int count;
   // Children are weak, so shapes no live object or cache uses can be collected.
   private final ConcurrentHashMap<String, WeakReference<Shape>> transitions =
       new ConcurrentHashMap<>(4);
 
-  private Shape(String[] keys) {
-    this.keys = keys;
+  private Shape(Keys table, int count) {
+    this.table = table;
+    this.count = count;
   }
 
   public int size() {
-    return keys.length;
+    return count;
+  }
+
+  /** The key in a slot of this shape. */
+  public String key(int slot) {
+    return table.keys[slot];
+  }
+
+  /** The keys in slot order. */
+  public List<String> keys() {
+    return Arrays.asList(table.keys).subList(0, count);
   }
 
   public int index(Object key) {
-    String[] k = keys;
-    for (int i = 0; i < k.length; i++) if (k[i] == key) return i;
+    if (count > CachePolicy.LINEAR_KEYS) return table.find(key, count);
+    String[] k = table.keys;
+    for (int i = 0; i < count; i++) if (k[i] == key) return i;
     if (!(key instanceof String)) return -1;
-    for (int i = 0; i < k.length; i++) if (k[i].equals(key)) return i;
+    for (int i = 0; i < count; i++) if (k[i].equals(key)) return i;
     return -1;
   }
 
   /** The shape after adding a key this shape lacks, or null if the object should stop sharing. */
   Shape with(String key) {
-    if (keys.length >= CachePolicy.SHAPE_KEYS || JsObject.index(key) >= 0) return null;
     var ref = transitions.get(key);
     Shape next = ref == null ? null : ref.get();
     if (next != null) return next;
+    if (count >= CachePolicy.SHAPE_KEYS || JsObject.index(key) >= 0) return null;
     synchronized (this) {
       ref = transitions.get(key);
       next = ref == null ? null : ref.get();
@@ -46,16 +64,14 @@ public final class Shape {
         transitions.values().removeIf(r -> r.get() == null);
         if (transitions.size() >= CachePolicy.SHAPE_TRANSITIONS) return null;
       }
-      String[] grown = java.util.Arrays.copyOf(keys, keys.length + 1);
-      grown[keys.length] = key;
-      next = new Shape(grown);
+      next = new Shape(table.extend(count, key), count + 1);
       transitions.put(key, new WeakReference<>(next));
       return next;
     }
   }
 
   /** The shape with these keys in this order, or null if they cannot share one. */
-  public static Shape of(java.util.List<String> keys) {
+  public static Shape of(List<String> keys) {
     Shape shape = ROOT;
     for (String key : keys) {
       if (shape.index(key) >= 0) return null;
@@ -63,5 +79,77 @@ public final class Shape {
       if (shape == null) return null;
     }
     return shape;
+  }
+
+  /**
+   * Keys that shapes share. Only the shape whose count is the size adds a key, and the keys below
+   * the size do not change, so a shape can read its keys without a lock. A larger array or index is
+   * complete before it is published.
+   */
+  static final class Keys {
+    volatile String[] keys;
+    // Position + 1 of each key, by hash, once there are more keys than a linear scan suits.
+    private volatile int[] index;
+    private int size;
+
+    Keys(String[] keys, int size) {
+      this.keys = keys;
+      this.size = size;
+      if (size > CachePolicy.LINEAR_KEYS) index = indexOf(keys, size);
+    }
+
+    int find(Object key, int count) {
+      if (!(key instanceof String name)) return -1;
+      int[] at = index;
+      String[] k = keys;
+      int mask = at.length - 1;
+      for (int h = spread(name.hashCode()) & mask; ; h = (h + 1) & mask) {
+        int p = at[h] - 1;
+        if (p < 0) return -1;
+        // A position at or past the count is a key that a later shape added.
+        if (p < count && (k[p] == name || name.equals(k[p]))) return p;
+      }
+    }
+
+    // The table for a shape with count keys and then the key. The same table if the shape is the
+    // last to add a key, or if the next key is already this key.
+    synchronized Keys extend(int count, String key) {
+      if (count < size) {
+        if (key.equals(keys[count])) return this;
+        return new Keys(Arrays.copyOf(keys, Math.max(4, count * 2 + 2)), count).extend(count, key);
+      }
+      String[] k = keys;
+      if (size == k.length) k = Arrays.copyOf(k, size * 2);
+      k[size] = key;
+      int[] at = index;
+      if (at != null && (size + 1) * 2 > at.length) at = null;
+      if (at == null && size + 1 > CachePolicy.LINEAR_KEYS) {
+        // Build it complete before it is published. The new key is in it.
+        keys = k;
+        index = indexOf(k, size + 1);
+      } else if (at != null) {
+        insert(at, key, size);
+        keys = k;
+      } else keys = k;
+      size++;
+      return this;
+    }
+
+    private static int[] indexOf(String[] keys, int size) {
+      int[] at = new int[Integer.highestOneBit(Math.max(4, size) * 4 - 1)];
+      for (int i = 0; i < size; i++) insert(at, keys[i], i);
+      return at;
+    }
+
+    private static void insert(int[] at, String key, int position) {
+      int mask = at.length - 1;
+      int h = spread(key.hashCode()) & mask;
+      while (at[h] != 0) h = (h + 1) & mask;
+      at[h] = position + 1;
+    }
+
+    private static int spread(int h) {
+      return h ^ (h >>> 16);
+    }
   }
 }

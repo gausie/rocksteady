@@ -16,6 +16,7 @@ import ie.gaus.rocksteady.internal.objects.PropertyAccessor;
 import ie.gaus.rocksteady.internal.objects.PropertyAttributes;
 import ie.gaus.rocksteady.internal.objects.PropertyDescriptors;
 import ie.gaus.rocksteady.internal.objects.PropertyDescriptors.Description;
+import ie.gaus.rocksteady.internal.objects.ShapedMap;
 import ie.gaus.rocksteady.internal.objects.Symbol;
 import ie.gaus.rocksteady.internal.regexp.RegExp;
 import ie.gaus.rocksteady.internal.runtime.Errors.ErrorConstructor;
@@ -267,7 +268,7 @@ public final class ObjectBuiltins {
             1,
             (self, args) ->
                 arg(args, 0) == null || arg(args, 0) == UNDEFINED
-                    ? new JsObject(realm, realm.objectPrototype)
+                    ? new JsObject(realm, realm.objectPrototype, new ShapedMap())
                     : realm.box(args[0]));
     realm.bind("Object", realm.objectConstructor);
     moreObjects(realm);
@@ -416,7 +417,11 @@ public final class ObjectBuiltins {
         2,
         (s, a) -> {
           Object proto = arg(a, 0);
-          JsObject obj = new JsObject(realm, proto == null ? null : realm.requireObject(proto));
+          // Shaped, as an object from a literal, so that property sites cache its keys. A
+          // prototype made this way is shaped too.
+          JsObject obj =
+              new JsObject(
+                  realm, proto == null ? null : realm.requireObject(proto), new ShapedMap());
           if (arg(a, 1) != UNDEFINED) defineMany(realm, obj, a[1]);
           return obj;
         });

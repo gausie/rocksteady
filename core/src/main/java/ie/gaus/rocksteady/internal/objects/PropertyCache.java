@@ -16,8 +16,9 @@ import ie.gaus.rocksteady.internal.runtime.Values;
 import java.lang.invoke.*;
 import java.util.*;
 
-// Plain objects keep their own properties in shaped slots. A site remembers the slot of its
-// key for the last shape it saw. The per-site cache retains no object, property value or realm.
+// Plain objects keep their own properties in shaped slots. A site remembers, for a few receiver
+// shapes, where its key is: an own slot, or a slot of a prototype that the shapes on the way
+// prove. The per-site cache retains no object, property value or realm.
 public final class PropertyCache {
   public static final class Layout {
     private final List<String> keys;
@@ -140,9 +141,93 @@ public final class PropertyCache {
     }
   }
 
-  // Generated classes, and so their sites, are shared by code with the same instructions but
-  // different property names, so a hit names its key.
-  private record Hit(Shape shape, String key, int slot) {}
+  // What a site knows for one receiver shape. A shape fixes the own keys of an object, so shapes
+  // alone prove where a key is along the prototypes, whatever the objects are. An entry holds
+  // shapes and strings only. Baseline classes are shared by code with different property names,
+  // so an entry names its key.
+  private static final class Entry {
+    final Shape shape;
+    final String key;
+    // The slot in the holder, or -1 if no object on the way has the key.
+    final int slot;
+    // The shapes of the prototypes after the receiver, up to the holder or to the end of the
+    // chain. Null if the receiver has the key.
+    final Shape[] chain;
+    // The shape after an add, or null for a write to an existing slot.
+    final Shape next;
+    final Entry rest;
+
+    Entry(Shape shape, String key, int slot, Shape[] chain, Shape next, Entry rest) {
+      this.shape = shape;
+      this.key = key;
+      this.slot = slot;
+      this.chain = chain;
+      this.next = next;
+      this.rest = rest;
+    }
+
+    // The object that holds the key, or the last object if none has it. Null if a shape on the
+    // way is different.
+    JsObject holder(JsObject obj) {
+      JsObject p = obj;
+      for (Shape s : chain) {
+        p = p.prototype;
+        if (p == null || !(p.properties instanceof ShapedMap m) || m.shape != s) return null;
+      }
+      return slot < 0 && p.prototype != null ? null : p;
+    }
+
+    // The value this entry finds, or MISS. Accessors and binding cells need the general path.
+    Object read(JsObject obj, ShapedMap map) {
+      if (chain != null) {
+        JsObject holder = holder(obj);
+        if (holder == null) return MISS;
+        if (slot < 0) return Engine.UNDEFINED;
+        map = (ShapedMap) holder.properties;
+      }
+      Object value = map.slots[slot];
+      return value instanceof PropertyAccessor || value instanceof BindingCell ? MISS : value;
+    }
+
+    // True if this write entry applies to the object now. An add can shadow a data property of a
+    // prototype that permits writes. Attributes are not in the shape, so they are read again.
+    boolean writes(JsObject obj, ShapedMap map) {
+      if (next == null) return plain(map.slots[slot]);
+      if (!obj.extensible) return false;
+      JsObject holder = holder(obj);
+      if (holder == null) return false;
+      return slot < 0 || writable(holder, ((ShapedMap) holder.properties).slots[slot], key);
+    }
+
+    void apply(ShapedMap map, Object value) {
+      if (next == null) map.setSlot(slot, value);
+      else map.append(next, value);
+    }
+
+    boolean names(String other) {
+      return key == other || key.equals(other);
+    }
+
+    // This entry in front of the others, without an older entry for the same shape and key.
+    Entry before(Entry others) {
+      Entry[] kept = new Entry[CachePolicy.SITE_ENTRIES - 1];
+      int n = 0;
+      for (Entry e = others; e != null && n < kept.length; e = e.rest)
+        if (e.shape != shape || !e.names(key)) kept[n++] = e;
+      Entry list = null;
+      while (n > 0) {
+        Entry e = kept[--n];
+        list = new Entry(e.shape, e.key, e.slot, e.chain, e.next, list);
+      }
+      return new Entry(shape, key, slot, chain, next, list);
+    }
+  }
+
+  private static final Object MISS = new Object();
+
+  private static boolean writable(JsObject holder, Object value, String key) {
+    return plain(value) && (holder.flags == null || holder.attributes(key).writable());
+  }
 
   /** An object from a literal. Its own properties are shaped from the start. */
   public static final class Literal extends JsObject {
@@ -222,29 +307,80 @@ public final class PropertyCache {
   // An assignment to an existing own data property that every attribute allows, or one that adds
   // a property to an ordinary object.
   private static final class WriteSite {
-    private volatile Hit last;
+    private Entry entries;
 
     // The assignment write makes without opPUT, on values in JVM locals. False if it did nothing.
+    // This part is small so that C2 inlines it into each site.
     boolean assign(
+        RuntimeRealm realm, Activation f, Object receiver, String key, Object value, int pc) {
+      Entry e = cached(receiver, key);
+      if (e == null || !realm.payAt(f, pc)) return assignSlow(realm, f, receiver, key, value, pc);
+      realm.cacheHits++;
+      e.apply((ShapedMap) ((JsObject) receiver).properties, value);
+      return true;
+    }
+
+    // The entry for the receiver that applies now, or null.
+    private Entry cached(Object receiver, String key) {
+      if (receiver instanceof JsObject obj
+          && obj.properties instanceof ShapedMap map
+          && obj.flags == null) {
+        Shape shape = map.shape;
+        for (Entry e = entries; e != null; e = e.rest)
+          if (e.shape == shape && e.names(key)) return e.writes(obj, map) ? e : null;
+      }
+      return null;
+    }
+
+    private boolean assignSlow(
         RuntimeRealm realm, Activation f, Object receiver, String key, Object value, int pc) {
       ShapedMap map = shaped(receiver);
       if (map == null)
         return receiver instanceof RegExp rx && lastIndex(realm, f, rx, key, value, pc);
-      if (((JsObject) receiver).flags != null) return false;
-      Shape shape = map.shape;
-      Hit hit = last;
-      boolean known = hit != null && hit.shape == shape && hit.key.equals(key);
-      int slot = known ? hit.slot : shape.index(key);
-      if (!known) {
-        last = new Hit(shape, key, slot);
-        realm.cacheMisses++;
+      JsObject obj = (JsObject) receiver;
+      if (obj.flags != null) return false;
+      Entry e = learn(realm, obj, map, key);
+      if (e != null) {
+        if (!realm.payAt(f, pc)) return false;
+        e.apply(map, value);
+        return true;
       }
-      if (slot < 0) return add(realm, f, (JsObject) receiver, map, key, value, pc, known);
-      if (!plain(map.slots[slot])) return false;
-      if (known) realm.cacheHits++;
-      if (!realm.payAt(f, pc)) return false;
-      map.setSlot(slot, value);
-      return true;
+      if (map.shape.index(key) >= 0) return false;
+      return add(realm, f, obj, map, key, value, pc, false);
+    }
+
+    // An entry for a write to an own data property, or for an add: each prototype on the way is
+    // shaped, and none has the key or the first that has it has data that permits writes. Null
+    // if the write needs a closer look.
+    private Entry learn(RuntimeRealm realm, JsObject obj, ShapedMap map, String key) {
+      Shape shape = map.shape;
+      int slot = shape.index(key);
+      if (slot >= 0)
+        return plain(map.slots[slot]) ? remember(realm, shape, key, slot, null, null) : null;
+      if (!obj.extensible) return null;
+      Shape[] chain = new Shape[CachePolicy.PROTOTYPE_HOPS];
+      int hops = 0;
+      for (JsObject p = obj.prototype; p != null; p = p.prototype) {
+        if (hops == chain.length || !(p.properties instanceof ShapedMap m) || m.shape == null)
+          return null;
+        chain[hops++] = m.shape;
+        slot = m.shape.index(key);
+        if (slot >= 0) {
+          if (!writable(p, m.slots[slot], key)) return null;
+          break;
+        }
+      }
+      Shape next = shape.with(key);
+      if (next == null) return null;
+      return remember(realm, shape, key, slot, Arrays.copyOf(chain, hops), next);
+    }
+
+    private Entry remember(
+        RuntimeRealm realm, Shape shape, String key, int slot, Shape[] chain, Shape next) {
+      realm.cacheMisses++;
+      Entry e = new Entry(shape, key, slot, chain, next, null).before(entries);
+      entries = e;
+      return e;
     }
 
     // A regular expression keeps lastIndex as an own data property, which code that matches
@@ -332,24 +468,17 @@ public final class PropertyCache {
       var i = f.code.instructions().get(f.pc);
       if (i.dest() == 0 && i.data() instanceof String key) {
         Object receiver = f.regs[i.left()];
-        ShapedMap map = shaped(receiver);
-        if (map != null && ((JsObject) receiver).flags == null) {
-          Shape shape = map.shape;
-          Hit hit = last;
-          int slot;
-          if (hit != null && hit.shape == shape && hit.key.equals(key)) {
-            slot = hit.slot;
-            realm.cacheHits++;
-          } else {
-            slot = shape.index(key);
-            last = new Hit(shape, key, slot);
-            realm.cacheMisses++;
-          }
-          if (slot >= 0 && plain(map.slots[slot])) {
-            realm.next(f);
-            map.setSlot(slot, f.regs[i.right()]);
-            return;
-          }
+        Entry e = cached(receiver, key);
+        if (e != null) realm.cacheHits++;
+        else {
+          ShapedMap map = shaped(receiver);
+          if (map != null && ((JsObject) receiver).flags == null)
+            e = learn(realm, (JsObject) receiver, map, key);
+        }
+        if (e != null) {
+          realm.next(f);
+          e.apply((ShapedMap) ((JsObject) receiver).properties, f.regs[i.right()]);
+          return;
         }
       }
       realm.opPUT(f);
@@ -367,7 +496,7 @@ public final class PropertyCache {
   }
 
   private static final class ReadSite {
-    private volatile Hit last;
+    private Entry entries;
 
     // The reads below are the ones read answers without opPROPERTY, on values in JVM locals.
     // They take the same step at the same pc, or answer DECLINED having done nothing.
@@ -434,34 +563,48 @@ public final class PropertyCache {
       return receiver == null ? "null" : receiver.getClass().getSimpleName();
     }
 
+    // A read the entries answer. This part is small so that C2 inlines it into each site.
     Object named(RuntimeRealm realm, Activation f, Object receiver, String key, int pc) {
+      Object value = cached(receiver, key);
+      if (value == MISS) return namedSlow(realm, f, receiver, key, pc);
+      if (!realm.payAt(f, pc)) return RuntimeRealm.DECLINED;
+      realm.cacheHits++;
+      return value;
+    }
+
+    // The value an entry gives for the receiver, or MISS.
+    private Object cached(Object receiver, String key) {
+      if (receiver instanceof JsObject obj && obj.properties instanceof ShapedMap map) {
+        Shape shape = map.shape;
+        for (Entry e = entries; e != null; e = e.rest)
+          if (e.shape == shape && e.names(key)) return e.read(obj, map);
+      }
+      return MISS;
+    }
+
+    private Object namedSlow(
+        RuntimeRealm realm, Activation f, Object receiver, String key, int pc) {
+      Object value = resolve(realm, receiver, key);
+      if (value == RuntimeRealm.DECLINED || !realm.payAt(f, pc)) return RuntimeRealm.DECLINED;
+      return value;
+    }
+
+    // What opPROPERTY finds, or DECLINED if finding it could run anything. Takes no step. A
+    // shaped receiver gets an entry if every object on the way to the holder is shaped.
+    private Object resolve(RuntimeRealm realm, Object receiver, String key) {
       if (receiver instanceof JsObject obj && obj.array && obj.getClass() == JsObject.class) {
         Object item = obj.properties.get(key);
-        if (item != null && plain(item)) {
-          if (!realm.payAt(f, pc)) return RuntimeRealm.DECLINED;
-          return item;
-        }
+        if (item != null && plain(item)) return item;
       }
-      if (receiver instanceof String text && "length".equals(key)) {
-        if (!realm.payAt(f, pc)) return RuntimeRealm.DECLINED;
+      if (receiver instanceof String text && "length".equals(key))
         return Values.boxedNumber(text.length());
-      }
       ShapedMap map = shaped(receiver);
-      boolean known = false;
       if (map != null) {
-        Shape shape = map.shape;
-        Hit hit = last;
-        known = hit != null && hit.shape == shape && hit.key.equals(key);
-        int slot = known ? hit.slot : shape.index(key);
-        if (!known) {
-          last = new Hit(shape, key, slot);
-          realm.cacheMisses++;
-        }
+        int slot = map.shape.index(key);
         if (slot >= 0) {
           Object value = map.slots[slot];
           if (!plain(value)) return RuntimeRealm.DECLINED;
-          if (known) realm.cacheHits++;
-          if (!realm.payAt(f, pc)) return RuntimeRealm.DECLINED;
+          remember(realm, map.shape, key, slot, null);
           return value;
         }
       }
@@ -486,25 +629,38 @@ public final class PropertyCache {
       else if (receiver instanceof ArgumentsObject arguments) {
         // Only its own data properties. A mapped index is a cell, which plain refuses.
         Object item = arguments.properties.get(key);
-        if (item == null || !plain(item) || !realm.payAt(f, pc)) return RuntimeRealm.DECLINED;
-        return item;
+        return item == null || !plain(item) ? RuntimeRealm.DECLINED : item;
       } else return RuntimeRealm.DECLINED;
       // Not an own slot: what opPROPERTY finds along the prototypes of an ordinary object,
-      // unless finding it could run anything.
+      // unless finding it could run anything. The shaped receiver does not have the key, so the
+      // walk starts at its prototype.
+      Shape[] chain = map != null ? new Shape[CachePolicy.PROTOTYPE_HOPS] : null;
+      int hops = 0, slot = -1;
       Object found = Engine.UNDEFINED;
-      for (JsObject current = obj; current != null; current = current.prototype) {
+      for (JsObject current = map != null ? obj.prototype : obj;
+          current != null;
+          current = current.prototype) {
         if (current instanceof ModuleNamespace
             || current instanceof TypedArray
             || current instanceof JsProxy) return RuntimeRealm.DECLINED;
+        if (chain != null)
+          if (hops < chain.length && current.properties instanceof ShapedMap m && m.shape != null)
+            chain[hops++] = m.shape;
+          else chain = null;
         Object value = current.properties.get(key);
         if (value == null && !current.properties.containsKey(key)) continue;
         if (!plain(value)) return RuntimeRealm.DECLINED;
         found = value;
+        if (chain != null) slot = chain[hops - 1].index(key);
         break;
       }
-      if (known) realm.cacheHits++;
-      if (!realm.payAt(f, pc)) return RuntimeRealm.DECLINED;
+      if (chain != null) remember(realm, map.shape, key, slot, Arrays.copyOf(chain, hops));
       return found;
+    }
+
+    private void remember(RuntimeRealm realm, Shape shape, String key, int slot, Shape[] chain) {
+      realm.cacheMisses++;
+      entries = new Entry(shape, key, slot, chain, null, null).before(entries);
     }
 
     void read(RuntimeRealm realm, Frame f) {
@@ -555,25 +711,13 @@ public final class PropertyCache {
         return;
       }
       if (i.data() instanceof String key && i.right() == 0) {
-        ShapedMap map = shaped(receiver);
-        if (map != null) {
-          Shape shape = map.shape;
-          Hit hit = last;
-          int slot;
-          if (hit != null && hit.shape == shape && hit.key.equals(key)) {
-            slot = hit.slot;
-            realm.cacheHits++;
-          } else {
-            slot = shape.index(key);
-            last = new Hit(shape, key, slot);
-            realm.cacheMisses++;
-          }
-          Object value;
-          if (slot >= 0 && plain(value = map.slots[slot])) {
-            realm.next(f);
-            f.regs[i.dest()] = value;
-            return;
-          }
+        Object value = cached(receiver, key);
+        if (value != MISS) realm.cacheHits++;
+        else value = resolve(realm, receiver, key);
+        if (value != RuntimeRealm.DECLINED) {
+          realm.next(f);
+          f.regs[i.dest()] = value;
+          return;
         }
       }
       realm.opPROPERTY(f);

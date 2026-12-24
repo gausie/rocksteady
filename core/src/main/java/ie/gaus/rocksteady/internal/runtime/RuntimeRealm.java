@@ -65,7 +65,6 @@ import ie.gaus.rocksteady.internal.modules.ModuleNamespace;
 import ie.gaus.rocksteady.internal.objects.ArgumentsObject;
 import ie.gaus.rocksteady.internal.objects.ArrayMap;
 import ie.gaus.rocksteady.internal.objects.CachePolicy;
-import ie.gaus.rocksteady.internal.objects.IndexWatch;
 import ie.gaus.rocksteady.internal.objects.JsObject;
 import ie.gaus.rocksteady.internal.objects.PropertyAccessor;
 import ie.gaus.rocksteady.internal.objects.PropertyAttributes;
@@ -289,7 +288,8 @@ public final class RuntimeRealm {
     }
   }
 
-  public final JsObject objectPrototype = new JsObject(this, null, new IndexWatch());
+  // Shaped, so that a property site can prove with shapes alone that it lacks a key.
+  public final JsObject objectPrototype = new JsObject(this, null, new ShapedMap());
   private JsObject iteratorPrototype;
 
   public JsObject iterators() {
@@ -940,7 +940,7 @@ public final class RuntimeRealm {
             && arrayPrototype.prototype == objectPrototype
             && objectPrototype.prototype == null
             && !((ArrayMap) arrayPrototype.properties).indexed()
-            && !((IndexWatch) objectPrototype.properties).indexed()
+            && !((ShapedMap) objectPrototype.properties).indexed()
         ? elements
         : null;
   }
@@ -3098,6 +3098,25 @@ public final class RuntimeRealm {
     BindingCell cell;
     long epoch;
     int misses;
+  }
+
+  // A name that cachedGet already caches for this scope, as the framed entry reads it first:
+  // the step at pc, or DECLINED without a step for cachedGet to do the whole thing.
+  public Object framedGet(Frame f, int site, int pc) {
+    Object[] cache = f.callee == null ? null : f.callee.names;
+    if (cache != null
+        && cache[site] instanceof NameHit hit
+        && hit.env == f.env
+        && hit.epoch == bindingEpoch) {
+      Object value = hit.cell.value;
+      if (value != EMPTY && !(value instanceof LazyBinding)) {
+        hit.misses = 0;
+        f.pc = pc;
+        pay();
+        return value;
+      }
+    }
+    return DECLINED;
   }
 
   // GET from optimized code. A closure caches the binding each site found, so later calls

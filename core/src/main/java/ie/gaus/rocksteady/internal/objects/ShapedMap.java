@@ -5,7 +5,8 @@ import java.util.*;
 /**
  * Own properties of an ordinary object: values in slots, keys in a shared {@link Shape}. A key the
  * shape cannot hold, or any removal, moves the properties to an ordinary hash table for good.
- * Iteration follows insertion order either way.
+ * Iteration follows insertion order either way. Only a plain {@link JsObject} or a literal holds
+ * this map, so the property caches need no test of the class of an object that has one.
  */
 public final class ShapedMap extends AbstractMap<Object, Object> {
   // Null once the properties live in the table instead.
@@ -14,6 +15,9 @@ public final class ShapedMap extends AbstractMap<Object, Object> {
   // Literals start with their compiled values. Copy them before the first write.
   private boolean shared;
   private LinkedHashMap<Object, Object> table;
+  // True for good once an index key was added. A hole in an array reads through a prototype, so
+  // the array fast paths need to know that no prototype has an index.
+  private boolean indexed;
 
   public ShapedMap() {
     shape = Shape.ROOT;
@@ -28,9 +32,17 @@ public final class ShapedMap extends AbstractMap<Object, Object> {
 
   private static final Object[] EMPTY = new Object[0];
 
+  public boolean indexed() {
+    return indexed;
+  }
+
+  private void watch(Object key) {
+    if (!indexed && JsObject.index(key) >= 0) indexed = true;
+  }
+
   /** The keys in insertion order, or null once the properties live in a table. */
-  public String[] shapedKeys() {
-    return shape == null ? null : shape.keys;
+  public List<String> shapedKeys() {
+    return shape == null ? null : shape.keys();
   }
 
   public Shape shape() {
@@ -54,9 +66,9 @@ public final class ShapedMap extends AbstractMap<Object, Object> {
 
   private LinkedHashMap<Object, Object> table() {
     if (table == null) {
-      var keys = shape.keys;
-      table = LinkedHashMap.newLinkedHashMap(Math.max(8, keys.length * 2));
-      for (int i = 0; i < keys.length; i++) table.put(keys[i], slots[i]);
+      int size = shape.count;
+      table = LinkedHashMap.newLinkedHashMap(Math.max(8, size * 2));
+      for (int i = 0; i < size; i++) table.put(shape.key(i), slots[i]);
       shape = null;
       slots = null;
     }
@@ -65,7 +77,7 @@ public final class ShapedMap extends AbstractMap<Object, Object> {
 
   @Override
   public int size() {
-    return table != null ? table.size() : shape.keys.length;
+    return table != null ? table.size() : shape.count;
   }
 
   @Override
@@ -82,7 +94,10 @@ public final class ShapedMap extends AbstractMap<Object, Object> {
 
   @Override
   public Object put(Object key, Object value) {
-    if (table != null) return table.put(key, value);
+    if (table != null) {
+      watch(key);
+      return table.put(key, value);
+    }
     int i = shape.index(key);
     if (i >= 0) {
       if (shared) unshare();
@@ -91,8 +106,11 @@ public final class ShapedMap extends AbstractMap<Object, Object> {
       return old;
     }
     Shape next = key instanceof String name ? shape.with(name) : null;
-    if (next == null) return table().put(key, value);
-    int size = shape.keys.length;
+    if (next == null) {
+      watch(key);
+      return table().put(key, value);
+    }
+    int size = shape.count;
     if (shared || size == slots.length) {
       slots = Arrays.copyOf(slots, Math.max(4, size * 2));
       shared = false;
@@ -100,6 +118,17 @@ public final class ShapedMap extends AbstractMap<Object, Object> {
     slots[size] = value;
     shape = next;
     return null;
+  }
+
+  // An add that a cache proved: the next shape is this shape and the key.
+  void append(Shape next, Object value) {
+    int size = shape.count;
+    if (shared || size == slots.length) {
+      slots = Arrays.copyOf(slots, Math.max(4, size * 2));
+      shared = false;
+    }
+    slots[size] = value;
+    shape = next;
   }
 
   @Override
@@ -129,20 +158,20 @@ public final class ShapedMap extends AbstractMap<Object, Object> {
       public Iterator<Entry<Object, Object>> iterator() {
         if (table != null) return table.entrySet().iterator();
         // The shape cannot change underneath: a new key makes a new shape.
-        String[] keys = shape.keys;
+        Shape keys = shape;
         return new Iterator<>() {
           int next;
           String last;
 
           @Override
           public boolean hasNext() {
-            return next < keys.length;
+            return next < keys.count;
           }
 
           @Override
           public Entry<Object, Object> next() {
-            if (next >= keys.length) throw new NoSuchElementException();
-            String key = keys[next++];
+            if (next >= keys.count) throw new NoSuchElementException();
+            String key = keys.key(next++);
             last = key;
             return new Entry<>() {
               @Override

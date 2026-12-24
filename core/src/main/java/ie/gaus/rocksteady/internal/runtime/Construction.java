@@ -24,7 +24,9 @@ public final class Construction {
   /// @return the receiver to give to the frameless entry
   public static Object begin(Object fn, RuntimeRealm realm) {
     Closure c = (Closure) fn;
-    Object proto = realm.read(c, "prototype");
+    // An own prototype object is what the general read finds, and it costs one lookup.
+    Object proto = c.properties.get("prototype");
+    if (!(proto instanceof JsObject)) proto = realm.read(c, "prototype");
     return new Construction(
         new JsObject(
             realm, proto instanceof JsObject o ? o : realm.objectPrototype, new ShapedMap()),

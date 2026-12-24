@@ -37,6 +37,9 @@ final class OptimizingCompiler {
   private TypeFlow flow;
   private FramelessPlan frameless;
   private StoragePlan plan;
+  // Whether the framed entry tries the property sites before its helpers. They make the method
+  // larger, so a body that is too large with them goes without them.
+  private boolean framedSites = CACHES;
 
   OptimizingCompiler(Code code, long params, BitSet sites) {
     this.code = code;
@@ -177,7 +180,7 @@ final class OptimizingCompiler {
   // so a hit cannot capture another script's globals. The body's part is a digest that its
   // CompiledBody keeps, so each build hashes only what it speculates on.
   private String key() {
-    return "optimized/21/"
+    return "optimized/22/"
         + TierPolicy.CODE_KEY
         + "/"
         + CACHES
@@ -277,7 +280,14 @@ final class OptimizingCompiler {
         HandoverStats.count("body without typed entry: " + CompiledBody.describe(code));
       return true;
     }
-    if (method.equals(ENTRY_NAME) || !frameless.reducible()) return false;
+    if (method.equals(ENTRY_NAME)) {
+      if (!framedSites) return false;
+      framedSites = false;
+      if (HandoverStats.ON)
+        HandoverStats.count("body without framed property sites: " + CompiledBody.describe(code));
+      return true;
+    }
+    if (!frameless.reducible()) return false;
     frameless = new FramelessPlan(body, flow, true);
     plan = new StoragePlan(body, flow, frameless);
     if (HandoverStats.ON)
@@ -288,7 +298,7 @@ final class OptimizingCompiler {
   private byte[] build() {
     byte[] bytes;
     try {
-      var framed = new FramedEmitter(body, flow, plan, frameless);
+      var framed = new FramedEmitter(body, flow, plan, frameless, framedSites);
       bytes =
           ClassFile.of()
               .build(

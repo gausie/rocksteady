@@ -19,10 +19,13 @@ import java.util.*;
  */
 final class FramedEmitter extends OpEmitter {
   private final int tempL, tempX;
+  private final boolean sites;
   private Label redispatch;
 
-  FramedEmitter(Body body, TypeFlow flow, StoragePlan plan, FramelessPlan frameless) {
+  FramedEmitter(
+      Body body, TypeFlow flow, StoragePlan plan, FramelessPlan frameless, boolean sites) {
     super(body, flow, plan, frameless);
+    this.sites = sites;
     storage = plan.storage;
     slot = plan.slot;
     tempD = plan.tempD;
@@ -317,9 +320,60 @@ final class FramedEmitter extends OpEmitter {
     out.aload(2).loadConstant(d).aload(tempO).aastore().goto_(done);
   }
 
+  // A read, an assignment, a name or the receiver that a site answers needs no spill and no
+  // position in the frame: the site takes the step at pc itself. Only DECLINED takes the general
+  // path.
+  private void siteFirst(int pc) {
+    var i = body.ops.get(pc);
+    int[] st = flow.state(pc);
+    if (!sites || flow.regions.dynamic(pc)) return;
+    boolean keyed = i.data() instanceof String || i.data() instanceof Integer;
+    if (i.op() == Op.PUT && i.dest() == 0 && keyed) {
+      Label general = out.newLabel();
+      out.aload(0).aload(1);
+      writeSite(pc);
+      out.ifeq(general).goto_(labels[pc + 1]);
+      out.labelBinding(general);
+      return;
+    }
+    boolean value =
+        switch (i.op()) {
+          case PROPERTY -> i.right() == 0 && keyed;
+          // An arrow function's receiver is the one it closed over.
+          case THIS -> !body.code.arrow();
+          case GET -> true;
+          default -> false;
+        };
+    // A result that is not a speculated number goes to the frame, as the helper leaves it.
+    if (!value || !flow.speculated(pc, st) && storage[i.dest()] != 0) return;
+    switch (i.op()) {
+      case PROPERTY -> {
+        out.aload(0).aload(1);
+        readSite(pc);
+      }
+      case GET -> {
+        out.aload(0).aload(1).loadConstant(plan.nameSites[pc]).loadConstant(pc);
+        FRAMED_GET.emit(out);
+      }
+      case THIS -> {
+        out.aload(0).aload(1).aload(1).getfield(FRAME, "receiver", CD_Object);
+        out.loadConstant(i.data() == Boolean.TRUE ? 1 : 0).loadConstant(pc);
+        FRAMELESS_THIS.emit(out);
+      }
+      default -> throw new AssertionError(i.op());
+    }
+    Label declined = out.newLabel();
+    out.dup().getstatic(REALM, "DECLINED", CD_Object).if_acmpeq(declined);
+    if (flow.speculated(pc, st)) speculatedResult(pc);
+    else storeObject(i.dest());
+    out.goto_(labels[pc + 1]);
+    out.labelBinding(declined).pop();
+  }
+
   private void helper(int pc) {
     var i = body.ops.get(pc);
     int[] st = flow.state(pc);
+    siteFirst(pc);
     Label done = null;
     if (body.direct(pc) || tailCall(pc)) {
       Label general = out.newLabel();

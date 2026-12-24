@@ -10,6 +10,7 @@ import ie.gaus.rocksteady.internal.compiler.Instructions.Op;
 import ie.gaus.rocksteady.internal.objects.JsObject;
 import ie.gaus.rocksteady.internal.objects.PropertyAttributes;
 import ie.gaus.rocksteady.internal.objects.PropertyCache;
+import ie.gaus.rocksteady.internal.objects.ShapedMap;
 import java.util.*;
 import java.util.function.*;
 
@@ -157,8 +158,12 @@ public final class Functions {
           && key.equals("prototype")
           && !properties.containsKey(key)) {
         boolean generator = code.generator() && !code.async();
+        // Shaped, so that a property site can find a method on it with shapes alone.
         JsObject proto =
-            new JsObject(owner, generator ? owner.syncGeneratorPrototype : owner.objectPrototype);
+            new JsObject(
+                owner,
+                generator ? owner.syncGeneratorPrototype : owner.objectPrototype,
+                new ShapedMap());
         if (!generator) {
           proto.properties.put("constructor", this);
           proto.setAttributes("constructor", PropertyAttributes.METHOD);
