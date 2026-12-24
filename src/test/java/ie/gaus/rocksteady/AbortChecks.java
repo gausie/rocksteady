@@ -70,6 +70,9 @@ final class AbortChecks {
         List.of(
             "for(;;){}",
             "Array(100000).includes(1)",
+            "/(a*)*b/.test('a'.repeat(40))",
+            "/(?:a|a)+?b/.exec('a'.repeat(40))",
+            "'a'.repeat(40).replace(/(a+)+b/g, '')",
             "function work(n){let i=0; while(i < n) i=i+1; return i} work(100000)")) {
       var polls = new AtomicInteger();
       var cleaned = new AtomicBoolean();

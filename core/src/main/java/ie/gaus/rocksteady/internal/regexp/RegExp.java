@@ -12,6 +12,7 @@ import ie.gaus.rocksteady.internal.objects.PropertyAttributes;
 import ie.gaus.rocksteady.internal.runtime.Functions.Builtin;
 import ie.gaus.rocksteady.internal.runtime.GuestException;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
+import ie.gaus.rocksteady.internal.runtime.Values;
 import ie.gaus.rocksteady.internal.unicode.UnicodeProperties;
 import java.util.*;
 import java.util.regex.*;
@@ -75,18 +76,40 @@ public final class RegExp extends JsObject {
   boolean legacyEnabled = true;
   Pattern pattern;
   RegExpBacktracker captures;
-  boolean checkPairs, startOnly;
-  int compileFlags;
-  private static final Pattern CAPTURE_FEATURES =
-      Pattern.compile("\\\\[1-9]|\\)[+*?{]|\\(\\?<([=!])|\\\\k<");
-  private static final Pattern BIG_COUNT = Pattern.compile("[{][0-9]{10}");
-  private static final Pattern SURROGATE = Pattern.compile("\\\\[uU][dD][89a-fA-F]");
+  boolean startOnly;
 
   Map<String, String> groupNames;
 
   public RegExp(RuntimeRealm r, Literal literal) {
     super(r, r.regexPrototype);
+    use(literal);
+    properties.put("lastIndex", 0d);
+    setAttributes("lastIndex", PropertyAttributes.LENGTH);
+  }
+
+  /// The parts of a RegExp that its pattern and flags decide. Matches do not change them, so all
+  /// the RegExp objects of a realm with the same literal can share one.
+  record Program(
+      Pattern pattern,
+      RegExpBacktracker captures,
+      boolean startOnly,
+      Map<String, String> groupNames) {}
+
+  void use(Literal literal) {
     this.literal = literal;
+    var programs = owner.regexState.programs;
+    Program program = programs.get(literal);
+    if (program == null) {
+      program = compile();
+      programs.put(literal, program);
+    }
+    pattern = program.pattern;
+    captures = program.captures;
+    startOnly = program.startOnly;
+    groupNames = program.groupNames;
+  }
+
+  private Program compile() {
     groupNames = literal.source().contains("(?<") ? new LinkedHashMap<>() : Map.of();
     int flags =
         (flag('i')
@@ -94,39 +117,31 @@ public final class RegExp extends JsObject {
                 : 0)
             | (flag('s') ? Pattern.DOTALL : 0)
             | (flag('m') ? Pattern.MULTILINE : 0);
+    RegExpBacktracker engine = null;
+    Pattern compiled = null;
     try {
       String text = compact(literal.source(), literal.flags());
-      boolean unicode = flag('v') || flag('u');
-      compileFlags = flags;
-      checkPairs = !unicode && (text.indexOf('.') >= 0 || text.indexOf('[') >= 0);
-      boolean splitUnits =
-          !unicode
-              && (text.indexOf('\\') >= 0 && SURROGATE.matcher(text).find()
-                  || text.codePointCount(0, text.length()) != text.length());
-      if (!flag('v')
-          && (splitUnits
-              || text.indexOf('{') >= 0 && BIG_COUNT.matcher(text).find()
-              || text.indexOf('(') >= 0 && CAPTURE_FEATURES.matcher(text).find())) {
+      // The engine does not know the nested classes of the v flag. java.util.regex runs them.
+      if (!flag('v')) {
         try {
-          captures = new RegExpBacktracker(this, text, flags, flag('u'));
-          captures.names(groupNames);
+          engine = new RegExpBacktracker(this, text, flags, flag('u'));
+          engine.names(groupNames);
         } catch (IllegalArgumentException unsupported) {
-          captures = null;
+          engine = null;
         }
       }
-      if (captures == null)
-        pattern =
+      if (engine == null)
+        compiled =
             Pattern.compile(
                 RegExpCompiler.translate(this, text, flag('u') || flag('v'), flag('i')), flags);
-      startOnly =
+      boolean anchored =
           !flag('v') && RegExpBacktracker.anchor(text, flag('m')) == RegExpBacktracker.INPUT_START;
+      return new Program(compiled, engine, anchored, groupNames);
     } catch (IllegalArgumentException e) {
       throw syntax();
     } catch (StackOverflowError e) {
       throw new GuestException("RangeError", "Pattern too deep");
     }
-    properties.put("lastIndex", 0d);
-    setAttributes("lastIndex", PropertyAttributes.LENGTH);
   }
 
   boolean flag(char c) {
@@ -235,23 +250,15 @@ public final class RegExp extends JsObject {
     }
   }
 
+  // lastIndex is an own data property that cannot be deleted or made an accessor, so its value
+  // is always in the property table.
   void index(double n) {
-    if (!writable("lastIndex")) throw invalid();
-    write("lastIndex", n);
+    if (!flags.get("lastIndex").writable()) throw invalid();
+    properties.put("lastIndex", Values.boxedNumber(n));
   }
 
-  private MatchResult find(String text, int start, boolean sticky) {
+  MatchResult find(String text, int start, boolean sticky) {
     if (start > text.length()) return null;
-    if (captures == null && checkPairs && owner.regexLegacy.hasPairs(text)) {
-      checkPairs = false;
-      try {
-        captures = new RegExpBacktracker(this, literal.source(), compileFlags, false);
-        if (!groupNames.isEmpty()) groupNames.clear();
-        captures.names(groupNames);
-      } catch (IllegalArgumentException unsupported) {
-        captures = null;
-      }
-    }
     try {
       return match(text, start, sticky);
     } catch (StackOverflowError e) {
@@ -286,17 +293,16 @@ public final class RegExp extends JsObject {
   private static final Pattern MEMBERSHIP =
       Pattern.compile("\\^" + "[\\\\]([pP])[{]([A-Za-z_0-9=]+)[}][+]\\$");
 
+  int lastIndex() {
+    return Math.max(0, integer(properties.get("lastIndex")));
+  }
+
   Object exec(String text, boolean test) {
-    int start = Math.max(0, integer(get("lastIndex")));
+    int start = lastIndex();
     // ToLength may have called compile() through user code.
-    boolean update = flag('g') || flag('y');
-    if (update
-        && (flag('u') || flag('v'))
-        && start > 0
-        && start < text.length()
-        && Character.isSurrogatePair(text.charAt(start - 1), text.charAt(start))) start--;
     if (test
-        && !update
+        && !flag('g')
+        && !flag('y')
         && !flag('m')
         && !flag('i')
         && (flag('u') || flag('v'))
@@ -315,63 +321,89 @@ public final class RegExp extends JsObject {
         return !text.isEmpty();
       }
     }
-    MatchResult m = find(text, update ? start : 0, flag('y'));
-    if (update) index(m == null ? 0 : m.end());
-    if (m != null) owner.regexLegacy.update(text, m, legacyEnabled);
+    MatchResult m = next(text, start);
     if (test) return m != null;
     if (m == null) return null;
     return result(m, text);
   }
 
-  private JsObject result(MatchResult m, String text) {
-    JsObject out = owner.array(0), indices = flag('d') ? owner.array(0) : null;
-    for (int i = 0; i <= m.groupCount(); i++) {
-      owner.tick();
-      String k = Integer.toString(i);
-      out.write(k, m.start(i) < 0 ? UNDEFINED : m.group(i));
-      if (indices != null)
-        indices.write(
-            k,
-            m.start(i) < 0
-                ? UNDEFINED
-                : owner.elements(new Object[] {(double) m.start(i), (double) m.end(i)}));
+  /// The part of exec that finds the match and sets lastIndex, from the given lastIndex.
+  MatchResult next(String text, int start) {
+    boolean update = flag('g') || flag('y');
+    if (update
+        && (flag('u') || flag('v'))
+        && start > 0
+        && start < text.length()
+        && Character.isSurrogatePair(text.charAt(start - 1), text.charAt(start))) start--;
+    MatchResult m = find(text, update ? start : 0, flag('y'));
+    if (update) index(m == null ? 0 : m.end());
+    if (m != null) owner.regexLegacy.update(text, m, legacyEnabled);
+    return m;
+  }
+
+  // The steps that exec charges to make its result object.
+  void chargeResult(MatchResult m) {
+    owner.charge(m.groupCount() + 1);
+  }
+
+  Object capture(MatchResult m, String text, int i) {
+    return m.start(i) < 0 ? UNDEFINED : text.substring(m.start(i), m.end(i));
+  }
+
+  // The groups object of a match, as exec makes it, or undefined.
+  Object groups(MatchResult m, String text) {
+    if (groupNames.isEmpty()) return UNDEFINED;
+    JsObject groups = new JsObject(owner, null);
+    for (var entry : groupNames.entrySet()) {
+      int index = group(entry.getKey());
+      if (groups.owns(entry.getValue()) && m.start(index) < 0) continue;
+      groups.write(entry.getValue(), capture(m, text, index));
     }
-    out.write("index", (double) m.start());
-    out.write("input", text);
-    JsObject groups = null, spans = null;
+    return groups;
+  }
+
+  private int group(String key) {
+    return captures != null ? Integer.parseInt(key) : pattern.namedGroups().get(key);
+  }
+
+  private JsObject result(MatchResult m, String text) {
+    int n = m.groupCount() + 1;
+    Object[] values = new Object[n];
+    boolean hasIndices = flag('d');
+    Object[] spans = hasIndices ? new Object[n] : null;
+    for (int i = 0; i < n; i++) {
+      owner.tick();
+      int start = m.start(i);
+      values[i] = start < 0 ? UNDEFINED : text.substring(start, m.end(i));
+      if (hasIndices)
+        spans[i] =
+            start < 0
+                ? UNDEFINED
+                : owner.elements(new Object[] {(double) start, (double) m.end(i)});
+    }
+    JsObject out = owner.packed(values), indices = hasIndices ? owner.packed(spans) : null;
+    out.properties.put("index", (double) m.start());
+    out.properties.put("input", text);
+    JsObject groups = null, named = null;
     if (!groupNames.isEmpty()) {
       groups = new JsObject(owner, null);
-      spans = new JsObject(owner, null);
+      named = new JsObject(owner, null);
       for (var entry : groupNames.entrySet()) {
-        String index =
-            captures != null
-                ? entry.getKey()
-                : pattern.namedGroups().get(entry.getKey()).toString();
-        if (groups.owns(entry.getValue()) && out.get(index) == UNDEFINED) continue;
-        groups.write(entry.getValue(), out.get(index));
-        if (indices != null) spans.write(entry.getValue(), indices.get(index));
+        int index = group(entry.getKey());
+        if (groups.owns(entry.getValue()) && values[index] == UNDEFINED) continue;
+        groups.write(entry.getValue(), values[index]);
+        if (indices != null) named.write(entry.getValue(), spans[index]);
       }
     }
-    out.write("groups", groups == null ? UNDEFINED : groups);
+    out.properties.put("groups", groups == null ? UNDEFINED : groups);
     if (indices != null) {
-      indices.write("groups", spans == null ? UNDEFINED : spans);
-      out.write("indices", indices);
+      indices.properties.put("groups", named == null ? UNDEFINED : named);
+      out.properties.put("indices", indices);
     }
     return out;
   }
 
   public static final class Legacy {
-    private String checked;
-    private boolean paired;
-
-    boolean hasPairs(String text) {
-      if (text != checked) {
-        checked = text;
-        paired = text.codePointCount(0, text.length()) != text.length();
-      }
-      return paired;
-    }
-
     private String input = "", text = "";
     private MatchResult match;
     private boolean valid = true;

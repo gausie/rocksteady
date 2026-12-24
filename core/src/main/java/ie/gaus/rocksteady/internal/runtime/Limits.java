@@ -32,6 +32,11 @@ public final class Limits {
   // promptly, long enough that refilling the slice costs nothing measurable.
   static final int STEP_SLICE = 8192;
 
+  // Compiled regular expressions that a realm keeps for reuse. A literal in a loop or a function
+  // makes a new RegExp object at each evaluation, and a cache of this size holds the patterns of
+  // large programs. The least recently used pattern goes first.
+  public static final int REGEXP_PROGRAMS = 256;
+
   // Steps a realm may take when the host does not choose a budget.
   public static final long DEFAULT_BUDGET = 1_000_000;
 

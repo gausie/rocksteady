@@ -76,6 +76,7 @@ import ie.gaus.rocksteady.internal.objects.ShapedMap;
 import ie.gaus.rocksteady.internal.objects.Symbol;
 import ie.gaus.rocksteady.internal.regexp.RegExp;
 import ie.gaus.rocksteady.internal.regexp.RegExpBuiltins;
+import ie.gaus.rocksteady.internal.regexp.RegExpState;
 import ie.gaus.rocksteady.internal.runtime.Errors.ErrorConstructor;
 import ie.gaus.rocksteady.internal.runtime.Errors.ErrorValue;
 import ie.gaus.rocksteady.internal.runtime.Functions.Bound;
@@ -311,6 +312,7 @@ public final class RuntimeRealm {
   public JsObject regexPrototype;
   public Builtin regexpConstructor;
   public RegExp.Legacy regexLegacy;
+  public RegExpState regexState;
 
   public void regexes() {
     if (regexPrototype == null) {
@@ -898,6 +900,13 @@ public final class RuntimeRealm {
     JsObject result = new JsObject(this, arrayPrototype, new ArrayMap());
     result.array = true;
     result.properties.put("length", (double) size);
+    return result;
+  }
+
+  /// An array that takes the values as its elements. The array is not copied.
+  public JsObject packed(Object[] values) {
+    JsObject result = array(0);
+    result.properties = new ArrayMap(values, values.length);
     return result;
   }
 

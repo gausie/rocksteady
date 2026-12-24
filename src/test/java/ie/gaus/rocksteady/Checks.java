@@ -1691,8 +1691,8 @@ public class Checks {
                 out.join('|');
                 """)))
         .isEqualTo("null|null|null|null|ab:2|xa:1048576|ab:0|null|null|ab:3|aab");
-    // The plain java.util.regex path has no step per position to count, so time it: a search
-    // everywhere takes about a millisecond here, the anchored one almost nothing.
+    // A pattern without groups is anchored too. 2000 searches everywhere would also take far more
+    // than the default budget and about a millisecond each, the anchored ones almost nothing.
     var plain = new Realm();
     plain.function("big", (context, args) -> text);
     long start = System.nanoTime();
@@ -1703,6 +1703,49 @@ public class Checks {
                         + " /^ab/.test(s); hit;")))
         .isEqualTo(false);
     assertThat(System.nanoTime() - start < 1_000_000_000L).isTrue();
+  }
+
+  // Without the u flag, \A, \z and \Z are the letters A, z and Z, and a match consumes them.
+  // \b looks only at word characters, so a combining mark after a letter makes a boundary.
+  @Test
+  void escapedLettersAndBoundaries() {
+    assertThat(
+            eval(
+                """
+                JSON.stringify([/(a)+\\A/.exec('aaA'), /(a)+\\z/.exec('aaz'), /(a)+\\Z$/.exec('aZ'),
+                  /a\\b/.exec('a\\u0301'), /(a)+\\b/.exec('a\\u0301'), /\\Ba/.exec('\\u0301a')])
+                """))
+        .isEqualTo("[[\"aaA\",\"a\"],[\"aaz\",\"a\"],[\"aZ\",\"a\"],[\"a\"],[\"a\",\"a\"],null]");
+    // compile() replaces all that the old pattern decided, also where a match can start.
+    assertThat(eval("const r = /^a/; r.compile('a'); r.exec('ba').index")).isEqualTo(1d);
+  }
+
+  // Matching charges steps for each position, term and repetition that it tries, the same in each
+  // mode, so the smallest budget that completes a script is the same in each mode.
+  @Test
+  void regExpSteps() {
+    String code =
+        """
+        const s = 'ab12 cd, '.repeat(40) + 'x';
+        [/(\\w+)\\s*(\\d*)/g.exec(s), s.replace(/(?:c|d)+/g, '$&!'), s.split(/,\\s?/).length,
+          /((a)|b)+?\\d(?=\\d)/.exec(s), /(?<=b)1/.test(s), /^(?:[a-z\\d]+[ ,]*)*$/.test(s)].join()
+        """;
+    var budgets = new HashSet<Long>();
+    for (ExecutionMode mode : ExecutionMode.values()) {
+      long low = 1, high = 10_000_000;
+      while (low < high) {
+        long mid = (low + high) >>> 1;
+        try {
+          Realm.builder().budget(mid).execution(mode).build().runCommand(code, "steps.js");
+          high = mid;
+        } catch (JsException e) {
+          assertThat(e.kind().jsName()).isEqualTo("Cancelled");
+          low = mid + 1;
+        }
+      }
+      budgets.add(low);
+    }
+    assertThat(budgets).hasSize(1);
   }
 
   // A repeated group recurses once per repetition in both matchers. On a small thread stack the

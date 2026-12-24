@@ -26,6 +26,7 @@ import ie.gaus.rocksteady.internal.runtime.GuestException;
 import ie.gaus.rocksteady.internal.runtime.Limits;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
 import java.util.*;
+import java.util.regex.MatchResult;
 
 public final class RegExpBuiltins {
   private static JsObject execute(RuntimeRealm r, JsObject rx, String text) {
@@ -44,12 +45,24 @@ public final class RegExpBuiltins {
   }
 
   private static Object match(RuntimeRealm r, JsObject rx, String text) {
-    String flags = string(r.read(rx, "flags"));
+    RegExp plain = r.regexState.plain(rx);
+    String flags = plain != null ? plain.literal.flags() : string(r.read(rx, "flags"));
     if (!flags.contains("g")) return execute(r, rx, text);
     boolean unicode = flags.contains("u") || flags.contains("v");
     ObjectBuiltins.assign(r, rx, "lastIndex", 0d);
     JsObject matches = r.array(0);
     int n = 0;
+    if (plain != null) {
+      // No user code can run in this loop, so it needs no result objects.
+      for (MatchResult m; ; ) {
+        r.tick();
+        if ((m = plain.next(text, plain.lastIndex())) == null) break;
+        plain.chargeResult(m);
+        r.createIndex(matches, n++, m.group());
+        if (m.end() == m.start()) plain.index(advance(text, plain.lastIndex(), unicode));
+      }
+      return n == 0 ? null : matches;
+    }
     for (JsObject item; (item = execute(r, rx, text)) != null; ) {
       String value = string(r.read(item, "0"));
       r.createIndex(matches, n++, value);
@@ -70,6 +83,12 @@ public final class RegExpBuiltins {
   }
 
   private static JsObject split(RuntimeRealm r, JsObject rx, String text, Object limit) {
+    RegExp plain = r.regexState.plain(rx);
+    // A limit that is not a number could run user code between the steps that this skips.
+    if (plain != null
+        && plain.captures != null
+        && (limit == UNDEFINED || limit instanceof Double)
+        && r.regexState.plainSpecies()) return split(r, plain, text, limit);
     JsObject ctor = species(r, rx);
     String flags = string(r.read(rx, "flags"));
     boolean unicode = flags.contains("u") || flags.contains("v");
@@ -109,36 +128,108 @@ public final class RegExpBuiltins {
     return out;
   }
 
+  // Split with the matcher of an unmodified RegExp. No user code can see the copy that split
+  // makes or its lastIndex, so a search from each position takes the place of a sticky match at
+  // each position. The matches are the same.
+  private static JsObject split(RuntimeRealm r, RegExp rx, String text, Object limit) {
+    boolean unicode = rx.flag('u');
+    long max =
+        limit == UNDEFINED
+            ? 4294967295L
+            : Integer.toUnsignedLong(RuntimeRealm.int32(number(limit)));
+    JsObject out = r.array(0);
+    if (max == 0) return out;
+    if (text.isEmpty()) {
+      r.tick();
+      MatchResult m = rx.find(text, 0, true);
+      if (m == null) r.createIndex(out, 0, text);
+      else r.regexLegacy.update(text, m, true);
+      return out;
+    }
+    int pos = 0, last = 0;
+    long n = 0;
+    while (pos < text.length()) {
+      r.tick();
+      MatchResult m = rx.find(text, pos, false);
+      if (m == null || m.start() >= text.length()) break;
+      r.regexLegacy.update(text, m, true);
+      int end = Math.min(text.length(), m.end());
+      if (end == last) {
+        pos = (int) advance(text, m.start(), unicode);
+        continue;
+      }
+      r.createIndex(out, n++, text.substring(last, m.start()));
+      if (n == max) return out;
+      last = end;
+      for (int i = 1; i <= m.groupCount(); i++) {
+        r.tick();
+        r.createIndex(out, n++, rx.capture(m, text, i));
+        if (n == max) return out;
+      }
+      pos = last;
+    }
+    r.createIndex(out, n, text.substring(last));
+    return out;
+  }
+
   private static String replace(RuntimeRealm r, JsObject rx, String text, Object fn) {
     String replacement = typeOf(fn).equals("function") ? null : string(fn);
-    String flags = string(r.read(rx, "flags"));
+    RegExp plain = r.regexState.plain(rx);
+    String flags = plain != null ? plain.literal.flags() : string(r.read(rx, "flags"));
     boolean global = flags.contains("g"), unicode = flags.contains("u") || flags.contains("v");
     if (global) ObjectBuiltins.assign(r, rx, "lastIndex", 0d);
-    List<JsObject> results = new ArrayList<>();
+    // Each item is a result object, or a match of a plain RegExp that needs no result object.
+    List<Object> results = new ArrayList<>();
     // Collect before invoking replacers: a replacer may mutate or re-enter the regexp.
-    for (JsObject hit; (hit = execute(r, rx, text)) != null; ) {
-      results.add(hit);
-      if (!global) break;
-      if (string(r.read(hit, "0")).isEmpty())
-        ObjectBuiltins.assign(
-            r, rx, "lastIndex", (double) advance(text, lastIndex(r, rx), unicode));
-    }
+    if (plain != null) {
+      for (MatchResult m; ; ) {
+        r.tick();
+        if ((m = plain.next(text, plain.lastIndex())) == null) break;
+        plain.chargeResult(m);
+        results.add(m);
+        if (!global) break;
+        if (m.end() == m.start()) plain.index(advance(text, plain.lastIndex(), unicode));
+      }
+    } else
+      for (JsObject hit; (hit = execute(r, rx, text)) != null; ) {
+        results.add(hit);
+        if (!global) break;
+        if (string(r.read(hit, "0")).isEmpty())
+          ObjectBuiltins.assign(
+              r, rx, "lastIndex", (double) advance(text, lastIndex(r, rx), unicode));
+      }
     StringBuilder out = new StringBuilder();
     int last = 0;
-    for (JsObject hit : results) {
+    for (Object result : results) {
       r.tick();
-      long length = r.lengthOf(hit);
-      String matched = string(r.read(hit, "0"));
-      int start = Math.clamp((long) number(r.read(hit, "index")), 0, text.length());
-      int end = (int) Math.min(text.length(), (long) start + matched.length());
       List<Object> captures = new ArrayList<>();
-      captures.add(matched);
-      for (long i = 1; i < length; i++) {
-        r.tick();
-        Object capture = r.read(hit, Long.toString(i));
-        captures.add(capture == UNDEFINED ? capture : string(capture));
+      String matched;
+      int start, end;
+      Object groups;
+      if (result instanceof MatchResult m) {
+        matched = m.group();
+        start = m.start();
+        end = m.end();
+        captures.add(matched);
+        for (int i = 1; i <= m.groupCount(); i++) {
+          r.tick();
+          captures.add(plain.capture(m, text, i));
+        }
+        groups = plain.groups(m, text);
+      } else {
+        JsObject hit = (JsObject) result;
+        long length = r.lengthOf(hit);
+        matched = string(r.read(hit, "0"));
+        start = Math.clamp((long) number(r.read(hit, "index")), 0, text.length());
+        end = (int) Math.min(text.length(), (long) start + matched.length());
+        captures.add(matched);
+        for (long i = 1; i < length; i++) {
+          r.tick();
+          Object capture = r.read(hit, Long.toString(i));
+          captures.add(capture == UNDEFINED ? capture : string(capture));
+        }
+        groups = r.read(hit, "groups");
       }
-      Object groups = r.read(hit, "groups");
       String insert;
       if (replacement == null) {
         captures.add((double) start);
@@ -333,6 +424,7 @@ public final class RegExpBuiltins {
               return construct(r, arg(a, 0), arg(a, 1), false, s);
             };
     Legacy legacy = r.regexLegacy = new Legacy();
+    r.regexState = new RegExpState(r);
     for (String[] pair :
         new String[][] {
           {"input", "$_"},
@@ -353,13 +445,7 @@ public final class RegExpBuiltins {
           if (rx.owner != r || !rx.legacyEnabled) throw invalid();
           Object src = arg(args, 0), flags = arg(args, 1);
           if (src instanceof RegExp && flags != UNDEFINED) throw invalid();
-          RegExp next = create(r, src, flags);
-          rx.literal = next.literal;
-          rx.pattern = next.pattern;
-          rx.captures = next.captures;
-          rx.checkPairs = next.checkPairs;
-          rx.compileFlags = next.compileFlags;
-          rx.groupNames = next.groupNames;
+          rx.use(create(r, src, flags).literal);
           rx.index(0);
           return rx;
         });
@@ -455,5 +541,8 @@ public final class RegExpBuiltins {
               }));
       p.setAttributes(sym, PropertyAttributes.METHOD);
     }
+    List<Object> read = new ArrayList<>(List.of("exec", "flags", r.matchKey));
+    read.addAll(NAMES);
+    r.regexState.original(p, read, c.properties.get(r.speciesKey));
   }
 }
