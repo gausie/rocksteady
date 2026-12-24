@@ -2,8 +2,14 @@ package ie.gaus.rocksteady.internal.bytecode;
 
 import ie.gaus.rocksteady.internal.compiler.Instructions.Code;
 import ie.gaus.rocksteady.internal.compiler.Instructions.Op;
+import ie.gaus.rocksteady.internal.runtime.HandoverStats;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.BitSet;
+import java.util.HexFormat;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Function;
 
 /** JVM methods shared by all activations of one code body, including runs in other realms. */
 public final class CompiledBody {
@@ -36,7 +42,8 @@ public final class CompiledBody {
     }
   }
 
-  // Generic code runs from the first call. Once TierPolicy finds the body hot, or at once in
+  // Baseline runs the first calls, as most bodies run only a few times. Generic code runs from
+  // the call that TierPolicy finds warm. Once TierPolicy finds the body hot, or at once in
   // eager mode, the body is compiled again with guards on the types seen so far. Each failed guard
   // removes its speculation; once TierPolicy stops further attempts the body keeps its generic
   // code.
@@ -92,6 +99,42 @@ public final class CompiledBody {
     host = frameless != null && frameless.hostable ? frameless : null;
   }
 
+  // The digest of what the optimizer's cache key says about this body, made once.
+  private volatile String digest;
+
+  String digest(Code code, Function<Code, String> content) {
+    String ready = digest;
+    if (ready != null) return ready;
+    try {
+      byte[] hash =
+          MessageDigest.getInstance("SHA-256")
+              .digest(content.apply(code).getBytes(StandardCharsets.UTF_8));
+      return digest = HexFormat.of().formatHex(hash);
+    } catch (NoSuchAlgorithmException e) {
+      throw new AssertionError(e);
+    }
+  }
+
+  /// Tells if the optimizer refused this body. The refusal is permanent.
+  ///
+  /// @return true if no call to this body can run without a frame
+  public boolean refused() {
+    return unoptimizable;
+  }
+
+  /// For HandoverStats: what the code of this body gives to a call that has no frame.
+  ///
+  /// @param code the body
+  /// @return the state of the optimized code of the body
+  public String state(Code code) {
+    if (unoptimizable) return "unoptimizable";
+    if (frameless != null) return "frameless";
+    var built = speculative != null ? speculative : generic;
+    if (built == null) return "uncompiled";
+    if (!built.frameless()) return "no frameless entry";
+    return speculative == null ? "warming" : "unpublished";
+  }
+
   /** Whether a call in eager mode would compile something now. */
   public boolean cold() {
     return speculative == null && !settled && !unoptimizable;
@@ -103,14 +146,31 @@ public final class CompiledBody {
   }
 
   public OptimizedCode optimized(Code code, Object[] regs, boolean eager) {
+    return optimized(code, regs, eager, false);
+  }
+
+  /// The same for a loop in baseline, which makes the body warm at once.
+  ///
+  /// @param code the body
+  /// @param regs the registers of the frame, for speculation
+  /// @param eager true in eager mode
+  /// @return the optimized code, or null
+  public OptimizedCode looped(Code code, Object[] regs, boolean eager) {
+    return optimized(code, regs, eager, true);
+  }
+
+  private OptimizedCode optimized(Code code, Object[] regs, boolean eager, boolean loop) {
     if (unoptimizable) return null;
     var ready = speculative;
     if (ready != null) return ready;
-    if (!settled && (eager || TierPolicy.hot(++heat))) {
-      synchronized (this) {
-        if (speculative == null && !settled) speculate(code, regs);
-        if (speculative != null) return speculative;
-      }
+    if (!settled) {
+      int calls = eager ? heat : ++heat;
+      if (eager || TierPolicy.hot(calls)) {
+        synchronized (this) {
+          if (speculative == null && !settled) speculate(code, regs);
+          if (speculative != null) return speculative;
+        }
+      } else if (generic == null && !loop && !TierPolicy.warm(calls)) return null;
     }
     ready = generic;
     if (ready != null) return ready;
@@ -184,6 +244,7 @@ public final class CompiledBody {
     if (!TierPolicy.optimizable(code)) {
       unoptimizable = true;
       skippedBodies.incrementAndGet();
+      if (HandoverStats.ON) HandoverStats.count("body skipped: " + describe(code));
       return null;
     }
     long start = System.nanoTime();
@@ -195,11 +256,22 @@ public final class CompiledBody {
       if (params == 0 && sites.isEmpty()) {
         unoptimizable = true;
         tooLargeBodies.incrementAndGet();
+        if (HandoverStats.ON) HandoverStats.count("body too large: " + describe(code));
       } else tooLargeSpeculations.incrementAndGet();
       return null;
     } finally {
       optimizerNanos.addAndGet(System.nanoTime() - start);
     }
+  }
+
+  private static String describe(Code code) {
+    String text = code.span() == null ? "?" : code.span().text().replaceAll("\\s+", " ");
+    return text.substring(0, Math.min(60, text.length()))
+        + " "
+        + code.registers()
+        + " registers, "
+        + code.instructions().size()
+        + " instructions";
   }
 
   /** A guard failed. Parameters are sites -1 to -64, instructions are their pc. */

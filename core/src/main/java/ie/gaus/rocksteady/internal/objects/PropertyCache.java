@@ -7,6 +7,9 @@ import ie.gaus.rocksteady.internal.modules.ModuleNamespace;
 import ie.gaus.rocksteady.internal.runtime.Activation;
 import ie.gaus.rocksteady.internal.runtime.BindingCell;
 import ie.gaus.rocksteady.internal.runtime.Frame;
+import ie.gaus.rocksteady.internal.runtime.Functions.Builtin;
+import ie.gaus.rocksteady.internal.runtime.Functions.Closure;
+import ie.gaus.rocksteady.internal.runtime.HandoverStats;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
 import ie.gaus.rocksteady.internal.runtime.Values;
 import java.lang.invoke.*;
@@ -184,6 +187,10 @@ public final class PropertyCache {
 
   public static CallSite linkRead(MethodHandles.Lookup ignored, String name, MethodType type)
       throws ReflectiveOperationException {
+    if (name.startsWith("framelessPutAt")) {
+      var target = MethodHandles.lookup().findStatic(WriteSite.class, "assignAt", type);
+      return new ConstantCallSite(target);
+    }
     if (name.startsWith("framelessPut")) {
       var target = MethodHandles.lookup().findVirtual(WriteSite.class, "assign", type);
       return new ConstantCallSite(target.bindTo(new WriteSite()));
@@ -197,11 +204,13 @@ public final class PropertyCache {
         name.startsWith("framelessAt")
             ? "computed"
             : name.startsWith("frameless") ? "named" : "read";
+    if (HandoverStats.ON && !method.equals("read")) method += "Counted";
     var target = MethodHandles.lookup().findVirtual(ReadSite.class, method, type);
     return new ConstantCallSite(target.bindTo(new ReadSite()));
   }
 
-  // An assignment to an existing own data property that every attribute allows.
+  // An assignment to an existing own data property that every attribute allows, or one that adds
+  // a property to an ordinary object.
   private static final class WriteSite {
     private volatile Hit last;
 
@@ -218,10 +227,75 @@ public final class PropertyCache {
         last = new Hit(shape, key, slot);
         realm.cacheMisses++;
       }
-      if (slot < 0 || !plain(map.slots[slot])) return false;
+      if (slot < 0) return add(realm, f, (JsObject) receiver, map, key, value, pc, known);
+      if (!plain(map.slots[slot])) return false;
       if (known) realm.cacheHits++;
       if (!realm.payAt(f, pc)) return false;
       map.setSlot(slot, value);
+      return true;
+    }
+
+    // The assignment to a computed key that write makes without opPUT: an element an ordinary
+    // array has or appends, or a string key of a shaped object. A computed key can change on
+    // each run, so this keeps no cache. False if it did nothing.
+    static boolean assignAt(
+        RuntimeRealm realm, Activation f, Object receiver, Object raw, Object value, int pc) {
+      if (!(receiver instanceof JsObject obj) || obj.flags != null) return false;
+      if (raw instanceof Double n) {
+        int index = n.intValue();
+        if (index < 0
+            || index != n
+            || !obj.array
+            || obj.getClass() != JsObject.class
+            || !(obj.properties instanceof ArrayMap elements)) return false;
+        if (elements.at(index) instanceof Object item && plain(item)) {
+          if (!realm.payAt(f, pc)) return false;
+          elements.set(index, value);
+          return true;
+        }
+        // An element past the end, as opPUT adds it when no prototype has the index.
+        if (index != elements.count() || !elements.packed() || !obj.extensible) return false;
+        String key = Values.integerString(index);
+        for (JsObject proto = obj.prototype; proto != null; proto = proto.prototype)
+          if (proto instanceof JsProxy
+              || proto instanceof TypedArray
+              || proto instanceof ModuleNamespace
+              || proto.properties.containsKey(key)) return false;
+        if (!realm.payAt(f, pc)) return false;
+        elements.appendAt(index, value);
+        return true;
+      }
+      if (!(raw instanceof String key) || JsObject.index(key) >= 0) return false;
+      ShapedMap map = shaped(receiver);
+      if (map == null) return false;
+      int slot = map.shape.index(key);
+      if (slot < 0) return add(realm, f, obj, map, key, value, pc, false);
+      if (!plain(map.slots[slot])) return false;
+      if (!realm.payAt(f, pc)) return false;
+      map.setSlot(slot, value);
+      return true;
+    }
+
+    // A new own property, as opPUT adds it when no prototype has the key. A prototype that has
+    // it can have a setter or a read-only value, so opPUT does that write.
+    private static boolean add(
+        RuntimeRealm realm,
+        Activation f,
+        JsObject receiver,
+        ShapedMap map,
+        String key,
+        Object value,
+        int pc,
+        boolean known) {
+      if (!receiver.extensible) return false;
+      for (JsObject proto = receiver.prototype; proto != null; proto = proto.prototype)
+        if (proto instanceof JsProxy
+            || proto instanceof TypedArray
+            || proto instanceof ModuleNamespace
+            || proto.properties.containsKey(key)) return false;
+      if (known) realm.cacheHits++;
+      if (!realm.payAt(f, pc)) return false;
+      map.put(key, value);
       return true;
     }
 
@@ -305,6 +379,34 @@ public final class PropertyCache {
       return RuntimeRealm.DECLINED;
     }
 
+    Object namedCounted(RuntimeRealm realm, Activation f, Object receiver, String key, int pc) {
+      Object value = named(realm, f, receiver, key, pc);
+      if (value == RuntimeRealm.DECLINED) HandoverStats.count("read declined: " + kind(receiver));
+      return value;
+    }
+
+    Object computedCounted(RuntimeRealm realm, Activation f, Object receiver, Object raw, int pc) {
+      Object value = computed(realm, f, receiver, raw, pc);
+      if (value == RuntimeRealm.DECLINED)
+        HandoverStats.count(
+            "read declined at a computed key: "
+                + kind(receiver)
+                + "["
+                + (raw == null ? "null" : raw.getClass().getSimpleName())
+                + "]");
+      return value;
+    }
+
+    private static String kind(Object receiver) {
+      if (receiver instanceof JsObject obj)
+        return obj.getClass().getSimpleName()
+            + (obj.array ? " array" : "")
+            + " "
+            + obj.properties.getClass().getSimpleName()
+            + (shaped(obj) == null ? "" : " shaped");
+      return receiver == null ? "null" : receiver.getClass().getSimpleName();
+    }
+
     Object named(RuntimeRealm realm, Activation f, Object receiver, String key, int pc) {
       if (receiver instanceof JsObject obj && obj.array && obj.getClass() == JsObject.class) {
         Object item = obj.properties.get(key);
@@ -336,11 +438,25 @@ public final class PropertyCache {
           return value;
         }
       }
+      // A function: its own data properties, then its prototypes. A function without its own
+      // prototype, caller or arguments property needs opPROPERTY, which makes the prototype
+      // object or gives the legacy values.
+      JsObject obj;
+      if (receiver instanceof Closure || receiver instanceof Builtin) {
+        obj = (JsObject) receiver;
+        if (!obj.properties.containsKey(key)
+            && (key.equals("prototype") || key.equals("caller") || key.equals("arguments")))
+          return RuntimeRealm.DECLINED;
+      } else if (receiver instanceof String) {
+        // A method of a string comes from String.prototype, as opPROPERTY finds it, after the
+        // realm has installed the string built-ins. An index key needs opPROPERTY.
+        if (!realm.stringsReady || JsObject.index(key) >= 0) return RuntimeRealm.DECLINED;
+        obj = realm.stringPrototype;
+      } else if (receiver instanceof JsObject object
+          && (object.getClass() == JsObject.class || object instanceof Literal)) obj = object;
+      else return RuntimeRealm.DECLINED;
       // Not an own slot: what opPROPERTY finds along the prototypes of an ordinary object,
       // unless finding it could run anything.
-      if (!(receiver instanceof JsObject obj)
-          || obj.getClass() != JsObject.class && !(obj instanceof Literal))
-        return RuntimeRealm.DECLINED;
       Object found = Engine.UNDEFINED;
       for (JsObject current = obj; current != null; current = current.prototype) {
         if (current instanceof ModuleNamespace

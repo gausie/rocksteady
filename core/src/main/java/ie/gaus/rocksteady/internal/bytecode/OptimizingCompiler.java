@@ -176,8 +176,9 @@ final class OptimizingCompiler {
   private final BitSet entries = new BitSet(), starts = new BitSet();
   private int tempD, tempO, tempF, tempC, tempL, tempX;
   private boolean counting;
-  // Calls whose arguments cannot be spread markers.
-  private boolean spreads;
+  // Registers that can hold a spread marker. A call with one of them as an argument needs the
+  // general path, which expands the marker.
+  private final BitSet spreads = new BitSet();
   private int[] nameSites;
   private int names;
   // Per instruction inside a try statement: where a throw can land (catch and finally blocks),
@@ -318,28 +319,40 @@ final class OptimizingCompiler {
   }
 
   // Everything that shapes the emitted bytes. Realm values and binding identities never appear,
-  // so a hit cannot capture another script's globals. Strings are length-prefixed.
+  // so a hit cannot capture another script's globals. The body's part is a digest that its
+  // CompiledBody keeps, so each build hashes only what it speculates on.
   private String key() {
+    return "optimized/20/"
+        + TierPolicy.CODE_KEY
+        + "/"
+        + CACHES
+        + "/"
+        + params
+        + "/"
+        + spec
+        + "/"
+        + code.methods().digest(code, OptimizingCompiler::content);
+  }
+
+  // The body as the generated code sees it. Each string starts with its length.
+  static String content(Code code) {
     var key =
-        new StringBuilder("optimized/18/" + TierPolicy.CODE_KEY + "/")
-            .append(CACHES)
-            .append('/')
+        new StringBuilder()
             .append(code.async())
             .append(code.generator())
             .append(code.arrow())
             .append(code.usesArguments())
             .append(code.mapsParameters())
+            .append(code.strict())
+            .append(code.classInitializer())
+            .append(code.shape())
             .append(code.params().size())
             .append('/')
-            .append(registers)
+            .append(code.registers())
             .append('/')
             .append(code.vars().isEmpty())
-            .append(code.blockFunctions().isEmpty())
-            .append('/')
-            .append(params)
-            .append('/')
-            .append(spec);
-    for (var i : ops) {
+            .append(code.blockFunctions().isEmpty());
+    for (var i : code.instructions()) {
       key.append(';')
           .append(i.op().ordinal())
           .append(',')
@@ -348,7 +361,8 @@ final class OptimizingCompiler {
           .append(i.left())
           .append(',')
           .append(i.right())
-          .append(',');
+          .append(',')
+          .append(i.strict() ? 'S' : 's');
       Object data = i.data();
       switch (data) {
         case null -> key.append('n');
@@ -357,6 +371,11 @@ final class OptimizingCompiler {
         case Integer x -> key.append('i').append(x);
         case Boolean x -> key.append('b').append(x);
         case Map<?, ?> m -> key.append('m').append(m.isEmpty());
+        case List<?> list -> {
+          // The argument registers of a call.
+          key.append('l').append(list.size());
+          for (Object v : list) key.append(':').append(v);
+        }
         case Handler h ->
             key.append('h')
                 .append(h.catcher())
@@ -976,7 +995,19 @@ final class OptimizingCompiler {
           && in[target(i)] != null) entries.set(target(i));
     }
     entries.clear(n);
-    for (var i : ops) if (i.op() == Op.SPREAD) spreads = true;
+    for (var i : ops) if (i.op() == Op.SPREAD && i.dest() >= 0) spreads.set(i.dest());
+    for (boolean changed = !spreads.isEmpty(); changed; ) {
+      changed = false;
+      for (var i : ops)
+        if ((i.op() == Op.MOVE || i.op() == Op.READ_LOCAL || i.op() == Op.WRITE_LOCAL)
+            && i.left() >= 0
+            && i.dest() >= 0
+            && spreads.get(i.left())
+            && !spreads.get(i.dest())) {
+          spreads.set(i.dest());
+          changed = true;
+        }
+    }
     planFrameless();
 
     // Blocks: straight runs of native instructions charged at once.
@@ -1579,22 +1610,23 @@ final class OptimizingCompiler {
   }
 
   private boolean direct(int pc) {
-    return callable(pc) && !returnsCall(pc);
+    return callable(pc) && (ops.get(pc).op() == Op.CONSTRUCT || !returnsCall(pc));
   }
 
   // A call whose result is returned. Baseline replaces the frame there, so only a frameless
   // entry calls it directly, as a callee that takes the caller's place.
   private boolean tail(int pc) {
-    return callable(pc) && returnsCall(pc);
+    return callable(pc) && ops.get(pc).op() == Op.CALL && returnsCall(pc);
   }
 
   private boolean callable(int pc) {
     var i = ops.get(pc);
-    return CACHES
-        && i.op() == Op.CALL
-        && !spreads
-        && i.data() instanceof List<?> args
-        && args.size() <= TierPolicy.MAX_FRAMELESS_ARITY;
+    if (!CACHES
+        || i.op() != Op.CALL && i.op() != Op.CONSTRUCT
+        || !(i.data() instanceof List<?> args)
+        || args.size() > TierPolicy.MAX_FRAMELESS_ARITY) return false;
+    for (Object r : args) if (r instanceof Integer register && spreads.get(register)) return false;
+    return true;
   }
 
   private boolean returnsCall(int pc) {
@@ -2047,8 +2079,10 @@ final class OptimizingCompiler {
             case THIS -> !code.arrow();
             case PROPERTY ->
                 i.right() == 0 && (i.data() instanceof String || i.data() instanceof Integer);
-            case PUT -> i.dest() == 0 && i.data() instanceof String;
+            case PUT ->
+                i.dest() == 0 && (i.data() instanceof String || i.data() instanceof Integer);
             case CALL -> direct(pc) || tail(pc);
+            case CONSTRUCT -> direct(pc);
             default -> false;
           };
       case EXIT -> false;
@@ -2058,7 +2092,7 @@ final class OptimizingCompiler {
   private boolean declines(int pc) {
     return handling[pc] == Handling.HELPER
         && switch (ops.get(pc).op()) {
-          case GET, PROPERTY, CALL, THIS, PUT -> true;
+          case GET, PROPERTY, CALL, CONSTRUCT, THIS, PUT -> true;
           default -> false;
         };
   }
@@ -2270,7 +2304,7 @@ final class OptimizingCompiler {
     out.invokedynamic(
         DynamicCallSiteDesc.of(
             LINK_FRAMELESS,
-            tail ? "tail" : "call",
+            tail ? "tail" : i.op() == Op.CONSTRUCT ? "construct" : "call",
             MethodTypeDesc.of(number ? CD_double : CD_Object, types)));
     if (!number || emittingFrameless) return;
     // Anything but a number comes back as one particular NaN, with the value left in the realm.
@@ -2364,7 +2398,7 @@ final class OptimizingCompiler {
   // A typed call left any result but a number in the realm.
   private void unexpected(int pc, boolean typed) {
     var i = ops.get(pc);
-    boolean call = i.op() == Op.CALL, spec = speculated(pc, in[pc]);
+    boolean call = i.op() == Op.CALL || i.op() == Op.CONSTRUCT, spec = speculated(pc, in[pc]);
     if (typed) {
       out.aload(F_REALM);
       TAKEN.emit(out).astore(tempO);
@@ -2464,7 +2498,8 @@ final class OptimizingCompiler {
 
   private BitSet unexpectedReads(int pc) {
     BitSet reads = handOverReads(pc);
-    if (ops.get(pc).op() == Op.CALL) reads.or(materialReads(after(pc, in[pc]), suspended(pc)));
+    if (ops.get(pc).op() == Op.CALL || ops.get(pc).op() == Op.CONSTRUCT)
+      reads.or(materialReads(after(pc, in[pc]), suspended(pc)));
     if (speculated(pc, in[pc])) reads.or(deoptimizeReads(pc));
     return reads;
   }
@@ -2665,15 +2700,23 @@ final class OptimizingCompiler {
         case PUT -> {
           out.aload(F_REALM).aload(act);
           loadObject(i.left(), st[i.left()]);
-          out.ldc((String) i.data());
+          boolean named = i.data() instanceof String;
+          if (named) out.ldc((String) i.data());
+          else loadObject((Integer) i.data(), st[(Integer) i.data()]);
           loadObject(i.right(), st[i.right()]);
           out.loadConstant(pc)
               .invokedynamic(
                   DynamicCallSiteDesc.of(
                       LINK,
-                      "framelessPut" + pc,
+                      (named ? "framelessPut" : "framelessPutAt") + pc,
                       MethodTypeDesc.of(
-                          CD_boolean, REALM, ACTIVATION, CD_Object, CD_String, CD_Object, CD_int)))
+                          CD_boolean,
+                          REALM,
+                          ACTIVATION,
+                          CD_Object,
+                          named ? CD_String : CD_Object,
+                          CD_Object,
+                          CD_int)))
               .ifeq(declined.computeIfAbsent(pc, k -> out.newLabel()));
           continue;
         }
@@ -2735,7 +2778,7 @@ final class OptimizingCompiler {
       Label cold = unexpected.computeIfAbsent(pc, k -> out.newLabel());
       out.dup();
       if (speculated(pc, st)) out.instanceOf(CD_Double).ifeq(cold);
-      else if (i.op() == Op.CALL) out.instanceOf(MARKER).ifne(cold);
+      else if (i.op() == Op.CALL || i.op() == Op.CONSTRUCT) out.instanceOf(MARKER).ifne(cold);
       else out.getstatic(REALM, "DECLINED", CD_Object).if_acmpeq(cold);
       if (storage[d] == D)
         out.checkcast(CD_Double)

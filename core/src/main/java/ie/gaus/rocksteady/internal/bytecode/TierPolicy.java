@@ -26,6 +26,11 @@ public final class TierPolicy {
   // for stable types, few enough that short scripts benefit. Eager mode does it on the first call.
   static final int HOT = 64;
 
+  // Calls that run in baseline before the body gets generic optimized code. Most bodies run only
+  // once or twice, so the optimizer does not build code for them. A loop in baseline that gets to
+  // a check (see SCRIPT_LOOPS and FUNCTION_LOOPS) makes its body warm at once.
+  static final int WARM = 4;
+
   // Specialized builds per body. Each failed guard drops its speculation and costs a rebuild, so
   // this bounds the recompiles of code whose types never settle.
   static final int SPECULATIONS = 4;
@@ -57,6 +62,9 @@ public final class TierPolicy {
   // its own adapted handle on the code.
   public static final int MAX_HOST_ARITY = 8;
 
+  // Arguments up to which a frameless call site calls a built-in itself. A caller without a frame
+  // would otherwise build one for each such call.
+  static final int SITE_HOST_ARITY = 3;
   // A frameless call site keeps this many callees, like a polymorphic inline cache.
   static final int SITE_TARGETS = 4;
   // Callees beyond the first it may link before it gives up on linking, so a megamorphic site
@@ -66,14 +74,19 @@ public final class TierPolicy {
   static final int SITE_MISSES = 1024;
 
   // Generated classes kept in memory, least recently used first out. Baseline chunks are keyed
-  // only by their operations and are shared widely, so they need more room.
-  static final int BASELINE_CACHE = 2048, OPTIMIZED_CACHE = 512;
+  // only by their operations and are shared widely. A large program such as Typescript or PdfJS
+  // builds thousands of optimized bodies, and each realm that loads it again can use them.
+  static final int BASELINE_CACHE = 2048, OPTIMIZED_CACHE = 8192;
 
   // The disk cache keeps one entry per slot and skips keys or classes larger than this.
   static final int DISK_SLOTS = 4096, DISK_ENTRY_BYTES = 65536;
 
   // Thresholds above that shape the generated classes. Part of the optimized cache key.
   static final String CODE_KEY = LOOP_HANDOVER + "," + MAX_FRAMELESS_ARITY + "," + MAX_METHOD_BYTES;
+
+  static boolean warm(int calls) {
+    return calls >= WARM;
+  }
 
   static boolean hot(int calls) {
     return calls >= HOT;

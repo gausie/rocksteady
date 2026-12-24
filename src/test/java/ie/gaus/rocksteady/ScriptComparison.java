@@ -1,5 +1,6 @@
 package ie.gaus.rocksteady;
 
+import ie.gaus.rocksteady.internal.runtime.HandoverStats;
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -248,6 +249,7 @@ public final class ScriptComparison {
       String result = loaded.call("bench_run");
       double coldMs = (System.nanoTime() - start) / 1e6;
       if (engine.equals("Rocksteady")) afterCold = loaded.diagnostics();
+      HandoverStats.reset();
 
       // Warm up for 3 s, then time iterations for 2 s; at least 5 of each, at most 30 samples.
       long warmUntil = System.nanoTime() + 3_000_000_000L;
@@ -278,6 +280,14 @@ public final class ScriptComparison {
           System.out.println("bench: diag cold." + key + " " + afterCold.get(key));
           System.out.println("bench: diag end." + key + " " + end.get(key));
         }
+        // With -Drocksteady.handoverStats, why calls took frames, per warm iteration.
+        int counted = iterations;
+        HandoverStats.snapshot().entrySet().stream()
+            .sorted(Map.Entry.<String, Long>comparingByValue().reversed())
+            .forEach(
+                e ->
+                    System.out.printf(
+                        "handover: %12.1f %s%n", e.getValue() / (double) counted, e.getKey()));
       }
     } catch (Exception | Error e) {
       var message = String.valueOf(e.getMessage()).lines().findFirst().orElse("");

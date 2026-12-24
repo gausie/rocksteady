@@ -72,6 +72,7 @@ import ie.gaus.rocksteady.internal.objects.PropertyCache.Elements;
 import ie.gaus.rocksteady.internal.objects.PropertyCache.Layout;
 import ie.gaus.rocksteady.internal.objects.PropertyCache.Literal;
 import ie.gaus.rocksteady.internal.objects.PropertyDescriptors;
+import ie.gaus.rocksteady.internal.objects.ShapedMap;
 import ie.gaus.rocksteady.internal.objects.Symbol;
 import ie.gaus.rocksteady.internal.regexp.RegExp;
 import ie.gaus.rocksteady.internal.regexp.RegExpBuiltins;
@@ -2054,7 +2055,8 @@ public final class RuntimeRealm {
   private Frame prepare(Frame result, Closure c) {
     framedCalls++;
     result.opt = optimized(c.code, result.regs);
-    // Outside BASELINE only bodies the optimizer gave up on, which are slow anyway.
+    // Outside BASELINE: the first calls of a body (see TierPolicy.WARM), and bodies the
+    // optimizer gave up on.
     if (result.opt == null) baselineCalls++;
     if (c.code.arrow()) {
       result.receiver = c.lexicalThis;
@@ -2110,6 +2112,45 @@ public final class RuntimeRealm {
     f.pc = pc + 1;
     Object value = unaryBuiltin(builtin.body, arg);
     return value != EMPTY ? value : builtin.body.apply(receiver, new Object[] {arg});
+  }
+
+  // hostCall with any other number of arguments.
+  public Object hostCall(Activation f, Object fn, Object receiver, Object[] args, int pc) {
+    if (!(fn instanceof Builtin builtin)
+        || builtin.owner != this
+        || builtin.callsThrough != 0
+        || shadowPrototype != null) return DECLINED;
+    for (Object arg : args) if (arg instanceof Spread) return DECLINED;
+    f.pc = pc;
+    tick();
+    f.pc = pc + 1;
+    return builtin.body.apply(receiver, args.length == 0 ? NO_ARGUMENTS : args);
+  }
+
+  // A call with new from optimized code to a built-in that callBuiltin constructs without a frame,
+  // with the same step. DECLINED before anything has happened for any other callee.
+  public Object hostConstruct(Activation f, Object fn, Object[] args, int pc) {
+    if (!(fn instanceof Builtin builtin)
+        || builtin.owner != this
+        || shadowPrototype != null
+        || builtin == promiseConstructor
+        || builtin.construct == null && builtin != arrayConstructor && builtin != objectConstructor)
+      return DECLINED;
+    for (Object arg : args) if (arg instanceof Spread) return DECLINED;
+    f.pc = pc;
+    tick();
+    f.pc = pc + 1;
+    if (args.length == 0) args = NO_ARGUMENTS;
+    return builtin.construct != null
+        ? builtin.construct.apply(UNDEFINED, args)
+        : builtin.body.apply(UNDEFINED, args);
+  }
+
+  public Object tailHostCall(Activation f, Object fn, Object receiver, Object[] args, int pc) {
+    Object value = hostCall(f, fn, receiver, args, pc);
+    if (value == DECLINED) return DECLINED;
+    hosted = value;
+    return HOSTED;
   }
 
   // A built-in of one number as a frameless call site sees it: its operation, which is the same
@@ -2246,6 +2287,32 @@ public final class RuntimeRealm {
         && nests(depth, nesting);
   }
 
+  // The same for a callee of `new`, which constructFrame accepts without the steps a class
+  // constructor or an initializer adds.
+  public static boolean constructible(
+      OptimizedCode expected,
+      Object fn,
+      RuntimeRealm realm,
+      Activation caller,
+      int pc,
+      int depth,
+      int nesting) {
+    return frameless(expected, fn, realm, caller, pc, depth, nesting)
+        && fn instanceof Closure c
+        && !c.method
+        && c.initializers == null
+        && !c.code.arrow();
+  }
+
+  /// Tells if a frameless call site can construct with this function.
+  ///
+  /// @param fn the callee of `new`
+  /// @return true for a plain function of this realm
+  public boolean constructs(Object fn) {
+    Closure c = localClosure(fn);
+    return c != null && !c.method && c.initializers == null && !c.code.arrow();
+  }
+
   // The caller's pc for a frameless entry from the host, which has no caller.
   public static final int HOST_PC = -2;
 
@@ -2334,6 +2401,7 @@ public final class RuntimeRealm {
   // The receiver as opTHIS gives it, unless that would box a primitive: the box must be the
   // same object for the whole call. The global object for a missing one is always the same.
   public Object framelessThis(Activation f, Object receiver, boolean boxes, int pc) {
+    receiver = Construction.receiver(receiver);
     if (receiver instanceof DerivedThis || receiver == EMPTY) return DECLINED;
     receiver = CallEntry.stableThis(this, boxes, receiver);
     return receiver != DECLINED && payAt(f, pc) ? receiver : DECLINED;
@@ -2366,6 +2434,7 @@ public final class RuntimeRealm {
     Closure c = called.callee;
     Code body = c.code;
     framedCalls++;
+    if (HandoverStats.ON) HandoverStats.count("materialize at " + HandoverStats.op(called, pc));
     Frame f = new Frame(body, c.outer, Frame.DISCARD);
     int base = body.methods().directBase(body), arity = body.methods().arity(body);
     Object[] regs = f.regs;
@@ -2374,6 +2443,10 @@ public final class RuntimeRealm {
     if (body.arrow()) {
       f.receiver = c.lexicalThis;
       f.newTarget = c.lexicalTarget;
+    } else if (receiver instanceof Construction construction) {
+      f.receiver = construction.object;
+      f.newTarget = construction.target;
+      f.constructing = true;
     } else {
       f.receiver = receiver;
       f.newTarget = UNDEFINED;
@@ -2413,6 +2486,10 @@ public final class RuntimeRealm {
   }
 
   public Object adoptFrameless(Frame f, int dest) {
+    if (HandoverStats.ON) {
+      HandoverStats.uncount("materialize at " + HandoverStats.op(f, f.pc));
+      HandoverStats.count("materialize to adopt after " + HandoverStats.op(f, f.pc - 1));
+    }
     adopt(f, dest);
     return suspend(f);
   }
@@ -3174,9 +3251,12 @@ public final class RuntimeRealm {
       if (f.callee.implicit) superCall(f, args, f.callee.prototype);
     } else {
       Object proto = read(target, "prototype");
+      // Shaped storage lets the inline caches and frameless writes use the slots of the object.
       f.receiver =
           new JsObject(
-              this, proto instanceof JsObject o ? o : functionRealm(target).objectPrototype);
+              this,
+              proto instanceof JsObject o ? o : functionRealm(target).objectPrototype,
+              new ShapedMap());
       ClassDefinition.initialize(this, (JsObject) f.receiver, f.callee.initializers);
     }
   }
@@ -3663,6 +3743,7 @@ public final class RuntimeRealm {
   }
 
   private void constructFrame(Frame f, Object fn, Object[] args, int d) {
+    if (HandoverStats.ON) framedStat(f, fn);
     Frame called = frame(fn, args, d);
     if (called.callee.method
         || called.code.arrow()
@@ -3675,6 +3756,7 @@ public final class RuntimeRealm {
   }
 
   private void callFrame(Frame f, Instruction i, Object fn, Object[] args) {
+    if (HandoverStats.ON) framedStat(f, fn);
     int d = i.dest();
     var called = frame(fn, args, d);
     if (i.right() >= 0 && !called.code.arrow()) called.receiver = f.regs[i.right()];
@@ -3688,6 +3770,17 @@ public final class RuntimeRealm {
       called.caller = f;
       f.child = called;
     }
+  }
+
+  private void framedStat(Frame f, Object fn) {
+    HandoverStats.count(
+        "framed "
+            + HandoverStats.op(f, f.pc - 1)
+            + (f.program != null && f.program.tailCall(f.pc - 1) ? " in tail position" : "")
+            + (f.opt != null
+                ? " from optimized: "
+                : " from baseline (" + HandoverStats.callee(f.callee, this) + "): ")
+            + HandoverStats.callee(fn, this));
   }
 
   public void opRESULT(Frame f) {
@@ -3950,7 +4043,8 @@ public final class RuntimeRealm {
         || ++f.loops < (f.callee == null ? TierPolicy.SCRIPT_LOOPS : TierPolicy.FUNCTION_LOOPS))
       return;
     f.loops = 0;
-    var code = optimized(f.code, f.regs);
+    if (execution == ExecutionMode.BASELINE) return;
+    var code = f.code.methods().looped(f.code, f.regs, execution == ExecutionMode.EAGER);
     if (code != null && code.enters(f.pc)) f.opt = code;
   }
 

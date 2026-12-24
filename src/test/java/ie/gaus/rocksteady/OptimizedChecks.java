@@ -46,6 +46,148 @@ final class OptimizedChecks {
     framelessColdPaths();
     numericCallees();
     tailCalls();
+    framelessConstructs();
+    framelessBuiltins();
+  }
+
+  // A call with new runs without a frame and gives the result a framed construction gives: the
+  // new object, or an object the constructor returns. A constructor that needs a frame part way
+  // continues as a construction. Steps and stack traces stay the same.
+  private static void framelessConstructs() {
+    String source =
+        """
+        function Point(x, y) { this.x = x; this.y = y; }
+        Point.prototype.sum = function () { return this.x + this.y; };
+        function Other(x) { this.x = x; return { other: x }; }
+        function Primitive(x) { this.x = x; return 7; }
+        function Target(x) { this.x = x; this.target = new.target === Target; }
+        function Late(x) { this.x = x; var f = () => this.x; this.f = f; }
+        function Fails(x) { if (x === 3) throw new Error('at ' + x); this.x = x; }
+        function Lost() { this.v = 1; }
+        Lost.prototype = 5;
+        function Setter(x) { this.s = x; }
+        Object.defineProperty(Setter.prototype, 's', { set(v) { this.seen = v; } });
+        function Frozen(x) { Object.preventExtensions(this); this.x = x; }
+        function Arrow() {}
+        var arrow = () => 1;
+        function builtins(i) {
+          return new Array(3).length + new Array(i, 1).length + new Object().constructor.length
+            + new Date(i).getTime() + new Map([[1, 2]]).size;
+        }
+        function run(n) {
+          var out = 0, text = '';
+          for (var i = 0; i < n; i++) {
+            var p = new Point(i, 1);
+            out += p.sum() + new Other(i).other + new Primitive(i).x;
+            var t = new Target(i);
+            out += t.target ? 1 : 0;
+            out += new Late(i).f();
+            try { new Fails(i); } catch (e) { text = e.message; }
+            out += Object.getPrototypeOf(new Lost()) === Object.prototype ? 1 : 0;
+            var s = new Setter(i);
+            out += s.seen + (s.hasOwnProperty('s') ? 100 : 0);
+            out += new Frozen(i).x === undefined ? 1 : 0;
+            try { new arrow(); } catch (e) { text += e.name; }
+            out += builtins(i);
+            try { new Math.max(1); } catch (e) { text += e.name; }
+          }
+          return out + text + Object.keys(new Point(1, 2)).join();
+        }
+        """;
+    each(
+        mode -> {
+          var realm = realm(mode);
+          realm.run(Engine.compile(source));
+          Object run = realm.run(Engine.compile("run"));
+          for (int i = 0; i < 100; i++) realm.call(run, 5);
+          frameless(mode, realm);
+          return realm.call(run, 20);
+        });
+    // Once warm, a construction that adds properties needs no frame at all.
+    each(
+        mode -> {
+          var realm = realm(mode);
+          realm.run(Engine.compile(source));
+          Object make =
+              realm.run(Engine.compile("(function (n) { return new Point(n, 1).sum(); })"));
+          for (int i = 0; i < 200; i++) realm.call(make, i);
+          long before = Checks.framed(realm);
+          Object result = realm.call(make, 4);
+          eq(mode == ExecutionMode.BASELINE, Checks.framed(realm) > before);
+          return result;
+        });
+    // The budget runs out at the same step of the same construction in each mode.
+    for (int budget = 4000; budget < 4060; budget++) {
+      int limit = budget;
+      each(
+          mode -> {
+            var marks = new ArrayList<Object>();
+            var realm = Realm.builder().budget(limit).execution(mode).build();
+            realm.function("mark", (context, args) -> marks.add(args.get(0)));
+            realm.run(
+                Engine.compile(
+                    """
+                    function Box(v) { this.v = v; this.w = v + 1; }
+                    function work() { for (let i = 0; ; i++) mark(new Box(i).w); }
+                    """));
+            fails("Cancelled", () -> realm.run(Engine.compile("work()")));
+            return marks;
+          });
+    }
+    // An error made in a constructor names the same callers in each mode.
+    each(
+        mode -> {
+          var realm = realm(mode);
+          realm.run(
+              Engine.compile(
+                  """
+                  function Inner(n) { this.stack = new Error('made').stack; }
+                  function outer(n) { return new Inner(n).stack; }
+                  """,
+                  "constructs.js"));
+          Object outer = realm.run(Engine.compile("outer"));
+          for (int i = 0; i < 100; i++) realm.call(outer, i);
+          frameless(mode, realm);
+          return realm.call(outer, 1);
+        });
+  }
+
+  // Built-ins with up to three arguments and the methods of strings, called from code without a
+  // frame, give the same values and steps as the framed calls.
+  private static void framelessBuiltins() {
+    String source =
+        """
+        function pick(s, i) {
+          return s.charCodeAt(i) + s.indexOf('c', 0) + Math.max(i, 2, 1) + s.slice(1, 3).length
+            + [].concat().length + s.substring(0) .length + Math.random.length;
+        }
+        function run(n) { var t = 0; for (var i = 0; i < n; i++) t += pick('abcdef', i % 6); return t; }
+        """;
+    each(
+        mode -> {
+          var realm = realm(mode);
+          realm.run(Engine.compile(source));
+          Object run = realm.run(Engine.compile("run"));
+          for (int i = 0; i < 100; i++) realm.call(run, 10);
+          frameless(mode, realm);
+          return realm.call(run, 50);
+        });
+    for (int budget = 3000; budget < 3040; budget++) {
+      int limit = budget;
+      each(
+          mode -> {
+            var marks = new ArrayList<Object>();
+            var realm = Realm.builder().budget(limit).execution(mode).build();
+            realm.function("mark", (context, args) -> marks.add(args.get(0)));
+            realm.run(Engine.compile(source));
+            fails(
+                "Cancelled",
+                () ->
+                    realm.run(
+                        Engine.compile("for (let i = 0; ; i++) mark(pick('abcdef', i % 6))")));
+            return marks;
+          });
+    }
   }
 
   // Runs a script in each mode and checks it gives the expected value every time.
