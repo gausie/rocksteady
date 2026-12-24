@@ -17,6 +17,7 @@ final class SloppyChecks {
     silentFailures();
     evalDeclarations();
     deletion();
+    argumentsObjects();
     names();
     classes();
     earlyErrors();
@@ -206,6 +207,66 @@ final class SloppyChecks {
         [delete Object.prototype, delete 'abc'[0], delete [].length, delete proxy.x,
          delete implicit, delete missing, delete declared].join(' ')
         """);
+  }
+
+  // Sloppy functions with simple parameters share them with the arguments object, in every tier.
+  private static void argumentsObjects() {
+    script(
+        "10,20,2|10,,1|5|7|3,4|2,2,3|1|g|true,true,5|2,3|second|1|2:2|0,1,length,callee",
+        """
+        function lowered(a, b) { a = 10; arguments[1] = 20; return [arguments[0], b, arguments.length]; }
+        function captured(a) { var h = function () { return a; }; arguments[0] = 5; return h(); }
+        function assigned(a) { (function () { a = 7; })(); return arguments[0]; }
+        function pair(a) { return [arguments, function (v) { if (v !== undefined) a = v; return a; }]; }
+        function defined(a) {
+          Object.defineProperty(arguments, '0', { value: 2 });
+          var x = a;
+          Object.defineProperty(arguments, '0', { writable: false });
+          a = 3;
+          return [x, arguments[0], a];
+        }
+        function deleted(a) { delete arguments[0]; arguments[0] = 9; return a; }
+        function accessor(a) {
+          Object.defineProperty(arguments, '0', { get: function () { return 'g'; } });
+          a = 2;
+          return arguments[0];
+        }
+        function callee() { return arguments.callee === callee; }
+        function strict() { 'use strict'; try { arguments.callee; } catch (e) { return e instanceof TypeError; } }
+        function defaulted(a = 1) { a = 2; try { arguments.callee; } catch (e) { return arguments[0]; } }
+        function* gen(a) { arguments[0] = 2; yield a; a = 3; yield arguments[0]; }
+        function duplicate(a, a) { arguments[0] = 'first'; arguments[1] = 'second'; return a; }
+        function frozen(a) { Object.freeze(arguments); a = 2; return arguments[0]; }
+        function shifted(a, b) { [].shift.call(arguments); return a + ':' + b; }
+        function names(a, b) { return Object.getOwnPropertyNames(arguments); }
+        function check() {
+          var p = pair(1);
+          p[0][0] = 3;
+          var x = p[1]();
+          p[1](4);
+          return [lowered(1, 2), lowered(1), captured(1), assigned(1), [x, p[0][0]], defined(1),
+            deleted(1), accessor(1), [callee(), strict(), defaulted(5)], [...gen(1)],
+            duplicate(1, 2), frozen(1), shifted(1, 2), names(1, 2)].join('|');
+        }
+        """
+            + HOT);
+    // Optimized code must not keep a parameter in a local while a callee writes it.
+    script(
+        "x2 x2 x",
+        """
+        function touch(args) { args[0] = 'x'; }
+        function num(a, b) { touch(arguments); return a + b; }
+        function loop(a) { for (var i = 0; i < 3; i++) { a = a + 1; touch(arguments); } return a; }
+        function check() { return [num(1, 2), num(1.5, 2) == 'x2' ? 'x2' : 'no', loop(0)].join(' '); }
+        """
+            + HOT);
+    each(
+        mode -> {
+          var realm = realm(mode);
+          Object fn = realm.run(sloppy("(function (a) { arguments[0] = 'host'; return a; })"));
+          for (int i = 0; i < 300; i++) eq("host", realm.call(fn, 1));
+          return realm.call(fn, 2);
+        });
   }
 
   private static void names() {

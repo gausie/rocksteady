@@ -162,6 +162,8 @@ final class OptimizingCompiler {
   // Frame registers, then one pseudo register per field of each object kept in locals.
   private int width;
   private final long params;
+  // Whether the parameter registers alias a mapped arguments object.
+  private final boolean mapped;
   private final BitSet spec;
   private int[][] in;
   private Handling[] handling;
@@ -189,7 +191,8 @@ final class OptimizingCompiler {
     this.registers = code.registers();
     this.width = registers;
     this.base = ops.getFirst().op() == Op.LOCALS ? ops.getFirst().left() : -1;
-    this.params = base < 0 ? 0 : params;
+    this.mapped = base >= 0 && code.mapsParameters();
+    this.params = base < 0 || mapped ? 0 : params;
     this.spec = sites;
   }
 
@@ -314,13 +317,14 @@ final class OptimizingCompiler {
   // so a hit cannot capture another script's globals. Strings are length-prefixed.
   private String key() {
     var key =
-        new StringBuilder("optimized/15/" + TierPolicy.CODE_KEY + "/")
+        new StringBuilder("optimized/16/" + TierPolicy.CODE_KEY + "/")
             .append(CACHES)
             .append('/')
             .append(code.async())
             .append(code.generator())
             .append(code.arrow())
             .append(code.usesArguments())
+            .append(code.mapsParameters())
             .append(code.params().size())
             .append('/')
             .append(registers)
@@ -515,11 +519,23 @@ final class OptimizingCompiler {
 
   // A throw inside a try can reach its handlers from any instruction, with the state before it.
   private void flow(int pc, int[] st, Edge edge) {
+    if (mapped) edge = forgetParameters(edge);
     flowNormal(pc, st, edge);
     if (guards[pc] == null || handle(pc, st) == Handling.EXIT) return;
     exceptional = true;
     for (int to : guards[pc]) edge.to(to, st);
     exceptional = false;
+  }
+
+  // Any helper, getter or callee can change a parameter through a mapped arguments object, so no
+  // instruction may assume what a parameter holds. That also keeps the parameters in the frame.
+  private Edge forgetParameters(Edge edge) {
+    int count = code.params().size();
+    return (to, s) -> {
+      int[] forgotten = s.clone();
+      for (int r = base; r < base + count; r++) forgotten[r] = O;
+      edge.to(to, forgotten);
+    };
   }
 
   // Completions that leave a try block go wherever the runtime's unwinding sends them.
@@ -648,6 +664,8 @@ final class OptimizingCompiler {
    * can see them. Their fields become pseudo registers and the objects are never built.
    */
   private boolean virtualize() {
+    // A parameter can be read through the arguments object, which cannot see a virtual object.
+    if (mapped) return false;
     BitSet sites = new BitSet();
     for (int pc = 0; pc < n; pc++)
       if (in[pc] != null && ops.get(pc).op() == Op.OBJECT && ops.get(pc).data() == null)

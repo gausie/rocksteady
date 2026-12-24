@@ -20,7 +20,7 @@ public class BindingCell {
   public final boolean constant;
   public Object value;
 
-  void set(Object next, boolean strict) {
+  public void set(Object next, boolean strict) {
     value = next;
   }
 

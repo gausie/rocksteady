@@ -2005,21 +2005,6 @@ public final class RuntimeRealm {
 
   public PropertyAccessor restrictedCallee;
 
-  private JsObject argumentsObject(Object[] args, int dest) {
-    ArrayBuiltins.arrays(this);
-    JsObject result = new ArgumentsObject(this);
-    result.properties.put("callee", restrictedCallee);
-    result.setAttributes("callee", PropertyAttributes.FIXED);
-    result.properties.put("length", (double) args.length);
-    result.setAttributes("length", PropertyAttributes.METHOD);
-    result.properties.put(iteratorKey, arrayValues);
-    result.setAttributes(iteratorKey, PropertyAttributes.METHOD);
-    for (int i = 0; i < args.length; i++)
-      result.properties.put(
-          Values.integerString(i), dest == Frame.HOST_CALL ? importValue(args[i]) : args[i]);
-    return result;
-  }
-
   private Frame frame(Object fn, Object[] args, int dest) {
     if (!(fn instanceof Closure c) || c.owner != this)
       throw new GuestException("TypeError", "Expected local function");
@@ -2034,7 +2019,9 @@ public final class RuntimeRealm {
         result.regs[base + i] = dest == Frame.HOST_CALL ? importValue(value) : value;
       }
       if (dest == Frame.HOST_CALL) for (int i = arity; i < args.length; i++) importValue(args[i]);
-      if (c.code.usesArguments()) result.regs[base + arity] = argumentsObject(args, dest);
+      if (c.code.usesArguments())
+        result.regs[base + arity] =
+            ArgumentsObject.create(this, c, args, dest == Frame.HOST_CALL, result.regs, base, null);
       return prepare(result, c);
     }
     Environment params = new Environment(c.outer);
@@ -2056,7 +2043,9 @@ public final class RuntimeRealm {
         && c.code.usesArguments()
         && !params.cells.containsKey("arguments")
         && !((Map<?, ?>) c.code.instructions().getFirst().data()).containsKey("arguments")) {
-      params.cells.put("arguments", new BindingCell(false, argumentsObject(args, dest)));
+      var arguments =
+          ArgumentsObject.create(this, c, args, dest == Frame.HOST_CALL, null, 0, params.cells);
+      params.cells.put("arguments", new BindingCell(false, arguments));
     }
     return prepare(new Frame(c.code, params, dest), c);
   }
@@ -2833,7 +2822,7 @@ public final class RuntimeRealm {
           }
 
           @Override
-          void set(Object next, boolean strict) {
+          public void set(Object next, boolean strict) {
             if (!JsProxy.put(RuntimeRealm.this, obj, key, next, obj) && strict)
               throw new GuestException("TypeError", "Read-only property");
           }
@@ -3326,7 +3315,7 @@ public final class RuntimeRealm {
         if (!strict(f)) return;
         throw new GuestException("TypeError", "Read-only property");
       }
-      if (o.properties.containsKey(key)) mapped.value = r[b];
+      if (o.properties.containsKey(key)) mapped.set(r[b], true);
       else o.write(key, r[b]);
       return;
     }

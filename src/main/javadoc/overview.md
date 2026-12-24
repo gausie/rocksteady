@@ -51,8 +51,8 @@ On the module path, require `ie.gaus.rocksteady` for the complete engine. For co
 - **Sloppy mode and strict mode.** Scripts, indirect `eval` and `new Function` run in sloppy mode,
   unless the code starts with `"use strict"`. Modules and TypeScript always run in strict mode.
   To keep all code in strict mode, use [ie.gaus.rocksteady.Engine#compileStrict(String)] and
-  [ie.gaus.rocksteady.Realm.Builder#forceStrict()]. At this time, `arguments` objects do not
-  follow changes to parameters, and functions that a block declares stay in that block.
+  [ie.gaus.rocksteady.Realm.Builder#forceStrict()]. At this time, functions that a block declares
+  stay in that block.
 - **TypeScript without a toolchain.** Erasable TypeScript runs directly. Rocksteady removes the
   types, but it does not check them. Rocksteady does not support these items: enums, namespaces
   with runtime code, parameter properties, decorators and TSX.

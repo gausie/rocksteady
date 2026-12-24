@@ -128,6 +128,23 @@ public final class Instructions {
           new CompiledBody());
     }
 
+    /**
+     * Whether calls get a mapped arguments object: sloppy code with simple parameters. Its callee
+     * property is then the function itself.
+     */
+    public boolean mappedArguments() {
+      return usesArguments
+          && !strict
+          && !arrow
+          && (params.isEmpty()
+              || !params.getFirst().startsWith("@") && !params.getFirst().startsWith("..."));
+    }
+
+    /** Whether a call's arguments object can alias its parameters. */
+    public boolean mapsParameters() {
+      return !params.isEmpty() && mappedArguments();
+    }
+
     Code withSpan(SourceSpan span) {
       return new Code(
           params,

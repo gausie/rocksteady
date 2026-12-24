@@ -558,7 +558,8 @@ public class Checks {
     eq(
         "[object Arguments]",
         eval("function f(){return Object.prototype.toString.call(arguments);}f();"));
-    fails("TypeError", () -> eval("function f(){return arguments.callee;}f();"));
+    fails("TypeError", () -> eval("function f(){'use strict';return arguments.callee;}f();"));
+    eq(true, eval("function f(){return arguments.callee===f;}f();"));
     eq(4d, eval("let x=1;(x)+=3;x;"));
     eq(5d, eval("let obj={};for(obj.x of [4,5]){}obj.x;"));
     fails("SyntaxError", () -> eval("f()=1;"));

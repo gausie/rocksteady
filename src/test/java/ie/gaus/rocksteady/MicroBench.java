@@ -44,7 +44,10 @@ public final class MicroBench {
           "nineparams",
           "numhost",
           "numhostdirect",
-          "math");
+          "math",
+          "argsmapped",
+          "argsread",
+          "argsforward");
 
   static Map<String, DoubleSupplier> rows(String source) {
     var realm = Realm.builder().budget(Long.MAX_VALUE / 2).build();

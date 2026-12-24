@@ -150,7 +150,8 @@ public final class CompiledBody {
     sites.andNot(shifted());
     long params = 0;
     var first = code.instructions().getFirst();
-    if (first.op() == Op.LOCALS)
+    // The arguments object can store any value in a mapped parameter.
+    if (first.op() == Op.LOCALS && !code.mapsParameters())
       for (int k = 0; k < Math.min(64, code.params().size()); k++) {
         int r = first.left() + k;
         if (wanted.get(r) && !failed.get(k) && regs[r] instanceof Double) params |= 1L << k;

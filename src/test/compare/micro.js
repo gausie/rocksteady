@@ -134,6 +134,34 @@ function bench_math() {
   return t;
 }
 
+// Sloppy functions that use arguments: with parameters, which the object maps, assigned and only
+// read, and a forwarding wrapper with none.
+function optional(a, b) {
+  if (arguments.length < 2) b = 1;
+  return a * b + a;
+}
+function bench_argsmapped() {
+  var s = 0;
+  for (var i = 0; i < 100000; i++) s = (s + optional(i, 3) + optional(i)) % 1000003;
+  return s;
+}
+function sum(a, b) {
+  var t = a + b;
+  for (var k = 2; k < arguments.length; k++) t += arguments[k];
+  return t;
+}
+function bench_argsread() {
+  var s = 0;
+  for (var i = 0; i < 100000; i++) s = sum(s, i, 1, 2) % 1000003;
+  return s;
+}
+function forward() { return add.apply(null, arguments); }
+function bench_argsforward() {
+  var s = 0;
+  for (var i = 0; i < 100000; i++) s = forward(s, i) % 1000003;
+  return s;
+}
+
 // Called from Java by the host rows.
 function sq(x) { return x * x + 1; }
 function mix(x, y) { return x * y + 1; }
