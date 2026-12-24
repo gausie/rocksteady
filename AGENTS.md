@@ -103,6 +103,9 @@ engines on each Octane program, Acorn, Esprima and marked.
 - Measure each change against a worktree of the base commit. Run the base and the new build in
   turn, not one after the other, because the speed of the machine changes. Do the runs again if
   the numbers have a large spread.
+- For numbers that do not depend on the load of your machine, use `tools/bench-gcp`. It runs
+  `compareScripts` on a new Compute Engine spot VM and deletes the VM after the run. Give it one
+  commit for all engines, or two commits or more to compare builds in turn.
 - Keep a structural change only if it does not make the benchmarks slower.
 - Do not stop processes that you did not start. Other agents possibly run benchmarks at the same
   time.

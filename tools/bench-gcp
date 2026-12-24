@@ -1,0 +1,151 @@
+#!/usr/bin/env bash
+# Runs compareScripts on a new Compute Engine spot VM, so that the numbers do not depend on the
+# load of a workstation. The VM clones the public repository, so each commit must be on origin.
+#
+#   tools/bench-gcp [options] REF                 one build, all engines
+#   tools/bench-gcp [options] BASE NEW [MORE...]  Rocksteady only, the builds run in turn
+#
+# A REF is a commit on origin, or COMMIT:PATCH to apply a local patch file to that commit.
+#
+# Options:
+#   --config NAME     gcloud configuration to use (default: $ROCKSTEADY_BENCH_GCLOUD_CONFIG)
+#   --zone ZONE       default europe-west1-b
+#   --machine TYPE    default c4-standard-8
+#   --programs LIST   comma-separated programs (default: all)
+#   --engines LIST    default Rocksteady,Rhino,Nashorn for one REF
+#   --forks N         default 3
+#   --rounds N        rounds of BASE NEW ... in turn (default 3)
+#   --max-hours N     the VM deletes itself after this time (default 4)
+#   --out DIR         where the logs go (default build/bench-gcp/<run>)
+#
+# The VM uses one thread per core, so that a fork does not share a core with another thread.
+# The script deletes the VM when the results are in. A spot preemption or the time limit also
+# deletes it.
+set -euo pipefail
+
+config=${ROCKSTEADY_BENCH_GCLOUD_CONFIG:-}
+zone=europe-west1-b
+machine=c4-standard-8
+programs=
+engines=
+forks=3
+rounds=3
+hours=4
+out=
+refs=()
+while (($#)); do
+  case $1 in
+    --config) config=$2; shift 2 ;;
+    --zone) zone=$2; shift 2 ;;
+    --machine) machine=$2; shift 2 ;;
+    --programs) programs=$2; shift 2 ;;
+    --engines) engines=$2; shift 2 ;;
+    --forks) forks=$2; shift 2 ;;
+    --rounds) rounds=$2; shift 2 ;;
+    --max-hours) hours=$2; shift 2 ;;
+    --out) out=$2; shift 2 ;;
+    -h | --help) sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -*) echo "unknown option $1" >&2; exit 2 ;;
+    *) refs+=("$1"); shift ;;
+  esac
+done
+((${#refs[@]})) || { echo "give at least one REF" >&2; exit 2; }
+[[ -n $config ]] || { echo "set --config or ROCKSTEADY_BENCH_GCLOUD_CONFIG" >&2; exit 2; }
+
+g() { gcloud --configuration "$config" --quiet "$@"; }
+project=$(g config get-value project 2>/dev/null)
+bucket=gs://$project-rocksteady-bench
+run=$(date -u +%Y%m%d-%H%M%S)-$RANDOM
+vm=rocksteady-bench-$run
+root=$(cd "$(dirname "$0")/.." && pwd)
+out=${out:-$root/build/bench-gcp/$run}
+repo=$(git -C "$root" remote get-url origin | sed -E 's#^git@github.com:#https://github.com/#')
+
+g storage buckets describe "$bucket" >/dev/null 2>&1 ||
+  g storage buckets create "$bucket" --location="${zone%-*}" --uniform-bucket-level-access
+
+# Each REF becomes a full commit hash, and its patch goes to the bucket.
+specs=()
+for ref in "${refs[@]}"; do
+  commit=${ref%%:*}
+  patch=
+  [[ $ref == *:* ]] && patch=${ref#*:}
+  hash=$(git -C "$root" rev-parse --verify "$commit^{commit}")
+  git -C "$root" branch -r --contains "$hash" | grep -q origin/ ||
+    { echo "$commit is not on origin; push it first" >&2; exit 2; }
+  if [[ -n $patch ]]; then
+    g storage cp "$patch" "$bucket/$run/patch-${#specs[@]}.patch" >/dev/null
+    specs+=("$hash:patch-${#specs[@]}.patch")
+  else
+    specs+=("$hash")
+  fi
+done
+
+if ((${#specs[@]} == 1)); then engines=${engines:-Rocksteady,Rhino,Nashorn}; else engines=Rocksteady; fi
+
+startup=$(mktemp)
+trap 'rm -f "$startup"' EXIT
+cat >"$startup" <<'EOF'
+#!/bin/bash
+set -uo pipefail
+meta() { curl -sf -H 'Metadata-Flavor: Google' \
+  "http://metadata.google.internal/computeMetadata/v1/instance/attributes/$1"; }
+bucket=$(meta bucket); run=$(meta run); repo=$(meta repo)
+specs=$(meta specs); programs=$(meta programs); engines=$(meta engines)
+forks=$(meta forks); rounds=$(meta rounds)
+mkdir -p /bench/out && cd /bench
+exec > >(tee -a /bench/out/vm.log) 2>&1
+apt-get update -q && apt-get install -yq git curl
+curl -sfL https://api.adoptium.net/v3/binary/latest/25/ga/linux/x64/jdk/hotspot/normal/eclipse \
+  -o jdk.tgz && mkdir jdk && tar -xzf jdk.tgz -C jdk --strip-components=1
+export JAVA_HOME=/bench/jdk PATH=/bench/jdk/bin:$PATH
+i=0
+for spec in $specs; do
+  git clone -q "$repo" "build-$i" && git -C "build-$i" checkout -q "${spec%%:*}"
+  if [[ $spec == *:* ]]; then
+    gcloud storage cp "$bucket/$run/${spec#*:}" "/bench/$i.patch" && git -C "build-$i" apply "/bench/$i.patch"
+  fi
+  (cd "build-$i" && ./gradlew -q --no-daemon testClasses)
+  i=$((i + 1))
+done
+n=$i
+args=(-Pforks="$forks" -Pengines="$engines")
+[[ -n $programs ]] && args+=(-Pprograms="$programs")
+if ((n == 1)); then rounds=1; fi
+for r in $(seq 1 "$rounds"); do
+  for i in $(seq 0 $((n - 1))); do
+    (cd "build-$i" && ./gradlew --no-daemon compareScripts "${args[@]}") > "/bench/out/r$r-b$i.log" 2>&1
+    gcloud storage cp "/bench/out/r$r-b$i.log" "$bucket/$run/"
+  done
+done
+{ nproc; lscpu; java -version 2>&1; } > /bench/out/machine.txt
+gcloud storage cp /bench/out/vm.log /bench/out/machine.txt "$bucket/$run/"
+echo done | gcloud storage cp - "$bucket/$run/DONE"
+EOF
+
+echo "Creating $vm ($machine, $zone) for: ${specs[*]}"
+g compute instances create "$vm" --zone="$zone" --machine-type="$machine" \
+  --provisioning-model=SPOT --instance-termination-action=DELETE \
+  --max-run-duration="${hours}h" --threads-per-core=1 \
+  --image-family=debian-12 --image-project=debian-cloud \
+  --boot-disk-size=50GB --boot-disk-type=hyperdisk-balanced \
+  --scopes=storage-rw \
+  --metadata-from-file=startup-script="$startup" \
+  --metadata="^|^bucket=$bucket|run=$run|repo=$repo|specs=${specs[*]}|programs=$programs|engines=$engines|forks=$forks|rounds=$rounds" \
+  >/dev/null
+
+cleanup() { g compute instances delete "$vm" --zone="$zone" >/dev/null 2>&1 || true; }
+trap 'cleanup; rm -f "$startup"' EXIT
+
+mkdir -p "$out"
+deadline=$(($(date +%s) + hours * 3600))
+until g storage ls "$bucket/$run/DONE" >/dev/null 2>&1; do
+  if (($(date +%s) > deadline)) || ! g compute instances describe "$vm" --zone="$zone" >/dev/null 2>&1; then
+    g storage cp "$bucket/$run/*" "$out/" >/dev/null 2>&1 || true
+    echo "The VM stopped before the run completed (preemption or time limit). Partial logs: $out" >&2
+    exit 1
+  fi
+  sleep 60
+done
+g storage cp "$bucket/$run/*" "$out/" >/dev/null 2>&1
+echo "Logs: $out"
