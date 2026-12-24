@@ -20,7 +20,8 @@ bytecode. Read this file before you change the code.
 - `internal/bytecode/BaselineCompiler` makes one helper call for each instruction.
 - `internal/bytecode/OptimizingCompiler` makes speculative code with hidden classes. Each body has
   a framed `run`, a frameless `call` and a typed `callTyped` entry. `FramelessSite` links calls
-  with `invokedynamic`.
+  with `invokedynamic`. The passes are `TypeFlow`, `Virtualization`, `FramelessPlan` and
+  `StoragePlan`. `FramedEmitter` and `FramelessEmitter` write the methods and share `OpEmitter`.
 - `internal/runtime/RuntimeRealm` holds realm state and the instruction helpers.
 - Put tier and size numbers in `bytecode/TierPolicy` and runtime limits in `runtime/Limits`. Give
   each number a doc comment that tells why it has that value. Do not put numbers in other places.

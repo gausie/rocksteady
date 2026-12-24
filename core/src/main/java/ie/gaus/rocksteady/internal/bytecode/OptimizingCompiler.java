@@ -9,6 +9,7 @@ import ie.gaus.rocksteady.internal.compiler.Instructions.Code;
 import ie.gaus.rocksteady.internal.compiler.Instructions.Handler;
 import ie.gaus.rocksteady.internal.compiler.Instructions.Op;
 import ie.gaus.rocksteady.internal.runtime.Frame;
+import ie.gaus.rocksteady.internal.runtime.HandoverStats;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
 import java.lang.classfile.*;
 import java.lang.classfile.attribute.CodeAttribute;
@@ -240,12 +241,40 @@ final class OptimizingCompiler {
       var virtual = Virtualization.find(body, flow);
       if (virtual != null) flow = new TypeFlow(body, regions, virtual);
     }
-    frameless = new FramelessPlan(body, flow);
+    frameless = new FramelessPlan(body, flow, false);
     plan = new StoragePlan(body, flow, frameless);
     frameless.planTyped(plan);
   }
 
+  // A frameless entry that is too large must not keep the framed entry in baseline. Without the
+  // typed entry, and then with a frameless entry that only hands over, the class is smaller.
   private byte[] generate() {
+    while (true) {
+      try {
+        return build();
+      } catch (TooLarge e) {
+        if (!reduce(e.method)) throw e;
+      }
+    }
+  }
+
+  // Makes the frameless entries smaller if one of their methods is too large.
+  private boolean reduce(String method) {
+    if (method.equals(FramelessEmitter.TYPED_NAME) || method.startsWith("typed$")) {
+      frameless.dropTyped();
+      if (HandoverStats.ON)
+        HandoverStats.count("body without typed entry: " + CompiledBody.describe(code));
+      return true;
+    }
+    if (method.equals(ENTRY_NAME) || !frameless.reducible()) return false;
+    frameless = new FramelessPlan(body, flow, true);
+    plan = new StoragePlan(body, flow, frameless);
+    if (HandoverStats.ON)
+      HandoverStats.count("body with hand-over entry: " + CompiledBody.describe(code));
+    return true;
+  }
+
+  private byte[] build() {
     byte[] bytes;
     try {
       var framed = new FramedEmitter(body, flow, plan, frameless);
@@ -261,19 +290,24 @@ final class OptimizingCompiler {
                       new FramelessEmitter(body, flow, plan, frameless, true).emit(c);
                   });
     } catch (IllegalArgumentException e) {
-      // The JVM's own 64 KiB method limit.
-      throw new TooLarge();
+      // The JVM's own 64 KiB method limit. The framed entry is the largest method, so it is the
+      // one that is too large.
+      throw new TooLarge(ENTRY_NAME);
     }
     // HotSpot does not JIT very large methods, which would be slower than baseline chunks.
     for (var method : ClassFile.of().parse(bytes).methods())
       if (((CodeAttribute) method.code().orElseThrow()).codeLength() > TierPolicy.MAX_METHOD_BYTES)
-        throw new TooLarge();
+        throw new TooLarge(method.methodName().stringValue());
     return bytes;
   }
 
   static final class TooLarge extends RuntimeException {
-    TooLarge() {
+    // The name of a method that is too large.
+    final String method;
+
+    TooLarge(String method) {
       super(null, null, false, false);
+      this.method = method;
     }
   }
 }

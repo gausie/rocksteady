@@ -35,8 +35,9 @@ final class FramelessPlan {
 
   // Every plain function has a frameless entry, as it is the only direct way in from optimized
   // code. If no path returns without a frame, the entry builds the frame at once and runs the
-  // first method, which costs what a framed call would and duplicates no code.
-  FramelessPlan(Body body, TypeFlow flow) {
+  // first method, which costs what a framed call would and duplicates no code. A body whose full
+  // frameless entry is too large gets that entry too, if handOverOnly is set.
+  FramelessPlan(Body body, TypeFlow flow, boolean handOverOnly) {
     this.body = body;
     this.flow = flow;
     var code = body.code;
@@ -58,7 +59,7 @@ final class FramelessPlan {
     boolean returns = false;
     ArrayDeque<Integer> work = new ArrayDeque<>(), later = new ArrayDeque<>();
     boolean first = true;
-    work.add(0);
+    if (!handOverOnly) work.add(0);
     while (!work.isEmpty() || !later.isEmpty()) {
       if (work.isEmpty()) {
         // What only a tail call reaches, when its callee was a built-in.
@@ -106,6 +107,17 @@ final class FramelessPlan {
     handovers = leave;
     falls = seen.get(n);
     entryInits();
+  }
+
+  /** Whether a plan with handOverOnly set would differ from this one. */
+  boolean reducible() {
+    return frameless != null && !frameless.isEmpty();
+  }
+
+  void dropTyped() {
+    typedDoubles = 0;
+    typedEntry = false;
+    typedReturn = false;
   }
 
   boolean framelessOp(int pc) {

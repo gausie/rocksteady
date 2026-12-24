@@ -264,7 +264,7 @@ public final class CompiledBody {
     }
   }
 
-  private static String describe(Code code) {
+  static String describe(Code code) {
     String text = code.span() == null ? "?" : code.span().text().replaceAll("\\s+", " ");
     return text.substring(0, Math.min(60, text.length()))
         + " "

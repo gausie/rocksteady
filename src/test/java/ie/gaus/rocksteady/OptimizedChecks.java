@@ -167,6 +167,29 @@ final class OptimizedChecks {
         });
   }
 
+  // Many live variables make the frameless entry larger than the framed entry, as each cold path
+  // passes them all. The framed entry must stay optimized with a frameless entry that only hands
+  // over.
+  @Test
+  void largeFramelessEntry() {
+    var source = new StringBuilder("function wide(o) { var s;");
+    for (int k = 0; k < 40; k++) source.append("var a" + k + " = o.x;");
+    for (int k = 0; k < 18; k++) source.append("s = o.y;");
+    source.append("return [s");
+    for (int k = 0; k < 40; k++) source.append(", a" + k);
+    source.append(
+        "].length; }\nvar t = 0; for (var i = 0; i < 200; i++) t += wide({x: 1, y: 2}); t");
+    each(
+        mode -> {
+          var realm = realm(mode);
+          long before = realm.diagnostics().get("tooLargeBodies");
+          Object result = realm.run(Engine.compile(source.toString()));
+          assertThat(result).isEqualTo(8200.0);
+          assertThat(realm.diagnostics().get("tooLargeBodies")).isEqualTo(before);
+          return result;
+        });
+  }
+
   private static Realm realm(ExecutionMode mode) {
     return Realm.builder().budget(10_000_000).execution(mode).build();
   }
