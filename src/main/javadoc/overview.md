@@ -70,7 +70,7 @@ one realm for each request or for each thread. All of these realms share the com
 
 By default, a realm has no step budget, but a host can set one with
 [ie.gaus.rocksteady.Realm.Builder#budget]. A host can stop a script while it runs, with
-[ie.gaus.rocksteady.Realm.Builder#interruptWhen] or a thread interrupt. The script stops at the
-next call or loop iteration. [ie.gaus.rocksteady.StepCounting] sets what a step is. These limits do not control memory or the time
-in Java callbacks. Rocksteady is for trusted scripts. To run untrusted code, use a separate
-process with operating-system limits.
+[ie.gaus.rocksteady.Realm.Builder#interruptWhen] or a thread interrupt. At the default step
+counting level, the script stops within 8,192 steps. [ie.gaus.rocksteady.StepCounting] sets what a
+step is. These limits do not control memory or the time in Java callbacks. Rocksteady is for
+trusted scripts. To run untrusted code, use a separate process with operating-system limits.

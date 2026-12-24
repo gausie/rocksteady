@@ -35,7 +35,8 @@ Each change must keep these properties:
   modes, at each `StepCounting` level. `COARSE` is the default. Its generated code must not
   charge for each instruction or block.
 - Stack traces and `Error.stack` are the same in all modes.
-- The interrupt bound in the documentation stays true.
+- The interrupt bound in the documentation stays true: within 8,192 steps at `COARSE`, and at the
+  next call or loop iteration at `EXACT`.
 - Deep recursion gives a `RangeError` that the script can catch. It must not crash the JVM.
 - Generated classes do not hold realm state, so all realms can share them and the disk cache can
   keep them.

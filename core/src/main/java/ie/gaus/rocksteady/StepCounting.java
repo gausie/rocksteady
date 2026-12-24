@@ -15,7 +15,8 @@ package ie.gaus.rocksteady;
 public enum StepCounting {
   /// Counts one step for each loop iteration and one step for each call of a JavaScript function.
   /// Code that makes no calls and has no loops takes no steps. This is the default. It is faster
-  /// than [#EXACT], and a budget in these steps also stops a script that runs for too long.
+  /// than [#EXACT], and a budget in these steps also stops a script that runs for too long. The
+  /// realm finds a thread interrupt within 8,192 steps.
   COARSE,
   /// Counts one step for each instruction of the compiled script, and one more step when a function
   /// returns. Use this level if the host must have a step count that follows the size of the work

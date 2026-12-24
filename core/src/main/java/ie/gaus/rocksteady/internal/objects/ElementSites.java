@@ -30,7 +30,7 @@ public final class ElementSites {
       // The item is null for a hole or for an index outside the dense part.
       Object item = elements.at(index);
       if (item != null && !(item instanceof PropertyAccessor) && !(item instanceof BindingCell))
-        return realm.payAt(f, pc) ? item : RuntimeRealm.DECLINED;
+        return !realm.exact || realm.payAt(f, pc) ? item : RuntimeRealm.DECLINED;
     }
     return readOther(realm, f, receiver, key, pc);
   }
@@ -42,11 +42,13 @@ public final class ElementSites {
     int index = (int) key;
     if (index != key || index < 0) return RuntimeRealm.DECLINED;
     if (receiver instanceof TypedArray typed) {
-      if (index >= typed.count() || !realm.payAt(f, pc)) return RuntimeRealm.DECLINED;
+      if (index >= typed.count() || realm.exact && !realm.payAt(f, pc))
+        return RuntimeRealm.DECLINED;
       return typed.readIndex(index);
     }
     if (receiver instanceof String text) {
-      if (index >= text.length() || !realm.payAt(f, pc)) return RuntimeRealm.DECLINED;
+      if (index >= text.length() || realm.exact && !realm.payAt(f, pc))
+        return RuntimeRealm.DECLINED;
       return PropertyCache.character(text.charAt(index));
     }
     if (!(receiver instanceof JsObject obj)) return RuntimeRealm.DECLINED;
@@ -55,7 +57,7 @@ public final class ElementSites {
     if (item == null
         && (obj.array && obj.getClass() == JsObject.class || obj instanceof PropertyCache.Literal))
       item = obj.properties.get(Values.integerString(index));
-    if (item == null || !PropertyCache.plain(item) || !realm.payAt(f, pc))
+    if (item == null || !PropertyCache.plain(item) || realm.exact && !realm.payAt(f, pc))
       return RuntimeRealm.DECLINED;
     return item;
   }
@@ -71,7 +73,7 @@ public final class ElementSites {
         && index == key) {
       Object item = elements.at(index);
       if (item != null && !(item instanceof PropertyAccessor) && !(item instanceof BindingCell)) {
-        if (!realm.payAt(f, pc)) return false;
+        if (realm.exact && !realm.payAt(f, pc)) return false;
         elements.set(index, value);
         return true;
       }
@@ -82,7 +84,7 @@ public final class ElementSites {
   static boolean writeOther(
       RuntimeRealm realm, Activation f, Object receiver, double key, Object value, int pc) {
     Object target = target(receiver, key, value);
-    if (target == null || !realm.payAt(f, pc)) return false;
+    if (target == null || realm.exact && !realm.payAt(f, pc)) return false;
     store(target, (int) key, value);
     return true;
   }

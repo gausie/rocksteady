@@ -140,7 +140,9 @@ public final class RuntimeRealm {
   }
 
   // The step counting level. EXACT charges each instruction and each return; COARSE charges
-  // each loop iteration and each call of a closure. Built-in work charges at both levels.
+  // each loop iteration and each call of a closure. Built-in work charges at both levels. The
+  // coarse steps look for a stop only when a slice runs out, so their fast path is a
+  // subtraction and a test.
   public final boolean exact;
 
   // The step of an instruction or a return, which only the exact level charges.
@@ -151,19 +153,22 @@ public final class RuntimeRealm {
   // The step of a call of a closure at the coarse level. The callee is not on the guest stack
   // yet, so a stop here shows the call in its caller, as at the exact level.
   public void callStep() {
-    if (!exact) charge(1);
+    if (!exact && --remaining < 0) refill();
   }
 
   // A jump in baseline code. At the coarse level some jumps back to the same pc or before are a
   // loop iteration (see CompiledBody.loopHeads). The frame is after the jump, as the exact level
   // has it at a step of the next instruction.
   public void jumpStep(Frame f, int target) {
-    if (!exact && target < f.pc && f.code.methods().loopHeads(f.code).get(target)) charge(1);
+    if (!exact
+        && target < f.pc
+        && f.code.methods().loopHeads(f.code).get(target)
+        && --remaining < 0) refill();
   }
 
   // A loop iteration in framed code at the coarse level, where pc is the position after the jump.
   public void loopStep(Activation f, int pc) {
-    if (--remaining < 0 || retired || Thread.currentThread().isInterrupted()) {
+    if (--remaining < 0) {
       f.pc = pc;
       refill();
     }
@@ -171,7 +176,7 @@ public final class RuntimeRealm {
 
   // The same in frameless code, which makes its Activation only if the step can stop there.
   public Activation loopStep(Activation f, Closure callee, Activation caller, int pc) {
-    if (--remaining >= 0 && !retired && !Thread.currentThread().isInterrupted()) return f;
+    if (--remaining >= 0) return f;
     f = activation(f, callee, caller);
     f.pc = pc;
     refill();
@@ -190,8 +195,8 @@ public final class RuntimeRealm {
   }
 
   public BooleanSupplier interrupted;
-  // Without a host predicate the entire budget is available in one slice. Keep the normal
-  // charge path identical in both cases and poll only as a slice runs out.
+  // At the exact level without a host predicate, the entire budget is available in one slice.
+  // Otherwise each slice has Limits.STEP_SLICE steps, and the realm polls as a slice runs out.
   private long remaining, laterSlices;
 
   public void charge(int count) {
@@ -254,8 +259,8 @@ public final class RuntimeRealm {
 
   // A step at pc of a call that may have no Activation yet. False, having done nothing, if it
   // has none and the step could stop there.
+  // Only the exact level calls this, so it stays small enough for the JIT to inline.
   public boolean payAt(Activation f, int pc) {
-    if (!exact) return true;
     if (f == null) {
       if (remaining <= 0) return false;
       remaining--;
@@ -318,6 +323,11 @@ public final class RuntimeRealm {
       interrupted = null;
       remaining = cleanupSteps == 0 ? remaining + laterSlices : cleanupSteps;
       laterSlices = 0;
+      if (!exact && remaining > Limits.STEP_SLICE) {
+        // Coarse steps look for a stop only as a slice runs out, also in cleanup.
+        laterSlices = remaining - Limits.STEP_SLICE;
+        remaining = Limits.STEP_SLICE;
+      }
     }
     return aborting;
   }
@@ -1564,7 +1574,7 @@ public final class RuntimeRealm {
   private void begin() {
     check();
     if (nesting == 0) {
-      if (interrupted == null) remaining = budget - cleanupSteps;
+      if (interrupted == null && exact) remaining = budget - cleanupSteps;
       else {
         remaining = 0;
         laterSlices = budget - cleanupSteps;
@@ -2566,10 +2576,13 @@ public final class RuntimeRealm {
     // The tests are written out, and the slow paths are in other methods, so that the JIT
     // inlines this method into each caller.
     if (pc >= 0) {
-      if (--remaining < 0 || retired || Thread.currentThread().isInterrupted())
-        callStepAt(caller, pc);
+      if (exact) {
+        caller.pc = pc;
+        tick();
+      } else if (--remaining < 0) callStepAt(caller, pc);
       caller.pc = pc + 1;
-    } else if (pc == HOST_PC && (retired || Thread.currentThread().isInterrupted() || !exact))
+    } else if (pc == HOST_PC
+        && (exact ? retired || Thread.currentThread().isInterrupted() : --remaining < 0))
       hostEntryStep();
     framelessCalls++;
     // Without traces nothing can ask where a call is until it needs a frame, calls something
@@ -2580,23 +2593,28 @@ public final class RuntimeRealm {
     return called;
   }
 
-  // The slow path of the step of a frameless call, after the step is counted.
+  // The slow path of the coarse step of a frameless call, after the step is counted.
   private void callStepAt(Activation caller, int pc) {
-    caller.pc = exact ? pc : pc + 1;
+    caller.pc = pc + 1;
     refill();
   }
 
-  // A host call takes a step at the coarse level. At the exact level it takes no step, but it is
-  // a function call, where the realm notices an interrupt.
+  // The slow path of a host call. A host call takes a step at the coarse level. At the exact
+  // level it takes no step, but it is a function call, where the realm notices an interrupt.
   private void hostEntryStep() {
-    if (!exact) charge(1);
-    else cancel();
+    if (exact) cancel();
+    else refill();
   }
 
   // A frameless call in tail position takes its step, then the callee runs in the caller's place.
   public static Activation tailCaller(RuntimeRealm realm, Activation caller, int pc) {
-    caller.pc = realm.exact ? pc : pc + 1;
-    realm.charge(1);
+    if (realm.exact) {
+      caller.pc = pc;
+      realm.tick();
+    } else {
+      caller.pc = pc + 1;
+      if (--realm.remaining < 0) realm.refill();
+    }
     return caller.caller;
   }
 
@@ -2631,7 +2649,7 @@ public final class RuntimeRealm {
     Object value = hit.cell.value;
     if (value == EMPTY || value instanceof LazyBinding) return DECLINED;
     hit.misses = 0;
-    return payAt(f, pc) ? value : DECLINED;
+    return !exact || payAt(f, pc) ? value : DECLINED;
   }
 
   // What cachedGet would cache for a call without a frame, which reads its closure's scope. A
@@ -2659,7 +2677,7 @@ public final class RuntimeRealm {
     receiver = Construction.receiver(receiver);
     if (receiver instanceof DerivedThis || receiver == EMPTY) return DECLINED;
     receiver = CallEntry.stableThis(this, boxes, receiver);
-    return receiver != DECLINED && payAt(f, pc) ? receiver : DECLINED;
+    return receiver != DECLINED && (!exact || payAt(f, pc)) ? receiver : DECLINED;
   }
 
   // Instructions that take nothing from a frame but their operands and their position.

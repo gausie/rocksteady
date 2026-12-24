@@ -55,9 +55,11 @@ import java.util.function.*;
 ///
 /// If you interrupt the thread of the realm, the script also stops. The realm throws a
 /// [JsException] of kind `CANCELLED` and does not run `finally` blocks. The thread stays in the
-/// interrupted state. The realm finds the interrupt at the next function call or loop iteration, or
-/// before. In compiled code, this can be some instructions after the interrupt. To stop a script
-/// and let its `finally` blocks run, use [Builder#interruptWhen].
+/// interrupted state. At the [StepCounting#COARSE] level, the realm finds the interrupt within
+/// 8,192 steps. At the [StepCounting#EXACT] level, the realm finds the interrupt at the next
+/// function call or loop iteration, or before. In compiled code, this can be some instructions
+/// after the interrupt. To stop a script and let its `finally` blocks run, use
+/// [Builder#interruptWhen].
 ///
 /// The step budget does not limit memory, compilation time or Java callbacks that block. Run only
 /// trusted code. For hard resource limits, run scripts in a different process.

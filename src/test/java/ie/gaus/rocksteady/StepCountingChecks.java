@@ -132,10 +132,10 @@ final class StepCountingChecks {
     }
   }
 
-  // A thread interrupt stops the script at the next loop iteration or call.
+  // At the exact level, a thread interrupt stops the script at the next loop iteration or call.
   @ParameterizedTest
   @EnumSource(ExecutionMode.class)
-  void interruptAtNextIterationOrCall(ExecutionMode mode) {
+  void exactInterruptAtNextIterationOrCall(ExecutionMode mode) {
     try {
       for (String source :
           List.of(
@@ -143,14 +143,7 @@ final class StepCountingChecks {
               "function f() { mark(9); } mark(0); stop(); f();",
               "function g(n) { mark(n); if (n == 5) stop(); g(n + 1); } g(0);")) {
         var marks = new ArrayList<Object>();
-        var realm = Realm.builder().execution(mode).build();
-        realm.function("mark", (context, args) -> marks.add(args.get(0)));
-        realm.function(
-            "stop",
-            (context, args) -> {
-              Thread.currentThread().interrupt();
-              return null;
-            });
+        var realm = interrupting(StepCounting.EXACT, mode, marks);
         fails("Cancelled", () -> realm.run(Engine.compile(source)));
         assertThat(Thread.interrupted()).isTrue();
         assertThat(marks.getLast()).isIn(5.0, 0.0);
@@ -159,6 +152,39 @@ final class StepCountingChecks {
     } finally {
       Thread.interrupted();
     }
+  }
+
+  // At the coarse level, a thread interrupt stops the script within 8,192 steps. Each iteration
+  // here takes at least one step.
+  @ParameterizedTest
+  @EnumSource(ExecutionMode.class)
+  void coarseInterruptWithinSlice(ExecutionMode mode) {
+    try {
+      for (String source :
+          List.of(
+              "for (var i = 0; ; i++) { mark(i); if (i == 5) stop(); }",
+              "function g(n) { mark(n); if (n == 5) stop(); } for (var i = 0; ; i++) g(i);")) {
+        var marks = new ArrayList<Object>();
+        var realm = interrupting(StepCounting.COARSE, mode, marks);
+        fails("Cancelled", () -> realm.run(Engine.compile(source)));
+        assertThat(Thread.interrupted()).isTrue();
+        assertThat((Double) marks.getLast()).isBetween(5.0, 5.0 + 8192);
+      }
+    } finally {
+      Thread.interrupted();
+    }
+  }
+
+  private static Realm interrupting(StepCounting level, ExecutionMode mode, List<Object> marks) {
+    var realm = Realm.builder().stepCounting(level).execution(mode).build();
+    realm.function("mark", (context, args) -> marks.add(args.get(0)));
+    realm.function(
+        "stop",
+        (context, args) -> {
+          Thread.currentThread().interrupt();
+          return null;
+        });
+    return realm;
   }
 
   // Without a budget, another thread can stop a loop that makes no calls, and a recursion that has

@@ -376,7 +376,8 @@ public final class PropertyCache {
     boolean assign(
         RuntimeRealm realm, Activation f, Object receiver, String key, Object value, int pc) {
       Entry e = cached(receiver, key);
-      if (e == null || !realm.payAt(f, pc)) return assignSlow(realm, f, receiver, key, value, pc);
+      if (e == null || realm.exact && !realm.payAt(f, pc))
+        return assignSlow(realm, f, receiver, key, value, pc);
       realm.cacheHits++;
       e.apply((ShapedMap) ((JsObject) receiver).properties, value);
       return true;
@@ -403,7 +404,7 @@ public final class PropertyCache {
       if (obj.flags != null) return false;
       Entry e = learn(realm, obj, map, key);
       if (e != null) {
-        if (!realm.payAt(f, pc)) return false;
+        if (realm.exact && !realm.payAt(f, pc)) return false;
         e.apply(map, value);
         return true;
       }
@@ -452,7 +453,7 @@ public final class PropertyCache {
       if (!key.equals("lastIndex")
           || !(rx.properties.get(key) instanceof Object old && plain(old))
           || !rx.attributes(key).writable()
-          || !realm.payAt(f, pc)) return false;
+          || realm.exact && !realm.payAt(f, pc)) return false;
       rx.properties.put(key, value);
       return true;
     }
@@ -470,7 +471,7 @@ public final class PropertyCache {
       int slot = map.shape.index(key);
       if (slot < 0) return add(realm, f, obj, map, key, value, pc, false);
       if (!plain(map.slots[slot])) return false;
-      if (!realm.payAt(f, pc)) return false;
+      if (realm.exact && !realm.payAt(f, pc)) return false;
       map.setSlot(slot, value);
       return true;
     }
@@ -498,7 +499,7 @@ public final class PropertyCache {
         break;
       }
       if (known) realm.cacheHits++;
-      if (!realm.payAt(f, pc)) return false;
+      if (realm.exact && !realm.payAt(f, pc)) return false;
       map.put(key, value);
       return true;
     }
@@ -552,7 +553,7 @@ public final class PropertyCache {
           && (obj.getClass() == JsObject.class || obj instanceof Literal)) {
         Object item = obj.properties.get(key);
         if (item != null && plain(item)) {
-          if (!realm.payAt(f, pc)) return RuntimeRealm.DECLINED;
+          if (realm.exact && !realm.payAt(f, pc)) return RuntimeRealm.DECLINED;
           return item;
         }
       }
@@ -591,7 +592,7 @@ public final class PropertyCache {
     Object named(RuntimeRealm realm, Activation f, Object receiver, String key, int pc) {
       Object value = cached(realm, receiver, key);
       if (value == MISS) return namedSlow(realm, f, receiver, key, pc);
-      if (!realm.payAt(f, pc)) return RuntimeRealm.DECLINED;
+      if (realm.exact && !realm.payAt(f, pc)) return RuntimeRealm.DECLINED;
       realm.cacheHits++;
       return value;
     }
@@ -632,7 +633,8 @@ public final class PropertyCache {
     private Object namedSlow(
         RuntimeRealm realm, Activation f, Object receiver, String key, int pc) {
       Object value = resolve(realm, receiver, key);
-      if (value == RuntimeRealm.DECLINED || !realm.payAt(f, pc)) return RuntimeRealm.DECLINED;
+      if (value == RuntimeRealm.DECLINED || realm.exact && !realm.payAt(f, pc))
+        return RuntimeRealm.DECLINED;
       return value;
     }
 
