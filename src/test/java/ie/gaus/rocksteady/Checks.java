@@ -562,8 +562,8 @@ public class Checks {
     eq(true, eval("function f(){return arguments.callee===f;}f();"));
     eq(4d, eval("let x=1;(x)+=3;x;"));
     eq(5d, eval("let obj={};for(obj.x of [4,5]){}obj.x;"));
-    fails("SyntaxError", () -> eval("f()=1;"));
-    fails("SyntaxError", () -> eval("for(f() of []){}"));
+    fails("SyntaxError", () -> strict("f()=1;"));
+    fails("SyntaxError", () -> strict("for(f() of []){}"));
     eq(
         "ReferenceError",
         eval("class C extends Object{constructor(){}}try{new C()}catch(e){e.name;}"));
@@ -717,7 +717,7 @@ public class Checks {
             "let read;class A{}class B extends (read=()=>B,A){}let"
                 + " saved=B;B=null;read()===saved;"));
     eq(2d, eval("function f(){return 1} let x=f();function f(){return 2} x;"));
-    fails("SyntaxError", () -> eval("{function f(){} function f(){}}"));
+    fails("SyntaxError", () -> strict("{function f(){} function f(){}}"));
     eq(
         false,
         eval(

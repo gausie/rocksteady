@@ -62,6 +62,11 @@ public final class EvalScope {
       if (bindings.containsKey(name)) continue;
       added |= global ? globalVar(realm, variables, name) : declare(variables, name, UNDEFINED);
     }
+    for (String name : code.blockFunctions()) {
+      if (names.contains(name)
+          || !BlockFunctionVars.evalHoistable(realm, lexical.parent, variables, name)) continue;
+      added |= global ? globalVar(realm, variables, name) : declare(variables, name, UNDEFINED);
+    }
     if (added) realm.bindingsChanged();
     return frame;
   }
@@ -159,7 +164,7 @@ public final class EvalScope {
   // The scope that var declarations of the caller go to: the global scope, the variable scope of
   // an enclosing eval, the function's own, or that of a host command, which keeps its vars. A
   // function with parameter expressions declares its body's vars in a scope below the parameters.
-  private static Environment variableScope(RuntimeRealm realm, Frame caller) {
+  static Environment variableScope(RuntimeRealm realm, Frame caller) {
     Environment below = null;
     for (Environment e = caller.env; ; below = e, e = e.parent) {
       if (e == null) return realm.globals;
@@ -170,6 +175,11 @@ public final class EvalScope {
       if (caller.callee != null && e.parent == caller.callee.outer)
         return parameterBody(caller.code) >= 0 && !inParameters(caller) ? below : e;
     }
+  }
+
+  // Whether e is the scope of sloppy eval code.
+  static boolean declaresInto(Environment e) {
+    return e.cells.containsKey(VARIABLES);
   }
 
   // Whether the caller is still evaluating parameter expressions.

@@ -21,6 +21,8 @@ final class SloppyChecks {
     names();
     classes();
     earlyErrors();
+    blockFunctions();
+    legacyTargets();
     tiers();
     budgets();
     stacks();
@@ -327,6 +329,102 @@ final class SloppyChecks {
         "g().next().value");
     script(1d, "try { throw [1] } catch ([let]) { let }");
     script(2d, "a: b: function f() { return 2; }", "f()");
+  }
+
+  // A function declared in a block of sloppy code also sets a var of the same name when the
+  // declaration runs, unless a var there would be an early error (Annex B.3.3).
+  private static void blockFunctions() {
+    script(
+        "301 undefined:function a b 1 2 inner 123 undefined undefined",
+        """
+        function count(n) { if (n) { function step() { return 1; } } return step; }
+        function check() { var t = 0; for (var i = 0; i < 2; i++) if (count(i)) t += count(i)(); return t; }
+        var total = 0;
+        for (var i = 0; i < 300; i++) total += check();
+        total += check();
+        function before() { var seen = typeof g; { function g() {} } return seen + ':' + typeof g; }
+        function twice() { { function h() { return 'a'; } } var x = h(); { function h() { return 'b'; } } return x + ' ' + h(); }
+        function shadowed() { { function k() { return 1; } } { let k; { function k() { return 2; } } } return k(); }
+        function inIf() { if (true) function m() { return 2; } return m(); }
+        function param(p = 123) { { function p() {} } return p; }
+        function lexical() { let q = 'inner'; { function q() {} } return q; }
+        function blocked() { { function r() {} } let r; }
+        [total, before(), twice(), shadowed(), inIf(), lexical(), param(),
+         typeof (function () { try { blocked(); } catch (e) { return 1; } })(),
+         typeof s].join(' ')
+        """);
+    // Global code, then direct and indirect eval code.
+    script(
+        "undefined function false function number function true",
+        """
+        var early = typeof g1;
+        { function g1() {} }
+        var kept = Object.getOwnPropertyDescriptor(globalThis, 'g1').configurable;
+        function direct() { eval('{ function e1() {} }'); return typeof e1; }
+        function caught() { try { throw 0; } catch (e2) { eval('{ function e2() {} }'); return typeof e2; } }
+        (0, eval)('{ function e3() {} }');
+        [early, typeof g1, kept, direct(), caught(),
+         typeof e3, Object.getOwnPropertyDescriptor(globalThis, 'e3').configurable].join(' ')
+        """);
+    // The var stops a later script from declaring the name with let.
+    each(
+        mode -> {
+          var realm = realm(mode);
+          realm.run(sloppy("{ function g() {} }"));
+          fails("SyntaxError", () -> realm.run(sloppy("let g")));
+          return null;
+        });
+    // Strict code keeps such functions in their blocks, and repeats in a block are errors.
+    script("undefined", "(function () { 'use strict'; { function f() {} } return typeof f; })()");
+    for (String source :
+        List.of(
+            "'use strict'; { function f() {} function f() {} }",
+            "{ function f() {} function* f() {} }",
+            "{ async function f() {} function f() {} }",
+            "{ let f; function f() {} }")) fails("SyntaxError", () -> sloppy(source));
+    script(2d, "{ function f() { return 1; } function f() { return 2; } }", "f()");
+    // The copy to the var keeps such a function in the fast tiers.
+    String source =
+        """
+        function count(n) { var r = 0; if (n) { function step() { return n; } r = step(); } return r; }
+        function check() { var s = 0; for (var i = 0; i < 50; i++) s += count(i); return s; }
+        """;
+    for (var mode : List.of(ExecutionMode.TIERED, ExecutionMode.EAGER)) {
+      var framed = new ArrayList<Long>();
+      for (boolean strict : List.of(true, false)) {
+        var realm = realm(mode);
+        realm.run(strict ? Engine.compileStrict(source) : sloppy(source));
+        for (int i = 0; i < 200; i++) eq(1225d, realm.run(sloppy("check()")));
+        long before = Checks.framed(realm);
+        for (int i = 0; i < 20; i++) realm.run(sloppy("check()"));
+        framed.add(Checks.framed(realm) - before);
+      }
+      eq(framed.getFirst(), framed.getLast());
+    }
+  }
+
+  // Initializers in for-in heads, and calls as assignment targets that fail only when they run.
+  private static void legacyTargets() {
+    script(
+        "0 1 ReferenceError:1 ReferenceError:2 ReferenceError:3",
+        """
+        var calls = 0, stored;
+        function f() { calls++; return {}; }
+        function attempt(code) { try { code(); } catch (e) { return e.name + ':' + calls; } }
+        for (var a = 0 in stored = a, { x: 1 }) ;
+        [stored, a == 'x' ? 1 : 0, attempt(function () { f() = 1; }),
+         attempt(function () { f()++; }), attempt(function () { for (f() in [1]) ; })].join(' ')
+        """);
+    for (String source :
+        List.of(
+            "'use strict'; for (var a = 0 in {}) ;",
+            "for (var [a] = 0 in {}) ;",
+            "for (var a = 0, b in {}) ;",
+            "for (let a = 0 in {}) ;",
+            "'use strict'; f() = 1",
+            "f() &&= 1",
+            "[f()] = []",
+            "f`` = 1")) fails("SyntaxError", () -> sloppy(source));
   }
 
   // Sloppy code with var and this is optimized and runs without frames as often as strict code.

@@ -524,6 +524,7 @@ public final class ScriptCompiler extends Lexer {
     return finish(List.of()).withSpan(new SourceSpan(file, 0, source.length()));
   }
 
+  @SuppressWarnings("unchecked")
   private Code finish(List<String> params) {
     // A parameter or top-level lexical binding named arguments replaces the arguments object.
     if (builder.usesArguments
@@ -531,6 +532,19 @@ public final class ScriptCompiler extends Lexer {
         && (params.contains("arguments")
             || ((Map<?, ?>) builder.instructions.getFirst().data()).containsKey("arguments")))
       builder.usesArguments = false;
+    // Parameters with defaults or patterns have their names in a scope of their own.
+    Collection<String> parameterNames =
+        builder.nonSimple
+            ? ((Map<String, ?>) builder.instructions.getFirst().data()).keySet()
+            : params;
+    Set<String> blockFunctions =
+        builder.blockFunctions.resolve(builder.instructions, parameterNames);
+    // Function code declares them as vars. Script and eval code decide when they start. A var
+    // named arguments would hide the arguments object, except in a body below parameters with
+    // defaults or patterns, where the var starts as a copy of it.
+    if (builder != root)
+      for (String id : blockFunctions)
+        if (!id.equals("arguments") || builder.nonSimple && !builder.arrow) builder.vars.add(id);
     LocalLowering.lowerLocals(this, params);
     // Transfer the completed instruction buffer. No builder can patch it after this point.
     List<Instruction> body = Collections.unmodifiableList(builder.instructions);
@@ -546,6 +560,7 @@ public final class ScriptCompiler extends Lexer {
         strict(),
         strictPcs,
         Set.copyOf(builder.vars),
+        builder == root ? Set.copyOf(blockFunctions) : Set.of(),
         builder.registers,
         body,
         null);
@@ -575,7 +590,17 @@ public final class ScriptCompiler extends Lexer {
       scope.put(id, binding);
       return;
     }
+    // Sloppy code may repeat a plain function declaration in a block (Annex B.3.3).
+    if (!strict() && plainFunction(previous) && plainFunction(binding)) {
+      scope.put(id, binding);
+      return;
+    }
     throw early("Duplicate binding " + id);
+  }
+
+  private static boolean plainFunction(Binding binding) {
+    var code = binding.function();
+    return code != null && !code.generator() && !code.async();
   }
 
   private record Cleanup(int index, int stack, boolean async) {}
@@ -649,6 +674,12 @@ public final class ScriptCompiler extends Lexer {
     var parent = scope;
     builder.varScopes.push(new HashSet<>());
     scope = new LinkedHashMap<>();
+    var lexical = scope;
+    // Functions directly in a body are var-scoped, so only other declarations there count.
+    builder.blockFunctions.enter(
+        builder.varScopes.size() == 1
+            ? id -> lexical.get(id) instanceof Binding b && b.function() == null
+            : lexical::containsKey);
     int start = mark();
     boolean parameterBody = builder.nonSimple && builder.varScopes.size() == 1;
     emit(Op.ENTER, 0, parameterBody ? 1 : 0, 0, null);
@@ -728,6 +759,7 @@ public final class ScriptCompiler extends Lexer {
     patch(start, Map.copyOf(scope));
     // Only nested blocks with lexical declarations allocate an environment.
     if (start != 0 && !scope.isEmpty()) emit(Op.LEAVE, 0, 0, 0, null);
+    builder.blockFunctions.exit();
     scope = parent;
   }
 
@@ -973,6 +1005,7 @@ public final class ScriptCompiler extends Lexer {
               true,
               null,
               Set.of(),
+              Set.of(),
               0,
               List.of(new Instruction(Op.ENTER, 0, 0, 0, Map.of(), pos)),
               null);
@@ -1104,6 +1137,8 @@ public final class ScriptCompiler extends Lexer {
   }
 
   private void binding(int input, String mode, boolean defaults) {
+    boolean head = loopHead;
+    loopHead = false;
     enter();
     if (mode.equals("assign")
         && probe(
@@ -1139,6 +1174,11 @@ public final class ScriptCompiler extends Lexer {
         depth--;
         bindValue(
             (String) ref.data(), defaults ? fallback(input, (String) ref.data()) : input, mode);
+        return;
+      }
+      if (head && callTarget(target)) {
+        invalidTarget(ref);
+        depth--;
         return;
       }
       if (ref.dest() != target || ref.op() != Op.PROPERTY)
@@ -1435,6 +1475,27 @@ public final class ScriptCompiler extends Lexer {
             });
   }
 
+  // A function declaration as the body of an if in sloppy code acts as if a block held it
+  // (Annex B.3.4).
+  private void ifBody() {
+    if (!legacyDeclaration()) {
+      statement(false);
+      return;
+    }
+    var parent = scope;
+    scope = new LinkedHashMap<>();
+    builder.varScopes.push(new HashSet<>());
+    builder.blockFunctions.enter(scope::containsKey);
+    int start = mark();
+    emit(Op.ENTER, 0, 0, 0, null);
+    statement(true);
+    patch(start, Map.copyOf(scope));
+    emit(Op.LEAVE, 0, 0, 0, null);
+    builder.blockFunctions.exit();
+    builder.varScopes.pop();
+    scope = parent;
+  }
+
   private void statement(boolean declarations) {
     enter();
     statementBody(declarations, false);
@@ -1445,10 +1506,16 @@ public final class ScriptCompiler extends Lexer {
     if (labels != null) for (String label : labels) builder.labels.put(label, loop);
     Loop parent = builder.loop, iteration = builder.iteration;
     builder.loop = builder.iteration = loop;
-    if (!lexical.isEmpty()) builder.varScopes.push(new HashSet<>());
+    if (!lexical.isEmpty()) {
+      builder.varScopes.push(new HashSet<>());
+      builder.blockFunctions.enter(lexical::contains);
+    }
     statement(false);
-    if (!lexical.isEmpty() && !Collections.disjoint(lexical, builder.varScopes.pop()))
-      throw early("Loop binding redeclared in body");
+    if (!lexical.isEmpty()) {
+      builder.blockFunctions.exit();
+      if (!Collections.disjoint(lexical, builder.varScopes.pop()))
+        throw early("Loop binding redeclared in body");
+    }
     builder.loop = parent;
     builder.iteration = iteration;
   }
@@ -1466,6 +1533,26 @@ public final class ScriptCompiler extends Lexer {
     emit(Op.JUMP, 0, 0, 0, step);
     patch(done, mark());
     for (int exit : loop.exits) patch(exit, mark());
+  }
+
+  // Declarators of the last var statement.
+  private int varDeclarators;
+  // Parsing the head of a for statement that may be for (var x = value in object).
+  private boolean initializedVar;
+
+  // Where x starts in a sloppy for (var x = value in object), which Annex B allows, or -1.
+  private int initializedVarTarget() {
+    if (strict()) return -1;
+    int[] target = {-1};
+    boolean match =
+        probe(
+            () -> {
+              advance();
+              target[0] = pos;
+              name();
+              return token.equals("=");
+            });
+    return match ? target[0] : -1;
   }
 
   private void forSeparator() {
@@ -1492,6 +1579,17 @@ public final class ScriptCompiler extends Lexer {
     String mode = resource ? "const" : declarationStart() ? advance() : "assign";
     int lhs = pos;
     scanLoopTarget(!mode.equals("assign"));
+    forEachLoop(await, resource, asyncResource, labels, mode, lhs);
+  }
+
+  // The head up to in or of is parsed. lhs is where the target starts.
+  private void forEachLoop(
+      boolean await,
+      boolean resource,
+      boolean asyncResource,
+      List<String> labels,
+      String mode,
+      int lhs) {
     boolean keys = take("in");
     if (keys && resource) throw early("Resource binding in for-in");
     if (keys && await) throw early("for await requires of");
@@ -1539,6 +1637,7 @@ public final class ScriptCompiler extends Lexer {
       emit(Op.ENTER, 0, 0, 0, null);
     }
     seek(lhs);
+    loopHead = true;
     binding(value, mode, false);
     seek(body);
     Set<String> bound = Set.of();
@@ -1708,8 +1807,18 @@ public final class ScriptCompiler extends Lexer {
           firstRebind = mark();
           emit(Op.REBIND, 0, 0, 0, null);
         }
-      } else if (token.equals("var")) statementBody(false, true);
-      else if (!take(";")) {
+      } else if (token.equals("var")) {
+        int target = initializedVarTarget();
+        initializedVar = target >= 0;
+        statementBody(false, true);
+        initializedVar = false;
+        if (token.equals("in")) {
+          if (target < 0 || varDeclarators != 1) throw early("Initializer in for-in declaration");
+          builder.noIn = false;
+          forEachLoop(false, false, false, labels, "var", target);
+          return;
+        }
+      } else if (!take(";")) {
         sequence();
         forSeparator();
       }
@@ -1770,6 +1879,7 @@ public final class ScriptCompiler extends Lexer {
       var previousScope = scope;
       scope = new LinkedHashMap<>();
       builder.varScopes.push(new HashSet<>());
+      builder.blockFunctions.enter(scope::containsKey);
       int enter = mark();
       emit(Op.ENTER, 0, 0, 0, null);
       int mismatch = -1, fallthrough = -1, otherwise = -1;
@@ -1818,6 +1928,7 @@ public final class ScriptCompiler extends Lexer {
       if (fallthrough >= 0) patch(fallthrough, mark());
       builder.loop = outerLoop;
       for (int jump : exits) patch(jump, mark());
+      builder.blockFunctions.exit();
       for (String id : builder.varScopes.pop())
         if (scope.containsKey(id)) throw early("Conflicting switch declaration " + id);
       patch(enter, Map.copyOf(scope));
@@ -1861,10 +1972,14 @@ public final class ScriptCompiler extends Lexer {
           seek(patternStart);
           unpack(input, "catch");
           patch(catcher, Map.copyOf(scope));
+          builder.blockFunctions.enter(scope::containsKey);
           seek(body);
         }
         block(false);
-        if (patternStart >= 0) scope = outer;
+        if (patternStart >= 0) {
+          builder.blockFunctions.exit();
+          scope = outer;
+        }
         if (param != null
             && ((Map<?, ?>) builder.instructions.get(catcher).data()).containsKey(param))
           throw early("Duplicate catch binding");
@@ -1889,12 +2004,12 @@ public final class ScriptCompiler extends Lexer {
       need(")");
       int branch = mark();
       emit(Op.FALSE, 0, cond, 0, null);
-      statement(legacyDeclaration());
+      ifBody();
       if (take("else")) {
         int jump = mark();
         emit(Op.JUMP, 0, 0, 0, null);
         patch(branch, mark());
-        statement(legacyDeclaration());
+        ifBody();
         patch(jump, mark());
       } else patch(branch, mark());
       return;
@@ -1929,6 +2044,10 @@ public final class ScriptCompiler extends Lexer {
       Code functionCode = function(generator, async, fnStart);
       functionName(id, functionCode);
       declare(id, new Binding(false, functionCode));
+      if (!strict() && !generator && !async && builder.blockFunctions.inBlock()) {
+        builder.blockFunctions.declare(id, mark());
+        emitAt(fnStart, Op.HOIST, 0, 0, 0, id);
+      }
       return;
     }
     if (token.equals("throw")) {
@@ -1937,7 +2056,9 @@ public final class ScriptCompiler extends Lexer {
       int arg = sequence();
       emitAt(fnStart, Op.THROW, 0, arg, 0, null);
     } else if (take("var")) {
+      varDeclarators = 0;
       do {
+        varDeclarators++;
         if (pattern()) {
           declarationPattern("var");
           continue;
@@ -1988,6 +2109,7 @@ public final class ScriptCompiler extends Lexer {
       if (builder == scriptBuilder && dependencies == null) emit(Op.RESULT, 0, r, 0, null);
     }
     if (forInitializer && token.equals("of")) throw early("Initializer in for-of declaration");
+    if (forInitializer && token.equals("in")) return;
     if (!lineBefore
         && !token.isEmpty()
         && (token.equals(":")
@@ -2172,7 +2294,10 @@ public final class ScriptCompiler extends Lexer {
             default -> 0;
           };
       if (p < min) break;
-      if (builder.noIn && token.equals("in")) throw early("Invalid in operator in for initializer");
+      if (builder.noIn && token.equals("in")) {
+        if (initializedVar) break;
+        throw early("Invalid in operator in for initializer");
+      }
       int operator = pos;
       String op = advance();
       if (p == 2 || p == 3) {
@@ -2211,11 +2336,19 @@ public final class ScriptCompiler extends Lexer {
     }
     if (min == 1 && (token.equals("=") || COMPOUND.contains(token))) {
       var ref = builder.instructions.getLast();
-      if (ref.dest() != r || ref.op() != Op.GET && ref.op() != Op.PROPERTY)
+      boolean call = callTarget(r) && !Set.of("&&=", "||=", "??=").contains(token);
+      if (!call && (ref.dest() != r || ref.op() != Op.GET && ref.op() != Op.PROPERTY))
         throw early("Invalid assignment target");
       for (int i = expressionStart; i < mark(); i++) {
         var ins = builder.instructions.get(i);
         if (ins.op() == Op.OPTIONAL && ins.dest() == r) throw early("Invalid optional assignment");
+      }
+      if (call) {
+        invalidTarget(ref);
+        advance();
+        expression(1);
+        depth--;
+        return r;
       }
       int receiver = ref.op() == Op.GET ? -1 : ref.right() > 0 ? ref.right() - 1 : ref.left();
       if (take("=")) {
@@ -2305,6 +2438,21 @@ public final class ScriptCompiler extends Lexer {
     return result;
   }
 
+  // The last call with arguments, which sloppy code may assign to.
+  private Instruction argumentsCall;
+  // The next binding is the target of a for-in or for-of head.
+  private boolean loopHead;
+
+  // An assignment to a call in sloppy code fails only when it runs, after the call (Annex B).
+  private boolean callTarget(int r) {
+    var ref = builder.instructions.getLast();
+    return !strict() && ref.dest() == r && ref == argumentsCall;
+  }
+
+  private void invalidTarget(Instruction call) {
+    emitAt(call.offset(), Op.THROW, 0, call.dest(), 0, "Invalid assignment target");
+  }
+
   private Instruction normalizeKey() {
     var ref = builder.instructions.removeLast();
     int key = emit(Op.PROPERTY_KEY, builder.alloc(), (int) ref.data(), ref.left(), null);
@@ -2316,6 +2464,10 @@ public final class ScriptCompiler extends Lexer {
 
   private int update(int value, String op, boolean prefix) {
     var ref = builder.instructions.getLast();
+    if (callTarget(value)) {
+      invalidTarget(ref);
+      return value;
+    }
     if (ref.dest() != value || ref.op() != Op.GET && ref.op() != Op.PROPERTY)
       throw early("Invalid update target");
     if (ref.op() == Op.PROPERTY && ref.data() instanceof Integer) ref = normalizeKey();
@@ -2850,6 +3002,7 @@ public final class ScriptCompiler extends Lexer {
                 r,
                 receiver,
                 List.copyOf(args));
+        if (!construct) argumentsCall = builder.instructions.getLast();
         construct = false;
         receiver = -1;
       } else {

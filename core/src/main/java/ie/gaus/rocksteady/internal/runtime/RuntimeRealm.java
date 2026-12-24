@@ -1560,10 +1560,11 @@ public final class RuntimeRealm {
   public void enter(Frame f, Instruction instruction) {
     var bindings = (Map<String, Binding>) instruction.data();
     boolean parameterBody = instruction.left() != 0;
-    boolean instantiateVars =
-        (parameterBody || f.pc == 1 && instruction.right() == 0) && !f.code.vars().isEmpty();
+    boolean body = f.pc == 1 && instruction.right() == 0;
+    boolean instantiateVars = (parameterBody || body) && !f.code.vars().isEmpty();
+    boolean blockFunctions = body && !f.code.blockFunctions().isEmpty();
     // A parameter body always gets its scope: sloppy eval code in it declares vars there.
-    if (bindings.isEmpty() && !instantiateVars && !parameterBody) return;
+    if (bindings.isEmpty() && !instantiateVars && !parameterBody && !blockFunctions) return;
     // Bindings added to an environment that already exists can shadow cached lookups.
     if (f.pc != 1) f.env = new Environment(f.env);
     else bindingsChanged();
@@ -1634,6 +1635,11 @@ public final class RuntimeRealm {
         globalObject.setAttributes(entry.getKey(), new PropertyAttributes(true, true, false));
       }
     }
+    if (blockFunctions) BlockFunctionVars.declareScript(this, f.env, f.code.blockFunctions());
+  }
+
+  public void opHOIST(Frame f) {
+    BlockFunctionVars.copy(this, f, (String) next(f).data());
   }
 
   public record ModuleEdge(ModuleInstance target, boolean deferred) {}
@@ -2768,6 +2774,8 @@ public final class RuntimeRealm {
     var i = next(f);
     var a = i.left();
     var r = f.regs;
+    // The compiler's own errors, such as a call as an assignment target in sloppy code.
+    if (i.data() instanceof String message) throw new GuestException("ReferenceError", message);
     throw GuestException.guest(r[a]);
   }
 

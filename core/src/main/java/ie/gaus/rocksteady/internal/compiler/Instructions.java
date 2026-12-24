@@ -75,7 +75,9 @@ public final class Instructions {
     PUT,
     THIS,
     PROTO,
-    PROPERTY
+    PROPERTY,
+    // Copies a function in a block of sloppy code to its var binding (Annex B.3.3).
+    HOIST
   }
 
   public record Handler(int catcher, String name, int cleanup, int end) {}
@@ -85,6 +87,8 @@ public final class Instructions {
   public record Binding(boolean constant, Code function) {}
 
   // strictPcs lists the instructions of sloppy code that a class inside it makes strict.
+  // blockFunctions names the functions in blocks of sloppy script or eval code that may also get
+  // a var binding when the code starts. Function code has them in vars.
   public record Code(
       List<String> params,
       boolean generator,
@@ -95,6 +99,7 @@ public final class Instructions {
       boolean strict,
       BitSet strictPcs,
       Set<String> vars,
+      Set<String> blockFunctions,
       int registers,
       List<Instruction> instructions,
       SourceSpan span,
@@ -109,6 +114,7 @@ public final class Instructions {
         boolean strict,
         BitSet strictPcs,
         Set<String> vars,
+        Set<String> blockFunctions,
         int registers,
         List<Instruction> instructions,
         SourceSpan span) {
@@ -122,6 +128,7 @@ public final class Instructions {
           strict,
           strictPcs,
           vars,
+          blockFunctions,
           registers,
           instructions,
           span,
@@ -156,6 +163,7 @@ public final class Instructions {
           strict,
           strictPcs,
           vars,
+          blockFunctions,
           registers,
           instructions,
           span,

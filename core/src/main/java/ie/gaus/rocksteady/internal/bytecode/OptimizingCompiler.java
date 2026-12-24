@@ -99,7 +99,8 @@ final class OptimizingCompiler {
           Op.RESUME,
           Op.CLOSE,
           Op.PULL,
-          Op.YIELD);
+          Op.YIELD,
+          Op.HOIST);
   // Only these can push a guest frame for the trampoline.
   private static final Set<Op> CHILD = EnumSet.of(Op.CALL, Op.CONSTRUCT, Op.PROPERTY, Op.PUT);
   private static final Set<Op> WRITES_DEST =
@@ -317,7 +318,7 @@ final class OptimizingCompiler {
   // so a hit cannot capture another script's globals. Strings are length-prefixed.
   private String key() {
     var key =
-        new StringBuilder("optimized/16/" + TierPolicy.CODE_KEY + "/")
+        new StringBuilder("optimized/17/" + TierPolicy.CODE_KEY + "/")
             .append(CACHES)
             .append('/')
             .append(code.async())
@@ -330,6 +331,7 @@ final class OptimizingCompiler {
             .append(registers)
             .append('/')
             .append(code.vars().isEmpty())
+            .append(code.blockFunctions().isEmpty())
             .append('/')
             .append(params)
             .append('/')
@@ -379,7 +381,10 @@ final class OptimizingCompiler {
     var i = ops.get(pc);
     if (i.left() < 0 || !(i.data() instanceof Map<?, ?> bindings) || !bindings.isEmpty())
       return false;
-    boolean vars = (i.left() != 0 || pc == 0 && i.right() == 0) && !code.vars().isEmpty();
+    boolean body = pc == 0 && i.right() == 0;
+    boolean vars =
+        (i.left() != 0 || body) && !code.vars().isEmpty()
+            || body && !code.blockFunctions().isEmpty();
     return !vars;
   }
 

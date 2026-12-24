@@ -26,6 +26,7 @@ class InstructionBuilder {
   final Deque<Set<String>> varScopes = new ArrayDeque<>();
   final Set<String> vars = new HashSet<>();
   boolean exportingVars;
+  final BlockFunctionHoisting blockFunctions = new BlockFunctionHoisting();
 
   private List<String> lastKeys = List.of();
 

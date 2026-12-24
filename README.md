@@ -65,13 +65,13 @@ conformance suite. A test counts as a pass only if it passes in all the modes th
 | ES2023 | 100% |
 | ES2024 | 100% |
 | ES2025 | 100% |
-| Annex B | 63.4% |
+| Annex B | 100% |
 | `Intl` (ECMA-402) | 100% |
 | `Temporal` | 100% |
 
 Scripts run in sloppy mode, unless they start with `"use strict"`. Modules and TypeScript always
-run in strict mode. Some sloppy-mode features are not complete at this time: the `with` statement
-and the Annex B rules for functions in blocks. To run all code in strict mode, use `Engine.compileStrict` and `Realm.Builder.forceStrict`.
+run in strict mode. The `with` statement is not complete at this time. To run all code in strict
+mode, use `Engine.compileStrict` and `Realm.Builder.forceStrict`.
 
 ## Performance
 
