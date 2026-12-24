@@ -30,6 +30,10 @@ public final class CachePolicy {
   // instance of a class 2 levels below Object reaches Object.prototype in 3 steps.
   static final int PROTOTYPE_HOPS = 4;
 
+  // Prototype chains that the realm proves to have no enumerable key, for for-in loops. Acorn and
+  // Esprima walk syntax trees whose nodes and arrays have 2 or 3 different chains.
+  public static final int QUIET_CHAINS = 4;
+
   // Misses in a row before a global name site stops caching. A scope made afresh on every pass
   // through a loop never hits, while a function's own scope, new on every call, then hits for the
   // rest of the call.

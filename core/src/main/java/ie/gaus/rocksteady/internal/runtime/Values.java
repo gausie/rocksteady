@@ -224,6 +224,33 @@ public final class Values {
         : x == y;
   }
 
+  // True if instanceof finds the default Symbol.hasInstance for the closure with no effect that
+  // the script can see. Function.prototype[Symbol.hasInstance] is not writable and not
+  // configurable. Thus a closure gets the default if no closure on the way to Function.prototype
+  // has its own key, as for a derived class.
+  static boolean defaultHasInstance(Closure c) {
+    for (JsObject f = c; f instanceof Closure; ) {
+      if (f.properties.containsKey(RuntimeRealm.hasInstanceKey)) return false;
+      f = f.prototype;
+      if (f == c.owner.functionPrototype) return true;
+    }
+    return false;
+  }
+
+  // The result of instanceof for a closure with the default Symbol.hasInstance. It walks the
+  // prototypes without reads, and a proxy or a prototype object that is not there yet takes the
+  // general path.
+  static Object closureInstance(Closure c, Object x) {
+    if (!(x instanceof JsObject o)) return false;
+    if (c.properties.get("prototype") instanceof JsObject proto)
+      for (JsObject p = o; !(p instanceof JsProxy); ) {
+        p = p.prototype;
+        if (p == proto) return true;
+        if (p == null) return false;
+      }
+    return ordinaryHasInstance(c, x);
+  }
+
   public static boolean ordinaryHasInstance(Object y, Object x) {
     if (y instanceof Bound b) return truth(Operators.instanceOf(x, b.target));
     if (y instanceof ErrorConstructor ctor) {

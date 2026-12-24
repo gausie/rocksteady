@@ -9,6 +9,8 @@ import static ie.gaus.rocksteady.internal.runtime.Values.truth;
 import ie.gaus.rocksteady.internal.objects.JsObject;
 import ie.gaus.rocksteady.internal.objects.PropertyAccessor;
 import ie.gaus.rocksteady.internal.objects.PropertyAttributes;
+import ie.gaus.rocksteady.internal.objects.Shape;
+import ie.gaus.rocksteady.internal.objects.ShapedMap;
 import ie.gaus.rocksteady.internal.runtime.Functions.Builtin;
 import ie.gaus.rocksteady.internal.runtime.GuestException;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
@@ -81,7 +83,8 @@ public final class RegExp extends JsObject {
   Map<String, String> groupNames;
 
   public RegExp(RuntimeRealm r, Literal literal) {
-    super(r, r.regexPrototype);
+    // Shaped, so that a property site can find a method of RegExp.prototype with shapes alone.
+    super(r, r.regexPrototype, new ShapedMap(Shape.REGEXPS));
     use(literal);
     properties.put("lastIndex", 0d);
     setAttributes("lastIndex", PropertyAttributes.LENGTH);

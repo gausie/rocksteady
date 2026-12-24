@@ -11,20 +11,41 @@ import java.util.concurrent.ConcurrentHashMap;
  * remember a slot for a shape. Shapes hold nothing but strings, so one tree serves all realms.
  */
 public final class Shape {
-  public static final Shape ROOT = new Shape(new Keys(new String[4], 0), 0);
+  public static final Shape ROOT = root();
+
+  // Each kind of object below has its own tree, so a shape also tells the kind of the object, and
+  // a site entry for one kind never matches an object of another kind.
+  /** The root for the own properties of functions. */
+  public static final Shape FUNCTIONS = root();
+
+  /** The root for the named own properties of arrays, which have no index keys and no length. */
+  public static final Shape ARRAYS = root();
+
+  /** The root for the own properties of regular expressions. */
+  public static final Shape REGEXPS = root();
+
+  /** The mark of a primitive string receiver. It never gets keys. */
+  public static final Shape STRINGS = root();
+
+  private static Shape root() {
+    return new Shape(new Keys(new String[4], 0), 0, null);
+  }
 
   // A shape and the first child that adds a key share one key array, and the child only adds a
   // key at the end. A chain of n adds thus keeps n keys, not n * n / 2.
   final Keys table;
   // The first keys of the table that belong to this shape.
   final int count;
+  // The shape with no keys at the start of the tree of this shape.
+  final Shape root;
   // Children are weak, so shapes no live object or cache uses can be collected.
   private final ConcurrentHashMap<String, WeakReference<Shape>> transitions =
       new ConcurrentHashMap<>(4);
 
-  private Shape(Keys table, int count) {
+  private Shape(Keys table, int count, Shape parent) {
     this.table = table;
     this.count = count;
+    this.root = parent == null ? this : parent.root;
   }
 
   public int size() {
@@ -64,7 +85,7 @@ public final class Shape {
         transitions.values().removeIf(r -> r.get() == null);
         if (transitions.size() >= CachePolicy.SHAPE_TRANSITIONS) return null;
       }
-      next = new Shape(table.extend(count, key), count + 1);
+      next = new Shape(table.extend(count, key), count + 1, this);
       transitions.put(key, new WeakReference<>(next));
       return next;
     }

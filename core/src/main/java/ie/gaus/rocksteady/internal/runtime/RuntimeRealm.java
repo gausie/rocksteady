@@ -69,10 +69,12 @@ import ie.gaus.rocksteady.internal.objects.ElementSites;
 import ie.gaus.rocksteady.internal.objects.JsObject;
 import ie.gaus.rocksteady.internal.objects.PropertyAccessor;
 import ie.gaus.rocksteady.internal.objects.PropertyAttributes;
+import ie.gaus.rocksteady.internal.objects.PropertyCache;
 import ie.gaus.rocksteady.internal.objects.PropertyCache.Elements;
 import ie.gaus.rocksteady.internal.objects.PropertyCache.Layout;
 import ie.gaus.rocksteady.internal.objects.PropertyCache.Literal;
 import ie.gaus.rocksteady.internal.objects.PropertyDescriptors;
+import ie.gaus.rocksteady.internal.objects.Shape;
 import ie.gaus.rocksteady.internal.objects.ShapedMap;
 import ie.gaus.rocksteady.internal.objects.Symbol;
 import ie.gaus.rocksteady.internal.regexp.RegExp;
@@ -317,7 +319,7 @@ public final class RuntimeRealm {
 
   public void regexes() {
     if (regexPrototype == null) {
-      regexPrototype = new JsObject(this, objectPrototype);
+      regexPrototype = new JsObject(this, objectPrototype, new ShapedMap());
       RegExpBuiltins.install(this, regexPrototype);
     }
   }
@@ -751,7 +753,8 @@ public final class RuntimeRealm {
 
   private final Thread owner = Thread.currentThread();
 
-  public final JsObject stringPrototype = new JsObject(this, objectPrototype);
+  // Shaped, so that a property site can find a method for a string receiver with shapes alone.
+  public final JsObject stringPrototype = new JsObject(this, objectPrototype, new ShapedMap());
 
   public void method(JsObject obj, String name, int length, NativeBody body) {
     obj.properties.put(name, new Builtin(this, name, length, body));
@@ -983,7 +986,7 @@ public final class RuntimeRealm {
     if (out.properties.containsKey(key) ? !out.attributes(key).configurable() : !out.extensible)
       throw new GuestException("TypeError", "Cannot create array element");
     out.write(key, value);
-    if (out.flags != null) out.flags.remove(key);
+    if (out.flags != null && out.flags.remove(key) != null) attributeChanges++;
   }
 
   public long lengthOf(JsObject o) {
@@ -3943,6 +3946,66 @@ public final class RuntimeRealm {
     }
     f.env = (Environment) f.regs[jump.left()];
     f.pc = (Integer) jump.data();
+  }
+
+  /// Changes of property attributes so far. A change can make a key of a prototype enumerable.
+  public int attributeChanges;
+
+  // Prototype chains that for-in loops over ordinary objects check again and again. Each entry is
+  // the first prototype, the count of attribute changes at the time of the check and the shapes
+  // of a chain with no enumerable string key. Null shapes record a chain that failed the check.
+  // That record can only make a loop take the general path, so it needs no other test.
+  private final JsObject[] quietStarts = new JsObject[CachePolicy.QUIET_CHAINS];
+  private final Shape[][] quietShapes = new Shape[CachePolicy.QUIET_CHAINS][];
+  private final int[] quietChanges = new int[CachePolicy.QUIET_CHAINS];
+  private int quietNext;
+
+  /// Whether a prototype and the objects after it have no enumerable string key, as the shapes and
+  /// the attributes prove. False if the proof needs a closer look.
+  ///
+  /// @param first the first prototype, or null
+  /// @return true if a for-in loop gets no key from the chain
+  public boolean quietPrototypes(JsObject first) {
+    if (first == null) return true;
+    for (int k = 0; k < quietStarts.length; k++)
+      if (quietStarts[k] == first && quietChanges[k] == attributeChanges) {
+        if (quietShapes[k] == null) return false;
+        if (sameChain(first, quietShapes[k])) return true;
+      }
+    Shape[] shapes = quietShapes(first);
+    int k = quietNext;
+    quietNext = (k + 1) % quietStarts.length;
+    quietStarts[k] = first;
+    quietShapes[k] = shapes;
+    quietChanges[k] = attributeChanges;
+    return shapes != null;
+  }
+
+  private static boolean sameChain(JsObject first, Shape[] shapes) {
+    JsObject p = first;
+    for (Shape shape : shapes) {
+      if (p == null || PropertyCache.shapeOf(p) != shape) return false;
+      if (p.properties instanceof ArrayMap elements && elements.indexed()) return false;
+      p = p.prototype;
+    }
+    return p == null;
+  }
+
+  // The shapes of a chain whose ordinary objects have no index key and only string keys with
+  // attributes that are not enumerable, or null.
+  private static Shape[] quietShapes(JsObject first) {
+    List<Shape> shapes = new ArrayList<>();
+    for (JsObject p = first; p != null; p = p.prototype) {
+      if (p.getClass() != JsObject.class || !(PropertyCache.shapeOf(p) instanceof Shape shape))
+        return null;
+      if (p.properties instanceof ArrayMap elements && elements.indexed()) return null;
+      for (String key : shape.keys())
+        if (p.flags == null
+            || !(p.flags.get(key) instanceof PropertyAttributes a)
+            || a.enumerable()) return null;
+      shapes.add(shape);
+    }
+    return shapes.toArray(Shape[]::new);
   }
 
   public void opKEYS(Frame f) {

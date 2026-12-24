@@ -65,27 +65,25 @@ public final class PropertyCache {
     }
   }
 
-  // Functions initially expose only length and name. Reuse the same copy-on-write storage
-  // as literals so an anonymous callback needs no hash table unless it gains properties.
-  private static final List<String> FUNCTION_KEYS = List.of("length", "name");
+  // Functions start with only length and name, in shaped slots that the function copies before
+  // its first write. Their shapes come from their own root, so a property site can find a method
+  // of Function.prototype for a function receiver with shapes alone.
+  private static final Shape FUNCTION_KEYS = Shape.FUNCTIONS.with("length").with("name");
 
   private static final class Anonymous {
-    static final Layout[] layouts = new Layout[8];
+    static final Object[][] values = new Object[8][];
 
     static {
-      for (int i = 0; i < layouts.length; i++) layouts[i] = functionLayout(i, "");
+      for (int i = 0; i < values.length; i++) values[i] = new Object[] {Values.boxedNumber(i), ""};
     }
   }
 
-  private static Layout functionLayout(int arity, String name) {
-    return new Layout(FUNCTION_KEYS, new Object[] {Values.boxedNumber(arity), name});
-  }
-
   public static Map<Object, Object> functionFields(int arity, String name) {
-    return new Fields(
-        "".equals(name) && arity >= 0 && arity < Anonymous.layouts.length
-            ? Anonymous.layouts[arity]
-            : functionLayout(arity, name));
+    return new ShapedMap(
+        FUNCTION_KEYS,
+        "".equals(name) && arity >= 0 && arity < Anonymous.values.length
+            ? Anonymous.values[arity]
+            : new Object[] {Values.boxedNumber(arity), name});
   }
 
   // A simple literal starts with immutable values from its compiled body. The map
@@ -166,24 +164,26 @@ public final class PropertyCache {
       this.rest = rest;
     }
 
-    // The object that holds the key, or the last object if none has it. Null if a shape on the
-    // way is different.
-    JsObject holder(JsObject obj) {
-      JsObject p = obj;
+    // The object that holds the key, from the first object after the receiver. If no object has
+    // the key, the result is END. Null if a shape on the way is different.
+    Object holder(JsObject p) {
+      JsObject last = null;
       for (Shape s : chain) {
+        if (p == null || shapeOf(p) != s) return null;
+        last = p;
         p = p.prototype;
-        if (p == null || !(p.properties instanceof ShapedMap m) || m.shape != s) return null;
       }
-      return slot < 0 && p.prototype != null ? null : p;
+      return slot >= 0 ? last : p == null ? END : null;
     }
 
     // The value this entry finds, or MISS. Accessors and binding cells need the general path.
-    Object read(JsObject obj, ShapedMap map) {
+    // The walk starts at next, the first object after the receiver.
+    Object read(JsObject next, ShapedMap map) {
       if (chain != null) {
-        JsObject holder = holder(obj);
+        Object holder = holder(next);
         if (holder == null) return MISS;
-        if (slot < 0) return Engine.UNDEFINED;
-        map = (ShapedMap) holder.properties;
+        if (holder == END) return Engine.UNDEFINED;
+        map = named((JsObject) holder);
       }
       Object value = map.slots[slot];
       return value instanceof PropertyAccessor || value instanceof BindingCell ? MISS : value;
@@ -194,9 +194,11 @@ public final class PropertyCache {
     boolean writes(JsObject obj, ShapedMap map) {
       if (next == null) return plain(map.slots[slot]);
       if (!obj.extensible) return false;
-      JsObject holder = holder(obj);
+      Object holder = holder(obj.prototype);
       if (holder == null) return false;
-      return slot < 0 || writable(holder, ((ShapedMap) holder.properties).slots[slot], key);
+      if (holder == END) return true;
+      JsObject h = (JsObject) holder;
+      return writable(h, named(h).slots[slot], key);
     }
 
     void apply(ShapedMap map, Object value) {
@@ -223,10 +225,41 @@ public final class PropertyCache {
     }
   }
 
-  private static final Object MISS = new Object();
+  private static final Object MISS = new Object(), END = new Object();
 
+  // A function has attributes for some keys without flags, so only a plain object can skip the
+  // attributes.
   private static boolean writable(JsObject holder, Object value, String key) {
-    return plain(value) && (holder.flags == null || holder.attributes(key).writable());
+    return plain(value)
+        && (holder.flags == null
+                && (holder.getClass() == JsObject.class || holder instanceof Literal)
+            || holder.attributes(key).writable());
+  }
+
+  // The shape that proves which string keys an object on the way to a holder has, or null. The
+  // root of a shape tells the kind of object, so a shape that matches an entry also proves the
+  // kind. For an array, the shape proves the named keys, which excludes length and the indices.
+  public static Shape shapeOf(JsObject p) {
+    Map<Object, Object> own = p.properties;
+    if (own instanceof ShapedMap map) return map.shape;
+    if (own instanceof ArrayMap elements && p.array && p.getClass() == JsObject.class)
+      return elements.namedShape();
+    return null;
+  }
+
+  // The shape of an object on the way to a holder for a site with this key, or null if the
+  // shape cannot prove what the object has.
+  private static Shape shapeOf(JsObject p, String key) {
+    if (p.properties instanceof ArrayMap && (key.equals("length") || JsObject.index(key) >= 0))
+      return null;
+    return shapeOf(p);
+  }
+
+  // The slots of an object whose shape an entry matched.
+  private static ShapedMap named(JsObject holder) {
+    return holder.properties instanceof ShapedMap map
+        ? map
+        : ((ArrayMap) holder.properties).named();
   }
 
   /** An object from a literal. Its own properties are shaped from the start. */
@@ -254,6 +287,28 @@ public final class PropertyCache {
               ? new ShapedMap(initial.shape(), values)
               : new Fields(new Layout(initial.keys, values)));
     }
+  }
+
+  // A key that a function without its own property of that name gives in a special way.
+  private static boolean special(JsObject obj, String key) {
+    return (obj instanceof Closure || obj instanceof Builtin)
+        && (key.equals("prototype") || key.equals("caller") || key.equals("arguments"))
+        && !obj.properties.containsKey(key);
+  }
+
+  // Objects whose reads are ordinary and whose own string keys a shape proves. A function needs
+  // a test of special first.
+  private static ShapedMap readable(Object receiver) {
+    return receiver instanceof JsObject obj
+            && (obj instanceof Literal
+                || obj.getClass() == JsObject.class
+                || obj instanceof RegExp
+                || obj instanceof Closure
+                || obj instanceof Builtin)
+            && obj.properties instanceof ShapedMap map
+            && map.shape != null
+        ? map
+        : null;
   }
 
   // Ordinary objects whose own properties are plain data in shaped slots. Other kinds of
@@ -534,7 +589,7 @@ public final class PropertyCache {
 
     // A read the entries answer. This part is small so that C2 inlines it into each site.
     Object named(RuntimeRealm realm, Activation f, Object receiver, String key, int pc) {
-      Object value = cached(receiver, key);
+      Object value = cached(realm, receiver, key);
       if (value == MISS) return namedSlow(realm, f, receiver, key, pc);
       if (!realm.payAt(f, pc)) return RuntimeRealm.DECLINED;
       realm.cacheHits++;
@@ -542,12 +597,35 @@ public final class PropertyCache {
     }
 
     // The value an entry gives for the receiver, or MISS.
-    private Object cached(Object receiver, String key) {
+    private Object cached(RuntimeRealm realm, Object receiver, String key) {
       if (receiver instanceof JsObject obj && obj.properties instanceof ShapedMap map) {
         Shape shape = map.shape;
         for (Entry e = entries; e != null; e = e.rest)
-          if (e.shape == shape && e.names(key)) return e.read(obj, map);
+          if (e.shape == shape && e.names(key)) return e.read(obj.prototype, map);
+        return MISS;
       }
+      return cachedOther(realm, receiver, key);
+    }
+
+    // The value an entry gives for a string or an array receiver, or MISS. A string has no own
+    // key that a site entry names, and the shape of an array proves its named keys.
+    private Object cachedOther(RuntimeRealm realm, Object receiver, String key) {
+      Shape shape;
+      JsObject next;
+      ShapedMap own = null;
+      if (receiver instanceof String) {
+        shape = Shape.STRINGS;
+        next = realm.stringPrototype;
+      } else if (receiver instanceof JsObject obj
+          && obj.array
+          && obj.getClass() == JsObject.class
+          && obj.properties instanceof ArrayMap elements) {
+        shape = elements.namedShape();
+        own = elements.named();
+        next = obj.prototype;
+      } else return MISS;
+      for (Entry e = entries; e != null; e = e.rest)
+        if (e.shape == shape && e.names(key)) return e.read(next, own);
       return MISS;
     }
 
@@ -559,7 +637,8 @@ public final class PropertyCache {
     }
 
     // What opPROPERTY finds, or DECLINED if finding it could run anything. Takes no step. A
-    // shaped receiver gets an entry if every object on the way to the holder is shaped.
+    // receiver gets an entry if a shape proves its own keys and each object on the way to the
+    // holder is shaped.
     private Object resolve(RuntimeRealm realm, Object receiver, String key) {
       if (receiver instanceof JsObject obj && obj.array && obj.getClass() == JsObject.class) {
         Object item = obj.properties.get(key);
@@ -567,8 +646,17 @@ public final class PropertyCache {
       }
       if (receiver instanceof String text && "length".equals(key))
         return Values.boxedNumber(text.length());
-      ShapedMap map = shaped(receiver);
+      // The shape that proves the own keys of the receiver, for an entry. Null if none does.
+      Shape shape = null;
+      // The first object to search. For a receiver with a shape, the receiver lacks the key, so
+      // the search starts at its prototype.
+      JsObject start;
+      ShapedMap map = readable(receiver);
       if (map != null) {
+        JsObject obj = (JsObject) receiver;
+        // A function without its own prototype, caller or arguments property needs opPROPERTY,
+        // which makes the prototype object or gives the legacy values.
+        if (special(obj, key)) return RuntimeRealm.DECLINED;
         int slot = map.shape.index(key);
         if (slot >= 0) {
           Object value = map.slots[slot];
@@ -576,26 +664,32 @@ public final class PropertyCache {
           remember(realm, map.shape, key, slot, null);
           return value;
         }
-      }
-      // A function: its own data properties, then its prototypes. A function without its own
-      // prototype, caller or arguments property needs opPROPERTY, which makes the prototype
-      // object or gives the legacy values.
-      JsObject obj;
-      if (receiver instanceof Closure || receiver instanceof Builtin) {
-        obj = (JsObject) receiver;
-        if (!obj.properties.containsKey(key)
-            && (key.equals("prototype") || key.equals("caller") || key.equals("arguments")))
-          return RuntimeRealm.DECLINED;
+        shape = map.shape;
+        start = obj.prototype;
       } else if (receiver instanceof String) {
         // A method of a string comes from String.prototype, as opPROPERTY finds it, after the
         // realm has installed the string built-ins. An index key needs opPROPERTY.
         if (!realm.stringsReady || JsObject.index(key) >= 0) return RuntimeRealm.DECLINED;
-        obj = realm.stringPrototype;
+        shape = Shape.STRINGS;
+        start = realm.stringPrototype;
       } else if (receiver instanceof JsObject object
           && (object.getClass() == JsObject.class
               || object instanceof Literal
-              || object instanceof RegExp)) obj = object;
-      else if (receiver instanceof ArgumentsObject arguments) {
+              || object instanceof RegExp
+              || object instanceof Closure
+              || object instanceof Builtin)) {
+        if (special(object, key)) return RuntimeRealm.DECLINED;
+        start = object;
+        // The shape of the named keys proves that the array does not have the key, because the
+        // check above found no own data property.
+        if (object.array
+            && object.getClass() == JsObject.class
+            && shapeOf(object, key) instanceof Shape named
+            && !object.properties.containsKey(key)) {
+          shape = named;
+          start = object.prototype;
+        }
+      } else if (receiver instanceof ArgumentsObject arguments) {
         // Only its own data properties. A mapped index is a cell, which plain refuses.
         Object item = arguments.properties.get(key);
         return item == null || !plain(item) ? RuntimeRealm.DECLINED : item;
@@ -604,21 +698,17 @@ public final class PropertyCache {
           && ElementSites.typedLength(typed) instanceof Double length) {
         return length;
       } else return RuntimeRealm.DECLINED;
-      // Not an own slot: what opPROPERTY finds along the prototypes of an ordinary object,
-      // unless finding it could run anything. The shaped receiver does not have the key, so the
-      // walk starts at its prototype.
-      Shape[] chain = map != null ? new Shape[CachePolicy.PROTOTYPE_HOPS] : null;
+      // What opPROPERTY finds along the prototypes, unless finding it could run anything.
+      Shape[] chain = shape != null ? new Shape[CachePolicy.PROTOTYPE_HOPS] : null;
       int hops = 0, slot = -1;
       Object found = Engine.UNDEFINED;
-      for (JsObject current = map != null ? obj.prototype : obj;
-          current != null;
-          current = current.prototype) {
+      for (JsObject current = start; current != null; current = current.prototype) {
         if (current instanceof ModuleNamespace
             || current instanceof TypedArray
             || current instanceof JsProxy) return RuntimeRealm.DECLINED;
+        if (current != receiver && special(current, key)) return RuntimeRealm.DECLINED;
         if (chain != null)
-          if (hops < chain.length && current.properties instanceof ShapedMap m && m.shape != null)
-            chain[hops++] = m.shape;
+          if (hops < chain.length && shapeOf(current, key) instanceof Shape s) chain[hops++] = s;
           else chain = null;
         Object value = current.properties.get(key);
         if (value == null && !current.properties.containsKey(key)) continue;
@@ -627,7 +717,7 @@ public final class PropertyCache {
         if (chain != null) slot = chain[hops - 1].index(key);
         break;
       }
-      if (chain != null) remember(realm, map.shape, key, slot, Arrays.copyOf(chain, hops));
+      if (chain != null) remember(realm, shape, key, slot, Arrays.copyOf(chain, hops));
       return found;
     }
 
@@ -692,7 +782,7 @@ public final class PropertyCache {
         return;
       }
       if (i.data() instanceof String key && i.right() == 0) {
-        Object value = cached(receiver, key);
+        Object value = cached(realm, receiver, key);
         if (value != MISS) realm.cacheHits++;
         else value = resolve(realm, receiver, key);
         if (value != RuntimeRealm.DECLINED) {

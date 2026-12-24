@@ -12,6 +12,7 @@ import ie.gaus.rocksteady.internal.runtime.Functions.Builtin;
 import ie.gaus.rocksteady.internal.runtime.Functions.Closure;
 import ie.gaus.rocksteady.internal.runtime.GuestException;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
+import ie.gaus.rocksteady.internal.runtime.Values;
 import java.util.*;
 
 /** Ordinary JavaScript object storage, prototype lookup and property operations. */
@@ -21,6 +22,13 @@ public class JsObject {
   public void setAttributes(Object key, PropertyAttributes attr) {
     if (flags == null) flags = new HashMap<>();
     flags.put(key, attr);
+    attributesChanged();
+  }
+
+  // A for-in loop keeps proofs about the attributes of prototypes, which this change can make
+  // false.
+  void attributesChanged() {
+    if (owner != null) owner.attributeChanges++;
   }
 
   public PropertyAttributes attributes(Object key) {
@@ -57,7 +65,7 @@ public class JsObject {
     // A global binding goes with its property, however the property was deleted.
     if (properties.remove(key) instanceof BindingCell cell && this == owner.globalObject)
       owner.globalRemoved(key, cell);
-    if (flags != null) flags.remove(key);
+    if (flags != null && flags.remove(key) != null) attributesChanged();
     // A function's name and length have implicit attributes, which a new property must not get.
     if (attributes(key) != PropertyAttributes.DEFAULT)
       setAttributes(key, PropertyAttributes.DEFAULT);
@@ -144,7 +152,7 @@ public class JsObject {
       double limit = Math.max(size, barrier + 1);
       if (properties instanceof ArrayMap elements) elements.truncate(limit);
       else properties.keySet().removeIf(k -> index(k) >= limit);
-      if (flags != null) flags.keySet().removeIf(k -> index(k) >= limit);
+      if (flags != null && flags.keySet().removeIf(k -> index(k) >= limit)) attributesChanged();
       if (limit > size) {
         properties.put("length", limit);
         if (lock) setAttributes("length", PropertyAttributes.FIXED);
@@ -193,6 +201,18 @@ public class JsObject {
   }
 
   public Iterator<String> enumerate() {
+    // An ordinary object or array whose own keys are all enumerable, below prototypes that have
+    // no enumerable string key. The loop then needs neither lists nor attribute reads.
+    if (flags == null
+        && (getClass() == JsObject.class || this instanceof PropertyCache.Literal)
+        && owner.quietPrototypes(prototype)) {
+      if (properties instanceof ShapedMap map && map.shape != null)
+        return new ShapeKeys(this, map, map.shape);
+      if (array
+          && properties instanceof ArrayMap elements
+          && elements.named() == null
+          && elements.packed()) return new ElementKeys(this, elements, elements.count());
+    }
     List<String> result = new ArrayList<>();
     List<String> own = ownNames();
     for (String name : own) if (enumerable(name)) result.add(name);
@@ -240,6 +260,77 @@ public class JsObject {
         return name;
       }
     };
+  }
+
+  // The keys of a shape in order. A key is still there if the shape did not change. If it did,
+  // the loop skips a key that is gone.
+  private static final class ShapeKeys implements Iterator<String> {
+    private final JsObject obj;
+    private final ShapedMap map;
+    private final Shape shape;
+    private int next;
+    private String pending;
+
+    ShapeKeys(JsObject obj, ShapedMap map, Shape shape) {
+      this.obj = obj;
+      this.map = map;
+      this.shape = shape;
+    }
+
+    @Override
+    public boolean hasNext() {
+      while (pending == null && next < shape.count) {
+        String key = shape.key(next++);
+        if (map.shape == shape || obj.has(key)) pending = key;
+      }
+      return pending != null;
+    }
+
+    @Override
+    public String next() {
+      if (!hasNext()) throw new NoSuchElementException();
+      String key = pending;
+      pending = null;
+      return key;
+    }
+  }
+
+  // The indices of an array with no holes and no other keys but length, in order. The loop skips
+  // an element that is gone, and does not visit an element added after the start.
+  private static final class ElementKeys implements Iterator<String> {
+    private final JsObject obj;
+    private final ArrayMap elements;
+    private final int count;
+    private int next;
+    private String pending;
+
+    ElementKeys(JsObject obj, ArrayMap elements, int count) {
+      this.obj = obj;
+      this.elements = elements;
+      this.count = count;
+    }
+
+    @Override
+    public boolean hasNext() {
+      while (pending == null && next < count) {
+        int index = next++;
+        if (obj.properties == elements && elements.at(index) != null) {
+          pending = Values.integerString(index);
+        } else {
+          String key = Values.integerString(index);
+          if (obj.has(key)) pending = key;
+        }
+      }
+      return pending != null;
+    }
+
+    @Override
+    public String next() {
+      if (!hasNext()) throw new NoSuchElementException();
+      String key = pending;
+      pending = null;
+      return key;
+    }
   }
 
   public boolean has(Object key) {

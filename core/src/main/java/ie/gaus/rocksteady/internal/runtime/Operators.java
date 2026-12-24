@@ -8,6 +8,7 @@ import static ie.gaus.rocksteady.internal.runtime.Values.primitive;
 import ie.gaus.rocksteady.internal.builtins.BigInt;
 import ie.gaus.rocksteady.internal.objects.JsObject;
 import ie.gaus.rocksteady.internal.objects.Symbol;
+import ie.gaus.rocksteady.internal.runtime.Functions.Closure;
 import java.math.BigInteger;
 import java.util.Objects;
 import java.util.function.DoubleBinaryOperator;
@@ -333,6 +334,7 @@ public final class Operators {
   /// @param y the right operand
   /// @return the result
   public static Object instanceOf(Object x, Object y) {
+    if (y instanceof Closure c && Values.defaultHasInstance(c)) return Values.closureInstance(c, x);
     if (y instanceof JsObject rhs) {
       Object method = rhs.owner.read(rhs, rhs.owner.hasInstanceKey);
       if (method != null && method != UNDEFINED && method != rhs.owner.defaultHasInstance)

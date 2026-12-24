@@ -5,8 +5,8 @@ import java.util.*;
 
 /**
  * Own properties of an array: elements below a dense limit in a plain array, length in a field,
- * everything else (named keys and far-off indices) in an ordinary table. A null element is a hole,
- * and a guest null is stored as a marker. Iteration gives length, then the dense elements in index
+ * everything else (named keys and far-off indices) in a shaped table. A null element is a hole, and
+ * a guest null is stored as a marker. Iteration gives length, then the dense elements in index
  * order, then the table in insertion order.
  */
 public final class ArrayMap extends AbstractMap<Object, Object> {
@@ -28,7 +28,9 @@ public final class ArrayMap extends AbstractMap<Object, Object> {
   private Object length;
   // Length equals count and is boxed only when read, so appends need not allocate.
   private boolean counted;
-  private LinkedHashMap<Object, Object> table;
+  // Its shapes come from their own root, so a property site can prove with a shape that an array
+  // has no own named key.
+  private ShapedMap table;
   // Index keys in the table. Growing the dense part must move them across.
   private int stray;
 
@@ -72,6 +74,18 @@ public final class ArrayMap extends AbstractMap<Object, Object> {
 
   public int count() {
     return count;
+  }
+
+  /**
+   * The shape of the own keys that are not length and not an index, or null if they have no shape.
+   */
+  Shape namedShape() {
+    return table == null ? Shape.ARRAYS : table.shape;
+  }
+
+  /** The map of the own keys that {@link #namedShape()} describes, or null if there are none. */
+  ShapedMap named() {
+    return table;
   }
 
   /** Whether any own property has an index key. */
@@ -162,7 +176,7 @@ public final class ArrayMap extends AbstractMap<Object, Object> {
       items[(int) i] = store(value);
       return load(previous);
     }
-    if (table == null) table = new LinkedHashMap<>();
+    if (table == null) table = new ShapedMap(Shape.ARRAYS);
     if (i >= 0 && !table.containsKey(key)) stray++;
     return table.put(key, value);
   }

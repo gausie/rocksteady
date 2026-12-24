@@ -3,10 +3,11 @@ package ie.gaus.rocksteady.internal.objects;
 import java.util.*;
 
 /**
- * Own properties of an ordinary object: values in slots, keys in a shared {@link Shape}. A key the
- * shape cannot hold, or any removal, moves the properties to an ordinary hash table for good.
- * Iteration follows insertion order either way. Only a plain {@link JsObject} or a literal holds
- * this map, so the property caches need no test of the class of an object that has one.
+ * Own properties of an object: values in slots, string keys in a shared {@link Shape}, and other
+ * keys in a side table. An index key, too many keys or the removal of a string key moves the
+ * properties to an ordinary hash table for good. Iteration gives the string keys in insertion order
+ * and then the other keys in insertion order, which is the order of the specification. The root of
+ * the shape tells the kind of object that holds the map.
  */
 public final class ShapedMap extends AbstractMap<Object, Object> {
   // Null once the properties live in the table instead.
@@ -14,13 +15,21 @@ public final class ShapedMap extends AbstractMap<Object, Object> {
   Object[] slots;
   // Literals start with their compiled values. Copy them before the first write.
   private boolean shared;
+  // With a shape: the symbol keys, or null. A class that sets Symbol.iterator on its prototype
+  // thus keeps the shape that the property sites need. Without a shape: all the properties. One
+  // field serves both, so that each object stays small.
   private LinkedHashMap<Object, Object> table;
   // True for good once an index key was added. A hole in an array reads through a prototype, so
   // the array fast paths need to know that no prototype has an index.
   private boolean indexed;
 
   public ShapedMap() {
-    shape = Shape.ROOT;
+    this(Shape.ROOT);
+  }
+
+  /** An empty map whose shapes come from the tree of the given root. */
+  public ShapedMap(Shape root) {
+    shape = root;
     slots = EMPTY;
   }
 
@@ -65,10 +74,12 @@ public final class ShapedMap extends AbstractMap<Object, Object> {
   }
 
   private LinkedHashMap<Object, Object> table() {
-    if (table == null) {
+    if (shape != null) {
       int size = shape.count;
-      table = LinkedHashMap.newLinkedHashMap(Math.max(8, size * 2));
-      for (int i = 0; i < size; i++) table.put(shape.key(i), slots[i]);
+      var all = LinkedHashMap.<Object, Object>newLinkedHashMap(Math.max(8, size * 2));
+      for (int i = 0; i < size; i++) all.put(shape.key(i), slots[i]);
+      if (table != null) all.putAll(table);
+      table = all;
       shape = null;
       slots = null;
     }
@@ -77,35 +88,41 @@ public final class ShapedMap extends AbstractMap<Object, Object> {
 
   @Override
   public int size() {
-    return table != null ? table.size() : shape.count;
+    if (shape == null) return table.size();
+    return shape.count + (table == null ? 0 : table.size());
   }
 
   @Override
   public Object get(Object key) {
-    if (table != null) return table.get(key);
+    if (shape == null || !(key instanceof String)) return table == null ? null : table.get(key);
     int i = shape.index(key);
     return i < 0 ? null : slots[i];
   }
 
   @Override
   public boolean containsKey(Object key) {
-    return table != null ? table.containsKey(key) : shape.index(key) >= 0;
+    if (shape == null || !(key instanceof String)) return table != null && table.containsKey(key);
+    return shape.index(key) >= 0;
   }
 
   @Override
   public Object put(Object key, Object value) {
-    if (table != null) {
+    if (shape == null) {
       watch(key);
       return table.put(key, value);
     }
-    int i = shape.index(key);
+    if (!(key instanceof String name)) {
+      if (table == null) table = new LinkedHashMap<>();
+      return table.put(key, value);
+    }
+    int i = shape.index(name);
     if (i >= 0) {
       if (shared) unshare();
       Object old = slots[i];
       slots[i] = value;
       return old;
     }
-    Shape next = key instanceof String name ? shape.with(name) : null;
+    Shape next = shape.with(name);
     if (next == null) {
       watch(key);
       return table().put(key, value);
@@ -133,21 +150,27 @@ public final class ShapedMap extends AbstractMap<Object, Object> {
 
   @Override
   public Object remove(Object key) {
-    if (table == null && shape.index(key) < 0) return null;
+    if (shape != null && !(key instanceof String)) return table == null ? null : table.remove(key);
+    if (shape != null && shape.index(key) < 0) return null;
     return table().remove(key);
   }
 
+  // A map in a table stays in a table, because the root of its shapes is gone.
   @Override
   public void clear() {
+    if (shape == null) {
+      table.clear();
+      return;
+    }
     table = null;
-    shape = Shape.ROOT;
+    shape = shape.root;
     slots = EMPTY;
     shared = false;
   }
 
   @Override
   public Set<Entry<Object, Object>> entrySet() {
-    if (table != null) return table.entrySet();
+    if (shape == null) return table.entrySet();
     return new AbstractSet<>() {
       @Override
       public int size() {
@@ -156,22 +179,25 @@ public final class ShapedMap extends AbstractMap<Object, Object> {
 
       @Override
       public Iterator<Entry<Object, Object>> iterator() {
-        if (table != null) return table.entrySet().iterator();
-        // The shape cannot change underneath: a new key makes a new shape.
+        if (shape == null) return table.entrySet().iterator();
+        // The shape cannot change underneath: a new key makes a new shape. The symbol keys are
+        // a copy, so the caller can change the map while it iterates.
         Shape keys = shape;
+        Object[] others = table == null ? EMPTY : table.keySet().toArray();
         return new Iterator<>() {
           int next;
-          String last;
+          Object last;
 
           @Override
           public boolean hasNext() {
-            return next < keys.count;
+            return next < keys.count + others.length;
           }
 
           @Override
           public Entry<Object, Object> next() {
-            if (next >= keys.count) throw new NoSuchElementException();
-            String key = keys.key(next++);
+            if (!hasNext()) throw new NoSuchElementException();
+            int at = next++;
+            Object key = at < keys.count ? keys.key(at) : others[at - keys.count];
             last = key;
             return new Entry<>() {
               @Override
