@@ -35,6 +35,8 @@ final class OptimizingCompiler {
   private final Code code;
   private final long params;
   private final BitSet spec;
+  // The step counting level, which decides where the code charges steps.
+  private final boolean exact;
   private Body body;
   private TypeFlow flow;
   private FramelessPlan frameless;
@@ -53,10 +55,11 @@ final class OptimizingCompiler {
   // Whether the sizes come from an earlier build with other types, so they are not exact.
   private boolean estimated;
 
-  OptimizingCompiler(Code code, long params, BitSet sites) {
+  OptimizingCompiler(Code code, long params, BitSet sites, boolean exact) {
     this.code = code;
     this.params = Body.speculatedParams(code, params);
     this.spec = sites;
+    this.exact = exact;
   }
 
   // Registers that flow into arithmetic or comparisons. Only their sources are worth a guard.
@@ -193,10 +196,12 @@ final class OptimizingCompiler {
   // so a hit cannot capture another script's globals. The body's part is a digest that its
   // CompiledBody keeps, so each build hashes only what it speculates on.
   private String key() {
-    return "optimized/24/"
+    return "optimized/25/"
         + TierPolicy.CODE_KEY
         + "/"
         + CACHES
+        + "/"
+        + (exact ? "exact" : "coarse")
         + "/"
         + params
         + "/"
@@ -269,7 +274,7 @@ final class OptimizingCompiler {
       if (virtual != null) flow = new TypeFlow(body, regions, virtual);
     }
     frameless = new FramelessPlan(body, flow, false);
-    plan = new StoragePlan(body, flow, frameless, null);
+    plan = new StoragePlan(body, flow, frameless, null, exact);
     frameless.planTyped(plan);
   }
 
@@ -290,7 +295,7 @@ final class OptimizingCompiler {
       // A body that fits in one method after all does not take a frame for the parts.
       if (split() && split.parts() == 1) {
         split = null;
-        plan = new StoragePlan(body, flow, frameless, null);
+        plan = new StoragePlan(body, flow, frameless, null, exact);
       }
     }
     while (true) {
@@ -343,7 +348,7 @@ final class OptimizingCompiler {
     if (!framedSites) return false;
     dropSites();
     split = null;
-    plan = new StoragePlan(body, flow, frameless, null);
+    plan = new StoragePlan(body, flow, frameless, null, exact);
     return true;
   }
 
@@ -357,14 +362,14 @@ final class OptimizingCompiler {
 
   private void handOver() {
     frameless = new FramelessPlan(body, flow, true);
-    plan = new StoragePlan(body, flow, frameless, null);
+    plan = new StoragePlan(body, flow, frameless, null, exact);
     if (HandoverStats.ON)
       HandoverStats.count("body with hand-over entry: " + CompiledBody.describe(code));
   }
 
   // Plans the parts of the framed entry from the size of each instruction's code.
   private boolean split() {
-    var whole = new StoragePlan(body, flow, frameless, null);
+    var whole = new StoragePlan(body, flow, frameless, null, exact);
     if (measured != frameless) {
       sizes = new int[body.n];
       int[] other = {0};
@@ -379,7 +384,7 @@ final class OptimizingCompiler {
       return split();
     }
     if (split == null) return false;
-    plan = new StoragePlan(body, flow, frameless, split.cuts);
+    plan = new StoragePlan(body, flow, frameless, split.cuts, exact);
     // A new entry can box a parameter, and then the typed entry cannot pass it unboxed.
     if (frameless.typedEntry) {
       frameless.dropTyped();

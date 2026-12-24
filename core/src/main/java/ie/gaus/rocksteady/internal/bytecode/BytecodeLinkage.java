@@ -82,6 +82,10 @@ final class BytecodeLinkage {
     static final Target PAY_RETURN =
         realm("payReturn", CD_void, ACTIVATION, CLOSURE, ACTIVATION, CD_int, CD_int);
     static final Target POLL_STOP = realm("pollStop", CD_void);
+    static final Target LOOP_STEP = realm("loopStep", CD_void, ACTIVATION, CD_int);
+    static final Target FRAMELESS_LOOP_STEP =
+        realm("loopStep", ACTIVATION, ACTIVATION, CLOSURE, ACTIVATION, CD_int);
+    static final Target LEAVE_CALL = realm("leaveCall", CD_void, ACTIVATION);
     static final Target CHARGE_WHOLE = realm("chargeWhole", CD_boolean, CD_int);
     static final Target LOOP_HOT = realm("loopHot", CD_boolean, FRAME);
     static final ClassDesc JS_EXCEPTION = descriptor(ie.gaus.rocksteady.JsException.class);

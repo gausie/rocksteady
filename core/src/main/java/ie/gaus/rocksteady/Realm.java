@@ -39,17 +39,19 @@ import java.util.function.*;
 ///
 /// ## Limits and errors
 ///
-/// Each outer call into the realm can execute a limited number of steps. Examples of outer calls
-/// are [#run(CompiledScript)] and [#call(Object, Object...)]. The default step budget is one
-/// million. Nested calls share the steps of the outer call. When the script uses all the steps, the
-/// realm throws a [JsException] of kind `CANCELLED`.
+/// The host can limit the number of steps that each outer call into the realm can execute. Examples
+/// of outer calls are [#run(CompiledScript)] and [#call(Object, Object...)]. By default, there is
+/// no step budget. Nested calls share the steps of the outer call. When the script uses all the
+/// steps, the realm throws a [JsException] of kind `CANCELLED`. The [StepCounting] level tells what
+/// one step is. The default level, [StepCounting#COARSE], counts loop iterations and calls of
+/// JavaScript functions.
 ///
 /// Errors that the script throws come to the host as [JsException]. This includes syntax errors in
 /// code that the script compiles while it runs. If [JsException#terminated()] is `true`, discard
 /// the realm.
 ///
-/// The realm counts steps the same way in each [ExecutionMode]. Thus, if a script uses all its
-/// steps, it stops at the same point in each mode.
+/// At each step counting level, the realm counts steps the same way in each [ExecutionMode]. Thus,
+/// if a script uses all its steps, it stops at the same point in each mode.
 ///
 /// If you interrupt the thread of the realm, the script also stops. The realm throws a
 /// [JsException] of kind `CANCELLED` and does not run `finally` blocks. The thread stays in the
@@ -84,6 +86,7 @@ public final class Realm {
   /// {@snippet :
   /// var stop = new java.util.concurrent.atomic.AtomicBoolean();
   /// var realm = Realm.builder()
+  ///     .stepCounting(StepCounting.EXACT)
   ///     .budget(5_000_000, 10_000)
   ///     .interruptWhen(stop::get)
   ///     .captureStack()
@@ -93,6 +96,7 @@ public final class Realm {
     private long budget = Limits.DEFAULT_BUDGET;
     private long cleanupSteps;
     private ExecutionMode execution = ExecutionMode.TIERED;
+    private StepCounting stepCounting = StepCounting.COARSE;
     private ModuleResolver modules;
     private ModuleCache moduleCache;
     private boolean reuseModules;
@@ -108,7 +112,7 @@ public final class Realm {
     /// execution stops immediately. The realm does not run `finally` blocks and throws a
     /// [JsException] of kind `CANCELLED`.
     ///
-    /// @param steps the step budget. The default is one million.
+    /// @param steps the step budget. By default, there is no budget.
     /// @return this builder
     public Builder budget(long steps) {
       return budget(steps, 0);
@@ -132,6 +136,15 @@ public final class Realm {
     public Builder budget(long steps, long cleanupSteps) {
       budget = steps;
       this.cleanupSteps = cleanupSteps;
+      return this;
+    }
+
+    /// Sets what the realm counts as one step of the step budget.
+    ///
+    /// @param level the step counting level. The default is [StepCounting#COARSE].
+    /// @return this builder
+    public Builder stepCounting(StepCounting level) {
+      stepCounting = Objects.requireNonNull(level);
       return this;
     }
 
@@ -263,6 +276,7 @@ public final class Realm {
             builder.budget,
             builder.cleanupSteps,
             builder.execution,
+            builder.stepCounting == StepCounting.EXACT,
             builder.modules,
             builder.reuseModules);
     runtime.forceStrict = builder.forceStrict;
@@ -273,7 +287,7 @@ public final class Realm {
     runtime.interrupted = builder.interrupted;
   }
 
-  /// Creates a realm with the default settings: a step budget of one million steps,
+  /// Creates a realm with the default settings: no step budget, [StepCounting#COARSE],
   /// [ExecutionMode#TIERED], and no module resolver. The realm belongs to the thread that calls
   /// this constructor. For other settings, use [#builder()].
   public Realm() {

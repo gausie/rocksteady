@@ -108,8 +108,19 @@ final class FramelessEmitter extends OpEmitter {
   }
 
   private void leaveFrameless() {
+    if (!plan.exact) {
+      out.aload(F_REALM).aload(act);
+      LEAVE_CALL.emit(out);
+      return;
+    }
     out.aload(F_REALM).aload(act).aload(F_CALLEE).aload(F_CALLER).loadConstant(body.n);
     LEAVE_FRAMELESS.emit(out);
+  }
+
+  @Override
+  void loopStep(int pc) {
+    out.aload(F_REALM).aload(act).aload(F_CALLEE).aload(F_CALLER).loadConstant(pc + 1);
+    FRAMELESS_LOOP_STEP.emit(out).astore(act);
   }
 
   // A call that returns without calling anything or needing its position never has an
@@ -517,12 +528,13 @@ final class FramelessEmitter extends OpEmitter {
         if (frameless.handovers.get(pc)) handOverStub(pc);
         continue;
       }
-      if (frameless.loops.get(pc)) {
+      // The coarse level looks for a stop at each jump back instead.
+      if (plan.exact && frameless.loops.get(pc)) {
         out.aload(F_REALM);
         POLL_STOP.emit(out);
       }
       if (flow.handling(pc) == Handling.NATIVE) {
-        if (plan.starts.get(pc)) {
+        if (plan.exact && plan.starts.get(pc)) {
           int length = plan.blockLength(pc), last = pc + length - 1;
           out.aload(F_REALM).aload(act).aload(F_CALLEE).aload(F_CALLER);
           out.loadConstant(pc).loadConstant(length);

@@ -19,7 +19,7 @@ final class SloppyChecks {
   }
 
   private static Realm realm(ExecutionMode mode) {
-    return Realm.builder().budget(10_000_000).execution(mode).build();
+    return Realm.builder().stepCounting(level).budget(10_000_000).execution(mode).build();
   }
 
   // Runs the sources in turn in each mode and checks the last result every time.
@@ -34,10 +34,24 @@ final class SloppyChecks {
         });
   }
 
+  // The step counting level of the realms that a test makes. each sets it for each level.
+  private static StepCounting level = StepCounting.EXACT;
+
+  // At each step counting level, each mode must give the same answer. Returns the answer from
+  // each mode at the exact level, in mode order.
   private static <T> List<T> each(Function<ExecutionMode, T> test) {
     var results = new ArrayList<T>();
-    for (var mode : ExecutionMode.values()) results.add(test.apply(mode));
-    for (var result : results) assertThat(result).isEqualTo(results.getFirst());
+    try {
+      for (var counting : List.of(StepCounting.COARSE, StepCounting.EXACT)) {
+        level = counting;
+        results.clear();
+        for (var mode : ExecutionMode.values()) results.add(test.apply(mode));
+        for (var result : results)
+          assertThat(result).as("%s", counting).isEqualTo(results.getFirst());
+      }
+    } finally {
+      level = StepCounting.EXACT;
+    }
     return results;
   }
 
@@ -598,7 +612,8 @@ final class SloppyChecks {
               mode -> {
                 var marks = new ArrayList<Object>();
                 for (boolean strict : List.of(true, false)) {
-                  var realm = Realm.builder().budget(limit).execution(mode).build();
+                  var realm =
+                      Realm.builder().stepCounting(level).budget(limit).execution(mode).build();
                   realm.function(
                       "mark", (context, args) -> marks.add(args.get(0) + ":" + args.get(2)));
                   realm.run(strict ? Engine.compileStrict(source) : sloppy(source));
@@ -630,7 +645,13 @@ final class SloppyChecks {
     each(
         mode -> {
           var traces = new ArrayList<Object>();
-          var realm = Realm.builder().budget(10_000_000).execution(mode).captureStack().build();
+          var realm =
+              Realm.builder()
+                  .stepCounting(level)
+                  .budget(10_000_000)
+                  .execution(mode)
+                  .captureStack()
+                  .build();
           realm.function(
               "here",
               (context, args) -> {

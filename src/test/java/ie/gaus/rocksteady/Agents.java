@@ -21,6 +21,11 @@ final class Agents implements AutoCloseable {
   private final Queue<String> reports = new ConcurrentLinkedQueue<>();
   private final ExecutionMode execution;
 
+  // verifyExact runs the suite at the exact step counting level.
+  static StepCounting stepCounting() {
+    return Boolean.getBoolean("rocksteady.exact") ? StepCounting.EXACT : StepCounting.COARSE;
+  }
+
   Agents(ExecutionMode execution) {
     this.execution = execution;
   }
@@ -136,7 +141,12 @@ final class Agents implements AutoCloseable {
 
     public void run() {
       try {
-        Realm realm = Realm.builder().budget(100_000_000).execution(execution).build();
+        Realm realm =
+            Realm.builder()
+                .stepCounting(stepCounting())
+                .budget(100_000_000)
+                .execution(execution)
+                .build();
         JsObject agent = base(realm);
         realm.runtime.method(
             agent,

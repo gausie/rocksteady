@@ -105,7 +105,12 @@ final class AbortChecks {
       while (low < high) {
         long mid = (low + high) >>> 1;
         try {
-          assertThat(Realm.builder().budget(mid).build().runCommand(code, "exact"))
+          assertThat(
+                  Realm.builder()
+                      .stepCounting(StepCounting.EXACT)
+                      .budget(mid)
+                      .build()
+                      .runCommand(code, "exact"))
               .isEqualTo(7000d);
           high = mid;
         } catch (JsException e) {
@@ -116,6 +121,7 @@ final class AbortChecks {
       var polls = new AtomicInteger();
       var enough =
           Realm.builder()
+              .stepCounting(StepCounting.EXACT)
               .budget(low)
               .interruptWhen(
                   () -> {
@@ -125,11 +131,17 @@ final class AbortChecks {
               .build();
       assertThat(enough.runCommand(code, "exact")).isEqualTo(7000d);
       assertThat(polls.get() > 1).isTrue();
-      var shortByOne = Realm.builder().budget(low - 1).interruptWhen(() -> false).build();
+      var shortByOne =
+          Realm.builder()
+              .stepCounting(StepCounting.EXACT)
+              .budget(low - 1)
+              .interruptWhen(() -> false)
+              .build();
       fails("Cancelled", () -> shortByOne.runCommand(code, "short"));
-      var reserved = Realm.builder().budget(low + 1000, 1000).build();
+      var reserved =
+          Realm.builder().stepCounting(StepCounting.EXACT).budget(low + 1000, 1000).build();
       assertThat(reserved.runCommand(code, "exact")).isEqualTo(7000d);
-      var over = Realm.builder().budget(low + 999, 1000).build();
+      var over = Realm.builder().stepCounting(StepCounting.EXACT).budget(low + 999, 1000).build();
       fails("Cancelled", () -> over.runCommand(code, "short"));
     }
   }
@@ -137,14 +149,15 @@ final class AbortChecks {
   @Test
   void invalidReserve() {
     for (long reserve : new long[] {-1, 10, 11}) {
-      assertThatThrownBy(() -> Realm.builder().budget(10, reserve).build())
+      assertThatThrownBy(
+              () -> Realm.builder().stepCounting(StepCounting.EXACT).budget(10, reserve).build())
           .isInstanceOf(IllegalArgumentException.class);
     }
   }
 
   @Test
   void abortInFinallyCancels() {
-    var realm = Realm.builder().budget(5000).build();
+    var realm = Realm.builder().stepCounting(StepCounting.EXACT).budget(5000).build();
     var ctx = realm.nativeContext();
     realm.function(
         "halt",
@@ -158,7 +171,7 @@ final class AbortChecks {
   void hardStops() {
     // A reserve is only for running out of work steps. Other resource limits stay hard.
     for (String cause : List.of("interrupt(); for(;;) {}", "function f(){ reenter(f) } f()")) {
-      var realm = Realm.builder().budget(100000, 10000).build();
+      var realm = Realm.builder().stepCounting(StepCounting.EXACT).budget(100000, 10000).build();
       var cleaned = new AtomicBoolean();
       realm.function(
           "interrupt",
@@ -223,6 +236,7 @@ final class AbortChecks {
           Realm.builder()
               .execution(mode)
               .captureStack()
+              .stepCounting(StepCounting.EXACT)
               .budget(20000, 1000)
               .interruptWhen(() -> false)
               .build();
@@ -241,7 +255,13 @@ final class AbortChecks {
       fails("Cancelled", realm::drainJobs);
     }
 
-    var hard = Realm.builder().execution(mode).budget(1000, 100).budget(1000).build();
+    var hard =
+        Realm.builder()
+            .execution(mode)
+            .stepCounting(StepCounting.EXACT)
+            .budget(1000, 100)
+            .budget(1000)
+            .build();
     hard.nativeGlobals(module);
     fails("Cancelled", () -> hard.runCommand("try { for (;;) {} } finally { mark('no') }", "hard"));
     assertThat(events).isEqualTo(List.of());
@@ -261,7 +281,12 @@ final class AbortChecks {
     var calls = new AtomicInteger();
     var stop = new AtomicBoolean();
     var realm =
-        Realm.builder().execution(mode).budget(20000, 1000).interruptWhen(stop::get).build();
+        Realm.builder()
+            .execution(mode)
+            .stepCounting(StepCounting.EXACT)
+            .budget(20000, 1000)
+            .interruptWhen(stop::get)
+            .build();
     realm.nativeGlobals(module);
     realm.function("requestStop", (context, args) -> stop.getAndSet(true));
     realm.function("count", (context, args) -> calls.incrementAndGet());
@@ -283,7 +308,11 @@ final class AbortChecks {
   void stopBeforeCallback(ExecutionMode mode) {
     var polls = new AtomicInteger();
     var realm =
-        Realm.builder().execution(mode).interruptWhen(() -> polls.incrementAndGet() >= 2).build();
+        Realm.builder()
+            .stepCounting(StepCounting.EXACT)
+            .execution(mode)
+            .interruptWhen(() -> polls.incrementAndGet() >= 2)
+            .build();
     var events = new ArrayList<String>();
     realm.nativeGlobals(
         NativeModule.builder().function("mark", (c, a) -> events.add(a.getString(0))).build());

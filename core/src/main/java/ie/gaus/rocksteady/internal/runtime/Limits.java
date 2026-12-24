@@ -38,8 +38,11 @@ public final class Limits {
   // large programs. The least recently used pattern goes first.
   public static final int REGEXP_PROGRAMS = 256;
 
-  // Steps a realm may take when the host does not choose a budget.
-  public static final long DEFAULT_BUDGET = 1_000_000;
+  // Steps a realm can take when the host does not set a budget. No script gets near this
+  // number, so the realm has no budget, but the coarse level still looks for a stop at each loop
+  // iteration and call. A budget is a decision of the host, because a good value depends on the
+  // step counting level and on the scripts.
+  public static final long DEFAULT_BUDGET = Long.MAX_VALUE;
 
   // Longest string built-ins will produce, in UTF-16 units. They throw a RangeError instead of
   // running the JVM out of memory.

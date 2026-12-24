@@ -115,11 +115,26 @@ final class SplitChecks {
           + "function all(n) { return [loops(n), tries(n), generate(n), stack()].join('\\n'); }\n";
 
   private static Realm realm(ExecutionMode mode, long budget, List<Object> marks) {
-    var realm = Realm.builder().budget(budget).execution(mode).build();
+    var realm = Realm.builder().stepCounting(level).budget(budget).execution(mode).build();
     realm.function("mark", (context, args) -> marks.add(args.get(0)));
     // A host call in baseline mode can use optimized code that another realm made for the body.
     realm.run(Engine.compile(SOURCE));
     return realm;
+  }
+
+  // The step counting level of the realms that a test makes.
+  private static StepCounting level = StepCounting.COARSE;
+
+  // Runs a test at each step counting level.
+  private static void levels(Runnable test) {
+    try {
+      for (var counting : StepCounting.values()) {
+        level = counting;
+        test.run();
+      }
+    } finally {
+      level = StepCounting.COARSE;
+    }
   }
 
   // Each mode must give the same answer. Returns the answer from each mode, in mode order.
@@ -133,6 +148,10 @@ final class SplitChecks {
   // The functions run optimized, as no function in the script is small enough for one method.
   @Test
   void splitResults() {
+    levels(SplitChecks::splitResultsAtLevel);
+  }
+
+  private static void splitResultsAtLevel() {
     var results =
         each(
             mode -> {
@@ -161,6 +180,10 @@ final class SplitChecks {
   // marks, and the smallest budget that is enough is the same.
   @Test
   void splitSteps() {
+    levels(SplitChecks::splitStepsAtLevel);
+  }
+
+  private static void splitStepsAtLevel() {
     long low = 1, high = 10_000_000;
     while (low < high) {
       long mid = (low + high) >>> 1;
@@ -210,6 +233,10 @@ final class SplitChecks {
             + "function mark() {}\n"
             + "var r; try { depth(100000); } catch (e) { r = e.name; }\n"
             + "r + ',' + depth(300);";
+    levels(() -> splitRecursionAtLevel(source));
+  }
+
+  private static void splitRecursionAtLevel(String source) {
     each(
         mode -> {
           var outcome = new ArrayList<Object>();
@@ -220,6 +247,7 @@ final class SplitChecks {
                     try {
                       outcome.add(
                           Realm.builder()
+                              .stepCounting(level)
                               .budget(1_000_000_000)
                               .execution(mode)
                               .build()

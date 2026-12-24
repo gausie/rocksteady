@@ -28,6 +28,8 @@ final class FramelessSite extends MutableCallSite {
   private static final int FRAMELESS_PREFIX = 7;
 
   private static final MethodHandle FRAMELESS,
+      FRAMELESS_EXACT,
+      CONSTRUCTIBLE_EXACT,
       MISS,
       LINKABLE,
       BUILTIN,
@@ -162,6 +164,9 @@ final class FramelessSite extends MutableCallSite {
           lookup.findVirtual(
               RuntimeRealm.class, "boxed", MethodType.methodType(Object.class, double.class));
       CONSTRUCTIBLE = lookup.findStatic(RuntimeRealm.class, "constructible", FRAMELESS.type());
+      FRAMELESS_EXACT = lookup.findStatic(RuntimeRealm.class, "framelessExact", FRAMELESS.type());
+      CONSTRUCTIBLE_EXACT =
+          lookup.findStatic(RuntimeRealm.class, "constructibleExact", FRAMELESS.type());
       BEGIN =
           lookup.findStatic(
               Construction.class,
@@ -215,7 +220,7 @@ final class FramelessSite extends MutableCallSite {
   // so that it does not pay for the miss and the site does not have to give up on it.
   private static boolean linkable(int accepts, Object fn, RuntimeRealm realm) {
     if (fn instanceof Closure c) {
-      CompiledBody body = c.code.methods();
+      CompiledBody body = realm.methods(c.code);
       return (body.frameless() != null || realm.execution() == ExecutionMode.EAGER && body.cold())
           && ((accepts & CONSTRUCTS) == 0 || realm.constructs(fn));
     }
@@ -280,7 +285,10 @@ final class FramelessSite extends MutableCallSite {
       int depth,
       int nesting) {
     OptimizedCode code = realm.framelessTarget(fn);
-    return code != null && RuntimeRealm.frameless(code, fn, realm, caller, pc, depth, nesting)
+    return code != null
+            && (code.exact
+                ? RuntimeRealm.framelessExact(code, fn, realm, caller, pc, depth, nesting)
+                : RuntimeRealm.frameless(code, fn, realm, caller, pc, depth, nesting))
         ? code.generic(passed, spread)
         : declined;
   }
@@ -790,7 +798,8 @@ final class FramelessSite extends MutableCallSite {
       return !tail && !construct || compiled;
     }
     callees.add(code);
-    bodies.add(code instanceof OptimizedCode && fn instanceof Closure c ? c.code.methods() : null);
+    bodies.add(
+        code instanceof OptimizedCode && fn instanceof Closure c ? realm.methods(c.code) : null);
     setTarget(chain(miss));
     return true;
   }
@@ -802,9 +811,14 @@ final class FramelessSite extends MutableCallSite {
           switch (callee) {
             case OptimizedCode optimized when construct ->
                 MethodHandles.guardWithTest(
-                    CONSTRUCTIBLE.bindTo(optimized), construction(call(optimized)), target);
+                    (optimized.exact ? CONSTRUCTIBLE_EXACT : CONSTRUCTIBLE).bindTo(optimized),
+                    construction(call(optimized)),
+                    target);
             case OptimizedCode optimized ->
-                MethodHandles.guardWithTest(FRAMELESS.bindTo(optimized), call(optimized), target);
+                MethodHandles.guardWithTest(
+                    (optimized.exact ? FRAMELESS_EXACT : FRAMELESS).bindTo(optimized),
+                    call(optimized),
+                    target);
             case Through kind ->
                 MethodHandles.guardWithTest(
                     MethodHandles.insertArguments(THROUGH, 0, kind.kind()), through(kind), target);

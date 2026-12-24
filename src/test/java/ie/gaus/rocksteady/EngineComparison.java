@@ -69,7 +69,7 @@ public final class EngineComparison {
   static Started start(String engine, String source) throws Exception {
     return switch (engine) {
       case "Rocksteady" -> {
-        var realm = Realm.builder().budget(Long.MAX_VALUE / 2).build();
+        var realm = Realm.builder().stepCounting(MicroBench.stepCounting()).build();
         realm.function("price", (context, args) -> price((Double) args.get(0)));
         realm.run(Engine.compile(source));
         var functions = new HashMap<String, Object>();
@@ -171,6 +171,7 @@ public final class EngineComparison {
             new ProcessBuilder(
                     Path.of(System.getProperty("java.home"), "bin", "java").toString(),
                     "-Xmx1g",
+                    "-Dsteps=" + MicroBench.stepCounting(),
                     "-cp",
                     System.getProperty("java.class.path"),
                     EngineComparison.class.getName(),

@@ -141,7 +141,13 @@ final class CommonJSChecks {
     files.put("bad", "require(7);");
     fails("TypeError", () -> realm.requireMain("bad"));
     files.put("loop", "for(;;){}");
-    var limited = Realm.builder().modules(resolver).commonJS().budget(500).build();
+    var limited =
+        Realm.builder()
+            .modules(resolver)
+            .commonJS()
+            .stepCounting(StepCounting.EXACT)
+            .budget(500)
+            .build();
     fails("Cancelled", () -> limited.requireMain("loop"));
     var untouched =
         new HashMap<String, Object>() {

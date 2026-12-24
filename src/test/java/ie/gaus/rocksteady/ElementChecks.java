@@ -13,14 +13,27 @@ import org.junit.jupiter.api.Test;
  */
 final class ElementChecks {
   private static Realm realm(ExecutionMode mode) {
-    return Realm.builder().budget(50_000_000).execution(mode).build();
+    return Realm.builder().stepCounting(level).budget(50_000_000).execution(mode).build();
   }
 
-  // Each mode must give the same answer. Returns the answer from each mode, in mode order.
+  // The step counting level of the realms that a test makes. each sets it for each level.
+  private static StepCounting level = StepCounting.EXACT;
+
+  // At each step counting level, each mode must give the same answer. Returns the answer from
+  // each mode at the exact level, in mode order.
   private static <T> List<T> each(Function<ExecutionMode, T> test) {
     var results = new ArrayList<T>();
-    for (var mode : ExecutionMode.values()) results.add(test.apply(mode));
-    for (var result : results) assertThat(result).isEqualTo(results.getFirst());
+    try {
+      for (var counting : List.of(StepCounting.COARSE, StepCounting.EXACT)) {
+        level = counting;
+        results.clear();
+        for (var mode : ExecutionMode.values()) results.add(test.apply(mode));
+        for (var result : results)
+          assertThat(result).as("%s", counting).isEqualTo(results.getFirst());
+      }
+    } finally {
+      level = StepCounting.EXACT;
+    }
     return results;
   }
 
@@ -355,7 +368,7 @@ final class ElementChecks {
       each(
           mode -> {
             var marks = new ArrayList<Object>();
-            var realm = Realm.builder().budget(limit).execution(mode).build();
+            var realm = Realm.builder().stepCounting(level).budget(limit).execution(mode).build();
             realm.function("mark", (context, args) -> marks.add(args.get(1) + ":" + args.get(2)));
             realm.run(Engine.compile(source));
             fails("Cancelled", () -> realm.run(Engine.compile("work()")));

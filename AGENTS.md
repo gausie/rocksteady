@@ -32,7 +32,8 @@ bytecode. Read this file before you change the code.
 Each change must keep these properties:
 
 - The step budget charges the same number of steps in the `BASELINE`, `TIERED` and `EAGER`
-  modes.
+  modes, at each `StepCounting` level. `COARSE` is the default. Its generated code must not
+  charge for each instruction or block.
 - Stack traces and `Error.stack` are the same in all modes.
 - The interrupt bound in the documentation stays true.
 - Deep recursion gives a `RangeError` that the script can catch. It must not crash the JVM.
@@ -80,11 +81,13 @@ Run all of these before you say that a change is complete:
 ./gradlew spotlessApply
 ./gradlew spotlessCheck clean check conformance localPreviewRepository jarSizes installDist
 tools/verify-distributions
-./gradlew verifyTest262 verifyReduced verifyEager verifyGeneric
+./gradlew verifyTest262 verifyReduced verifyEager verifyGeneric verifyExact
 ```
 
 - Test262 must pass 103,958 of 103,958 upstream tests, with 0 lost. The baseline is in
   `src/test/test262-baseline/`. `unresolved.tsv` must stay empty.
+- `verifyExact` runs Test262 at the `EXACT` step counting level. The other tasks use the default
+  `COARSE` level.
 - When you move or split code, make sure that the number of tests in the test report does not
   change.
 - CI runs on Linux. There the default thread stack is 1 MB, and on macOS it is 2 MB. Deep

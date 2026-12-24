@@ -62,9 +62,7 @@ final class CallbackShortcuts {
 
   /** The sign of x - y times the shape's, or Callback.DECLINED. */
   static int subtract(RuntimeRealm realm, Closure c, int shape, double x, double y) {
-    return realm.chargeWhole(c.code.instructions().size() + 1)
-        ? (int) Math.signum(shape * (x - y))
-        : Callback.DECLINED;
+    return realm.chargeCall(c.code) ? (int) Math.signum(shape * (x - y)) : Callback.DECLINED;
   }
 
   /**
@@ -128,7 +126,7 @@ final class CallbackShortcuts {
         || method.owner != realm
         || !test.property().equals(method.initialName)
         || !StringBuiltins.isSearch(method)
-        || !realm.chargeWhole(c.code.instructions().size() + 1)) return EMPTY;
+        || !realm.chargeCall(c.code)) return EMPTY;
     return realm.callbackBoundary(() -> method.body.apply(value, new Object[] {test.argument()}));
   }
 }

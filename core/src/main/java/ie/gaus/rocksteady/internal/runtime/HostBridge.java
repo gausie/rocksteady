@@ -150,14 +150,14 @@ public final class HostBridge {
   // nothing more.
   public DoubleUnaryOperator bindUnary(Object function) {
     Closure c = bound(function, 1);
-    CompiledBody body = c.code.methods();
+    CompiledBody body = realm.methods(c.code);
     RuntimeRealm realm = this.realm;
     return x -> realm.hostNumber(c, body, 1, x, 0);
   }
 
   public DoubleBinaryOperator bindBinary(Object function) {
     Closure c = bound(function, 2);
-    CompiledBody body = c.code.methods();
+    CompiledBody body = realm.methods(c.code);
     RuntimeRealm realm = this.realm;
     return (x, y) -> realm.hostNumber(c, body, 2, x, y);
   }
@@ -172,7 +172,7 @@ public final class HostBridge {
     if (realm.execution() == ExecutionMode.BASELINE || first.op() != Op.LOCALS) return c;
     Object[] regs = new Object[c.code.registers()];
     for (int k = 0; k < Math.min(arity, c.code.params().size()); k++) regs[first.left() + k] = 0d;
-    c.code.methods().optimized(c.code, regs, true);
+    realm.methods(c.code).optimized(c.code, regs, true);
     return c;
   }
 }

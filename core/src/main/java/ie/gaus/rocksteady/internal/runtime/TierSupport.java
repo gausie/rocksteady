@@ -105,10 +105,10 @@ public final class TierSupport {
   }
 
   // A callee in tail position ran without a frame in place of this one and paid for its return.
-  // The trampoline takes a step when this frame completes, which baseline does not, so the frame
-  // gives it back.
+  // At the exact level the trampoline takes a step when this frame completes, which baseline
+  // does not, so the frame gives it back.
   public static void tailReturned(RuntimeRealm realm, Frame f, Object value) {
-    realm.refund(1);
+    if (realm.exact) realm.refund(1);
     complete(f, value);
   }
 
@@ -125,7 +125,7 @@ public final class TierSupport {
 
   public static void deoptimize(RuntimeRealm realm, Frame f, int pc, int site) {
     realm.deoptimizations++;
-    f.code.methods().deoptimized(site);
+    realm.methods(f.code).deoptimized(site);
     f.opt = null;
     f.pc = pc;
   }

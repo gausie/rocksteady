@@ -829,6 +829,7 @@ public class Checks {
         "Cancelled",
         () ->
             Realm.builder()
+                .stepCounting(StepCounting.EXACT)
                 .budget(1000)
                 .build()
                 .run(Engine.compile("function f(){return f()} f()")));
@@ -1046,6 +1047,7 @@ public class Checks {
         "Cancelled",
         () ->
             Realm.builder()
+                .stepCounting(StepCounting.EXACT)
                 .budget(500)
                 .build()
                 .run(Engine.compile("new ShadowRealm().evaluate('while(true){}');")));
@@ -1128,14 +1130,24 @@ public class Checks {
 
   @Test
   void framesAndPropertyCaches() {
-    var eager = Realm.builder().budget(1000).execution(ExecutionMode.EAGER).build();
+    var eager =
+        Realm.builder()
+            .stepCounting(StepCounting.EXACT)
+            .budget(1000)
+            .execution(ExecutionMode.EAGER)
+            .build();
     var loop =
         eager.run(Engine.compile("(function(n){let i=0;while(i<10){n=n+i;i=i+1;}return n;});"));
     assertThat(eager.call(loop, 1)).isEqualTo(46d);
     assertThat(eager.call(loop, "x")).isEqualTo("x0123456789");
     // Only the call with a string needed a frame.
     assertThat(framed(eager)).isEqualTo(1L);
-    var literals = Realm.builder().budget(1000).execution(ExecutionMode.EAGER).build();
+    var literals =
+        Realm.builder()
+            .stepCounting(StepCounting.EXACT)
+            .budget(1000)
+            .execution(ExecutionMode.EAGER)
+            .build();
     var local =
         literals.run(
             Engine.compile("(function(n){const a={x:n,y:3};const b=a;b.x=a.x+a.y;return a.x;});"));
@@ -1184,7 +1196,12 @@ public class Checks {
     assertThat(framed(eager)).isEqualTo(2L);
     for (String op : List.of("+", "-", "*", "/", "%", "<", "<=", ">", ">=")) {
       var js = Engine.compile("(function(x,y){return x" + op + "y;});");
-      var base = Realm.builder().budget(1000).execution(ExecutionMode.BASELINE).build();
+      var base =
+          Realm.builder()
+              .stepCounting(StepCounting.EXACT)
+              .budget(1000)
+              .execution(ExecutionMode.BASELINE)
+              .build();
       var ref = base.run(js);
       var fast = eager.run(js);
       long before = framed(eager);
@@ -1192,7 +1209,12 @@ public class Checks {
         assertThat(eager.call(fast, x, 0)).isEqualTo(base.call(ref, x, 0));
       assertThat(framed(eager)).isEqualTo(before);
     }
-    var limited = Realm.builder().budget(50).execution(ExecutionMode.EAGER).build();
+    var limited =
+        Realm.builder()
+            .stepCounting(StepCounting.EXACT)
+            .budget(50)
+            .execution(ExecutionMode.EAGER)
+            .build();
     var slow = limited.run(Engine.compile("(function(n){while(n<100){n=n+1;}return n;});"));
     fails("Cancelled", () -> limited.call(slow, 0));
   }
@@ -1284,6 +1306,7 @@ public class Checks {
         "Cancelled",
         () ->
             Realm.builder()
+                .stepCounting(StepCounting.EXACT)
                 .budget(60)
                 .build()
                 .run(Engine.compile("try{while(true){}}catch(e){1;}")));
@@ -1455,7 +1478,11 @@ public class Checks {
     fails(
         "Cancelled",
         () ->
-            Realm.builder().budget(100).build().run(Engine.compile("new Array(1000).indexOf(0);")));
+            Realm.builder()
+                .stepCounting(StepCounting.EXACT)
+                .budget(100)
+                .build()
+                .run(Engine.compile("new Array(1000).indexOf(0);")));
     assertThat(
             eval(
                 "let calls=0;const"
@@ -1639,7 +1666,7 @@ public class Checks {
     fails("SyntaxError", () -> eval("return 3;"));
     fails("ReferenceError", () -> eval("let x=x;"));
     fails("TypeError", () -> eval("const x=1;x=2;"));
-    var r = Realm.builder().budget(100).build();
+    var r = Realm.builder().stepCounting(StepCounting.EXACT).budget(100).build();
     r.function(
         "bad",
         (context, a) -> {
@@ -1650,7 +1677,13 @@ public class Checks {
     fails("Cancelled", () -> r.run(Engine.compile("function f(){again(f);} f();")));
     fails("Cancelled", () -> r.run(Engine.compile("42;")));
     fails(
-        "Cancelled", () -> Realm.builder().budget(50).build().run(Engine.compile("while(true){}")));
+        "Cancelled",
+        () ->
+            Realm.builder()
+                .stepCounting(StepCounting.EXACT)
+                .budget(50)
+                .build()
+                .run(Engine.compile("while(true){}")));
     var orders = new Realm();
     List<Object> ids = new ArrayList<>();
     orders.function(
@@ -1672,7 +1705,7 @@ public class Checks {
   // A search everywhere would take a step per position and run out of this budget.
   @Test
   void anchoredSearches() {
-    var realm = Realm.builder().budget(100_000).build();
+    var realm = Realm.builder().stepCounting(StepCounting.EXACT).budget(100_000).build();
     String text = "c".repeat(1 << 20);
     realm.function("big", (context, args) -> text);
     assertThat(
@@ -1736,7 +1769,12 @@ public class Checks {
       while (low < high) {
         long mid = (low + high) >>> 1;
         try {
-          Realm.builder().budget(mid).execution(mode).build().runCommand(code, "steps.js");
+          Realm.builder()
+              .stepCounting(StepCounting.EXACT)
+              .budget(mid)
+              .execution(mode)
+              .build()
+              .runCommand(code, "steps.js");
           high = mid;
         } catch (JsException e) {
           assertThat(e.kind().jsName()).isEqualTo("Cancelled");
@@ -1757,7 +1795,8 @@ public class Checks {
         new Thread(
             null,
             () -> {
-              var realm = Realm.builder().budget(50_000_000).build();
+              var realm =
+                  Realm.builder().stepCounting(StepCounting.EXACT).budget(50_000_000).build();
               outcome[0] =
                   realm.run(
                       Engine.compile(
@@ -1816,9 +1855,24 @@ public class Checks {
     // One shared body links to distinct typed hosts, boxed hosts and guest functions.
     var script = Engine.compile("(function(x){return price(x)*2;});");
     for (int round = 0; round < 3; round++) {
-      var typed = Realm.builder().budget(10000).execution(ExecutionMode.EAGER).build();
-      var boxed = Realm.builder().budget(10000).execution(ExecutionMode.EAGER).build();
-      var guest = Realm.builder().budget(10000).execution(ExecutionMode.EAGER).build();
+      var typed =
+          Realm.builder()
+              .stepCounting(StepCounting.EXACT)
+              .budget(10000)
+              .execution(ExecutionMode.EAGER)
+              .build();
+      var boxed =
+          Realm.builder()
+              .stepCounting(StepCounting.EXACT)
+              .budget(10000)
+              .execution(ExecutionMode.EAGER)
+              .build();
+      var guest =
+          Realm.builder()
+              .stepCounting(StepCounting.EXACT)
+              .budget(10000)
+              .execution(ExecutionMode.EAGER)
+              .build();
       typed.numericFunction("price", n -> n + 2);
       boxed.function("price", (context, args) -> "7");
       guest.run(Engine.compile("function price(x){return x*3;}"));
@@ -1837,7 +1891,12 @@ public class Checks {
       fails(
           "ReferenceError",
           () -> {
-            var empty = Realm.builder().budget(10000).execution(ExecutionMode.EAGER).build();
+            var empty =
+                Realm.builder()
+                    .stepCounting(StepCounting.EXACT)
+                    .budget(10000)
+                    .execution(ExecutionMode.EAGER)
+                    .build();
             empty.call(empty.run(script), 1);
           });
     }
@@ -1849,7 +1908,12 @@ public class Checks {
       for (int i = 0; i < 24; i++) results.add(workers.submit(() -> new Realm().run(source)));
       for (var result : results) assertThat(result.get()).isEqualTo(24d);
     }
-    var realm = Realm.builder().budget(10000).execution(ExecutionMode.EAGER).build();
+    var realm =
+        Realm.builder()
+            .stepCounting(StepCounting.EXACT)
+            .budget(10000)
+            .execution(ExecutionMode.EAGER)
+            .build();
     for (int i = 0; i < 300; i++) {
       var fn = realm.run(Engine.compile("(function(x){return x+" + i + ";});"));
       assertThat(realm.call(fn, 7)).isEqualTo(i + 7d);
@@ -1976,7 +2040,12 @@ public class Checks {
   @Test
   void typedCalls() throws Exception {
     var source = Engine.compile(Files.readString(Path.of("examples/order.js")));
-    var fast = Realm.builder().budget(1000).execution(ExecutionMode.EAGER).build();
+    var fast =
+        Realm.builder()
+            .stepCounting(StepCounting.EXACT)
+            .budget(1000)
+            .execution(ExecutionMode.EAGER)
+            .build();
     Object add = fast.run(Engine.compile("(function(a,b){return a+b;});"));
     assertThat(fast.call(add, 1, 2)).isEqualTo(3d);
     assertThat(fast.call(add, 1d, 3)).isEqualTo(4d);
@@ -1986,7 +2055,12 @@ public class Checks {
     // The string and the missing argument needed frames.
     assertThat(framed(fast)).isEqualTo(2L);
     fails("TypeError", () -> new Realm().call(add, 1, 2));
-    var dynamic = Realm.builder().budget(1000).execution(ExecutionMode.EAGER).build();
+    var dynamic =
+        Realm.builder()
+            .stepCounting(StepCounting.EXACT)
+            .budget(1000)
+            .execution(ExecutionMode.EAGER)
+            .build();
     Object[] replies = {"25", 40d, java.math.BigInteger.ONE, null};
     int[] index = {0};
     dynamic.function("price", (context, a) -> replies[index[0]++]);
@@ -2019,7 +2093,7 @@ public class Checks {
     assertThat(other.bindBinary(other.run(source)).applyAsDouble(1, 3)).isEqualTo(3d);
     var captured = realm.run(Engine.compile("(function(k){return function(n){return k+n;};})(3);"));
     assertThat(realm.bindUnary(captured).applyAsDouble(2)).isEqualTo(5d);
-    var strict = Realm.builder().budget(4).build();
+    var strict = Realm.builder().stepCounting(StepCounting.EXACT).budget(4).build();
     int[] effects = {0};
     strict.numericFunction(
         "hit",
@@ -2031,7 +2105,7 @@ public class Checks {
     fails("Cancelled", () -> call.applyAsDouble(1));
     assertThat(effects[0]).isEqualTo(1);
     fails("Cancelled", () -> call.applyAsDouble(1));
-    var recursive = Realm.builder().budget(80).build();
+    var recursive = Realm.builder().stepCounting(StepCounting.EXACT).budget(80).build();
     var ref = new java.util.function.DoubleUnaryOperator[1];
     recursive.numericFunction("again", x -> ref[0].applyAsDouble(x));
     ref[0] = recursive.bindUnary(recursive.run(Engine.compile("(function(x){return again(x);});")));
@@ -2250,7 +2324,12 @@ public class Checks {
     realm.function("price", (context, a) -> price((double) a.get(0)));
     var fn = realm.run(Engine.compile(source));
     measure("Rocksteady", "order", 183, i -> (double) realm.call(fn, i, 3));
-    var baseline = Realm.builder().budget(1_000_000).execution(ExecutionMode.BASELINE).build();
+    var baseline =
+        Realm.builder()
+            .stepCounting(StepCounting.EXACT)
+            .budget(1_000_000)
+            .execution(ExecutionMode.BASELINE)
+            .build();
     baseline.function("price", (context, a) -> price((double) a.get(0)));
     var cold = baseline.run(Engine.compile(source));
     measure("Baseline", "order", 183, i -> (double) baseline.call(cold, i, 3));

@@ -6,6 +6,7 @@ import ie.gaus.rocksteady.JsException;
 import ie.gaus.rocksteady.ModuleCache;
 import ie.gaus.rocksteady.ModuleResolver;
 import ie.gaus.rocksteady.Realm;
+import ie.gaus.rocksteady.StepCounting;
 import ie.gaus.rocksteady.nativeapi.NativeContext;
 import ie.gaus.rocksteady.nativeapi.NativeModule;
 import ie.gaus.rocksteady.nativeapi.NativeObject;
@@ -135,7 +136,8 @@ public final class Installation {
       }
     }
     check("b2".equals(second.call()), "unaffected realm after nested abort");
-    var limited = builder.budget(10000, 1000).build().nativeGlobals(library);
+    var limited =
+        builder.stepCounting(StepCounting.EXACT).budget(10000, 1000).build().nativeGlobals(library);
     var cleanup = new ArrayList<String>();
     limited.function("restore", (ctx, values) -> cleanup.add((String) values.get(0)));
     try {
@@ -158,7 +160,12 @@ public final class Installation {
         "new1".equals(fresh.entryPoint(fresh.requireMain("entry"), "main").call()),
         "fresh realm after nested abort");
     // Exercise hidden classes and invokedynamic from a named consumer as well as the classpath.
-    var eager = Realm.builder().budget(1_000_000).execution(ExecutionMode.EAGER).build();
+    var eager =
+        Realm.builder()
+            .stepCounting(StepCounting.EXACT)
+            .budget(1_000_000)
+            .execution(ExecutionMode.EAGER)
+            .build();
     eager.numericFunction("doubleIt", x -> 2 * x);
     var fn = eager.run(Engine.compile("function price(x) {return doubleIt(x) + 2;} price;"));
     if (eager.bindUnary(fn).applyAsDouble(20) != 42 || eager.diagnostics().get("framedCalls") != 0)

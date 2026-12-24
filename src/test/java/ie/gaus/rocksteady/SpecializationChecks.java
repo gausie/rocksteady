@@ -31,7 +31,8 @@ final class SpecializationChecks {
             ts,
             "(function(row, key) { return [row].map(x => x.includes(key))[0]; })",
             "(function(row: string, key: string): boolean { return [row].map(x => x.includes(key))[0]; })");
-    var a = Realm.builder().budget(100_000).execution(mode).build();
+    var a =
+        Realm.builder().stepCounting(StepCounting.EXACT).budget(100_000).execution(mode).build();
     var search = a.run(script);
     for (int i = 0; i < 96; i++) {
       assertThat(a.call(search, "abc", i % 2 == 0 ? "a" : "z")).isEqualTo(i % 2 == 0);
@@ -60,7 +61,8 @@ final class SpecializationChecks {
     if (mode == ExecutionMode.BASELINE) assertThat(framed(a)).isEqualTo(hits + 7);
 
     // The same body can have unrelated methods and captured values in another realm.
-    var b = Realm.builder().budget(100_000).execution(mode).build();
+    var b =
+        Realm.builder().stepCounting(StepCounting.EXACT).budget(100_000).execution(mode).build();
     var second = b.run(script);
     b.run(
         Engine.compile(
@@ -77,7 +79,8 @@ final class SpecializationChecks {
     fails("RangeError", () -> a.call(search, "abc", "a"));
 
     // A mixed array may change a method while a single walk is in progress.
-    var c = Realm.builder().budget(100_000).execution(mode).build();
+    var c =
+        Realm.builder().stepCounting(StepCounting.EXACT).budget(100_000).execution(mode).build();
     var walk =
         """
         const words = Array(100).fill("abc");
@@ -92,7 +95,12 @@ final class SpecializationChecks {
         """;
     assertThat(c.run(compile(ts, walk, walk))).isEqualTo("true,true,a,false,true");
     // Past the samples it takes to recognise the shape, the callbacks run without frames.
-    var reference = Realm.builder().budget(100_000).execution(ExecutionMode.BASELINE).build();
+    var reference =
+        Realm.builder()
+            .stepCounting(StepCounting.EXACT)
+            .budget(100_000)
+            .execution(ExecutionMode.BASELINE)
+            .build();
     assertThat(reference.run(compile(ts, walk, walk))).isEqualTo("true,true,a,false,true");
     assertThat(framed(c) <= framed(reference) - 64).isEqualTo(mode != ExecutionMode.BASELINE);
   }
@@ -100,7 +108,8 @@ final class SpecializationChecks {
   @ParameterizedTest(name = "{0}, TypeScript {1}")
   @MethodSource("modesAndLanguages")
   void arguments(ExecutionMode mode, boolean ts) {
-    var realm = Realm.builder().budget(100_000).execution(mode).build();
+    var realm =
+        Realm.builder().stepCounting(StepCounting.EXACT).budget(100_000).execution(mode).build();
     Object plus =
         realm.run(
             compile(
@@ -140,7 +149,8 @@ final class SpecializationChecks {
   @ParameterizedTest(name = "{0}, TypeScript {1}")
   @MethodSource("modesAndLanguages")
   void results(ExecutionMode mode, boolean ts) {
-    var realm = Realm.builder().budget(100_000).execution(mode).build();
+    var realm =
+        Realm.builder().stepCounting(StepCounting.EXACT).budget(100_000).execution(mode).build();
     Object[] reply = {3d};
     int[] effects = {0};
     realm.function(
@@ -196,7 +206,8 @@ final class SpecializationChecks {
   @ParameterizedTest(name = "{0}, TypeScript {1}")
   @MethodSource("modesAndLanguages")
   void reassignment(ExecutionMode mode, boolean ts) {
-    var realm = Realm.builder().budget(100_000).execution(mode).build();
+    var realm =
+        Realm.builder().stepCounting(StepCounting.EXACT).budget(100_000).execution(mode).build();
     int[] effects = {0};
     realm.function(
         "replacement",

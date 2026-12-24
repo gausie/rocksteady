@@ -300,6 +300,7 @@ tasks.register('compareEngines', JavaExec) {
     classpath = sourceSets.test.runtimeClasspath
     mainClass = 'ie.gaus.rocksteady.EngineComparison'
     systemProperty 'forks', providers.gradleProperty('forks').getOrElse('3')
+    systemProperty 'steps', providers.gradleProperty('steps').getOrElse('coarse')
 }
 
 // Octane and three real libraries on Rocksteady, Rhino and Nashorn: cold and warm times per
@@ -312,6 +313,7 @@ tasks.register('compareScripts', JavaExec) {
     systemProperty 'programs', providers.gradleProperty('programs').getOrElse('')
     systemProperty 'engines', providers.gradleProperty('engines').getOrElse('')
     systemProperty 'timeout', providers.gradleProperty('timeout').getOrElse('300')
+    systemProperty 'steps', providers.gradleProperty('steps').getOrElse('coarse')
 }
 
 // Rocksteady-only micro rows for call shapes and built-in shortcuts; see MicroBench.
@@ -320,6 +322,7 @@ tasks.register('microBench', JavaExec) {
     mainClass = 'ie.gaus.rocksteady.MicroBench'
     systemProperty 'forks', providers.gradleProperty('forks').getOrElse('3')
     systemProperty 'rows', providers.gradleProperty('rows').getOrElse('')
+    systemProperty 'steps', providers.gradleProperty('steps').getOrElse('coarse')
 }
 
 def artifacts = allprojects.collectEntries { [(it.name): it.tasks.named('jar')] }
@@ -403,7 +406,7 @@ def suiteClasspath = { name ->
 }
 
 // Compare the exact outcomes and error evidence under each configuration.
-['Generic', 'Eager', 'Components'].each { mode ->
+['Generic', 'Eager', 'Exact', 'Components'].each { mode ->
     def label = mode.toLowerCase(Locale.ROOT)
     tasks.register("verify${mode}", JavaExec) {
         dependsOn suite

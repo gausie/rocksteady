@@ -36,6 +36,8 @@ public final class OptimizedCode {
   // JVM frames that an activation of this code takes besides its own: 1 if the framed entry is
   // split, as it calls a part. They count towards Limits.JVM_NESTING.
   public final int extraNesting;
+  // Whether the code charges steps at the exact level. A call site picks its guard by this.
+  boolean exact;
 
   OptimizedCode(
       MethodHandle entry,
@@ -196,7 +198,7 @@ public final class OptimizedCode {
     return new FramelessSite(type, name.equals("tail"), name.equals("construct"));
   }
 
-  static OptimizedCode compile(Code code, long params, BitSet sites) {
-    return new OptimizingCompiler(code, params, sites).compile();
+  static OptimizedCode compile(Code code, long params, BitSet sites, boolean exact) {
+    return new OptimizingCompiler(code, params, sites, exact).compile();
   }
 }

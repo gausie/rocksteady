@@ -125,7 +125,12 @@ public class Suite {
     var signals = new ArrayList<String>();
     var execution =
         Boolean.getBoolean("rocksteady.eager") ? ExecutionMode.EAGER : ExecutionMode.TIERED;
-    var realm = Realm.builder().budget(stepBudget(file, meta)).execution(execution).build();
+    var realm =
+        Realm.builder()
+            .stepCounting(Agents.stepCounting())
+            .budget(stepBudget(file, meta))
+            .execution(execution)
+            .build();
     boolean agentTest =
         meta.get("includes") instanceof List<?> deps && deps.contains("atomicsHelper.js")
             || source.contains("$262.agent");

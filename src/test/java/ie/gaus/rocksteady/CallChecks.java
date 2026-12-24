@@ -13,7 +13,8 @@ final class CallChecks {
   @ParameterizedTest
   @EnumSource(ExecutionMode.class)
   void callSites(ExecutionMode mode) {
-    var realm = Realm.builder().budget(10000).execution(mode).build();
+    var realm =
+        Realm.builder().stepCounting(StepCounting.EXACT).budget(10000).execution(mode).build();
     // A call site can alternate between completing in the current frame and
     // suspending it for a guest accessor, constructor or function.
     assertThat(
@@ -207,7 +208,12 @@ final class CallChecks {
 
   @Test
   void budgetStopsLoop() {
-    var limited = Realm.builder().budget(100).execution(ExecutionMode.EAGER).build();
+    var limited =
+        Realm.builder()
+            .stepCounting(StepCounting.EXACT)
+            .budget(100)
+            .execution(ExecutionMode.EAGER)
+            .build();
     Object work = limited.run(Engine.compile("(function(x){while(x){} return x;});"));
     assertThat(limited.call(work, false)).isEqualTo(false);
     fails("Cancelled", () -> limited.call(work, true));

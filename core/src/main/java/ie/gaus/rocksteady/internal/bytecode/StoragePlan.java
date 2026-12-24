@@ -23,15 +23,21 @@ final class StoragePlan {
   final int tempD, tempO, tempF, tempC, tempL, tempX;
   // Whether generic code counts loop iterations to ask for specialized code.
   final boolean counting;
+  // The step counting level. The exact level charges each block, and the coarse level charges
+  // the jumps back to loopHeads.
+  final boolean exact;
+  final BitSet loopHeads;
   // The cache slot of each name read.
   final int[] nameSites;
   final int names;
 
   /// @param cuts the starts of the parts of a split framed entry, and the targets of jumps from one
   ///   part to another, or null if the framed entry is one method
-  StoragePlan(Body body, TypeFlow flow, FramelessPlan frameless, BitSet cuts) {
+  StoragePlan(Body body, TypeFlow flow, FramelessPlan frameless, BitSet cuts, boolean exact) {
     this.body = body;
     this.flow = flow;
+    this.exact = exact;
+    loopHeads = body.code.methods().loopHeads(body.code);
     int n = body.n, width = flow.width;
     entries.set(0);
     for (int pc = 0; pc < n; pc++) {
@@ -202,7 +208,8 @@ final class StoragePlan {
   // before the one where the budget runs out, so a block in a try that the slice cannot cover
   // whole runs in baseline, one instruction at a time.
   boolean handsOverBlock(int pc) {
-    return flow.guards(pc) != null
+    return exact
+        && flow.guards(pc) != null
         && flow.reached(pc)
         && flow.handling(pc) == Handling.NATIVE
         && starts.get(pc)
@@ -215,8 +222,20 @@ final class StoragePlan {
         && flow.reached(pc)
         && switch (flow.handling(pc)) {
           case HELPER -> true;
-          case NATIVE -> starts.get(pc) || flow.impure(pc);
+          case NATIVE -> (exact ? starts.get(pc) : loopsBack(pc)) || flow.impure(pc);
           case EXIT -> false;
         };
+  }
+
+  // A native jump to its own pc or before, where the coarse level charges a loop iteration.
+  boolean loopsBack(int pc) {
+    var i = body.ops.get(pc);
+    return switch (i.op()) {
+          case JUMP, TRUE, FALSE, OPTIONAL, PRESENT, EXIT_LOOP -> true;
+          default -> false;
+        }
+        && flow.handling(pc) == Handling.NATIVE
+        && target(i) <= pc
+        && loopHeads.get(target(i));
   }
 }

@@ -161,7 +161,7 @@ public final class ScriptComparison {
       throws Exception {
     return switch (engine) {
       case "Rocksteady" -> {
-        var realm = Realm.builder().budget(Long.MAX_VALUE / 2).build();
+        var realm = Realm.builder().stepCounting(MicroBench.stepCounting()).build();
         realm.function("readInput", (context, args) -> input);
         long compiling = 0;
         for (var source : sources) {
@@ -312,6 +312,7 @@ public final class ScriptComparison {
         new ProcessBuilder(
                 Path.of(System.getProperty("java.home"), "bin", "java").toString(),
                 "-Xmx2g",
+                "-Dsteps=" + MicroBench.stepCounting(),
                 "-cp",
                 System.getProperty("java.class.path"),
                 ScriptComparison.class.getName(),

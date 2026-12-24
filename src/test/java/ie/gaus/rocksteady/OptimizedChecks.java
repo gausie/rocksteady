@@ -86,7 +86,7 @@ final class OptimizedChecks {
       each(
           mode -> {
             var marks = new ArrayList<Object>();
-            var realm = Realm.builder().budget(limit).execution(mode).build();
+            var realm = Realm.builder().stepCounting(level).budget(limit).execution(mode).build();
             realm.function("mark", (context, args) -> marks.add(args.get(0)));
             realm.run(
                 Engine.compile(
@@ -142,7 +142,7 @@ final class OptimizedChecks {
       each(
           mode -> {
             var marks = new ArrayList<Object>();
-            var realm = Realm.builder().budget(limit).execution(mode).build();
+            var realm = Realm.builder().stepCounting(level).budget(limit).execution(mode).build();
             realm.function("mark", (context, args) -> marks.add(args.get(0)));
             realm.run(Engine.compile(source));
             fails(
@@ -191,14 +191,27 @@ final class OptimizedChecks {
   }
 
   private static Realm realm(ExecutionMode mode) {
-    return Realm.builder().budget(10_000_000).execution(mode).build();
+    return Realm.builder().stepCounting(level).budget(10_000_000).execution(mode).build();
   }
 
-  // Each mode must give the same answer. Returns the answer from each mode, in mode order.
+  // The step counting level of the realms that a test makes. each sets it for each level.
+  private static StepCounting level = StepCounting.EXACT;
+
+  // At each step counting level, each mode must give the same answer. Returns the answer from
+  // each mode at the exact level, in mode order.
   private static <T> List<T> each(Function<ExecutionMode, T> test) {
     var results = new ArrayList<T>();
-    for (var mode : ExecutionMode.values()) results.add(test.apply(mode));
-    for (var result : results) assertThat(result).isEqualTo(results.getFirst());
+    try {
+      for (var counting : List.of(StepCounting.COARSE, StepCounting.EXACT)) {
+        level = counting;
+        results.clear();
+        for (var mode : ExecutionMode.values()) results.add(test.apply(mode));
+        for (var result : results)
+          assertThat(result).as("%s", counting).isEqualTo(results.getFirst());
+      }
+    } finally {
+      level = StepCounting.EXACT;
+    }
     return results;
   }
 
@@ -304,7 +317,7 @@ final class OptimizedChecks {
       each(
           mode -> {
             var marks = new ArrayList<Object>();
-            var realm = Realm.builder().budget(limit).execution(mode).build();
+            var realm = Realm.builder().stepCounting(level).budget(limit).execution(mode).build();
             realm.function("mark", (context, args) -> marks.add(args.get(0) + ":" + args.get(2)));
             realm.run(Engine.compile(source));
             fails("Cancelled", () -> realm.run(Engine.compile("work()")));
@@ -317,7 +330,8 @@ final class OptimizedChecks {
       each(
           mode -> {
             var marks = new ArrayList<Object>();
-            var realm = Realm.builder().budget(limit, 400).execution(mode).build();
+            var realm =
+                Realm.builder().stepCounting(level).budget(limit, 400).execution(mode).build();
             realm.function("mark", (context, args) -> marks.add(args.get(0) + ":" + args.get(2)));
             realm.run(Engine.compile(source));
             fails(
@@ -404,7 +418,8 @@ final class OptimizedChecks {
       each(
           mode -> {
             var marks = new ArrayList<Object>();
-            var realm = Realm.builder().budget(limit, 400).execution(mode).build();
+            var realm =
+                Realm.builder().stepCounting(level).budget(limit, 400).execution(mode).build();
             realm.function("mark", (context, args) -> marks.add(args.get(0)));
             realm.run(Engine.compile(source));
             fails(
@@ -450,7 +465,13 @@ final class OptimizedChecks {
     each(
         mode -> {
           var traces = new ArrayList<Object>();
-          var realm = Realm.builder().budget(10_000_000).execution(mode).captureStack().build();
+          var realm =
+              Realm.builder()
+                  .stepCounting(level)
+                  .budget(10_000_000)
+                  .execution(mode)
+                  .captureStack()
+                  .build();
           realm.function(
               "here",
               (context, args) -> {
@@ -578,6 +599,7 @@ final class OptimizedChecks {
                     () -> {
                       var realm =
                           Realm.builder()
+                              .stepCounting(level)
                               .budget(50_000_000, 400)
                               .execution(mode)
                               .captureStack()
@@ -801,7 +823,7 @@ final class OptimizedChecks {
       each(
           mode -> {
             var marks = new ArrayList<Object>();
-            var realm = Realm.builder().budget(limit).execution(mode).build();
+            var realm = Realm.builder().stepCounting(level).budget(limit).execution(mode).build();
             realm.function("mark", (context, args) -> marks.add(args.get(0) + ":" + args.get(2)));
             realm.run(Engine.compile(source));
             fails("Cancelled", () -> realm.run(Engine.compile("work()")));
@@ -1085,7 +1107,7 @@ final class OptimizedChecks {
       each(
           mode -> {
             var marks = new ArrayList<Object>();
-            var realm = Realm.builder().budget(limit).execution(mode).build();
+            var realm = Realm.builder().stepCounting(level).budget(limit).execution(mode).build();
             realm.function("mark", (context, args) -> marks.add(args.get(0)));
             realm.run(
                 Engine.compile(
@@ -1379,7 +1401,9 @@ final class OptimizedChecks {
                   var seen = new ArrayList<Object>();
                   var builder = Realm.builder().execution(mode);
                   var realm =
-                      (reserve == 0 ? builder.budget(limit) : builder.budget(limit, reserve))
+                      (reserve == 0
+                              ? builder.stepCounting(level).budget(limit)
+                              : builder.budget(limit, reserve))
                           .build();
                   realm.function(
                       "mark", (context, args) -> seen.add(args.get(0) + ":" + args.get(1)));
@@ -1621,7 +1645,13 @@ final class OptimizedChecks {
         each(
             mode -> {
               var traces = new ArrayList<Object>();
-              var realm = Realm.builder().budget(10_000_000).execution(mode).captureStack().build();
+              var realm =
+                  Realm.builder()
+                      .stepCounting(level)
+                      .budget(10_000_000)
+                      .execution(mode)
+                      .captureStack()
+                      .build();
               realm.function(
                   "here",
                   (context, args) -> {
@@ -1686,7 +1716,13 @@ final class OptimizedChecks {
               mode -> {
                 var marks = new ArrayList<Object>();
                 // With a cleanup reserve the stop records where it happened.
-                var realm = Realm.builder().budget(limit, 5).execution(mode).captureStack().build();
+                var realm =
+                    Realm.builder()
+                        .stepCounting(level)
+                        .budget(limit, 5)
+                        .execution(mode)
+                        .captureStack()
+                        .build();
                 realm.function(
                     "mark", (context, args) -> marks.add(args.get(0) + ":" + args.get(1)));
                 realm.run(Engine.compile(source, "stops.js"));
@@ -1712,7 +1748,8 @@ final class OptimizedChecks {
           each(
               mode -> {
                 var marks = new ArrayList<Object>();
-                var realm = Realm.builder().budget(limit, 300).execution(mode).build();
+                var realm =
+                    Realm.builder().stepCounting(level).budget(limit, 300).execution(mode).build();
                 realm.function(
                     "mark", (context, args) -> marks.add(args.get(0) + ":" + args.get(1)));
                 realm.run(Engine.compile(source));
@@ -1754,7 +1791,8 @@ final class OptimizedChecks {
       each(
           mode -> {
             var marks = new ArrayList<Object>();
-            var realm = Realm.builder().budget(10_000_000).execution(mode).build();
+            var realm =
+                Realm.builder().stepCounting(level).budget(10_000_000).execution(mode).build();
             realm.function(
                 "mark",
                 (context, args) -> {
@@ -1793,7 +1831,12 @@ final class OptimizedChecks {
                 mode -> {
                   int[] seen = {0, 0};
                   boolean[] armed = {false};
-                  var realm = Realm.builder().budget(10_000_000).execution(mode).build();
+                  var realm =
+                      Realm.builder()
+                          .stepCounting(level)
+                          .budget(10_000_000)
+                          .execution(mode)
+                          .build();
                   realm.function(
                       "mark",
                       (context, args) -> {
@@ -1894,7 +1937,13 @@ final class OptimizedChecks {
           each(
               mode -> {
                 var marks = new ArrayList<Object>();
-                var realm = Realm.builder().budget(limit, 5).execution(mode).captureStack().build();
+                var realm =
+                    Realm.builder()
+                        .stepCounting(level)
+                        .budget(limit, 5)
+                        .execution(mode)
+                        .captureStack()
+                        .build();
                 realm.function(
                     "mark", (context, args) -> marks.add(args.get(0) + ":" + args.get(1)));
                 realm.run(Engine.compile(source, "numbers.js"));
@@ -2041,7 +2090,13 @@ final class OptimizedChecks {
           each(
               mode -> {
                 var marks = new ArrayList<Object>();
-                var realm = Realm.builder().budget(limit, 5).execution(mode).captureStack().build();
+                var realm =
+                    Realm.builder()
+                        .stepCounting(level)
+                        .budget(limit, 5)
+                        .execution(mode)
+                        .captureStack()
+                        .build();
                 realm.function(
                     "mark", (context, args) -> marks.add(args.get(0) + ":" + args.get(1)));
                 realm.run(Engine.compile(work, "cold.js"));
@@ -2072,7 +2127,13 @@ final class OptimizedChecks {
     each(
         mode -> {
           var traces = new ArrayList<Object>();
-          var realm = Realm.builder().budget(10_000_000).execution(mode).captureStack().build();
+          var realm =
+              Realm.builder()
+                  .stepCounting(level)
+                  .budget(10_000_000)
+                  .execution(mode)
+                  .captureStack()
+                  .build();
           realm.function(
               "here",
               (context, args) -> {
@@ -2165,7 +2226,7 @@ final class OptimizedChecks {
       each(
           mode -> {
             var marks = new ArrayList<Object>();
-            var builder = Realm.builder().budget(limit, 5).execution(mode);
+            var builder = Realm.builder().stepCounting(level).budget(limit, 5).execution(mode);
             if (limit % 2 == 0) builder.captureStack();
             var realm = builder.build();
             realm.function("mark", (context, args) -> marks.add(args.get(0) + ":" + args.get(1)));
@@ -2229,7 +2290,7 @@ final class OptimizedChecks {
       each(
           mode -> {
             var marks = new ArrayList<Object>();
-            var builder = Realm.builder().budget(limit, 5).execution(mode);
+            var builder = Realm.builder().stepCounting(level).budget(limit, 5).execution(mode);
             if (limit % 2 == 0) builder.captureStack();
             var realm = builder.build();
             realm.function(
@@ -2486,7 +2547,7 @@ final class OptimizedChecks {
       each(
           mode -> {
             var marks = new ArrayList<Object>();
-            var builder = Realm.builder().budget(limit, 5).execution(mode);
+            var builder = Realm.builder().stepCounting(level).budget(limit, 5).execution(mode);
             if (limit % 2 == 0) builder.captureStack();
             var realm = builder.build();
             realm.function("mark", (context, args) -> marks.add(args.get(0) + ":" + args.get(1)));
@@ -2604,7 +2665,7 @@ final class OptimizedChecks {
       each(
           mode -> {
             var marks = new ArrayList<Object>();
-            var builder = Realm.builder().budget(limit, 5).execution(mode);
+            var builder = Realm.builder().stepCounting(level).budget(limit, 5).execution(mode);
             if (limit % 2 == 0) builder.captureStack();
             var realm = builder.build();
             realm.function(
@@ -2835,7 +2896,13 @@ final class OptimizedChecks {
       each(
           mode -> {
             var marks = new ArrayList<Object>();
-            var realm = Realm.builder().budget(limit, 5).execution(mode).captureStack().build();
+            var realm =
+                Realm.builder()
+                    .stepCounting(level)
+                    .budget(limit, 5)
+                    .execution(mode)
+                    .captureStack()
+                    .build();
             realm.function("mark", (context, args) -> marks.add(args.get(0) + ":" + args.get(1)));
             realm.run(Engine.compile(work, "stops.js"));
             assertThatThrownBy(() -> realm.run(Engine.compile("work()")))

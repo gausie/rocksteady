@@ -27,9 +27,10 @@ import ie.gaus.rocksteady.internal.runtime.Values;
  *   <li>the ordinary way, for anything else.
  * </ol>
  *
- * <p>Steps are those of a call with a frame: the callee's instructions and its return, and no step
- * for the call, which has no instruction. A frameless entry is not passed extra arguments, since a
- * function with one cannot see them.
+ * <p>Steps are those of a call with a frame. At the exact level, these are the callee's
+ * instructions and its return, and no step for the call, which has no instruction. At the coarse
+ * level, the call is one step. A frameless entry is not passed extra arguments, since a function
+ * with one cannot see them.
  */
 final class Callback {
   static final int DECLINED = Integer.MIN_VALUE;

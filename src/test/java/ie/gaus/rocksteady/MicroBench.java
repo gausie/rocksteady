@@ -49,8 +49,14 @@ public final class MicroBench {
           "argsread",
           "argsforward");
 
+  // The step counting level of the measured realms: -Psteps=exact measures the exact level.
+  static StepCounting stepCounting() {
+    return StepCounting.valueOf(
+        System.getProperty("steps", "coarse").toUpperCase(java.util.Locale.ROOT));
+  }
+
   static Map<String, DoubleSupplier> rows(String source) {
-    var realm = Realm.builder().budget(Long.MAX_VALUE / 2).build();
+    var realm = Realm.builder().stepCounting(stepCounting()).build();
     realm.numericFunction("price", x -> x * 2 + 1);
     realm.run(Engine.compile(source, "micro.js"));
     var rows = new LinkedHashMap<String, DoubleSupplier>();
@@ -135,6 +141,7 @@ public final class MicroBench {
       var command = new ArrayList<String>();
       command.add(Path.of(System.getProperty("java.home"), "bin", "java").toString());
       command.add("-Xmx1g");
+      command.add("-Dsteps=" + stepCounting());
       if (!selected.isBlank()) command.add("-Drows=" + selected);
       command.addAll(List.of("-cp", System.getProperty("java.class.path")));
       command.addAll(List.of(MicroBench.class.getName(), "child"));

@@ -127,7 +127,7 @@ final class FramedEmitter extends OpEmitter {
         out.aload(0).aload(1).loadConstant(pc);
         EXIT.emit(out).iconst_1().ireturn();
         out.labelBinding(whole);
-      } else if (flow.handling(pc) == Handling.NATIVE && plan.starts.get(pc)) {
+      } else if (plan.exact && flow.handling(pc) == Handling.NATIVE && plan.starts.get(pc)) {
         out.aload(0).aload(1).loadConstant(pc).loadConstant(plan.blockLength(pc));
         CHARGE_BLOCK.emit(out);
       }
@@ -281,7 +281,15 @@ final class FramedEmitter extends OpEmitter {
   }
 
   @Override
+  void loopStep(int pc) {
+    out.aload(0).aload(1).loadConstant(pc + 1);
+    LOOP_STEP.emit(out);
+  }
+
+  @Override
   void jump(int pc, int t) {
+    // The step comes first, as the code at the loop header does not take it.
+    if (loopsBack(pc, t)) loopStep(pc);
     if (t <= pc && plan.counting) {
       // A loop in generic code that runs long enough is worth specializing now, rather
       // than after enough calls. Hand the frame over at the loop header if that worked.
@@ -293,7 +301,7 @@ final class FramedEmitter extends OpEmitter {
       LOOP_HOT.emit(out).ifeq(go).iconst_1().ireturn();
       out.labelBinding(go);
     }
-    super.jump(pc, t);
+    out.goto_(labels[t]);
   }
 
   @Override

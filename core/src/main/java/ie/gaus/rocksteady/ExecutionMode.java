@@ -10,8 +10,9 @@ package ie.gaus.rocksteady;
 /// Specialized code has guards. If a value does not agree with the assumptions of the code, the
 /// activation continues in general code from the same point, with the same results. The mode
 /// changes performance, but it does not change behaviour. The results, the step counts and the
-/// point where a script uses all its steps are the same in each mode. Only the instruction at which
-/// the realm finds a thread interrupt can be different, as [Realm] describes.
+/// point where a script uses all its steps are the same in each mode, at each [StepCounting] level.
+/// Only the instruction at which the realm finds a thread interrupt can be different, as [Realm]
+/// describes.
 ///
 /// @see Realm.Builder#execution
 public enum ExecutionMode {

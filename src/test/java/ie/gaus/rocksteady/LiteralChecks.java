@@ -88,7 +88,12 @@ final class LiteralChecks {
         .isEqualTo("1,2,3,4,5,6,7,8,9");
     fails(
         "Cancelled",
-        () -> Realm.builder().budget(16).build().run(Engine.compile("[1,2,3,4,5,6,7,8];")));
+        () ->
+            Realm.builder()
+                .stepCounting(StepCounting.EXACT)
+                .budget(16)
+                .build()
+                .run(Engine.compile("[1,2,3,4,5,6,7,8];")));
   }
 
   @Test
@@ -107,6 +112,11 @@ final class LiteralChecks {
     assertThat(eval("let o={v:1};Object.freeze(o);o.v=3;o.v;")).isEqualTo(1d);
     fails(
         "Cancelled",
-        () -> Realm.builder().budget(6).build().run(Engine.compile("({a:1,b:2,c:3});")));
+        () ->
+            Realm.builder()
+                .stepCounting(StepCounting.EXACT)
+                .budget(6)
+                .build()
+                .run(Engine.compile("({a:1,b:2,c:3});")));
   }
 }

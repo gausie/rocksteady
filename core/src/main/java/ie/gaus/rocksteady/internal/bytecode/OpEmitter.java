@@ -71,6 +71,20 @@ abstract sealed class OpEmitter permits FramedEmitter, FramelessEmitter {
   void numberReturned(int pc) {}
 
   void jump(int pc, int target) {
+    branch(pc, target);
+  }
+
+  // At the coarse level some jumps to the same pc or before are a loop iteration, which takes a
+  // step with the position after the jump.
+  boolean loopsBack(int pc, int target) {
+    return !plan.exact && target <= pc && plan.loopHeads.get(target);
+  }
+
+  abstract void loopStep(int pc);
+
+  // A native jump that is taken.
+  void branch(int pc, int target) {
+    if (loopsBack(pc, target)) loopStep(pc);
     out.goto_(labels[target]);
   }
 
@@ -311,7 +325,13 @@ abstract sealed class OpEmitter permits FramedEmitter, FramelessEmitter {
       }
       case TRUE, FALSE -> {
         truth(a, st[a]);
-        if (i.op() == Op.TRUE) out.ifne(labels[target(i)]);
+        if (loopsBack(pc, target(i))) {
+          Label stay = out.newLabel();
+          if (i.op() == Op.TRUE) out.ifeq(stay);
+          else out.ifne(stay);
+          branch(pc, target(i));
+          out.labelBinding(stay);
+        } else if (i.op() == Op.TRUE) out.ifne(labels[target(i)]);
         else out.ifeq(labels[target(i)]);
       }
       case JUMP -> jump(pc, target(i));
@@ -325,8 +345,11 @@ abstract sealed class OpEmitter permits FramedEmitter, FramelessEmitter {
           if (b == 1) out.getstatic(CD_Boolean, "TRUE", CD_Boolean);
           else out.getstatic(SUPPORT, "UNDEFINED_VALUE", CD_Object);
           storeObject(d);
-          out.goto_(labels[target(i)]);
-        } else out.goto_(labels[target(i)]).labelBinding(nullish);
+          branch(pc, target(i));
+        } else {
+          branch(pc, target(i));
+          out.labelBinding(nullish);
+        }
       }
       case RETURN -> returnOp(pc, a, st);
       case SAVE_ENV -> {
@@ -339,7 +362,8 @@ abstract sealed class OpEmitter permits FramedEmitter, FramelessEmitter {
       case EXIT_LOOP -> {
         out.aload(1);
         loadObject(a, st[a]);
-        EXIT_SCOPE.emit(out).goto_(labels[target(i)]);
+        EXIT_SCOPE.emit(out);
+        branch(pc, target(i));
       }
       default -> throw new AssertionError(i);
     }

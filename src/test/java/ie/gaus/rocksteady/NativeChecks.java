@@ -219,7 +219,13 @@ final class NativeChecks {
             record(...[]); record(...["y", 1]);
             """);
     for (var mode : ExecutionMode.values()) {
-      Realm.builder().budget(100_000).execution(mode).build().nativeGlobals(module).run(script);
+      Realm.builder()
+          .stepCounting(StepCounting.EXACT)
+          .budget(100_000)
+          .execution(mode)
+          .build()
+          .nativeGlobals(module)
+          .run(script);
       assertThat(seen.size()).isEqualTo(6);
       assertThat(seen.getFirst().size()).isEqualTo(0);
       assertThat(seen.get(1).size()).isEqualTo(1);

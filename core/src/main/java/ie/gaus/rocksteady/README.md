@@ -44,7 +44,10 @@ state of the program belong to one execution environment. When you add features 
 
 ### Execution and callback entry
 
-Only the outermost `begin` fills the budget again. Reentrant calls share the budget. If the host
+Only the outermost `begin` fills the budget again. Reentrant calls share the budget. At the
+`COARSE` level, a step is a call or a loop iteration, and built-ins charge for their work. At the
+`EXACT` level, each instruction is a step. Use `callStep`, `jumpStep` and `instructionStep`, so
+that each level charges the same in each mode. If the host
 sets an interrupt predicate, `refill` gives a maximum of 8,192 steps between polls.
 `beforeCallback` and `afterCallback` also poll before and after user callbacks. They keep a stop
 from nested evaluation, also when Java catches the exception.

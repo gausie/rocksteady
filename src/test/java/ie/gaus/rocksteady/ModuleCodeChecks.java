@@ -216,7 +216,12 @@ final class ModuleCodeChecks {
     var missing = new Realm();
     Object absent = missing.runModule("same", entry, id -> null).get("order");
     fails("ReferenceError", () -> missing.bindBinary(absent).applyAsDouble(2, 3));
-    var numbers = Realm.builder().budget(10000).execution(ExecutionMode.EAGER).build();
+    var numbers =
+        Realm.builder()
+            .stepCounting(StepCounting.EXACT)
+            .budget(10000)
+            .execution(ExecutionMode.EAGER)
+            .build();
     numbers.function("price", (context, args) -> args.get(0));
     Object identity = numbers.runModule("numbers", entry, id -> null).get("order");
     for (double n : new double[] {-0d, 0d, 255d, 256d, 1.5, Double.NaN, Double.POSITIVE_INFINITY})

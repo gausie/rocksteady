@@ -139,6 +139,56 @@ public final class RuntimeRealm {
     charge(1);
   }
 
+  // The step counting level. EXACT charges each instruction and each return; COARSE charges
+  // each loop iteration and each call of a closure. Built-in work charges at both levels.
+  public final boolean exact;
+
+  // The step of an instruction or a return, which only the exact level charges.
+  public void instructionStep() {
+    if (exact) charge(1);
+  }
+
+  // The step of a call of a closure at the coarse level. The callee is not on the guest stack
+  // yet, so a stop here shows the call in its caller, as at the exact level.
+  public void callStep() {
+    if (!exact) charge(1);
+  }
+
+  // A jump in baseline code. At the coarse level some jumps back to the same pc or before are a
+  // loop iteration (see CompiledBody.loopHeads). The frame is after the jump, as the exact level
+  // has it at a step of the next instruction.
+  public void jumpStep(Frame f, int target) {
+    if (!exact && target < f.pc && f.code.methods().loopHeads(f.code).get(target)) charge(1);
+  }
+
+  // A loop iteration in framed code at the coarse level, where pc is the position after the jump.
+  public void loopStep(Activation f, int pc) {
+    if (--remaining < 0 || retired || Thread.currentThread().isInterrupted()) {
+      f.pc = pc;
+      refill();
+    }
+  }
+
+  // The same in frameless code, which makes its Activation only if the step can stop there.
+  public Activation loopStep(Activation f, Closure callee, Activation caller, int pc) {
+    if (--remaining >= 0 && !retired && !Thread.currentThread().isInterrupted()) return f;
+    f = activation(f, callee, caller);
+    f.pc = pc;
+    refill();
+    return f;
+  }
+
+  // The return of a frameless call at the coarse level, which takes no step.
+  public void leaveCall(Activation called) {
+    if (trace != null) trace.active = called.caller;
+  }
+
+  // Charges the steps of a call that a built-in does not make, if the slice covers them all. At
+  // the exact level these are the instructions of the callee and its return.
+  public boolean chargeCall(Code code) {
+    return chargeWhole(exact ? code.instructions().size() + 1 : 1);
+  }
+
   public BooleanSupplier interrupted;
   // Without a host predicate the entire budget is available in one slice. Keep the normal
   // charge path identical in both cases and poll only as a slice runs out.
@@ -164,6 +214,8 @@ public final class RuntimeRealm {
   // Code that runs without a frame looks for a retired realm or an interrupted thread only as
   // it enters a function or goes round a loop, so its other steps are a subtraction and a
   // test. The count is the same, and so is the step at which the budget runs out.
+  // Only the exact level takes these steps, and its callers test the level. This method stays as
+  // small as possible, so that the JIT inlines it into each step of generated code.
   public void pay() {
     if (--remaining < 0) refill();
   }
@@ -203,6 +255,7 @@ public final class RuntimeRealm {
   // A step at pc of a call that may have no Activation yet. False, having done nothing, if it
   // has none and the step could stop there.
   public boolean payAt(Activation f, int pc) {
+    if (!exact) return true;
     if (f == null) {
       if (remaining <= 0) return false;
       remaining--;
@@ -494,7 +547,7 @@ public final class RuntimeRealm {
     return execution != ExecutionMode.BASELINE
         && trace == null
         && shadowPrototype == null
-        && c.code.methods().cold();
+        && methods(c.code).cold();
   }
 
   // One activation a built-in keeps for all its calls of a function that needs a frame. A nested
@@ -508,7 +561,7 @@ public final class RuntimeRealm {
     // Sloppy code boxes a primitive receiver again for each call, so it cannot keep one.
     receiver = CallEntry.stableThis(this, c.code.boxesThis(), receiver);
     if (receiver == DECLINED) return null;
-    Frame f = frame(c, NO_ARGUMENTS, Frame.DISCARD);
+    Frame f = buildFrame(c, NO_ARGUMENTS, Frame.DISCARD);
     if (!c.code.arrow()) f.receiver = receiver;
     return f;
   }
@@ -523,7 +576,12 @@ public final class RuntimeRealm {
     if (arity > 2) r[base + 2] = z;
     if (arity > 3) r[base + 3] = w;
     framedCalls++;
-    Object result = callbackBoundary(() -> execute(f));
+    Object result =
+        callbackBoundary(
+            () -> {
+              callStep();
+              return execute(f);
+            });
     int locals = base + arity;
     Arrays.fill(r, 0, locals, null);
     Arrays.fill(r, locals, r.length, EMPTY);
@@ -1234,6 +1292,17 @@ public final class RuntimeRealm {
       ExecutionMode execution,
       ModuleResolver configuredModules,
       boolean reuseModules) {
+    this(budget, cleanupSteps, execution, false, configuredModules, reuseModules);
+  }
+
+  public RuntimeRealm(
+      long budget,
+      long cleanupSteps,
+      ExecutionMode execution,
+      boolean exact,
+      ModuleResolver configuredModules,
+      boolean reuseModules) {
+    this.exact = exact;
     this.configuredModules =
         reuseModules && configuredModules == null ? id -> null : configuredModules;
     this.scripts = new ScriptRunner(this, reuseModules);
@@ -1358,6 +1427,7 @@ public final class RuntimeRealm {
               parent.budget,
               parent.cleanupSteps,
               parent.execution,
+              parent.exact,
               parent.configuredModules,
               false);
       child.interrupted = parent.interrupted;
@@ -1379,7 +1449,7 @@ public final class RuntimeRealm {
 
   public JsObject createRelatedRealm() {
     check();
-    RuntimeRealm child = new RuntimeRealm(budget, cleanupSteps, execution, null, false);
+    RuntimeRealm child = new RuntimeRealm(budget, cleanupSteps, execution, exact, null, false);
     child.forceStrict = forceStrict;
     child.family = family;
     child.hostBridge.namespaceWithAgent(
@@ -1797,7 +1867,15 @@ public final class RuntimeRealm {
   // The frameless entry a host call to this function can take, or null.
   private OptimizedCode hostTarget(Object fn) {
     Closure c = trace == null && shadowPrototype == null ? localClosure(fn) : null;
-    return c != null ? c.code.methods().host() : null;
+    return c != null ? c.code.methods().host(exact) : null;
+  }
+
+  /// The compiled code of a body for the step counting level of this realm.
+  ///
+  /// @param code the body
+  /// @return the code that a call of the body in this realm runs
+  public CompiledBody methods(Code code) {
+    return code.methods().level(exact);
   }
 
   // Eager mode compiles a function for its first call, so a call can run it without a frame from
@@ -1805,7 +1883,7 @@ public final class RuntimeRealm {
   // imported.
   public OptimizedCode eagerTarget(Object fn, Object[] args, int from) {
     Closure c = localClosure(fn);
-    if (execution != ExecutionMode.EAGER || trace != null || c == null || !c.code.methods().cold())
+    if (execution != ExecutionMode.EAGER || trace != null || c == null || !methods(c.code).cold())
       return null;
     Instruction first = c.code.instructions().getFirst();
     if (first.op() != Op.LOCALS) return null;
@@ -1814,7 +1892,7 @@ public final class RuntimeRealm {
       Object value = args[from + k];
       regs[first.left() + k] = value instanceof Number ? 0d : value;
     }
-    c.code.methods().optimized(c.code, regs, true);
+    methods(c.code).optimized(c.code, regs, true);
     return hostTarget(fn);
   }
 
@@ -1894,7 +1972,7 @@ public final class RuntimeRealm {
   // A call from a built-in through the entry a host call takes. Null if the function has none
   // yet: calls with frames warm it up, as host calls do. Traces need frames.
   public OptimizedCode callbackEntry(Closure c) {
-    return trace == null && shadowPrototype == null ? c.code.methods().host() : null;
+    return trace == null && shadowPrototype == null ? c.code.methods().host(exact) : null;
   }
 
   // A built-in's call through the frameless entry, with the arguments the callee declares. The
@@ -2031,7 +2109,14 @@ public final class RuntimeRealm {
 
   public PropertyAccessor restrictedCallee;
 
+  // The frame of a call, which takes the call's step.
   private Frame frame(Object fn, Object[] args, int dest) {
+    Frame f = buildFrame(fn, args, dest);
+    callStep();
+    return f;
+  }
+
+  private Frame buildFrame(Object fn, Object[] args, int dest) {
     if (!(fn instanceof Closure c) || c.owner != this)
       throw new GuestException("TypeError", "Expected local function");
     int arity = c.code.params().size();
@@ -2086,7 +2171,7 @@ public final class RuntimeRealm {
 
   private OptimizedCode optimized(Code code, Object[] regs) {
     if (execution == ExecutionMode.BASELINE) return null;
-    return code.methods().optimized(code, regs, execution == ExecutionMode.EAGER);
+    return methods(code).optimized(code, regs, execution == ExecutionMode.EAGER);
   }
 
   // The deepest caller that may still call: its callee is the last frame allowed.
@@ -2111,7 +2196,7 @@ public final class RuntimeRealm {
       f.child = called;
       return;
     }
-    tick();
+    instructionStep();
     if (trace != null) trace.active = f;
     if (dest != Frame.DISCARD) f.regs[dest] = called.result;
   }
@@ -2126,7 +2211,7 @@ public final class RuntimeRealm {
         || shadowPrototype != null
         || arg instanceof Spread) return DECLINED;
     f.pc = pc;
-    tick();
+    instructionStep();
     f.pc = pc + 1;
     Object value = unaryBuiltin(builtin.body, arg);
     return value != EMPTY ? value : builtin.body.apply(receiver, new Object[] {arg});
@@ -2140,7 +2225,7 @@ public final class RuntimeRealm {
         || shadowPrototype != null) return DECLINED;
     for (Object arg : args) if (arg instanceof Spread) return DECLINED;
     f.pc = pc;
-    tick();
+    instructionStep();
     f.pc = pc + 1;
     return builtin.body.apply(receiver, args.length == 0 ? NO_ARGUMENTS : args);
   }
@@ -2156,7 +2241,7 @@ public final class RuntimeRealm {
       return DECLINED;
     for (Object arg : args) if (arg instanceof Spread) return DECLINED;
     f.pc = pc;
-    tick();
+    instructionStep();
     f.pc = pc + 1;
     if (args.length == 0) args = NO_ARGUMENTS;
     return builtin.construct != null
@@ -2201,7 +2286,7 @@ public final class RuntimeRealm {
   // hostCall for that callee with the number unboxed.
   public double callUnary(DoubleUnaryOperator operation, Activation f, int pc, double x) {
     f.pc = pc;
-    tick();
+    instructionStep();
     f.pc = pc + 1;
     return TierSupport.number(NumericUnary.apply(operation, x));
   }
@@ -2220,7 +2305,7 @@ public final class RuntimeRealm {
   public double charCodeAt(Activation f, Object fn, Object receiver, double x, int pc) {
     if (!(receiver instanceof String s)) return pass(hostCall(f, fn, receiver, (Object) x, pc));
     f.pc = pc;
-    tick();
+    instructionStep();
     f.pc = pc + 1;
     int i = (int) x;
     return i >= 0 && i < s.length() ? s.charAt(i) : Double.NaN;
@@ -2237,7 +2322,7 @@ public final class RuntimeRealm {
     if (elements == null || !elements.packed() || arg instanceof Spread)
       return pass(hostCall(f, fn, receiver, arg, pc));
     f.pc = pc;
-    tick();
+    instructionStep();
     f.pc = pc + 1;
     elements.append(arg);
     return elements.count();
@@ -2251,7 +2336,7 @@ public final class RuntimeRealm {
     if (value == null || value instanceof PropertyAccessor || value instanceof BindingCell)
       return hostCall(f, fn, receiver, NO_ARGUMENTS, pc);
     f.pc = pc;
-    tick();
+    instructionStep();
     f.pc = pc + 1;
     var array = (JsObject) receiver;
     array.remove(Values.integerString(last));
@@ -2331,7 +2416,7 @@ public final class RuntimeRealm {
   /** The code a frameless call to this function would run now, ignoring how deep the call is. */
   public OptimizedCode framelessTarget(Object fn) {
     Closure c = localClosure(fn);
-    return c != null && shadowPrototype == null ? c.code.methods().frameless() : null;
+    return c != null && shadowPrototype == null ? methods(c.code).frameless() : null;
   }
 
   // A function of this realm that can be called without new, or null.
@@ -2358,6 +2443,24 @@ public final class RuntimeRealm {
         && nests(depth, nesting);
   }
 
+  // The same at the exact level. Each level has its own test, so that each test is as small as
+  // the JIT needs to inline it.
+  public static boolean framelessExact(
+      OptimizedCode expected,
+      Object fn,
+      RuntimeRealm realm,
+      Activation caller,
+      int pc,
+      int depth,
+      int nesting) {
+    return fn instanceof Closure c
+        && c.code.methods().exactFrameless() == expected
+        && c.owner == realm
+        && !c.classConstructor
+        && realm.shadowPrototype == null
+        && nests(depth, nesting);
+  }
+
   // The same for a callee of `new`, which constructFrame accepts without the steps a class
   // constructor or an initializer adds.
   public static boolean constructible(
@@ -2369,6 +2472,22 @@ public final class RuntimeRealm {
       int depth,
       int nesting) {
     return frameless(expected, fn, realm, caller, pc, depth, nesting)
+        && fn instanceof Closure c
+        && !c.method
+        && c.initializers == null
+        && !c.code.arrow();
+  }
+
+  // The same at the exact level.
+  public static boolean constructibleExact(
+      OptimizedCode expected,
+      Object fn,
+      RuntimeRealm realm,
+      Activation caller,
+      int pc,
+      int depth,
+      int nesting) {
+    return framelessExact(expected, fn, realm, caller, pc, depth, nesting)
         && fn instanceof Closure c
         && !c.method
         && c.initializers == null
@@ -2439,19 +2558,19 @@ public final class RuntimeRealm {
   // The caller's pc for a frameless entry from the host, which has no caller.
   public static final int HOST_PC = -2;
 
-  // A pc of -1 means the step was taken already, or that there is no call instruction.
+  // A pc of -1 means the step was taken already, or that there is no call instruction. The
+  // exact level charges the call instruction at its own pc, and the coarse level charges the
+  // call after it, as callStep does in a frame.
 
   public Activation enterFrameless(Closure callee, Activation caller, int pc) {
+    // The tests are written out, and the slow paths are in other methods, so that the JIT
+    // inlines this method into each caller.
     if (pc >= 0) {
-      caller.pc = pc;
-      tick();
+      if (--remaining < 0 || retired || Thread.currentThread().isInterrupted())
+        callStepAt(caller, pc);
       caller.pc = pc + 1;
-    } else if (pc == HOST_PC && (retired || Thread.currentThread().isInterrupted())) {
-      // A host call takes no step, but it is a function call, where the realm notices an
-      // interrupt. The test is written out because the JIT judges a call here by every
-      // caller's profile, and most calls come from guest code.
-      cancel();
-    }
+    } else if (pc == HOST_PC && (retired || Thread.currentThread().isInterrupted() || !exact))
+      hostEntryStep();
     framelessCalls++;
     // Without traces nothing can ask where a call is until it needs a frame, calls something
     // or runs out of steps, so its Activation waits until then.
@@ -2461,10 +2580,23 @@ public final class RuntimeRealm {
     return called;
   }
 
+  // The slow path of the step of a frameless call, after the step is counted.
+  private void callStepAt(Activation caller, int pc) {
+    caller.pc = exact ? pc : pc + 1;
+    refill();
+  }
+
+  // A host call takes a step at the coarse level. At the exact level it takes no step, but it is
+  // a function call, where the realm notices an interrupt.
+  private void hostEntryStep() {
+    if (!exact) charge(1);
+    else cancel();
+  }
+
   // A frameless call in tail position takes its step, then the callee runs in the caller's place.
   public static Activation tailCaller(RuntimeRealm realm, Activation caller, int pc) {
-    caller.pc = pc;
-    realm.tick();
+    caller.pc = realm.exact ? pc : pc + 1;
+    realm.charge(1);
     return caller.caller;
   }
 
@@ -2533,7 +2665,7 @@ public final class RuntimeRealm {
   // Instructions that take nothing from a frame but their operands and their position.
   private Instruction step(Activation f, int pc) {
     f.pc = pc;
-    pay();
+    if (exact) pay();
     f.pc = pc + 1;
     return f.callee.code.instructions().get(pc);
   }
@@ -2595,7 +2727,7 @@ public final class RuntimeRealm {
   public Object finishFrameless(Frame f, boolean ran) {
     if (!ran) f.opt = null;
     if (f.child != null || f.pc != f.code.instructions().size()) return suspend(f);
-    tick();
+    instructionStep();
     if (trace != null) trace.active = f.caller;
     return f.result;
   }
@@ -2681,7 +2813,7 @@ public final class RuntimeRealm {
   }
 
   public Instruction next(Frame f) {
-    tick();
+    instructionStep();
     return f.code.instructions().get(f.pc++);
   }
 
@@ -3118,6 +3250,7 @@ public final class RuntimeRealm {
 
     if (r[a] == null || r[a] == UNDEFINED) {
       r[d] = b == 1 ? true : UNDEFINED;
+      jumpStep(f, (Integer) data);
       f.pc = (Integer) data;
     }
   }
@@ -3128,7 +3261,10 @@ public final class RuntimeRealm {
     var data = i.data();
     var r = f.regs;
 
-    if (r[a] != null && r[a] != UNDEFINED) f.pc = (Integer) data;
+    if (r[a] != null && r[a] != UNDEFINED) {
+      jumpStep(f, (Integer) data);
+      f.pc = (Integer) data;
+    }
   }
 
   public void opTRUE(Frame f) {
@@ -3137,7 +3273,10 @@ public final class RuntimeRealm {
     var data = i.data();
     var r = f.regs;
 
-    if (truth(r[a])) f.pc = (Integer) data;
+    if (truth(r[a])) {
+      jumpStep(f, (Integer) data);
+      f.pc = (Integer) data;
+    }
   }
 
   public void opGET(Frame f) {
@@ -3182,7 +3321,7 @@ public final class RuntimeRealm {
       if (value != EMPTY && !(value instanceof LazyBinding)) {
         hit.misses = 0;
         f.pc = pc;
-        pay();
+        if (exact) pay();
         return value;
       }
     }
@@ -3200,7 +3339,7 @@ public final class RuntimeRealm {
         Object value = hit.cell.value;
         if (value != EMPTY && !(value instanceof LazyBinding)) {
           hit.misses = 0;
-          tick();
+          instructionStep();
           f.regs[f.code.instructions().get(f.pc++).dest()] = value;
           return;
         }
@@ -3998,6 +4137,7 @@ public final class RuntimeRealm {
       f.active = t.parent;
     }
     f.env = (Environment) f.regs[jump.left()];
+    jumpStep(f, (Integer) jump.data());
     f.pc = (Integer) jump.data();
   }
 
@@ -4074,11 +4214,17 @@ public final class RuntimeRealm {
     Object source = f.regs[i.left()];
     if (source instanceof Cursor values) {
       f.regs[i.dest()] = values.step(false);
-      if (values.done) f.pc = (int) i.data();
+      if (values.done) {
+        jumpStep(f, (int) i.data());
+        f.pc = (int) i.data();
+      }
     } else {
       Iterator<?> keys = (Iterator<?>) source;
       if (keys.hasNext()) f.regs[i.dest()] = keys.next();
-      else f.pc = (int) i.data();
+      else {
+        jumpStep(f, (int) i.data());
+        f.pc = (int) i.data();
+      }
     }
   }
 
@@ -4169,6 +4315,7 @@ public final class RuntimeRealm {
   public void opJUMP(Frame f) {
     var i = next(f);
     var data = i.data();
+    jumpStep(f, (Integer) data);
     f.pc = (Integer) data;
   }
 
@@ -4178,7 +4325,10 @@ public final class RuntimeRealm {
     var data = i.data();
     var r = f.regs;
 
-    if (!truth(r[a])) f.pc = (Integer) data;
+    if (!truth(r[a])) {
+      jumpStep(f, (Integer) data);
+      f.pc = (Integer) data;
+    }
   }
 
   public void opADD(Frame f) {
@@ -4271,7 +4421,7 @@ public final class RuntimeRealm {
       return;
     f.loops = 0;
     if (execution == ExecutionMode.BASELINE) return;
-    var code = f.code.methods().looped(f.code, f.regs, execution == ExecutionMode.EAGER);
+    var code = methods(f.code).looped(f.code, f.regs, execution == ExecutionMode.EAGER);
     if (code != null && code.enters(f.pc)) f.opt = code;
   }
 
@@ -4285,7 +4435,7 @@ public final class RuntimeRealm {
   // Generic optimized code at a loop header with every live register in the frame.
   public boolean loopHot(Frame f) {
     if (f.yieldSlot >= 0) return false;
-    var code = f.code.methods().hot(f.code, f.regs);
+    var code = methods(f.code).hot(f.code, f.regs);
     if (code == null || code == f.opt || !code.enters(f.pc)) return false;
     f.opt = code;
     return true;
@@ -4348,7 +4498,7 @@ public final class RuntimeRealm {
         if (depth > Limits.GUEST_DEPTH) throw tooDeep();
         // Completion errors from a derived constructor belong to its caller.
         if (f.pc == f.code.instructions().size()) {
-          tick();
+          instructionStep();
           top = (Frame) f.caller;
           depth--;
           if (f.constructing

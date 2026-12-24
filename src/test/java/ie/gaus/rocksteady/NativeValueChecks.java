@@ -248,7 +248,7 @@ final class NativeValueChecks {
             e -> {
               if (!(e.getCause() instanceof IllegalStateException)) throw e;
             });
-    var small = Realm.builder().budget(100).build();
+    var small = Realm.builder().stepCounting(StepCounting.EXACT).budget(100).build();
     int[] reads = {0};
     small.function("read", (context, args) -> ++reads[0]);
     var sparse =
