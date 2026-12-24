@@ -128,7 +128,9 @@ public final class Functions {
               : code.generator()
                   ? GeneratorBuiltins.generatorFunctionPrototype(owner)
                   : owner.functionPrototype,
-          code.generator() ? new LinkedHashMap<>() : PropertyCache.functionFields(arity(code), ""));
+          code.generator()
+              ? new LinkedHashMap<>()
+              : PropertyCache.functionFields(code.shape().length(), ""));
       this.code = code;
       this.outer = outer;
       if (code.generator()) {
@@ -138,18 +140,9 @@ public final class Functions {
             new JsObject(
                 owner, code.async() ? owner.generatorPrototype : owner.syncGeneratorPrototype));
         setAttributes("prototype", PropertyAttributes.LENGTH);
-        properties.put("length", Values.boxedNumber(arity(code)));
+        properties.put("length", Values.boxedNumber(code.shape().length()));
         properties.put("name", "");
       }
-    }
-
-    private static int arity(Code code) {
-      var params = code.params();
-      for (int i = 0; i < params.size(); i++) {
-        String param = params.get(i);
-        if (param.startsWith("@=") || param.startsWith("...")) return i;
-      }
-      return params.size();
     }
 
     @Override

@@ -58,10 +58,9 @@ final class LocalLowering {
   // observe an environment we leave the entire function on the binding-cell path.
   @SuppressWarnings("unchecked")
   static void lowerLocals(ScriptCompiler parser, List<String> params) {
-    if (!params.isEmpty()
-        && (params.getFirst().startsWith("@") || params.getFirst().startsWith("..."))) return;
     var builder = parser.builder;
-    if (builder == parser.root
+    if (builder.nonSimple
+        || builder == parser.root
         || builder.usesArguments && builder.arrow
         || !builder.vars.isEmpty() && !SPECIALIZE) return;
     var code = builder.instructions;

@@ -147,9 +147,7 @@ public final class GeneratorBuiltins {
 
   public static Generator generator(RuntimeRealm realm, Frame frame) {
     generatorPrototypes(realm, frame.code.async());
-    if (!frame.code.params().isEmpty()
-        && (frame.code.params().getFirst().startsWith("@")
-            || frame.code.params().getFirst().startsWith("..."))) {
+    if (!frame.code.shape().simple()) {
       realm.callbackBoundary(() -> realm.execute(frame));
       frame.yieldSlot = -1;
     }

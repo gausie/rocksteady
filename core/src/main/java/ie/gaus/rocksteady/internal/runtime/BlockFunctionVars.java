@@ -41,7 +41,7 @@ final class BlockFunctionVars {
   static boolean evalHoistable(
       RuntimeRealm realm, Environment from, Environment variables, String name) {
     for (Environment e = from; e != null && e != variables; e = e.parent)
-      if (!e.dynamic && e.cells.containsKey(name)) return false;
+      if (e.with == null && e.cells.containsKey(name)) return false;
     return variables.cells != realm.globals.cells || globalHoistable(realm, name);
   }
 

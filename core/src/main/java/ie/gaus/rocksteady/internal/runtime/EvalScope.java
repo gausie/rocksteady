@@ -89,7 +89,7 @@ public final class EvalScope {
         throw conflict(name, global);
       if (caller != null)
         for (Environment e = caller.env; e != variables; e = e.parent)
-          if (!e.dynamic && !e.catchClause && e.cells.containsKey(name))
+          if (e.with == null && !e.catchClause && e.cells.containsKey(name))
             throw conflict(name, false);
       if (!global) continue;
       if (!object.properties.containsKey(name)) {
@@ -184,7 +184,7 @@ public final class EvalScope {
 
   /** Whether the caller runs inside a with statement. */
   public static boolean inWith(Frame caller) {
-    for (Environment e = caller.env; e != null; e = e.parent) if (e.dynamic) return true;
+    for (Environment e = caller.env; e != null; e = e.parent) if (e.with != null) return true;
     return false;
   }
 

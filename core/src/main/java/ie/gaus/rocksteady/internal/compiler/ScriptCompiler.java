@@ -13,6 +13,7 @@ import ie.gaus.rocksteady.internal.compiler.Instructions.Code;
 import ie.gaus.rocksteady.internal.compiler.Instructions.Handler;
 import ie.gaus.rocksteady.internal.compiler.Instructions.Instruction;
 import ie.gaus.rocksteady.internal.compiler.Instructions.Op;
+import ie.gaus.rocksteady.internal.compiler.Instructions.ParameterShape;
 import ie.gaus.rocksteady.internal.compiler.Instructions.SourceSpan;
 import ie.gaus.rocksteady.internal.regexp.RegExp;
 import ie.gaus.rocksteady.internal.runtime.GuestException;
@@ -593,17 +594,17 @@ public final class ScriptCompiler extends Lexer {
     LocalLowering.lowerLocals(this, params);
     // Transfer the completed instruction buffer. No builder can patch it after this point.
     List<Instruction> body = Collections.unmodifiableList(builder.instructions);
-    BitSet strictPcs = strictPcs(body.size());
+    markStrict(body);
     builder.instructions = List.of();
     return new Code(
         List.copyOf(params),
+        builder.nonSimple ? builder.shape : new ParameterShape(true, params.size(), false),
         builder.generator,
         builder.async,
         builder.usesArguments,
         builder.arrow,
         builder.classInitializer,
         strict(),
-        strictPcs,
         Set.copyOf(builder.vars),
         builder == root ? Set.copyOf(blockFunctions) : Set.of(),
         builder.registers,
@@ -611,12 +612,18 @@ public final class ScriptCompiler extends Lexer {
         null);
   }
 
-  // Instructions of a class heritage or computed key that run in a sloppy function's frame.
-  private BitSet strictPcs(int size) {
+  // Marks the instructions that must know if their code is strict. A class heritage or a computed
+  // key in sloppy code is strict code, but it runs in the frame of the sloppy function.
+  private void markStrict(List<Instruction> body) {
     var pcs = builder.strictPcs;
-    if (pcs == null || builder.strict) return null;
-    pcs.clear(size, Math.max(pcs.length(), size));
-    return pcs.isEmpty() ? null : pcs;
+    boolean strict = strict();
+    if (!strict && pcs == null) return;
+    for (int pc = 0; pc < body.size(); pc++) {
+      var i = body.get(pc);
+      if (Instructions.MODAL.contains(i.op()) && (strict || pcs.get(pc)))
+        builder.instructions.set(
+            pc, new Instruction(i.op(), i.dest(), i.left(), i.right(), i.data(), i.offset(), true));
+    }
   }
 
   private void declare(String id, Binding binding) {
@@ -1021,8 +1028,7 @@ public final class ScriptCompiler extends Lexer {
         throw early("Invalid class constructor");
       Code code = function(gen, async, methodStart, true, constructorKey && base >= 0);
       if (kind == Op.GETTER && !code.params().isEmpty()
-          || kind == Op.SETTER
-              && (code.params().size() != 1 || code.params().getFirst().startsWith("...")))
+          || kind == Op.SETTER && (code.params().size() != 1 || code.shape().rest()))
         throw early("Invalid accessor arity");
       if (!isStatic && key.equals("constructor")) {
         if (constructor != null || kind != Op.DEFINE) throw early("Invalid class constructor");
@@ -1044,13 +1050,13 @@ public final class ScriptCompiler extends Lexer {
       constructor =
           new Code(
               List.of(),
+              ParameterShape.NONE,
               false,
               false,
               false,
               false,
               false,
               true,
-              null,
               Set.of(),
               Set.of(),
               0,
@@ -1417,6 +1423,7 @@ public final class ScriptCompiler extends Lexer {
         scope = new LinkedHashMap<>();
         // Defer var instantiation until the body enters its own scope.
         emit(Op.ENTER, 0, 0, 1, null);
+        int length = -1;
         while (!take(")")) {
           boolean rest = take("...");
           boolean defaulted =
@@ -1428,9 +1435,12 @@ public final class ScriptCompiler extends Lexer {
                         TypeScriptSyntax.parameterType(this);
                         return token.equals("=");
                       });
+          if ((rest || defaulted) && length < 0) length = params.size();
+          // No source identifier can have this name. The parameter scope copies the value from it.
           String id = (rest ? "..." : defaulted ? "@=" : "@") + params.size();
           params.add(id);
           binding(emit(Op.GET, builder.alloc(), 0, 0, id), "param", !rest);
+          builder.shape = new ParameterShape(false, length < 0 ? params.size() : length, rest);
           if (rest || !take(",")) {
             if (rest) endRest(")");
             else need(")");
@@ -2774,8 +2784,7 @@ public final class ScriptCompiler extends Lexer {
       else if (token.equals("(")) {
         Code method = function(gen, async, methodStart, true, false);
         if (define == Op.GETTER && !method.params().isEmpty()
-            || define == Op.SETTER
-                && (method.params().size() != 1 || method.params().getFirst().startsWith("...")))
+            || define == Op.SETTER && (method.params().size() != 1 || method.shape().rest()))
           throw early("Invalid accessor arity");
         v = emit(Op.FUNCTION, builder.alloc(), r, 1, method);
         emit(Op.NAME, v, v, define == Op.GETTER ? 1 : define == Op.SETTER ? 2 : 0, key);

@@ -88,22 +88,42 @@ public final class Instructions {
 
   public record Handler(int catcher, String name, int cleanup, int end) {}
 
-  public record Instruction(Op op, int dest, int left, int right, Object data, int offset) {}
+  /// An instruction. The strict flag is true for an op in [#MODAL] that is in strict code. Thus the
+  /// helper of the op does not find the mode from the frame. A class heritage or a computed key in
+  /// sloppy code is strict code, so the flag can change in one function.
+  public record Instruction(
+      Op op, int dest, int left, int right, Object data, int offset, boolean strict) {
+    public Instruction(Op op, int dest, int left, int right, Object data, int offset) {
+      this(op, dest, left, right, data, offset, false);
+    }
+  }
+
+  /// The ops that do a different thing at run time in strict code.
+  public static final Set<Op> MODAL =
+      EnumSet.of(Op.PUT, Op.SET, Op.DELETE, Op.GET_RESOLVED, Op.CALL, Op.EVAL);
 
   public record Binding(boolean constant, Code function) {}
 
-  // strictPcs lists the instructions of sloppy code that a class inside it makes strict.
+  /// The form of the parameters of a function. Simple parameters are plain names. If the parameters
+  /// are not simple, each parameter has a synthetic name. The parameter scope of the body then
+  /// binds the patterns and the default values. Rest is true if the last parameter gets the
+  /// remaining arguments. Length is the length of the function: the number of parameters before the
+  /// first default value or rest parameter.
+  public record ParameterShape(boolean simple, int length, boolean rest) {
+    public static final ParameterShape NONE = new ParameterShape(true, 0, false);
+  }
+
   // blockFunctions names the functions in blocks of sloppy script or eval code that may also get
   // a var binding when the code starts. Function code has them in vars.
   public record Code(
       List<String> params,
+      ParameterShape shape,
       boolean generator,
       boolean async,
       boolean usesArguments,
       boolean arrow,
       boolean classInitializer,
       boolean strict,
-      BitSet strictPcs,
       Set<String> vars,
       Set<String> blockFunctions,
       int registers,
@@ -112,13 +132,13 @@ public final class Instructions {
       CompiledBody methods) {
     public Code(
         List<String> params,
+        ParameterShape shape,
         boolean generator,
         boolean async,
         boolean usesArguments,
         boolean arrow,
         boolean classInitializer,
         boolean strict,
-        BitSet strictPcs,
         Set<String> vars,
         Set<String> blockFunctions,
         int registers,
@@ -126,13 +146,13 @@ public final class Instructions {
         SourceSpan span) {
       this(
           params,
+          shape,
           generator,
           async,
           usesArguments,
           arrow,
           classInitializer,
           strict,
-          strictPcs,
           vars,
           blockFunctions,
           registers,
@@ -141,16 +161,24 @@ public final class Instructions {
           new CompiledBody());
     }
 
+    /// Whether a call changes a primitive or missing this value to an object. This is true for
+    /// sloppy code that has its own this value.
+    public boolean boxesThis() {
+      return !strict && !arrow;
+    }
+
+    /// Whether a call keeps its arguments for the legacy fn.arguments. A method of sloppy code also
+    /// keeps them, but nothing reads them. Thus the result depends only on the code.
+    public boolean keepsArguments() {
+      return !strict && !arrow && !generator && !async;
+    }
+
     /**
      * Whether calls get a mapped arguments object: sloppy code with simple parameters. Its callee
      * property is then the function itself.
      */
     public boolean mappedArguments() {
-      return usesArguments
-          && !strict
-          && !arrow
-          && (params.isEmpty()
-              || !params.getFirst().startsWith("@") && !params.getFirst().startsWith("..."));
+      return usesArguments && !strict && !arrow && shape.simple();
     }
 
     /** Whether a call's arguments object can alias its parameters. */
@@ -161,13 +189,13 @@ public final class Instructions {
     Code withSpan(SourceSpan span) {
       return new Code(
           params,
+          shape,
           generator,
           async,
           usesArguments,
           arrow,
           classInitializer,
           strict,
-          strictPcs,
           vars,
           blockFunctions,
           registers,

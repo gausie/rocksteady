@@ -9,8 +9,10 @@ public final class Environment {
   public Set<String> imports = Set.of();
   final Environment parent;
   public final Map<String, BindingCell> cells;
-  // Bindings come from an object, so they can change without any environment changing.
-  boolean dynamic;
+  // The object of a with statement, or null. The bindings of a with scope come from the object.
+  // They can change when no environment changes. Its cells are always empty. Thus every cells map
+  // is a HashMap and a lookup sees only one map class.
+  final WithScope with;
   // The scope of a catch parameter, which sloppy eval code can redeclare with var (Annex B.3.4).
   boolean catchClause;
 
@@ -21,11 +23,18 @@ public final class Environment {
   public Environment(Environment parent, Map<String, BindingCell> cells) {
     this.parent = parent;
     this.cells = cells;
+    this.with = null;
+  }
+
+  Environment(Environment parent, WithScope with) {
+    this.parent = parent;
+    this.cells = new HashMap<>();
+    this.with = with;
   }
 
   BindingCell writable(String id) {
     for (Environment e = this; e != null; e = e.parent) {
-      BindingCell c = e.cells.get(id);
+      BindingCell c = e.with == null ? e.cells.get(id) : e.with.binding(id);
       if (c == null) continue;
       if (!e.imports.isEmpty() && e.imports.contains(id))
         throw new GuestException("TypeError", "Cannot assign import");
@@ -45,7 +54,7 @@ public final class Environment {
 
   BindingCell find(String id) {
     for (Environment e = this; e != null; e = e.parent) {
-      BindingCell c = e.cells.get(id);
+      BindingCell c = e.with == null ? e.cells.get(id) : e.with.binding(id);
       if (c != null) {
         if (c.value == EMPTY)
           throw new GuestException(

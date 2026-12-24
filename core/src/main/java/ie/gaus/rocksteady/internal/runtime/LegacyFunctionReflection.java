@@ -31,6 +31,13 @@ final class LegacyFunctionReflection {
         && !fn.code.async();
   }
 
+  /** Whether a read of key from fn gets a legacy value: fn has no own property for it. */
+  static boolean reads(Closure fn, Object key) {
+    return ("caller".equals(key) || "arguments".equals(key))
+        && applies(fn)
+        && !fn.properties.containsKey(key);
+  }
+
   static Object caller(Activation from, Closure fn) {
     Activation active = active(from, fn);
     if (active == null) return null;

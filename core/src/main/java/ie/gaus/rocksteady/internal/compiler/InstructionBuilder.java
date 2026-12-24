@@ -14,6 +14,8 @@ class InstructionBuilder {
   boolean strict, yieldRestricted;
   // In sloppy code, the instructions a class makes strict.
   BitSet strictPcs;
+  // Set by parameters() when they are not simple.
+  Instructions.ParameterShape shape;
   Map<String, Loop> labels;
   List<String> pendingLabels;
   Loop iteration;

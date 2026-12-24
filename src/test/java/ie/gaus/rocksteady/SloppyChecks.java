@@ -483,6 +483,15 @@ final class SloppyChecks {
         [del.a, a, gone.b, b, strictRead(), strictTypeof(), inEval(), deleteIn(),
          String(eval('1; with ({}) {}'))].join(' ')
         """);
+    // A with object has no part in the declarations of eval code. Only real names reach it.
+    script(
+        "number eval,made",
+        """
+        var log = [];
+        var p = new Proxy({}, { has(t, k) { log.push(String(k)); return false; } });
+        function declare() { with (p) eval('var made = 4'); return typeof made; }
+        [declare(), log.join()].join(' ')
+        """);
   }
 
   // A reference resolves once, before the right side runs, even when a sloppy direct eval there

@@ -5,18 +5,17 @@ import static ie.gaus.rocksteady.internal.runtime.Values.truth;
 
 import ie.gaus.rocksteady.internal.builtins.JsProxy;
 import ie.gaus.rocksteady.internal.objects.JsObject;
-import java.util.*;
 
 /**
- * The object environment record of a with statement. An environment holds it in place of its cells,
- * so a name search asks the object through {@link #containsKey} and code that does not use with
- * pays nothing for it.
+ * The object environment record of a with statement. The environment of the statement keeps it in
+ * {@code Environment.with}, and a name search asks the object through {@link #has}. Code that does
+ * not use with does not pay for it.
  *
  * <p>Each operation asks the object again, as the spec does: a property can appear or disappear
- * between the search for a name and its use. A reference that RESOLVE made keeps the environment,
- * so an assignment writes to this object even when the property went away in between.
+ * between the search for a name and its use. A reference that RESOLVE made keeps the environment.
+ * Thus an assignment writes to this object also when the property went away in between.
  */
-final class WithScope extends AbstractMap<String, BindingCell> {
+final class WithScope {
   private final RuntimeRealm realm;
   final JsObject object;
 
@@ -26,22 +25,15 @@ final class WithScope extends AbstractMap<String, BindingCell> {
   }
 
   // HasBinding: the object has the property and its Symbol.unscopables does not hide it.
-  @Override
-  public boolean containsKey(Object key) {
+  boolean has(Object key) {
     if (!object.has(key)) return false;
     Object hidden = realm.read(object, RuntimeRealm.unscopablesKey);
     return !(hidden instanceof JsObject list && truth(realm.read(list, key)));
   }
 
-  // A cell for one lookup. Reads and writes through it ask the object again.
-  @Override
-  public BindingCell get(Object key) {
-    return containsKey(key) ? new Binding((String) key) : null;
-  }
-
-  @Override
-  public Set<Entry<String, BindingCell>> entrySet() {
-    return Set.of();
+  // A cell for one lookup, or null. Reads and writes through the cell ask the object again.
+  BindingCell binding(String name) {
+    return has(name) ? new Binding(name) : null;
   }
 
   /** GetBindingValue. */

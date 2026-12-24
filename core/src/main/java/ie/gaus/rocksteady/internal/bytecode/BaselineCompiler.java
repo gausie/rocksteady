@@ -67,7 +67,7 @@ public final class BaselineCompiler {
     var ops = code.instructions();
     return !code.async()
         && !code.generator()
-        && (code.strict() || code.strictPcs() != null && code.strictPcs().get(pc))
+        && ops.get(pc).strict()
         && returnsCall(ops, pc + 1, ops.get(pc).dest());
   }
 
