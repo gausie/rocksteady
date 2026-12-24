@@ -592,9 +592,9 @@ public final class ScriptCompiler extends Lexer {
     DynamicNames.strictReads(builder, builder.strictPcs);
     names.finished(builder);
     LocalLowering.lowerLocals(this, params);
-    // Transfer the completed instruction buffer. No builder can patch it after this point.
-    List<Instruction> body = Collections.unmodifiableList(builder.instructions);
-    markStrict(body);
+    markStrict(builder.instructions);
+    // An array-backed copy, because each step of baseline code reads its instruction from it.
+    List<Instruction> body = List.copyOf(builder.instructions);
     builder.instructions = List.of();
     return new Code(
         List.copyOf(params),

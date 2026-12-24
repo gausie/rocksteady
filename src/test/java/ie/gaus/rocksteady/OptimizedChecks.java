@@ -765,6 +765,18 @@ final class OptimizedChecks {
     script(
         "200000",
         "function count() { let n = 0; for (let i = 0; i < 100000; i++) n = n + 2; return n; } count() + ''");
+    // The back edges of this loop stay in one baseline chunk. The realm must still count them.
+    each(
+        mode -> {
+          var realm = realm(mode);
+          realm.run(
+              Engine.compile(
+                  "function spin() { let n = 0; for (let i = 0; i < 100000; i++) n += i & 3; return n; }"));
+          Object result = realm.run(Engine.compile("spin()"));
+          assertThat(realm.diagnostics().get("optimizedRuns") > 0)
+              .isEqualTo(mode != ExecutionMode.BASELINE);
+          return result;
+        });
   }
 
   // Dense array fast paths step aside for frozen, sealed and subclassed arrays, holes, getters,

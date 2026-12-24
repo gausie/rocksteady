@@ -280,6 +280,39 @@ public final class Values {
   }
 
   static Object binary(String op, Object x, Object y) {
+    // Two numbers do not need the operand tests below. For baseline code that runs much
+    // arithmetic, such as compiled C, those tests cost more than the operation.
+    if (x instanceof Double p && y instanceof Double q) {
+      double a = p, b = q;
+      switch (op) {
+        case "&":
+          return boxedNumber(RuntimeRealm.int32(a) & RuntimeRealm.int32(b));
+        case "|":
+          return boxedNumber(RuntimeRealm.int32(a) | RuntimeRealm.int32(b));
+        case "^":
+          return boxedNumber(RuntimeRealm.int32(a) ^ RuntimeRealm.int32(b));
+        case "<<":
+          return boxedNumber(RuntimeRealm.int32(a) << RuntimeRealm.int32(b));
+        case ">>":
+          return boxedNumber(RuntimeRealm.int32(a) >> RuntimeRealm.int32(b));
+        case ">>>":
+          return boxedNumber(
+              Integer.toUnsignedLong(RuntimeRealm.int32(a) >>> RuntimeRealm.int32(b)));
+        case "+":
+          return boxedNumber(a + b);
+        case "-", "*", "/", "%":
+          return boxedNumber(arithmetic(a, b, op));
+        case "<":
+          return a < b;
+        case "<=":
+          return a <= b;
+        case ">":
+          return a > b;
+        case ">=":
+          return a >= b;
+        default:
+      }
+    }
     if (op.equals("in")) {
       Object key = propertyKey(x);
       if (y instanceof GuestException)

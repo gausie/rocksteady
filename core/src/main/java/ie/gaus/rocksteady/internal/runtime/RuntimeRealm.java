@@ -4048,6 +4048,13 @@ public final class RuntimeRealm {
     if (code != null && code.enters(f.pc)) f.opt = code;
   }
 
+  // A back edge that stays in one baseline chunk. The chunk goes on unless optimized code can
+  // now enter at the loop header.
+  public boolean loop(Frame f) {
+    if (execution != ExecutionMode.BASELINE) backEdge(f);
+    return f.opt == null;
+  }
+
   // Generic optimized code at a loop header with every live register in the frame.
   public boolean loopHot(Frame f) {
     if (f.yieldSlot >= 0) return false;
@@ -4142,7 +4149,11 @@ public final class RuntimeRealm {
           f.opt = null;
           int from = f.pc;
           f.program.run(this, f);
-          if (f.pc <= from && f.child == null && execution != ExecutionMode.BASELINE) backEdge(f);
+          // A chunk that stopped for optimized code has already counted its back edge.
+          if (f.pc <= from
+              && f.child == null
+              && f.opt == null
+              && execution != ExecutionMode.BASELINE) backEdge(f);
         }
         if (f.yieldSlot >= 0) return f.regs[f.suspension().left()];
         // Optimized callers that ran callees directly may hand over a chain of suspended frames.

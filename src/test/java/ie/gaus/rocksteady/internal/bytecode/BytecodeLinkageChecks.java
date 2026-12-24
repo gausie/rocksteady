@@ -2,6 +2,7 @@ package ie.gaus.rocksteady.internal.bytecode;
 
 import ie.gaus.rocksteady.internal.compiler.Instructions.Op;
 import java.lang.invoke.MethodHandles;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 
 /** Resolve every target even if no example happens to emit its instruction. */
@@ -15,11 +16,12 @@ public final class BytecodeLinkageChecks {
       lookup.findVirtual(owner, BytecodeLinkage.operation(op), signature);
     }
     BytecodeLinkage.LINK.resolveConstantDesc(lookup);
-    var child = BytecodeLinkage.HAS_CHILD;
-    lookup.findVirtual(
-        child.owner().resolveConstantDesc(lookup),
-        child.name(),
-        child.type().resolveConstantDesc(lookup));
+    for (var child : List.of(BytecodeLinkage.HAS_CHILD, BytecodeLinkage.LOOP)) {
+      lookup.findVirtual(
+          child.owner().resolveConstantDesc(lookup),
+          child.name(),
+          child.type().resolveConstantDesc(lookup));
+    }
     for (var field : BytecodeLinkage.Optimized.class.getDeclaredFields()) {
       if (field.getType() != BytecodeLinkage.Target.class) continue;
       var target = (BytecodeLinkage.Target) field.get(null);

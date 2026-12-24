@@ -114,7 +114,7 @@ public final class BaselineCompiler {
   private static MethodHandle generate(List<Op> ops) {
     byte[] bytes =
         DiskCodeCache.load(
-            () -> "baseline/2/" + CACHES + "/" + ops,
+            () -> "baseline/3/" + CACHES + "/" + ops,
             () ->
                 ClassFile.of()
                     .build(
@@ -138,7 +138,11 @@ public final class BaselineCompiler {
     var targets = new EnumMap<Op, MethodRefEntry>(Op.class);
     List<SwitchCase> cases = new ArrayList<>(ops.size());
     for (int k = 0; k < ops.size(); k++) cases.add(SwitchCase.of(k, out.newLabel()));
-    out.iload(2).tableswitch(cases.getFirst().target(), cases);
+    Label dispatch = out.newLabel(), exit = out.newLabel();
+    // The chunk is shared by position-independent operations, so find its first pc from the
+    // entry. A jump to a pc in the chunk then continues here and not in the trampoline.
+    out.aload(1).getfield(FRAME, "pc", CD_int).iload(2).isub().istore(3);
+    out.labelBinding(dispatch).iload(2).tableswitch(0, ops.size() - 1, exit, cases);
     for (int k = 0; k < ops.size(); k++) {
       Op op = ops.get(k);
 
@@ -153,32 +157,31 @@ public final class BaselineCompiler {
         }
         out.invokevirtual(target);
       }
-      if (k + 1 == ops.size()) {
-        out.return_();
-        continue;
-      }
       switch (op) {
         // Accessors and guest calls can push a new frame. Direct
         // reads and synchronous calls can stay in this JVM method.
         case CALL, CONSTRUCT, EVAL, PROPERTY, PUT -> {
-          HAS_CHILD.emit(out.aload(1)).ifeq(cases.get(k + 1).target());
-          out.return_();
+          if (k + 1 == ops.size()) out.return_();
+          else HAS_CHILD.emit(out.aload(1)).ifeq(cases.get(k + 1).target()).return_();
         }
-        case RETURN,
-            YIELD,
-            THROW,
-            COMPLETE,
-            RESUME,
-            EXIT_LOOP,
-            NEXT,
-            JUMP,
-            OPTIONAL,
-            PRESENT,
-            TRUE,
-            FALSE ->
-            out.return_();
-        default -> {}
+        case RETURN, YIELD, THROW, COMPLETE, RESUME -> out.return_();
+        // A forward jump continues at once. A back edge to an earlier chunk goes through the
+        // trampoline, which counts it. The realm counts a back edge in this chunk, and optimized
+        // code can then take over at the loop header.
+        case NEXT, EXIT_LOOP, JUMP, OPTIONAL, PRESENT, TRUE, FALSE -> {
+          out.aload(1).getfield(FRAME, "pc", CD_int).iload(3).isub().istore(2);
+          // An iterator step calls the guest through a nested trampoline. Do not run past a
+          // frame that it pushes.
+          if (op == Op.NEXT) HAS_CHILD.emit(out.aload(1)).ifne(exit);
+          out.iload(2).iflt(exit);
+          out.iload(2).loadConstant(k).if_icmpgt(dispatch);
+          LOOP.emit(out.aload(0).aload(1)).ifne(dispatch).return_();
+        }
+        default -> {
+          if (k + 1 == ops.size()) out.return_();
+        }
       }
     }
+    out.labelBinding(exit).return_();
   }
 }
