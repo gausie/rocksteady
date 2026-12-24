@@ -63,15 +63,19 @@ public final class TierPolicy {
   public static final int MAX_HOST_ARITY = 8;
 
   // Arguments up to which a frameless call site calls a built-in itself. A caller without a frame
-  // would otherwise build one for each such call.
-  static final int SITE_HOST_ARITY = 3;
-  // A frameless call site keeps this many callees, like a polymorphic inline cache.
+  // must otherwise build one for each such call. Acorn calls a built-in with 5 arguments about
+  // 51,000 times in each iteration. The site collects the arguments in an array of this size.
+  static final int SITE_HOST_ARITY = 5;
+  // A frameless call site keeps this many callees, like a polymorphic inline cache. At one more
+  // callee it stops linking, and it finds the entry of each other callee at each call.
   static final int SITE_TARGETS = 4;
-  // Callees beyond the first it may link before it gives up on linking, so a megamorphic site
-  // stops relinking and its caller's code stays stable.
-  static final int SITE_RELINKS = 16;
-  // Calls it may see without any callee that can run frameless before it stops looking.
-  static final int SITE_MISSES = 1024;
+  // Links a frameless call site makes before it stops linking. Each link makes the JIT discard
+  // the compiled code of the callers, so the number stays low. It permits SITE_TARGETS callees
+  // and new code for some of them after a failed guard.
+  static final int SITE_LINKS = 8;
+  // Calls that can link a callee but find nothing to link, before the site stops linking. Most
+  // callees that cannot link do not get to the miss, so these calls are unusual.
+  static final int SITE_MISSES = 64;
 
   // Generated classes kept in memory, least recently used first out. Baseline chunks are keyed
   // only by their operations and are shared widely. A large program such as Typescript or PdfJS

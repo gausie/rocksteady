@@ -154,5 +154,6 @@ public final class StringBuiltins {
             };
           });
     }
+    ((Builtin) realm.stringPrototype.properties.get("charCodeAt")).shortcut = Builtin.CHAR_CODE_AT;
   }
 }

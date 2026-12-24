@@ -452,6 +452,8 @@ public final class ArrayBuiltins {
             return arrayMethod(realm, o, name, args);
           });
     }
+    ((Builtin) realm.arrayPrototype.properties.get("push")).shortcut = Builtin.PUSH;
+    ((Builtin) realm.arrayPrototype.properties.get("pop")).shortcut = Builtin.POP;
   }
 
   public static Object localeJoin(RuntimeRealm realm, JsObject source, long length, Object[] args) {

@@ -2206,6 +2206,59 @@ public final class RuntimeRealm {
     return TierSupport.number(NumericUnary.apply(operation, x));
   }
 
+  // The test in front of a built-in with a shortcut (Builtin.shortcut) at a frameless call site.
+  public static boolean shortcut(byte kind, Object fn, RuntimeRealm realm) {
+    return fn instanceof Builtin b
+        && b.shortcut == kind
+        && b.owner == realm
+        && realm.shadowPrototype == null;
+  }
+
+  // The shortcuts do what the built-in does for a common receiver, with the step and the
+  // positions of hostCall, but without an argument array and with the number unboxed. For any
+  // other receiver they call hostCall, which takes the step.
+  public double charCodeAt(Activation f, Object fn, Object receiver, double x, int pc) {
+    if (!(receiver instanceof String s)) return pass(hostCall(f, fn, receiver, (Object) x, pc));
+    f.pc = pc;
+    tick();
+    f.pc = pc + 1;
+    int i = (int) x;
+    return i >= 0 && i < s.length() ? s.charAt(i) : Double.NaN;
+  }
+
+  public double charCodeAt(Activation f, Object fn, Object receiver, Object arg, int pc) {
+    return arg instanceof Double x
+        ? charCodeAt(f, fn, receiver, (double) x, pc)
+        : pass(hostCall(f, fn, receiver, arg, pc));
+  }
+
+  public double push(Activation f, Object fn, Object receiver, Object arg, int pc) {
+    ArrayMap elements = plainArray(receiver);
+    if (elements == null || !elements.packed() || arg instanceof Spread)
+      return pass(hostCall(f, fn, receiver, arg, pc));
+    f.pc = pc;
+    tick();
+    f.pc = pc + 1;
+    elements.append(arg);
+    return elements.count();
+  }
+
+  public Object pop(Activation f, Object fn, Object receiver, int pc) {
+    ArrayMap elements = plainArray(receiver);
+    int last = elements == null || !elements.packed() ? -1 : elements.count() - 1;
+    // A guest null, an accessor or a cell needs the general path.
+    Object value = last < 0 ? null : elements.at(last);
+    if (value == null || value instanceof PropertyAccessor || value instanceof BindingCell)
+      return hostCall(f, fn, receiver, NO_ARGUMENTS, pc);
+    f.pc = pc;
+    tick();
+    f.pc = pc + 1;
+    var array = (JsObject) receiver;
+    array.remove(Values.integerString(last));
+    array.write("length", (double) last);
+    return value;
+  }
+
   // hostCall in tail position. The caller carries on to its return with the value, which waits
   // in hosted, as a built-in leaves the caller's frame in place.
   public Object tailHostCall(Activation f, Object fn, Object receiver, Object arg, int pc) {

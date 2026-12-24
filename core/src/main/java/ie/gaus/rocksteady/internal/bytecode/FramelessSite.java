@@ -1,10 +1,12 @@
 package ie.gaus.rocksteady.internal.bytecode;
 
 import ie.gaus.rocksteady.Engine;
+import ie.gaus.rocksteady.ExecutionMode;
 import ie.gaus.rocksteady.internal.runtime.Activation;
 import ie.gaus.rocksteady.internal.runtime.Construction;
 import ie.gaus.rocksteady.internal.runtime.Functions.Builtin;
 import ie.gaus.rocksteady.internal.runtime.Functions.Closure;
+import ie.gaus.rocksteady.internal.runtime.Functions.NumericUnary;
 import ie.gaus.rocksteady.internal.runtime.HandoverStats;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
 import java.lang.invoke.*;
@@ -27,6 +29,13 @@ final class FramelessSite extends MutableCallSite {
 
   private static final MethodHandle FRAMELESS,
       MISS,
+      LINKABLE,
+      BUILTIN,
+      SHORTCUT,
+      CHAR_CODE,
+      CHAR_CODE_BOXED,
+      PUSH,
+      POP,
       HOST,
       UNARY,
       UNARY_CALL,
@@ -66,6 +75,19 @@ final class FramelessSite extends MutableCallSite {
       MISS =
           lookup.findVirtual(
               FramelessSite.class, "miss", MethodType.methodType(boolean.class, Object[].class));
+      LINKABLE =
+          lookup.findStatic(
+              FramelessSite.class,
+              "linkable",
+              MethodType.methodType(boolean.class, int.class, Object.class, RuntimeRealm.class));
+      BUILTIN =
+          lookup.findStatic(
+              FramelessSite.class, "builtin", MethodType.methodType(boolean.class, Object.class));
+      SHORTCUT =
+          lookup.findStatic(
+              RuntimeRealm.class,
+              "shortcut",
+              MethodType.methodType(boolean.class, byte.class, Object.class, RuntimeRealm.class));
       HOST =
           lookup.findStatic(
               FramelessSite.class,
@@ -112,6 +134,16 @@ final class FramelessSite extends MutableCallSite {
           lookup.findStatic(
               FramelessSite.class, "unary", UNARY_CALL.type().changeParameterType(8, Object.class));
       TAIL_HOST = lookup.findStatic(FramelessSite.class, "tailHost", HOST.type());
+      CHAR_CODE =
+          lookup.findStatic(
+              FramelessSite.class,
+              "charCodeAt",
+              HOST.type().changeReturnType(double.class).changeParameterType(7, double.class));
+      CHAR_CODE_BOXED =
+          lookup.findStatic(
+              FramelessSite.class, "charCodeAt", HOST.type().changeReturnType(double.class));
+      PUSH = lookup.findStatic(FramelessSite.class, "push", CHAR_CODE_BOXED.type());
+      POP = lookup.findStatic(FramelessSite.class, "pop", HOST.type().dropParameterTypes(7, 8));
       HOSTS =
           lookup.findStatic(
               FramelessSite.class, "hosts", HOST.type().changeParameterType(7, Object[].class));
@@ -174,6 +206,67 @@ final class FramelessSite extends MutableCallSite {
     }
   }
 
+  // What a site can link besides a function with frameless code, for the test below. A site of
+  // new links only a function that new can call so, and only a plain call links a built-in.
+  private static final int CONSTRUCTS = 1, CALLS_THROUGH = 2, UNARY_BUILTIN = 4, SHORTCUTS = 8;
+
+  // True if a miss can possibly link this callee: a function with code that runs without a frame,
+  // or a built-in that the site can call itself. The test lets every other call decline at once,
+  // so that it does not pay for the miss and the site does not have to give up on it.
+  private static boolean linkable(int accepts, Object fn, RuntimeRealm realm) {
+    if (fn instanceof Closure c) {
+      CompiledBody body = c.code.methods();
+      return (body.frameless() != null || realm.execution() == ExecutionMode.EAGER && body.cold())
+          && ((accepts & CONSTRUCTS) == 0 || realm.constructs(fn));
+    }
+    return fn instanceof Builtin b
+        && ((accepts & CALLS_THROUGH) != 0
+                && (b.callsThrough == Builtin.CALL || b.callsThrough == Builtin.APPLY)
+            || (accepts & UNARY_BUILTIN) != 0 && b.body instanceof NumericUnary
+            || b.shortcut != 0 && (accepts & SHORTCUTS << b.shortcut) != 0);
+  }
+
+  private static boolean builtin(Object fn) {
+    return fn instanceof Builtin;
+  }
+
+  // The call of a built-in that the site makes itself, behind a test. Any other callee declines
+  // before the site collects the arguments.
+  private static MethodHandle builtinsOnly(MethodHandle host) {
+    return MethodHandles.guardWithTest(
+        BUILTIN,
+        host,
+        MethodHandles.dropArguments(
+            MethodHandles.constant(Object.class, RuntimeRealm.DECLINED),
+            0,
+            host.type().parameterList()));
+  }
+
+  // The shortcut of a built-in that a site with this many arguments can link, or null.
+  private static Shortcut shortcut(byte kind, int passed) {
+    return switch (kind) {
+      case Builtin.CHAR_CODE_AT -> passed == 1 ? CHAR_CODE_AT : null;
+      case Builtin.PUSH -> passed == 1 ? PUSH_ONE : null;
+      case Builtin.POP -> passed == 0 ? POP_LAST : null;
+      default -> null;
+    };
+  }
+
+  private int passed() {
+    return type().parameterCount() - FRAMELESS_PREFIX;
+  }
+
+  private int accepts() {
+    int passed = passed();
+    if (construct) return CONSTRUCTS;
+    if (tail || spread) return 0;
+    int accepts = CALLS_THROUGH;
+    if (passed == 1)
+      accepts |= UNARY_BUILTIN | SHORTCUTS << Builtin.CHAR_CODE_AT | SHORTCUTS << Builtin.PUSH;
+    if (passed == 0) accepts |= SHORTCUTS << Builtin.POP;
+    return accepts;
+  }
+
   // The entry of the code that a site with too many callees calls, if the callee is one that can
   // run without a frame now, or the site's way to decline.
   private static MethodHandle select(
@@ -230,6 +323,60 @@ final class FramelessSite extends MutableCallSite {
 
   private static final Through CALL_THROUGH = new Through(Builtin.CALL),
       APPLY = new Through(Builtin.APPLY);
+
+  // A callee of the site that is a built-in with a shortcut: the site runs it itself.
+  private record Shortcut(byte kind) {}
+
+  private static final Shortcut CHAR_CODE_AT = new Shortcut(Builtin.CHAR_CODE_AT),
+      PUSH_ONE = new Shortcut(Builtin.PUSH),
+      POP_LAST = new Shortcut(Builtin.POP);
+
+  private static double charCodeAt(
+      Object fn,
+      RuntimeRealm realm,
+      Activation caller,
+      int pc,
+      int depth,
+      int nesting,
+      Object receiver,
+      double x) {
+    return realm.charCodeAt(caller, fn, receiver, x, pc);
+  }
+
+  private static double charCodeAt(
+      Object fn,
+      RuntimeRealm realm,
+      Activation caller,
+      int pc,
+      int depth,
+      int nesting,
+      Object receiver,
+      Object arg) {
+    return realm.charCodeAt(caller, fn, receiver, arg, pc);
+  }
+
+  private static double push(
+      Object fn,
+      RuntimeRealm realm,
+      Activation caller,
+      int pc,
+      int depth,
+      int nesting,
+      Object receiver,
+      Object arg) {
+    return realm.push(caller, fn, receiver, arg, pc);
+  }
+
+  private static Object pop(
+      Object fn,
+      RuntimeRealm realm,
+      Activation caller,
+      int pc,
+      int depth,
+      int nesting,
+      Object receiver) {
+    return realm.pop(caller, fn, receiver, pc);
+  }
 
   // f.apply(self, list) as a call of f through a site that takes the arguments in an array. The
   // steps that apply takes for the list come first, and come back if f declines.
@@ -371,7 +518,9 @@ final class FramelessSite extends MutableCallSite {
   private final MethodHandle miss, decline;
   // Whether the site passes all the arguments in one array, as apply does.
   private final boolean tail, construct, spread;
-  private int relinks, misses;
+  // A closed site does not link again: its last test goes to the megamorphic target or declines.
+  private boolean closed;
+  private int links, misses;
   // The sites for the functions that call and apply call, made when first needed.
   private FramelessSite called, applied;
 
@@ -389,13 +538,14 @@ final class FramelessSite extends MutableCallSite {
     decline =
         adapt(
             construct
-                ? HOST_CONSTRUCT.asCollector(Object[].class, passed)
+                ? builtinsOnly(HOST_CONSTRUCT.asCollector(Object[].class, passed))
                 : spread
-                    ? HOSTS
+                    ? builtinsOnly(HOSTS)
                     : passed == 1
-                        ? tail ? TAIL_HOST : HOST
+                        ? builtinsOnly(tail ? TAIL_HOST : HOST)
                         : passed <= TierPolicy.SITE_HOST_ARITY
-                            ? (tail ? TAIL_HOSTS : HOSTS).asCollector(Object[].class, passed)
+                            ? builtinsOnly(
+                                (tail ? TAIL_HOSTS : HOSTS).asCollector(Object[].class, passed))
                             : MethodHandles.dropArguments(
                                 MethodHandles.constant(Object.class, RuntimeRealm.DECLINED),
                                 0,
@@ -403,10 +553,13 @@ final class FramelessSite extends MutableCallSite {
     // A callee linked by the miss runs at once, so its first call needs no frame either.
     miss =
         MethodHandles.guardWithTest(
-            MISS.bindTo(this)
-                .asCollector(Object[].class, type.parameterCount())
-                .asType(type.changeReturnType(boolean.class)),
-            dynamicInvoker(),
+            MethodHandles.insertArguments(LINKABLE, 0, accepts()),
+            MethodHandles.guardWithTest(
+                MISS.bindTo(this)
+                    .asCollector(Object[].class, type.parameterCount())
+                    .asType(type.changeReturnType(boolean.class)),
+                dynamicInvoker(),
+                decline),
             decline);
     setTarget(miss);
   }
@@ -479,11 +632,11 @@ final class FramelessSite extends MutableCallSite {
                 .appendParameterTypes(Collections.nCopies(passed, Object.class));
     MethodHandle declined =
         spread
-            ? HOSTS
+            ? builtinsOnly(HOSTS)
             : passed == 1
-                ? HOST
+                ? builtinsOnly(HOST)
                 : passed <= TierPolicy.SITE_HOST_ARITY
-                    ? HOSTS.asCollector(Object[].class, passed)
+                    ? builtinsOnly(HOSTS.asCollector(Object[].class, passed))
                     : MethodHandles.dropArguments(
                         MethodHandles.constant(Object.class, RuntimeRealm.DECLINED),
                         0,
@@ -572,17 +725,6 @@ final class FramelessSite extends MutableCallSite {
     return MethodHandles.permuteArguments(begun, call.type(), order);
   }
 
-  // True if new with this callee always takes the general path.
-  private static boolean never(Object fn, RuntimeRealm realm) {
-    if (!(fn instanceof Closure c)) return true;
-    var code = c.code;
-    return !realm.constructs(fn)
-        || code.mapsParameters()
-        || code.async()
-        || code.generator()
-        || code.methods().refused();
-  }
-
   // Generated classes are shared between realms on different threads.
   // Whether the site now has a callee it has not tried for this call. The site's arguments,
   // boxed.
@@ -606,6 +748,8 @@ final class FramelessSite extends MutableCallSite {
         && !construct
         && !spread
         && type().parameterCount() == FRAMELESS_PREFIX + 1) code = realm.unaryTarget(fn);
+    if (code == null && fn instanceof Builtin b && (accepts() & SHORTCUTS << b.shortcut) != 0)
+      code = RuntimeRealm.shortcut(b.shortcut, fn, realm) ? shortcut(b.shortcut, passed()) : null;
     // In tail position the call through a built-in leaves the caller's frame in place, which a
     // frameless callee of the site would replace.
     if (code == null && !tail && !construct && !spread)
@@ -621,74 +765,95 @@ final class FramelessSite extends MutableCallSite {
               + (code == null
                   ? HandoverStats.callee(fn, realm)
                   : callees.contains(code) ? "linked callee declined (depth)" : "link"));
-    // A callee already linked got here because the call is too deep for now. A site of new
-    // that has only seen a callee that can never construct without a frame stops at once.
-    // Otherwise each call pays for the miss, and that cost shows in cold runs.
-    if (code == null
-        ? ++misses > TierPolicy.SITE_MISSES || construct && callees.isEmpty() && never(fn, realm)
-        : !callees.contains(code) && ++relinks > TierPolicy.SITE_RELINKS) {
-      // Too many callees, or never one that can run without a frame. A plain call with too many
-      // callees finds the entry of each.
-      boolean generic = code != null && !tail && !construct;
-      setTarget(
-          generic
-              ? megamorphic()
-              : HandoverStats.ON
-                  ? MethodHandles.foldArguments(
-                      decline,
-                      MethodHandles.insertArguments(
-                          COUNT,
-                          0,
-                          "declined after giving up on "
-                              + (code == null ? "misses" : "relinks")
-                              + ", arity "
-                              + (type().parameterCount() - FRAMELESS_PREFIX)
-                              + ": "))
-                  : decline);
-      callees.clear();
-      bodies.clear();
-    } else if (code != null && !callees.contains(code)) {
-      misses = 0;
-      // Code that its body no longer runs only costs a test, so it goes first.
-      for (int k = callees.size() - 1; k >= 0; k--)
-        if (bodies.get(k) != null && bodies.get(k).frameless() != callees.get(k)) {
-          callees.remove(k);
-          bodies.remove(k);
-        }
-      if (callees.size() == TierPolicy.SITE_TARGETS) {
-        callees.removeFirst();
-        bodies.removeFirst();
-      }
-      callees.add(code);
-      bodies.add(
-          code instanceof OptimizedCode && fn instanceof Closure c ? c.code.methods() : null);
-      MethodHandle target = miss;
-      for (var callee : callees)
-        target =
-            switch (callee) {
-              case OptimizedCode optimized when construct ->
-                  MethodHandles.guardWithTest(
-                      CONSTRUCTIBLE.bindTo(optimized), construction(call(optimized)), target);
-              case OptimizedCode optimized ->
-                  MethodHandles.guardWithTest(FRAMELESS.bindTo(optimized), call(optimized), target);
-              case Through kind ->
-                  MethodHandles.guardWithTest(
-                      MethodHandles.insertArguments(THROUGH, 0, kind.kind()),
-                      through(kind),
-                      target);
-              default ->
-                  MethodHandles.guardWithTest(
-                      UNARY.bindTo(callee),
-                      adapt(
-                          (type().parameterType(FRAMELESS_PREFIX) == double.class
-                                  ? UNARY_CALL
-                                  : UNARY_BOXED)
-                              .bindTo(callee)),
-                      target);
-            };
-      setTarget(target);
-      return true;
+    // A call can get here after another thread closed the site.
+    if (closed) return compiled;
+    if (code == null) {
+      // Only an unusual callee passes the test in front of the miss and still has nothing to
+      // link, for example a function of a different realm. Each such call pays for the miss.
+      if (++misses > TierPolicy.SITE_MISSES) close(false);
+      return compiled;
     }
-    return compiled;
+    // A callee already linked got here because the call is too deep for now.
+    if (callees.contains(code)) return compiled;
+    misses = 0;
+    // Code that its body no longer runs only costs a test, so it goes first.
+    for (int k = callees.size() - 1; k >= 0; k--)
+      if (bodies.get(k) != null && bodies.get(k).frameless() != callees.get(k)) {
+        callees.remove(k);
+        bodies.remove(k);
+      }
+    // Each new target makes the JIT discard the compiled code of each caller that holds the
+    // site, and the JIT can need 1 s to compile a large caller again. Thus the site stops
+    // linking at the callee after SITE_TARGETS, or after SITE_LINKS links, and keeps its callees.
+    if (callees.size() == TierPolicy.SITE_TARGETS || ++links > TierPolicy.SITE_LINKS) {
+      close(true);
+      return !tail && !construct || compiled;
+    }
+    callees.add(code);
+    bodies.add(code instanceof OptimizedCode && fn instanceof Closure c ? c.code.methods() : null);
+    setTarget(chain(miss));
+    return true;
+  }
+
+  // The linked callees, each with its test, in front of the given target.
+  private MethodHandle chain(MethodHandle target) {
+    for (var callee : callees)
+      target =
+          switch (callee) {
+            case OptimizedCode optimized when construct ->
+                MethodHandles.guardWithTest(
+                    CONSTRUCTIBLE.bindTo(optimized), construction(call(optimized)), target);
+            case OptimizedCode optimized ->
+                MethodHandles.guardWithTest(FRAMELESS.bindTo(optimized), call(optimized), target);
+            case Through kind ->
+                MethodHandles.guardWithTest(
+                    MethodHandles.insertArguments(THROUGH, 0, kind.kind()), through(kind), target);
+            case Shortcut shortcut ->
+                MethodHandles.guardWithTest(
+                    MethodHandles.insertArguments(SHORTCUT, 0, shortcut.kind()),
+                    adapt(
+                        switch (shortcut.kind()) {
+                          case Builtin.CHAR_CODE_AT ->
+                              type().parameterType(FRAMELESS_PREFIX) == double.class
+                                  ? CHAR_CODE
+                                  : CHAR_CODE_BOXED;
+                          case Builtin.PUSH -> PUSH;
+                          default -> POP;
+                        }),
+                    target);
+            default ->
+                MethodHandles.guardWithTest(
+                    UNARY.bindTo(callee),
+                    adapt(
+                        (type().parameterType(FRAMELESS_PREFIX) == double.class
+                                ? UNARY_CALL
+                                : UNARY_BOXED)
+                            .bindTo(callee)),
+                    target);
+          };
+    return target;
+  }
+
+  // Stops linking. A plain call with a callee that is not linked finds the entry of that callee
+  // at each call. Other calls of such a callee decline.
+  private void close(boolean found) {
+    closed = true;
+    boolean generic = found && !tail && !construct;
+    setTarget(
+        chain(
+            generic
+                ? megamorphic()
+                : HandoverStats.ON
+                    ? MethodHandles.foldArguments(
+                        decline,
+                        MethodHandles.insertArguments(
+                            COUNT,
+                            0,
+                            "declined after giving up on "
+                                + (found ? "links" : "misses")
+                                + ", arity "
+                                + (type().parameterCount() - FRAMELESS_PREFIX)
+                                + ": "))
+                    : decline));
   }
 }

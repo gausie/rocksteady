@@ -79,6 +79,10 @@ public final class Functions {
     // Function.prototype.call and apply and Reflect.apply, which guest code calls through.
     public static final byte CALL = 1, APPLY = 2, REFLECT_APPLY = 3;
     public byte callsThrough;
+    // String.prototype.charCodeAt, Array.prototype.push and pop, which a frameless call site can
+    // run itself without an argument array. The value is the same in each realm.
+    public static final byte CHAR_CODE_AT = 1, PUSH = 2, POP = 3;
+    public byte shortcut;
 
     public Builtin(RuntimeRealm realm, String name, int length, NativeBody body) {
       super(

@@ -2324,6 +2324,113 @@ final class OptimizedChecks {
         });
   }
 
+  // A call site keeps its linked callees when it also calls a built-in that it cannot link, and a
+  // site with more callees than it links still calls each of them without a frame.
+  @Test
+  void siteCalleesStayFrameless() {
+    String source =
+        """
+        function add(a, b) { return a + b; }
+        var mixed = [Math.max, add];
+        var many = [0, 1, 2, 3, 4, 5].map(k => new Function('a', 'b', 'return a * b + ' + k));
+        function mix(n) {
+          var s = 0;
+          for (var i = 0; i < n; i++) s = (s + mixed[i % 2](i, 1)) % 1000;
+          return s;
+        }
+        function poly(n) {
+          var s = 0;
+          for (var i = 0; i < n; i++) s = (s + many[i % 6](i, 1)) % 1000;
+          return s;
+        }
+        for (var k = 0; k < 40; k++) { mix(100); poly(100); }
+        """;
+    each(
+        mode -> {
+          var realm = realm(mode);
+          realm.run(Engine.compile(source));
+          long framed = Checks.framed(realm);
+          Object result = realm.run(Engine.compile("[mix(3000), poly(3000)].join()"));
+          assertThat(result).isEqualTo("1,0");
+          assertThat(Checks.framed(realm) - framed < 100).isEqualTo(mode != ExecutionMode.BASELINE);
+          return result;
+        });
+  }
+
+  // A call site runs charCodeAt, push and pop itself for a string or a plain array, and calls
+  // the built-in for all other receivers. It also calls a built-in with up to 5 arguments without
+  // a frame. Steps and frames stay the same.
+  @Test
+  void builtinShortcuts() {
+    String source =
+        """
+        function codes(s) {
+          var t = 0;
+          for (var i = -1; i <= s.length; i++) { var c = s.charCodeAt(i); t = (t * 31 + (c !== c ? 7 : c)) | 0; }
+          return t;
+        }
+        function code(s, k) { return s.charCodeAt(k); }
+        function fill(n) {
+          var a = [], s = 0, x;
+          for (var i = 0; i < n; i++) a.push(i % 3 ? i : 'z');
+          while ((x = a.pop()) !== undefined) s += x === 'z' ? 100 : x;
+          return s + a.length;
+        }
+        function wide(n) { var a = []; for (var i = 0; i < n; i++) a.push(i, 1, 2, 3, 4); return a.length; }
+        function pushOne(a, v) { return a.push(v); }
+        function popOne(a) { return a.pop(); }
+        function work() { for (let i = 0; ; i++) mark(i, codes('abc') + fill(i % 7) + wide(2)); }
+        for (var k = 0; k < 200; k++) { codes('h\\u00e9llo'); code('ab', 1); fill(20); wide(10); pushOne([], k); popOne([k]); }
+        """;
+    String probes =
+        """
+        var acc = [1, 2];
+        Object.defineProperty(acc, 1, { get() { return 'g'; }, configurable: true });
+        var frozen = Object.freeze([1]), held = [1, 2, 3];
+        var other = { charCodeAt: String.prototype.charCodeAt, toString() { return 'xyz'; } };
+        var out = [codes('h\\u00e9llo'), fill(20), wide(10), codes(new String('ab')),
+          code('abc', '1'), code('abc', 1.7), code('abc', -0.5), code('abc', NaN), code('abc', 3),
+          code(other, 2), pushOne(held, 4), held.join(), popOne(held), popOne(held), held.length,
+          popOne(acc), acc.length, popOne([1, null]), popOne([1, , 3]), popOne([]), popOne([1, ,]),
+          pushOne({ length: 1, push: Array.prototype.push }, 7)];
+        try { pushOne(frozen, 2); } catch (e) { out.push(e.name, frozen.length); }
+        try { popOne(frozen); } catch (e) { out.push(e.name, frozen.length); }
+        out.map(String).join('|');
+        """;
+    each(
+        mode -> {
+          var realm = realm(mode);
+          realm.function("mark", (context, args) -> null);
+          realm.run(Engine.compile(source));
+          Object result = realm.run(Engine.compile(probes));
+          assertThat(result)
+              .isEqualTo(
+                  "818527936|827|50|304799|98|98|97|97|NaN|122|4|1,2,3,4|4|3|2|g|1|null|3|undefined"
+                      + "|undefined|2|TypeError|1|TypeError|1");
+          return result;
+        });
+    for (int budget = 1_000_000; budget < 1_000_040; budget++) {
+      int limit = budget;
+      each(
+          mode -> {
+            var marks = new ArrayList<Object>();
+            var builder = Realm.builder().budget(limit, 5).execution(mode);
+            if (limit % 2 == 0) builder.captureStack();
+            var realm = builder.build();
+            realm.function("mark", (context, args) -> marks.add(args.get(0) + ":" + args.get(1)));
+            realm.run(Engine.compile(source, "shortcuts.js"));
+            assertThatThrownBy(() -> realm.run(Engine.compile("work()")))
+                .isInstanceOfSatisfying(
+                    JsException.class,
+                    e -> {
+                      assertThat(e.kind().jsName()).isEqualTo("Cancelled");
+                      marks.add(e.frames());
+                    });
+            return marks;
+          });
+    }
+  }
+
   // Optimized code calls numeric functions through the frameless call site, with numbers unboxed,
   // as invoke would call them: same step, same position, same fallbacks.
   @Test
