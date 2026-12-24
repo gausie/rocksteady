@@ -46,6 +46,8 @@ public final class ScriptCompiler extends Lexer {
       Set.of(
           "&&=", "||=", "??=", "+=", "-=", "**=", "*=", "/=", "%=", "<<=", ">>=", ">>>=", "|=",
           "&=", "^=");
+  // Tokens that cannot follow a statement on the same line without a semicolon between them.
+  private static final Set<String> CONTINUATIONS = Set.of("++", "--", "*", "|", "&&", ">>", "=>");
   private static final Set<String> RESERVED =
       Set.of(
           ("break case catch class const continue debugger default delete do else enum export"
@@ -85,7 +87,7 @@ public final class ScriptCompiler extends Lexer {
 
   boolean take(String s) {
     if (!token.equals(s)) return false;
-    if (end - pos != s.length() && RESERVED.contains(s) && !source.startsWith(s, pos))
+    if (end - pos != s.length() && keyword(s) && !source.startsWith(s, pos))
       throw early("Escaped keyword");
     advance();
     return true;
@@ -125,6 +127,7 @@ public final class ScriptCompiler extends Lexer {
   }
 
   private boolean reserved(String id) {
+    if (id.length() < 2) return false;
     return switch (id) {
       case "yield" -> strict() || builder.generator || builder.yieldRestricted;
       case "await" -> builder.async || builder.awaitRestricted || dependencies != null;
@@ -137,8 +140,22 @@ public final class ScriptCompiler extends Lexer {
           "protected",
           "public" ->
           strict();
-      default -> RESERVED.contains(id);
+      default -> keyword(id);
     };
+  }
+
+  // Each reserved word has 2 to 10 lowercase ASCII letters, so most names need no set lookup.
+  private static boolean keyword(String id) {
+    int length = id.length();
+    if (length < 2 || length > 10) return false;
+    char first = id.charAt(0);
+    return first >= 'a' && first <= 'y' && RESERVED.contains(id);
+  }
+
+  // Each compound assignment operator has two or more characters and ends with =.
+  private static boolean compoundOperator(String token) {
+    int length = token.length();
+    return length >= 2 && token.charAt(length - 1) == '=' && COMPOUND.contains(token);
   }
 
   String name() {
@@ -1109,22 +1126,57 @@ public final class ScriptCompiler extends Lexer {
     depth--;
   }
 
+  // In a lookahead, the groups that a scan passed. Each lookahead at an outer bracket scans the
+  // inner groups, so without these the parse time grows with the square of the nesting. The
+  // tokens depend only on the offset, so a lookahead can skip a group that it knows.
+  private GroupEnds groups;
+  // The deepest nesting since the start of the group scan in progress.
+  private int peak;
+
   void bindingGroup() {
     enter();
+    int start = pos, outerPeak = peak;
+    if (probing > 0 && groups != null) {
+      long known = groups.get(start);
+      if (known >= 0 && depth + GroupEnds.nesting(known) <= NESTING) {
+        peak = Math.max(outerPeak, depth + GroupEnds.nesting(known));
+        end = GroupEnds.end(known);
+        advance();
+        depth--;
+        return;
+      }
+    }
+    peak = depth;
+    // A lookahead reads only the brackets in a group, not the spelling of its names.
+    if (probing > 0) skipNames++;
     String close =
         switch (advance()) {
           case "[" -> "]";
           case "{" -> "}";
           default -> ")";
         };
-    while (!take(close)) {
-      switch (token) {
-        case "", ")", "]", "}" -> throw syntax("Missing " + close);
-        case "`" -> skipTemplate();
-        case "(", "[", "{" -> bindingGroup();
+    while (!token.equals(close)) {
+      String t = token;
+      // Each token that has a case below has one character or none.
+      if (t.length() > 1) {
+        advance();
+        continue;
+      }
+      switch (t.isEmpty() ? 0 : t.charAt(0)) {
+        case 0, ')', ']', '}' -> throw syntax("Missing " + close);
+        case '`' -> skipTemplate();
+        case '(', '[', '{' -> bindingGroup();
         default -> advance();
       }
     }
+    // The token after the group is a real token, because the caller reads it.
+    if (probing > 0) skipNames--;
+    advance();
+    if (probing > 0) {
+      if (groups == null) groups = new GroupEnds(source.length());
+      groups.put(start, lastEnd, peak - depth);
+    }
+    peak = Math.max(outerPeak, peak);
     depth--;
   }
 
@@ -1589,8 +1641,13 @@ public final class ScriptCompiler extends Lexer {
       throw early("Restricted function name");
   }
 
+  // Nested productions that the parser accepts. Each one recurses on the JVM stack, so a deeper
+  // source gives a SyntaxError and not a StackOverflowError.
+  private static final int NESTING = 200;
+
   void enter() {
-    if (++depth > 200) throw syntax("Nesting limit");
+    if (++depth > NESTING) throw syntax("Nesting limit");
+    if (depth > peak) peak = depth;
   }
 
   private boolean legacyDeclaration() {
@@ -1876,7 +1933,7 @@ public final class ScriptCompiler extends Lexer {
     if (take(";")) return;
     if (take("{")) {
       block(false);
-      if (token.equals("=") || COMPOUND.contains(token))
+      if (token.equals("=") || compoundOperator(token))
         throw early("Assignment after statement block");
       return;
     }
@@ -2037,7 +2094,7 @@ public final class ScriptCompiler extends Lexer {
           otherwise = mark();
         }
         if (fallthrough >= 0) patch(fallthrough, mark());
-        while (!Set.of("case", "default", "}").contains(token)) {
+        while (!token.equals("case") && !token.equals("default") && !token.equals("}")) {
           // A plain break straight in a clause is a jump. A labelled one, or anything malformed,
           // takes the general path.
           if (token.equals("break")
@@ -2194,7 +2251,8 @@ public final class ScriptCompiler extends Lexer {
           declarationPattern("var");
           continue;
         }
-        if (Set.of("=", "--", "++").contains(token)) throw early("Invalid variable binding");
+        if (token.equals("=") || token.equals("--") || token.equals("++"))
+          throw early("Invalid variable binding");
         String id = name();
         TypeScriptSyntax.annotation(this);
         if (strict() && (id.equals("eval") || id.equals("arguments")))
@@ -2249,9 +2307,7 @@ public final class ScriptCompiler extends Lexer {
             || token.startsWith("\"")
             || Character.isDigit(token.charAt(0)))) throw early("Missing statement separator");
     if (!take(";") && !lineBefore && !token.equals("}") && !token.isEmpty()) {
-      if (identifier(token)
-          || COMPOUND.contains(token)
-          || Set.of("++", "--", "*", "|", "&&", ">>", "=>").contains(token))
+      if (identifier(token) || compoundOperator(token) || CONTINUATIONS.contains(token))
         throw early("Invalid statement continuation");
       throw syntax("Expected ;");
     }
@@ -2349,8 +2405,7 @@ public final class ScriptCompiler extends Lexer {
     enter();
     if (min == 1 && TypeScriptSyntax.arrowAhead(this)) {
       int fn = arrow();
-      if (token.equals("=") || COMPOUND.contains(token))
-        throw early("Assignment to arrow function");
+      if (token.equals("=") || compoundOperator(token)) throw early("Assignment to arrow function");
       depth--;
       return fn;
     }
@@ -2471,7 +2526,7 @@ public final class ScriptCompiler extends Lexer {
       patch(jump, mark());
       r = dest;
     }
-    if (min == 1 && (token.equals("=") || COMPOUND.contains(token))) {
+    if (min == 1 && (token.equals("=") || compoundOperator(token))) {
       var ref = builder.instructions.getLast();
       boolean call = callTarget(r) && !Set.of("&&=", "||=", "??=").contains(token);
       if (!call && (ref.dest() != r || ref.op() != Op.GET && ref.op() != Op.PROPERTY))
@@ -2713,6 +2768,10 @@ public final class ScriptCompiler extends Lexer {
     return value;
   }
 
+  // The register and the first instruction of the last object literal.
+  private int lastObject = -1, lastObjectStart;
+  private InstructionBuilder lastObjectBuilder;
+
   private int arrayLiteral() {
     int start = mark();
     int r = emit(Op.ARRAY, builder.alloc(), 0, 0, null);
@@ -2727,15 +2786,25 @@ public final class ScriptCompiler extends Lexer {
       boolean spread = take("...");
       dynamic |= spread;
       int item = expression(1);
+      // An object that is an element goes into the array, so the optimizer cannot keep it in
+      // locals. Thus it can fold in a function too.
+      if (SPECIALIZE
+          && !spread
+          && item == lastObject
+          && builder == lastObjectBuilder
+          && lastObjectStart < mark()
+          && builder.instructions.get(lastObjectStart).op() == Op.OBJECT
+          && builder.instructions.get(lastObjectStart).dest() == item)
+        builder.literal(lastObjectStart, item);
       if (dynamic) emit(Op.APPEND, 0, r, item, spread ? 1 : 0);
-      else emit(Op.DEFINE, 0, r, item, Integer.toString(length++));
+      else emit(Op.DEFINE, 0, r, item, (double) length++);
       if (!take(",")) {
         need("]");
         break;
       }
     }
     patch(start, length);
-    if (SPECIALIZE && builder == root && !dynamic) builder.arrayLiteral(start, r, length);
+    if (SPECIALIZE && !dynamic) builder.arrayLiteral(start, r, length);
     return r;
   }
 
@@ -2808,7 +2877,11 @@ public final class ScriptCompiler extends Lexer {
         break;
       }
     }
+    // In a function, the optimizer can keep an object in locals only if it sees each definition.
     if (SPECIALIZE && builder == root) builder.literal(start, r);
+    lastObject = r;
+    lastObjectStart = start;
+    lastObjectBuilder = builder;
     return r;
   }
 
@@ -2836,6 +2909,7 @@ public final class ScriptCompiler extends Lexer {
   }
 
   private int primary(int min) {
+    if (plainName(token)) return reference(min, false);
     if (token.equals(".")) throw early("Member access requires a base expression");
     if (token.equals("++") || token.equals("--")) {
       String op = advance();
@@ -3046,26 +3120,57 @@ public final class ScriptCompiler extends Lexer {
         && (Character.isDigit(token.charAt(0))
             || token.startsWith(".") && token.length() > 1 && Character.isDigit(token.charAt(1)))) {
       r = numberValue();
-    } else {
-      if (switch (token) {
-        case ";", ",", ")", "]", "}", "=", "=>", "...", "?", "??", "*", ">", "&", ":" -> true;
-        default -> false;
-      }) throw early("Missing operand before " + token);
-      int site = pos;
-      String id = name();
-      // The right side of an assignment belongs to the enclosing expression, which can be a for
-      // initializer that does not allow in.
-      if (!construct && min == 1 && take("=")) {
-        builder.noIn = primaryNoIn;
-        return assignment(id, site, true);
-      }
-      r = emitAt(site, Op.GET, builder.alloc(), 0, 0, id);
-      if (!construct && min == 1 && COMPOUND.contains(token)) {
-        builder.noIn = primaryNoIn;
-        return compound(r, -1, id, true);
-      }
-    }
+    } else return reference(min, construct);
     return postfix(r, min, receiver, parent, construct);
+  }
+
+  // The words that primary tests before it reads a name. Each has 3 to 8 lowercase letters.
+  private static final Set<String> PRIMARY_WORDS =
+      Set.of(
+          "delete",
+          "new",
+          "true",
+          "false",
+          "null",
+          "import",
+          "super",
+          "this",
+          "class",
+          "await",
+          "function",
+          "async",
+          "typeof",
+          "void");
+
+  // A name that none of the tests in primary before the last one applies to. Most operands are
+  // such names, so primary goes to reference at once for them.
+  private static boolean plainName(String token) {
+    int length = token.length();
+    if (length == 0 || !asciiStart(token.charAt(0))) return false;
+    char first = token.charAt(0);
+    return length < 3 || length > 8 || first < 'a' || first > 'v' || !PRIMARY_WORDS.contains(token);
+  }
+
+  // An operand that is a name, and the assignment or postfix operators after it.
+  private int reference(int min, boolean construct) {
+    if (switch (token) {
+      case ";", ",", ")", "]", "}", "=", "=>", "...", "?", "??", "*", ">", "&", ":" -> true;
+      default -> false;
+    }) throw early("Missing operand before " + token);
+    int site = pos;
+    String id = name();
+    // The right side of an assignment belongs to the enclosing expression, which can be a for
+    // initializer that does not allow in.
+    if (!construct && min == 1 && take("=")) {
+      builder.noIn = primaryNoIn;
+      return assignment(id, site, true);
+    }
+    int r = emitAt(site, Op.GET, builder.alloc(), 0, 0, id);
+    if (!construct && min == 1 && compoundOperator(token)) {
+      builder.noIn = primaryNoIn;
+      return compound(r, -1, id, true);
+    }
+    return postfix(r, min, -1, false, construct);
   }
 
   private int postfix(int r, int min, int receiver, boolean parent, boolean construct) {
@@ -3113,7 +3218,7 @@ public final class ScriptCompiler extends Lexer {
           }
         }
         if (parent) r = emit(Op.SUPER, builder.alloc(), 0, 0, true);
-        if (guards != null && (token.equals("=") || COMPOUND.contains(token)))
+        if (guards != null && (token.equals("=") || compoundOperator(token)))
           throw early("Invalid optional assignment");
         if (!construct && min == 1 && take("=")) {
           int receiverSlot = parent ? receiver + 1 : 0;
@@ -3124,7 +3229,7 @@ public final class ScriptCompiler extends Lexer {
         if (!parent) receiver = r;
         r = emitAt(site, Op.PROPERTY, builder.alloc(), r, parent ? receiver + 1 : 0, key);
         parent = false;
-        if (!construct && min == 1 && COMPOUND.contains(token))
+        if (!construct && min == 1 && compoundOperator(token))
           return compound(r, receiver, key, false);
       } else if (!construct && !lineBefore && (token.equals("++") || token.equals("--"))) {
         if (guards != null) throw early("Invalid optional update");

@@ -52,7 +52,7 @@ class InstructionBuilder {
           || property.op() != Op.DEFINE
           || property.left() != array
           || property.right() != value.dest()
-          || !(property.data() instanceof String)) return;
+          || !(property.data() instanceof Double)) return;
       values[j] = value.data();
     }
     replaceLiteral(start, array, Op.ARRAY, new Elements(values));

@@ -96,6 +96,32 @@ public final class LexerChecks {
     sloppyError("07e1", "Invalid leading zero at offset 0");
   }
 
+  // A lookahead skips a bracket group that an earlier lookahead scanned. The result must be the
+  // same as a new scan, also at the nesting limit and when the scan fails.
+  @Test
+  void lookaheadGroups() {
+    sloppy("((a, b) => a + b)(1, 2)");
+    sloppy("(((x) => x)(((y) => y)(5)))");
+    sloppy("var a, b; [[a, b] = [1, 2]]; a + b");
+    sloppy("({x: [{y} = {y: 4}][0].y})");
+    sloppy("((a = `${(1)}`) => a)()");
+    sloppy("(/[)]/.test(')'))");
+    sloppy("({ 'a': [x, {y: z}] } = obj)");
+    sloppy("([a] = [(b) => b]) => a");
+    sloppy("f((a) => (b) => (c) => a + b + c)");
+    sloppyError("(function(){}) => 1", "Reserved identifier function at offset 1");
+    sloppyError("(a)\n=> 1", "Missing operand before => at offset 4");
+    sloppyError("'use strict'; ((a, 010) => 1)", "Expected identifier at offset 19");
+    sloppyError("({a: function(){}} = 1)", "Invalid assignment reference at offset 17");
+    sloppyError("[({a})] = [1]", "Invalid assignment reference at offset 6");
+    sloppy("x = " + "(".repeat(190) + "(a) => a" + ")".repeat(190));
+    sloppyError(
+        "x = " + "(".repeat(199) + "(a) => a" + ")".repeat(199), "Nesting limit at offset 202");
+    sloppy("f(" + "{a:".repeat(190) + "1" + "}".repeat(190) + ")");
+    sloppyError(
+        "f(" + "{a:".repeat(199) + "1" + "}".repeat(199) + ")", "Nesting limit at offset 596");
+  }
+
   private static void sloppy(String source) {
     new ScriptCompiler(source, false, true).compile();
   }

@@ -18,6 +18,11 @@ final class LocalLowering {
   // any register local of the same name there.
   private static final Local CAUGHT = new Local(-1, null);
 
+  // The operations that name a binding which a register local can replace. The data of other
+  // operations is a property key or another constant.
+  private static final Set<Op> NAMED =
+      EnumSet.of(Op.RESOLVE, Op.GET, Op.TYPE_NAME, Op.GET_RESOLVED, Op.INIT, Op.SET);
+
   private static final class Scope {
     final Scope outer;
     final Map<String, Local> locals = new HashMap<>();
@@ -110,12 +115,13 @@ final class LocalLowering {
     // Where each catch block with a named parameter starts and ends.
     Map<Integer, String> catchStarts = new HashMap<>();
     Map<Integer, Integer> catchEnds = new HashMap<>();
-    for (var ins : code)
-      if (ins.op() == Op.TRY && ins.data() instanceof Handler h && h.name() != null) {
-        catchStarts.put(h.catcher(), h.name());
-        int end = h.cleanup() >= 0 ? h.cleanup() : h.end();
-        catchEnds.merge(end, 1, Integer::sum);
-      }
+    if (hasTry)
+      for (var ins : code)
+        if (ins.op() == Op.TRY && ins.data() instanceof Handler h && h.name() != null) {
+          catchStarts.put(h.catcher(), h.name());
+          int end = h.cleanup() >= 0 ? h.cleanup() : h.end();
+          catchEnds.merge(end, 1, Integer::sum);
+        }
     Scope scope = new Scope(null);
     int base = builder.registers;
     for (String param : params) scope.locals.put(param, new Local(builder.alloc(), null));
@@ -133,10 +139,12 @@ final class LocalLowering {
         0, new Instruction(Op.LOCALS, fromVar, base, toVar, bindings, code.getFirst().offset()));
     for (int i = 1; i < code.size(); i++) {
       var ins = code.get(i);
-      for (int k = catchEnds.getOrDefault(i, 0); k > 0; k--) scope = scope.outer;
-      if (catchStarts.containsKey(i)) {
-        scope = new Scope(scope);
-        scope.locals.put(catchStarts.get(i), CAUGHT);
+      if (!catchStarts.isEmpty()) {
+        for (int k = catchEnds.getOrDefault(i, 0); k > 0; k--) scope = scope.outer;
+        if (catchStarts.containsKey(i)) {
+          scope = new Scope(scope);
+          scope.locals.put(catchStarts.get(i), CAUGHT);
+        }
       }
       if (nested && ins.op() == Op.ENTER) {
         var block = (Map<String, Binding>) ins.data();
@@ -156,7 +164,7 @@ final class LocalLowering {
         code.set(i, new Instruction(Op.LOCALS, 0, 0, 0, null, ins.offset()));
         continue;
       }
-      if (!(ins.data() instanceof String id)) continue;
+      if (!(ins.data() instanceof String id) || !NAMED.contains(ins.op())) continue;
       Local local = scope.find(id);
       if (local == null) continue;
       int slot = local.slot();

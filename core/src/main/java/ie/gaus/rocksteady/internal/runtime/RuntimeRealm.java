@@ -3438,7 +3438,18 @@ public final class RuntimeRealm {
   }
 
   private void define(Instruction i, Object target, Object computed, Object value) {
-    Object key = i.data() instanceof Integer ? propertyKey(computed) : i.data();
+    Object data = i.data();
+    if (data instanceof Double index) {
+      // An element of an array literal. The array is new and has no holes before this index
+      // unless the literal has an elision, so the element usually goes at the end of the dense
+      // part.
+      var array = (JsObject) target;
+      if (array.properties instanceof ArrayMap elements
+          && elements.appendAt(index.longValue(), value)) return;
+      array.write(Values.integerString(index.longValue()), value);
+      return;
+    }
+    Object key = data instanceof Integer ? propertyKey(computed) : data;
     ((JsObject) target).write(key, value);
   }
 

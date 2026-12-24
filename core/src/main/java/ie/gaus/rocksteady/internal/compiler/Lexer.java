@@ -22,6 +22,9 @@ abstract class Lexer {
   }
 
   private Matcher numeric;
+  // Slots for the spellings of names that the lexer reuses. A power of two. Large enough that the
+  // common names of a program seldom replace each other.
+  private static final int NAMES = 256;
   private final String[] names;
   final String source;
   int end, pos, depth;
@@ -29,7 +32,7 @@ abstract class Lexer {
 
   Lexer(String source) {
     this.source = source;
-    names = source.length() >= 1024 ? new String[64] : null;
+    names = source.length() >= 1024 ? new String[NAMES] : null;
   }
 
   GuestException syntax(String message) {
@@ -53,7 +56,11 @@ abstract class Lexer {
   // The current token is a legacy octal or non-octal decimal number, or a string with a legacy
   // octal or \8 \9 escape. Strict code rejects it when it is consumed.
   boolean legacyNumber, legacyEscape;
-  private int probing;
+  int probing;
+  // While above zero, the lexer gives this placeholder for an ASCII name, and does not copy the
+  // spelling. A lookahead that only counts brackets sets it.
+  int skipNames;
+  static final String SKIPPED = "name";
 
   static boolean terminator(char c) {
     return c == '\r' || c == '\n' || c == 0x2028 || c == 0x2029;
@@ -264,12 +271,25 @@ abstract class Lexer {
     return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '_' || c == '$';
   }
 
+  // The class of each ASCII character, so that the lexer tests a character only once.
+  private static final byte NAME = 1, DIGIT = 2, SPACE = 4;
+  private static final byte[] ASCII = new byte[128];
+
+  static {
+    for (char c = 0; c < 128; c++) {
+      if (asciiStart(c)) ASCII[c] = NAME;
+      else if (digit(c)) ASCII[c] = DIGIT;
+      else if (c == ' ' || c == '\n' || c == '\r' || c == '\t' || c == 11 || c == '\f')
+        ASCII[c] = SPACE;
+    }
+  }
+
   // Reuse common identifiers locally. A collision just replaces a spelling.
   private String asciiName() {
     end++;
     while (end < source.length()) {
       char c = source.charAt(end);
-      if (!asciiStart(c) && !digit(c)) {
+      if (c > 127 || (ASCII[c] & (NAME | DIGIT)) == 0) {
         if (c == '\\' || c > 127 && idPart(source.codePointAt(end))) {
           end = pos;
           return scanId();
@@ -278,9 +298,10 @@ abstract class Lexer {
       }
       end++;
     }
+    if (skipNames > 0) return SKIPPED;
     int length = end - pos;
     if (names == null || length > 64) return source.substring(pos, end);
-    int slot = (source.charAt(pos) * 31 + length) & (names.length - 1);
+    int slot = ((source.charAt(pos) * 31 + source.charAt(end - 1)) * 31 + length) & (NAMES - 1);
     String prior = names[slot];
     if (prior != null && prior.length() == length && source.startsWith(prior, pos)) return prior;
     return names[slot] = source.substring(pos, end);
@@ -394,9 +415,17 @@ abstract class Lexer {
         return old;
       }
       char c = source.charAt(end);
-      if (asciiStart(c)) {
-        token = asciiName();
-        return old;
+      if (c < 128) {
+        byte kind = ASCII[c];
+        if (kind == SPACE) {
+          lineBefore |= c == '\n' || c == '\r';
+          end++;
+          continue;
+        }
+        if (kind == NAME) {
+          token = asciiName();
+          return old;
+        }
       }
       if (digit(c) || c == '.' && pos + 1 < source.length() && digit(source.charAt(pos + 1))) {
         token = numberLiteral();
@@ -457,7 +486,7 @@ abstract class Lexer {
   // Type-only syntax consumes original tokens and never emits instructions.
   // Speculation must restore positions, decoded strings and line breaks.
   boolean probe(java.util.function.BooleanSupplier test) {
-    int start = pos, stop = end, nesting = depth, priorEnd = lastEnd;
+    int start = pos, stop = end, nesting = depth, priorEnd = lastEnd, skipping = skipNames;
     String t = token, value = decoded;
     boolean line = lineBefore, number = legacyNumber, escape = legacyEscape;
     probing++;
@@ -476,6 +505,7 @@ abstract class Lexer {
       decoded = value;
       lineBefore = line;
       depth = nesting;
+      skipNames = skipping;
     }
   }
 }

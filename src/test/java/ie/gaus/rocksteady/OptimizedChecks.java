@@ -331,6 +331,52 @@ final class OptimizedChecks {
     }
   }
 
+  // A function makes a new array and new objects at each evaluation of a constant literal, and a
+  // literal charges the same steps in each mode.
+  @Test
+  void literalsInFunctions() {
+    String source =
+        """
+        function leaf(k) {
+          return { array: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], pair: [{a: k}, {a: 1, b: 2}, 3, 4, 5,
+            6, 7, {c: null}], small: [k, k + 1, , k + 3] };
+        }
+        function work() { for (let i = 0; ; i++) mark(i, leaf(i).array.length); }
+        """;
+    each(
+        mode -> {
+          var realm = realm(mode);
+          realm.function("mark", (context, args) -> null);
+          realm.run(Engine.compile(source));
+          Object result =
+              realm.run(
+                  Engine.compile(
+                      """
+                  const a = leaf(1), b = leaf(2);
+                  a.array[0] = 9; a.pair[1].a = 7; a.array.push(10);
+                  for (let i = 0; i < 300; i++) leaf(i);
+                  const c = leaf(3);
+                  [a !== b, a.array !== b.array, b.array[0], b.array.length, c.pair[1].a,
+                    c.pair[0].a, c.small.length, 2 in c.small, c.small[3],
+                    Object.keys(c.pair[7]).join()].join();
+                  """));
+          assertThat(result).isEqualTo("true,true,0,10,1,3,4,false,6,c");
+          return result;
+        });
+    for (int budget = 3000; budget < 3060; budget++) {
+      int limit = budget;
+      each(
+          mode -> {
+            var marks = new ArrayList<Object>();
+            var realm = Realm.builder().budget(limit).execution(mode).build();
+            realm.function("mark", (context, args) -> marks.add(args.get(0)));
+            realm.run(Engine.compile(source));
+            fails("Cancelled", () -> realm.run(Engine.compile("work()")));
+            return marks;
+          });
+    }
+  }
+
   // Built-ins charge a callback the same steps whether it runs with a frame or without, and
   // whether it is compared or visited. The callbacks count, and the cleanup reports the count.
   @Test
