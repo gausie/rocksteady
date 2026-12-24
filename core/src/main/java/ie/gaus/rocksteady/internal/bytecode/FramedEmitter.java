@@ -1,0 +1,354 @@
+package ie.gaus.rocksteady.internal.bytecode;
+
+import static ie.gaus.rocksteady.internal.bytecode.Body.*;
+import static ie.gaus.rocksteady.internal.bytecode.BytecodeLinkage.*;
+import static ie.gaus.rocksteady.internal.bytecode.BytecodeLinkage.Optimized.*;
+import static java.lang.constant.ConstantDescs.*;
+
+import ie.gaus.rocksteady.internal.compiler.Instructions.Op;
+import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
+import java.lang.classfile.*;
+import java.lang.classfile.instruction.SwitchCase;
+import java.lang.constant.*;
+import java.util.*;
+
+/**
+ * The framed entry, `run`. The frame holds every register on entry and whenever control leaves, so
+ * the runtime operations shared with baseline code see the state they expect. It can start at each
+ * entry of the plan.
+ */
+final class FramedEmitter extends OpEmitter {
+  private final int tempL, tempX;
+  private Label redispatch;
+
+  FramedEmitter(Body body, TypeFlow flow, StoragePlan plan, FramelessPlan frameless) {
+    super(body, flow, plan, frameless);
+    storage = plan.storage;
+    slot = plan.slot;
+    tempD = plan.tempD;
+    tempO = plan.tempO;
+    tempF = plan.tempF;
+    tempL = plan.tempL;
+    tempX = plan.tempX;
+  }
+
+  void emit(CodeBuilder out) {
+    this.out = out;
+    int n = body.n, registers = body.registers;
+    labels = new Label[n + 1];
+    Arrays.setAll(labels, k -> out.newLabel());
+    out.aload(1).getfield(FRAME, "regs", CD_Object.arrayType()).astore(2);
+    out.iconst_0().istore(tempL);
+    for (int r = 0; r < flow.width; r++) {
+      if (storage[r] == D) out.dconst_0().dstore(slot[r]);
+      else if (storage[r] == B) out.iconst_0().istore(slot[r]);
+      else if (storage[r] == LOCAL) out.aconst_null().astore(slot[r]);
+    }
+    Label refuse = out.newLabel();
+    List<SwitchCase> cases = new ArrayList<>();
+    Map<Integer, Label> resumes = new TreeMap<>();
+    plan.entries.stream()
+        .forEach(
+            p -> {
+              Label l = out.newLabel();
+              resumes.put(p, l);
+              cases.add(SwitchCase.of(p, l));
+            });
+    out.aload(1).getfield(FRAME, "pc", CD_int).lookupswitch(refuse, cases);
+    out.labelBinding(refuse).iconst_0().ireturn();
+    redispatch = out.newLabel();
+    Map<String, Label> handlers = new LinkedHashMap<>();
+    Map<String, int[]> handlerStates = new HashMap<>();
+    Map<String, BitSet> handlerRegisters = new HashMap<>();
+    resumes.forEach(
+        (p, l) -> {
+          out.labelBinding(l);
+          resume(p);
+          out.goto_(labels[p]);
+        });
+    for (int pc = 0; pc < n; pc++) {
+      out.labelBinding(labels[pc]);
+      int[] st = flow.state(pc);
+      if (st == null) continue;
+      if (plan.handsOverBlock(pc)) {
+        Label whole = out.newLabel();
+        out.aload(0).loadConstant(plan.blockLength(pc));
+        CHARGE_WHOLE.emit(out).ifne(whole);
+        spillAll(st, flow.live(pc));
+        out.aload(0).aload(1).loadConstant(pc);
+        EXIT.emit(out).iconst_1().ireturn();
+        out.labelBinding(whole);
+      } else if (flow.handling(pc) == Handling.NATIVE && plan.starts.get(pc)) {
+        out.aload(0).aload(1).loadConstant(pc).loadConstant(plan.blockLength(pc));
+        CHARGE_BLOCK.emit(out);
+      }
+      switch (flow.handling(pc)) {
+        case EXIT -> {
+          spillAll(st, flow.live(pc));
+          out.aload(0).aload(1).loadConstant(pc);
+          EXIT.emit(out).iconst_1().ireturn();
+        }
+        case HELPER -> helper(pc);
+        case NATIVE -> nativeOp(pc);
+      }
+      if (plan.throwsToHandler(pc)) {
+        // One handler per distinct set of registers to save, which consecutive instructions
+        // usually share.
+        var saved = new BitSet();
+        var key = new StringBuilder();
+        for (int r : flow.reach(flow.guards(pc)).stream().toArray()) {
+          int s = st[r];
+          if (r >= registers || storage[r] == 0 || storage[r] == LOCAL || s == INIT || s == 0)
+            continue;
+          saved.set(r);
+          key.append(r).append(':').append(s).append(',');
+        }
+        String id = key.toString();
+        Label handler = handlers.computeIfAbsent(id, k -> out.newLabel());
+        handlerStates.putIfAbsent(id, st);
+        handlerRegisters.putIfAbsent(id, saved);
+        out.exceptionCatch(labels[pc], labels[pc + 1], handler, JS_EXCEPTION);
+      }
+    }
+    out.labelBinding(labels[n]);
+    out.aload(1);
+    FINISH.emit(out).iconst_1().ireturn();
+    // A throw caught by this activation's own try statements continues here, without unwinding
+    // the JVM stack, so a try in a directly called function stays in that function.
+    handlers.forEach(
+        (id, label) -> {
+          out.labelBinding(label).astore(tempX);
+          spillAll(handlerStates.get(id), handlerRegisters.get(id));
+          out.aload(0).aload(1).aload(tempX);
+          CAUGHT.emit(out).goto_(redispatch);
+        });
+    // Completions that leave a try block resume at the frame's pc, or leave if it has no entry.
+    Label leave = out.newLabel();
+    out.labelBinding(redispatch);
+    out.aload(1).getfield(FRAME, "pc", CD_int).lookupswitch(leave, cases);
+    out.labelBinding(leave).iconst_1().ireturn();
+  }
+
+  // The frame holds every register on entry. Check what the code assumes and unbox.
+  private void resume(int p) {
+    BitSet live = flow.live(p);
+    for (int r = live.nextSetBit(0); r >= 0; r = live.nextSetBit(r + 1)) resumeRegister(p, r);
+  }
+
+  private void resumeRegister(int p, int r) {
+    int s = flow.state(p)[r];
+    if (r >= body.registers || s != D && s != B) return;
+    Label ok = out.newLabel();
+    ClassDesc type = s == D ? CD_Double : CD_Boolean;
+    out.aload(2).loadConstant(r).aaload().instanceOf(type).ifne(ok);
+    out.aload(0).aload(1).loadConstant(p).loadConstant(body.site(p, r));
+    DEOPTIMIZE.emit(out).iconst_1().ireturn();
+    out.labelBinding(ok);
+    if (storage[r] == D)
+      out.aload(2)
+          .loadConstant(r)
+          .aaload()
+          .checkcast(CD_Double)
+          .invokevirtual(CD_Double, "doubleValue", MethodTypeDesc.of(CD_double))
+          .dstore(slot[r]);
+    else if (storage[r] == B)
+      out.aload(2)
+          .loadConstant(r)
+          .aaload()
+          .checkcast(CD_Boolean)
+          .invokevirtual(CD_Boolean, "booleanValue", MethodTypeDesc.of(CD_boolean))
+          .istore(slot[r]);
+  }
+
+  private void spill(int r, int s) {
+    // Pseudo registers are never live where the frame is needed.
+    if (r >= body.registers || storage[r] == 0 || storage[r] == LOCAL || s == INIT || s == 0)
+      return;
+    if (Integer.bitCount(s) != 1) throw new AssertionError("Inexact state");
+    out.aload(2).loadConstant(r);
+    constantOrLocal(r, s);
+    out.aastore();
+  }
+
+  private void spillAll(int[] st, BitSet registers) {
+    registers.stream().forEach(r -> spill(r, st[r]));
+  }
+
+  @Override
+  void initialValue(int r) {
+    out.aload(2).loadConstant(r).aaload();
+  }
+
+  @Override
+  void setPc(int pc) {
+    out.aload(1).loadConstant(pc).putfield(FRAME, "pc", CD_int);
+  }
+
+  @Override
+  void returnOp(int pc, int a, int[] st) {
+    out.aload(1);
+    loadObject(a, st[a]);
+    COMPLETE.emit(out).iconst_1().ireturn();
+  }
+
+  @Override
+  void thrown() {
+    out.iconst_1().ireturn();
+  }
+
+  @Override
+  void jump(int pc, int t) {
+    if (t <= pc && plan.counting) {
+      // A loop in generic code that runs long enough is worth specializing now, rather
+      // than after enough calls. Hand the frame over at the loop header if that worked.
+      Label go = out.newLabel();
+      out.iinc(tempL, 1).iload(tempL).loadConstant(TierPolicy.LOOP_HANDOVER).if_icmplt(go);
+      spillAll(flow.state(t), flow.live(t));
+      setPc(t);
+      out.aload(0).aload(1);
+      LOOP_HOT.emit(out).ifeq(go).iconst_1().ireturn();
+      out.labelBinding(go);
+    }
+    super.jump(pc, t);
+  }
+
+  @Override
+  void speculatedResult(int pc) {
+    int d = body.ops.get(pc).dest();
+    Label ok = out.newLabel();
+    out.astore(tempO).aload(tempO).instanceOf(CD_Double).ifne(ok);
+    out.aload(2).loadConstant(d).aload(tempO).aastore();
+    spillAll(flow.after(pc, flow.state(pc)), minus(flow.live(pc + 1), d));
+    out.aload(0).aload(1).loadConstant(pc + 1).loadConstant(pc);
+    DEOPTIMIZE.emit(out).iconst_1().ireturn();
+    out.labelBinding(ok);
+    out.aload(tempO)
+        .checkcast(CD_Double)
+        .invokevirtual(CD_Double, "doubleValue", MethodTypeDesc.of(CD_double));
+    storeDouble(d);
+  }
+
+  @Override
+  void callContext(int pc) {
+    out.aload(0)
+        .aload(1)
+        .loadConstant(pc)
+        .aload(1)
+        .getfield(FRAME, "depth", CD_int)
+        .aload(1)
+        .getfield(FRAME, "nesting", CD_int);
+  }
+
+  // Anything but a number comes back as one particular NaN, with the value left in the realm.
+  @Override
+  void numberReturned(int pc) {
+    int d = body.ops.get(pc).dest();
+    Label passed = out.newLabel();
+    out.dstore(tempD).dload(tempD);
+    out.invokestatic(CD_Double, "doubleToRawLongBits", MethodTypeDesc.of(CD_long, CD_double));
+    out.loadConstant(RuntimeRealm.PASSED).lcmp().ifeq(passed);
+    out.dload(tempD).dstore(slot[d]).goto_(labels[pc + 1]).labelBinding(passed);
+    out.aload(0);
+    TAKEN.emit(out);
+  }
+
+  // A closure with a frameless entry runs as a JVM call with its arguments passed straight from
+  // this frame's registers, numbers unboxed where both sides allow it. Any other callee, or one
+  // the site declines, takes the general path.
+  private void directCall(int pc, Label general, Label done) {
+    var i = body.ops.get(pc);
+    int[] st = flow.state(pc);
+    int d = i.dest();
+    boolean unboxed = flow.speculated(pc, st) && storage[d] == D;
+    Label returned = out.newLabel();
+    framelessCall(pc);
+    out.astore(tempO).aload(tempO).getstatic(REALM, "DECLINED", CD_Object).if_acmpeq(general);
+    out.aload(tempO).getstatic(REALM, "SUSPENDED", CD_Object).if_acmpne(returned);
+    out.aload(0).aload(1).loadConstant(d);
+    ADOPT.emit(out).goto_(done);
+    out.labelBinding(returned);
+    if (unboxed) {
+      Label boxed = out.newLabel();
+      out.aload(tempO).instanceOf(CD_Double).ifeq(boxed);
+      out.aload(tempO)
+          .checkcast(CD_Double)
+          .invokevirtual(CD_Double, "doubleValue", MethodTypeDesc.of(CD_double))
+          .dstore(slot[d])
+          .goto_(labels[pc + 1])
+          .labelBinding(boxed);
+    }
+    out.aload(2).loadConstant(d).aload(tempO).aastore().goto_(done);
+  }
+
+  private void helper(int pc) {
+    var i = body.ops.get(pc);
+    int[] st = flow.state(pc);
+    Label done = null;
+    if (body.direct(pc)) {
+      Label general = out.newLabel();
+      done = out.newLabel();
+      directCall(pc, general, done);
+      out.labelBinding(general);
+    }
+    body.reads(pc).stream().forEach(r -> spill(r, st[r]));
+    setPc(pc);
+    if (CACHES && i.op() == Op.PROPERTY)
+      out.aload(0)
+          .aload(1)
+          .invokedynamic(
+              DynamicCallSiteDesc.of(LINK, "read" + pc, MethodTypeDesc.of(CD_void, REALM, FRAME)));
+    else if (CACHES && i.op() == Op.PUT)
+      out.aload(0)
+          .aload(1)
+          .invokedynamic(
+              DynamicCallSiteDesc.of(LINK, "write" + pc, MethodTypeDesc.of(CD_void, REALM, FRAME)));
+    else if (CACHES && i.op() == Op.GET)
+      CACHED_GET.emit(
+          out.aload(0).aload(1).loadConstant(plan.nameSites[pc]).loadConstant(plan.names));
+    else out.aload(0).aload(1).invokevirtual(REALM, operation(i.op()), BytecodeLinkage.OP);
+    if (i.op() == Op.THROW) {
+      out.iconst_1().ireturn();
+      return;
+    }
+    if (flow.regions.dynamic(pc)) {
+      int to = flow.regions.expected(pc);
+      out.aload(1).getfield(FRAME, "pc", CD_int).loadConstant(to).if_icmpeq(labels[to]);
+      spillAll(st, flow.reach(flow.transfers(pc)));
+      out.goto_(redispatch);
+      return;
+    }
+    if (done != null) out.labelBinding(done);
+    int[] after = flow.after(pc, st);
+    if (i.op() == Op.YIELD) {
+      // The generator or async function is suspended. It resumes at the next instruction.
+      spillAll(after, flow.suspended(pc));
+      out.iconst_1().ireturn();
+      return;
+    }
+    if (CHILD.contains(i.op())) {
+      Label run = out.newLabel();
+      HAS_CHILD.emit(out.aload(1)).ifeq(run);
+      spillAll(after, flow.suspended(pc));
+      out.iconst_1().ireturn();
+      out.labelBinding(run);
+    }
+    if (i.op() == Op.NEXT)
+      out.aload(1).getfield(FRAME, "pc", CD_int).loadConstant(pc + 1).if_icmpne(labels[target(i)]);
+    if (flow.speculated(pc, st)) {
+      int d = i.dest();
+      Label ok = out.newLabel();
+      out.aload(2).loadConstant(d).aaload().instanceOf(CD_Double).ifne(ok);
+      spillAll(after, minus(flow.live(pc + 1), d));
+      out.aload(0).aload(1).loadConstant(pc + 1).loadConstant(pc);
+      DEOPTIMIZE.emit(out).iconst_1().ireturn();
+      out.labelBinding(ok);
+      if (storage[d] == D)
+        out.aload(2)
+            .loadConstant(d)
+            .aaload()
+            .checkcast(CD_Double)
+            .invokevirtual(CD_Double, "doubleValue", MethodTypeDesc.of(CD_double))
+            .dstore(slot[d]);
+    }
+  }
+}

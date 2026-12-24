@@ -1,0 +1,436 @@
+package ie.gaus.rocksteady.internal.bytecode;
+
+import static ie.gaus.rocksteady.internal.bytecode.Body.*;
+import static ie.gaus.rocksteady.internal.bytecode.BytecodeLinkage.*;
+import static ie.gaus.rocksteady.internal.bytecode.BytecodeLinkage.Optimized.*;
+import static java.lang.constant.ConstantDescs.*;
+
+import ie.gaus.rocksteady.internal.compiler.Instructions.Op;
+import java.lang.classfile.*;
+import java.lang.constant.*;
+import java.util.*;
+
+/**
+ * Emits one JVM method of an optimized body. The framed and the frameless entries run the native
+ * instructions with the same code; the subclasses supply what differs, such as where a register
+ * lives when it is not in a JVM local and how the method returns.
+ */
+abstract sealed class OpEmitter permits FramedEmitter, FramelessEmitter {
+  final Body body;
+  final TypeFlow flow;
+  final StoragePlan plan;
+  final FramelessPlan frameless;
+  CodeBuilder out;
+  Label[] labels;
+  // Where each register lives in this method, and the temporaries it uses.
+  byte[] storage;
+  int[] slot;
+  int tempD, tempO, tempF;
+
+  OpEmitter(Body body, TypeFlow flow, StoragePlan plan, FramelessPlan frameless) {
+    this.body = body;
+    this.flow = flow;
+    this.plan = plan;
+    this.frameless = frameless;
+  }
+
+  // Push the value of a register untouched since entry that is not in a JVM local.
+  abstract void initialValue(int r);
+
+  // Whether a register in an object local can be unset there, so its value is a constant.
+  boolean unset(int r, int s) {
+    return false;
+  }
+
+  abstract void setPc(int pc);
+
+  abstract void returnOp(int pc, int a, int[] st);
+
+  // After a call that always throws.
+  abstract void thrown();
+
+  // A speculated result of a binary operation is on the stack. Unbox it into its destination,
+  // or leave the optimized code if it is not a number.
+  abstract void speculatedResult(int pc);
+
+  // Leave the realm, the caller and the call's position for a frameless call site.
+  abstract void callContext(int pc);
+
+  // Whether the call at pc is a tail call that returns this method's result.
+  boolean tailCall(int pc) {
+    return false;
+  }
+
+  // The result of this method, for a tail call.
+  ClassDesc entryResult() {
+    return CD_Object;
+  }
+
+  // After a frameless call site that leaves a double, or the NaN that says the value is in the
+  // realm.
+  void numberReturned(int pc) {}
+
+  void jump(int pc, int target) {
+    out.goto_(labels[target]);
+  }
+
+  // Push the boxed value of an unboxed register in an exact state.
+  void constantOrLocal(int r, int s) {
+    switch (s) {
+      case D -> BOX.emit(out.dload(slot[r]));
+      case B ->
+          out.iload(slot[r])
+              .invokestatic(CD_Boolean, "valueOf", MethodTypeDesc.of(CD_Boolean, CD_boolean));
+      case E -> out.getstatic(SUPPORT, "EMPTY", CD_Object);
+      case U -> out.getstatic(SUPPORT, "UNDEFINED_VALUE", CD_Object);
+      // Untouched since entry: a frameless call still has it as an argument, if anywhere.
+      case INIT -> initialValue(r);
+      default -> throw new AssertionError("Inexact state");
+    }
+  }
+
+  void loadObject(int r, int s) {
+    if (storage[r] == 0) out.aload(2).loadConstant(r).aaload();
+    else if (storage[r] == LOCAL && unset(r, s)) entryValue(r, s);
+    else if (storage[r] == LOCAL) out.aload(slot[r]);
+    else constantOrLocal(r, s);
+  }
+
+  // What a register untouched since entry, or known to be uninitialized, holds, without reading
+  // a local that may be unset.
+  void entryValue(int r, int s) {
+    if (s == E || r >= body.base + body.arity && r < body.registers)
+      out.getstatic(SUPPORT, "EMPTY", CD_Object);
+    else out.aconst_null();
+  }
+
+  // A boxed register, from the frame or an object local.
+  private void loadBoxed(int r) {
+    if (storage[r] == LOCAL) out.aload(slot[r]);
+    else out.aload(2).loadConstant(r).aaload();
+  }
+
+  void loadDouble(int r) {
+    if (storage[r] == D) out.dload(slot[r]);
+    else {
+      loadBoxed(r);
+      out.checkcast(CD_Double)
+          .invokevirtual(CD_Double, "doubleValue", MethodTypeDesc.of(CD_double));
+    }
+  }
+
+  private void loadBoolean(int r) {
+    if (storage[r] == B) out.iload(slot[r]);
+    else {
+      loadBoxed(r);
+      out.checkcast(CD_Boolean)
+          .invokevirtual(CD_Boolean, "booleanValue", MethodTypeDesc.of(CD_boolean));
+    }
+  }
+
+  void storeObject(int r) {
+    if (storage[r] == LOCAL) out.astore(slot[r]);
+    else if (storage[r] != 0) throw new AssertionError("Boxed value in unboxed register");
+    else out.astore(tempO).aload(2).loadConstant(r).aload(tempO).aastore();
+  }
+
+  void storeDouble(int r) {
+    if (storage[r] == D) out.dstore(slot[r]);
+    else if (storage[r] == 0 || storage[r] == LOCAL) {
+      BOX.emit(out);
+      storeObject(r);
+    } else throw new AssertionError("Number in boolean register");
+  }
+
+  private void storeBoolean(int r) {
+    if (storage[r] == B) out.istore(slot[r]);
+    else if (storage[r] == 0 || storage[r] == LOCAL) {
+      out.invokestatic(CD_Boolean, "valueOf", MethodTypeDesc.of(CD_Boolean, CD_boolean));
+      storeObject(r);
+    } else throw new AssertionError("Boolean in number register");
+  }
+
+  // Record a constant write. Unboxed registers rematerialize it when the frame needs it.
+  private void storeConstant(int r, int s) {
+    if (storage[r] == LOCAL) {
+      constantOrLocal(r, s);
+      out.astore(slot[r]);
+      return;
+    }
+    if (storage[r] != 0) return;
+    out.aload(2).loadConstant(r);
+    constantOrLocal(r, s);
+    out.aastore();
+  }
+
+  // Copy a register in any exact or boxed state.
+  private void copy(int from, int to, int s) {
+    int v = Body.copy(s);
+    if (storage[to] != 0 && storage[to] != LOCAL && (v == E || v == U)) return;
+    if (storage[to] == D) {
+      loadDouble(from);
+      out.dstore(slot[to]);
+    } else if (storage[to] == B) {
+      loadBoolean(from);
+      out.istore(slot[to]);
+    } else {
+      loadObject(from, s);
+      storeObject(to);
+    }
+  }
+
+  void nativeOp(int pc) {
+    var i = body.ops.get(pc);
+    int[] st = flow.state(pc);
+    int a = i.left(), b = i.right(), d = i.dest();
+    int kind = flow.virtual(pc);
+    if (kind != 0) {
+      if (kind == Virtualization.V_FIELD_DEFINE) copy(b, flow.field(pc), st[b]);
+      else if (kind == Virtualization.V_FIELD_READ) copy(flow.field(pc), d, st[flow.field(pc)]);
+      return;
+    }
+    if (flow.impure(pc)) setPc(pc + 1);
+    switch (i.op()) {
+      case LOCALS -> {
+        if (b != 0) for (int r = d; r < b; r++) storeConstant(r, U);
+      }
+      case RESET_LOCALS -> {
+        for (int r = a; r < b; r++) storeConstant(r, E);
+      }
+      case VALUE -> {
+        switch (i.data()) {
+          case Double x -> {
+            out.loadConstant(x);
+            storeDouble(d);
+          }
+          case String s -> {
+            out.ldc(s);
+            storeObject(d);
+          }
+          case Boolean x -> {
+            out.getstatic(CD_Boolean, x ? "TRUE" : "FALSE", CD_Boolean);
+            storeObject(d);
+          }
+          case null -> {
+            out.aconst_null();
+            storeObject(d);
+          }
+          default -> storeConstant(d, U);
+        }
+      }
+      case MOVE -> copy(a, d, st[a]);
+      case READ_LOCAL -> {
+        if (maybeEmpty(st[a])) {
+          Label ok = out.newLabel();
+          loadObject(a, st[a]);
+          out.getstatic(SUPPORT, "EMPTY", CD_Object).if_acmpne(ok).ldc(String.valueOf(i.data()));
+          UNINITIALIZED.emit(out);
+          out.labelBinding(ok);
+          if (st[a] == E) {
+            thrown();
+            return;
+          }
+        }
+        copy(a, d, st[a] & ~E);
+      }
+      case WRITE_LOCAL -> {
+        if (maybeEmpty(st[d])) {
+          Label ok = out.newLabel();
+          loadObject(d, st[d]);
+          out.getstatic(SUPPORT, "EMPTY", CD_Object).if_acmpne(ok).ldc(String.valueOf(i.data()));
+          UNINITIALIZED.emit(out);
+          out.labelBinding(ok);
+        }
+        if (b != 0 || st[d] == E) {
+          out.ldc(String.valueOf(i.data()));
+          CONSTANT.emit(out);
+          thrown();
+          return;
+        }
+        copy(a, d, st[a]);
+      }
+      case ADD, LESS, BINARY -> binary(pc);
+      case UPDATE -> {
+        loadDouble(a);
+        out.dup2().dstore(tempD);
+        storeDouble(b);
+        out.dload(tempD).dconst_1();
+        if ("++".equals(i.data())) out.dadd();
+        else out.dsub();
+        storeDouble(d);
+      }
+      case UNARY -> {
+        if ("-".equals(i.data())) {
+          loadDouble(a);
+          out.dneg();
+          storeDouble(d);
+        } else {
+          truth(a, st[a]);
+          out.iconst_1().ixor();
+          storeBoolean(d);
+        }
+      }
+      case TRUE, FALSE -> {
+        truth(a, st[a]);
+        if (i.op() == Op.TRUE) out.ifne(labels[target(i)]);
+        else out.ifeq(labels[target(i)]);
+      }
+      case JUMP -> jump(pc, target(i));
+      case OPTIONAL, PRESENT -> {
+        Label nullish = out.newLabel();
+        loadObject(a, st[a]);
+        out.astore(tempO).aload(tempO).ifnull(nullish);
+        out.aload(tempO).getstatic(SUPPORT, "UNDEFINED_VALUE", CD_Object).if_acmpeq(nullish);
+        if (i.op() == Op.OPTIONAL) {
+          out.goto_(labels[pc + 1]).labelBinding(nullish);
+          if (b == 1) out.getstatic(CD_Boolean, "TRUE", CD_Boolean);
+          else out.getstatic(SUPPORT, "UNDEFINED_VALUE", CD_Object);
+          storeObject(d);
+          out.goto_(labels[target(i)]);
+        } else out.goto_(labels[target(i)]).labelBinding(nullish);
+      }
+      case RETURN -> returnOp(pc, a, st);
+      case SAVE_ENV -> {
+        out.aload(1);
+        ENVIRONMENT.emit(out);
+        storeObject(d);
+      }
+      case LEAVE -> LEAVE_SCOPE.emit(out.aload(1));
+      case ENTER -> {}
+      case EXIT_LOOP -> {
+        out.aload(1);
+        loadObject(a, st[a]);
+        EXIT_SCOPE.emit(out).goto_(labels[target(i)]);
+      }
+      default -> throw new AssertionError(i);
+    }
+  }
+
+  // Leave 1 on the stack if the register's value is truthy.
+  private void truth(int r, int s) {
+    if (s == B) loadBoolean(r);
+    else if (s == D) {
+      loadDouble(r);
+      TRUTH_NUMBER.emit(out);
+    } else {
+      loadObject(r, s);
+      TRUTH.emit(out);
+    }
+  }
+
+  private void binary(int pc) {
+    var i = body.ops.get(pc);
+    int[] st = flow.state(pc);
+    int a = i.left(), b = i.right(), d = i.dest();
+    String op = (String) i.data();
+    if (flow.nativeBinary(pc, st)) {
+      loadDouble(a);
+      loadDouble(b);
+      if (COMPARISON.contains(op)) {
+        Opcode branch =
+            switch (op) {
+              case "<" -> {
+                out.dcmpg();
+                yield Opcode.IFLT;
+              }
+              case "<=" -> {
+                out.dcmpg();
+                yield Opcode.IFLE;
+              }
+              case ">" -> {
+                out.dcmpl();
+                yield Opcode.IFGT;
+              }
+              case ">=" -> {
+                out.dcmpl();
+                yield Opcode.IFGE;
+              }
+              case "==", "===" -> {
+                out.dcmpl();
+                yield Opcode.IFEQ;
+              }
+              default -> {
+                out.dcmpl();
+                yield Opcode.IFNE;
+              }
+            };
+        out.ifThenElse(branch, t -> t.iconst_1(), f -> f.iconst_0());
+        storeBoolean(d);
+        return;
+      }
+      switch (op) {
+        case "+" -> out.dadd();
+        case "-" -> out.dsub();
+        case "*" -> out.dmul();
+        case "/" -> out.ddiv();
+        case "%" -> out.drem();
+        default -> {
+          Target target =
+              switch (op) {
+                case "**" -> POW;
+                case "&" -> AND;
+                case "|" -> OR;
+                case "^" -> XOR;
+                case "<<" -> SHL;
+                case ">>" -> SAR;
+                default -> SHR;
+              };
+          target.emit(out);
+        }
+      }
+      storeDouble(d);
+      return;
+    }
+    loadObject(a, st[a]);
+    loadObject(b, st[b]);
+    if (flow.strictEquality(pc, st)) {
+      STRICT_EQUALS.emit(out);
+      if ("!==".equals(op)) out.iconst_1().ixor();
+      storeBoolean(d);
+      return;
+    }
+    switch (i.op()) {
+      case ADD -> ADD_VALUES.emit(out);
+      case LESS -> LESS_VALUES.emit(out);
+      default -> {
+        out.ldc(op);
+        BINARY_VALUES.emit(out);
+      }
+    }
+    if (!flow.speculated(pc, st)) {
+      storeObject(d);
+      return;
+    }
+    speculatedResult(pc);
+  }
+
+  // Leaves the callee's result on the stack, or SUSPENDED, or DECLINED before anything happened.
+  // A call that wants a number gets a double instead, which a frameless caller checks itself.
+  @SuppressWarnings("unchecked")
+  void framelessCall(int pc) {
+    var i = body.ops.get(pc);
+    int[] st = flow.state(pc);
+    var args = (List<Integer>) i.data();
+    loadObject(i.left(), st[i.left()]);
+    callContext(pc);
+    if (i.right() >= 0) loadObject(i.right(), st[i.right()]);
+    else out.getstatic(SUPPORT, "UNDEFINED_VALUE", CD_Object);
+    var types =
+        new ArrayList<>(List.of(CD_Object, REALM, ACTIVATION, CD_int, CD_int, CD_int, CD_Object));
+    // Numbers go as they are. The site boxes them for a callee that wants them boxed.
+    for (int r : args) {
+      if (st[r] == D) loadDouble(r);
+      else loadObject(r, st[r]);
+      types.add(st[r] == D ? CD_double : CD_Object);
+    }
+    int d = i.dest();
+    boolean tail = tailCall(pc);
+    boolean number = tail ? entryResult() == CD_double : flow.speculated(pc, st) && storage[d] == D;
+    out.invokedynamic(
+        DynamicCallSiteDesc.of(
+            LINK_FRAMELESS,
+            tail ? "tail" : i.op() == Op.CONSTRUCT ? "construct" : "call",
+            MethodTypeDesc.of(number ? CD_double : CD_Object, types)));
+    if (number) numberReturned(pc);
+  }
+}
