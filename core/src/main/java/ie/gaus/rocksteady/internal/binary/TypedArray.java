@@ -9,6 +9,7 @@ import static ie.gaus.rocksteady.internal.runtime.Values.number;
 import ie.gaus.rocksteady.internal.objects.JsObject;
 import ie.gaus.rocksteady.internal.objects.PropertyDescriptors;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
+import ie.gaus.rocksteady.internal.runtime.Values;
 import java.nio.ByteOrder;
 import java.util.*;
 
@@ -61,9 +62,22 @@ public final class TypedArray extends DataView {
 
   // Callers check the current view length immediately before this load.
   public Object readIndex(int index) {
+    if (!kind.big())
+      return Values.boxedNumber(kind.element(buffer.data(), offset + index * kind.bytes));
     return kind.load(
         buffer.access(ByteOrder.nativeOrder() == ByteOrder.LITTLE_ENDIAN),
         offset + index * kind.bytes);
+  }
+
+  /// Whether the elements are numbers, not BigInt values.
+  public boolean numeric() {
+    return !kind.big();
+  }
+
+  /// Writes a number at an index below the current count, in a buffer that is not immutable. The
+  /// typed array must be [#numeric()].
+  public void storeIndex(int index, double n) {
+    kind.element(buffer.data(), offset + index * kind.bytes, n);
   }
 
   @Override

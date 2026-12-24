@@ -24,7 +24,7 @@ public class JsObject {
   }
 
   public PropertyAttributes attributes(Object key) {
-    if (flags != null && flags.containsKey(key)) return flags.get(key);
+    if (flags != null && flags.get(key) instanceof PropertyAttributes set) return set;
     if (array && key.equals("length")) return PropertyAttributes.LENGTH;
     if (this instanceof Closure && (key.equals("name") || key.equals("length")))
       return PropertyAttributes.INFO;
@@ -171,10 +171,21 @@ public class JsObject {
 
   public List<String> ownNames() {
     if (this instanceof Closure) get("prototype");
-    List<String> names = new ArrayList<>();
-    for (Object key : properties.keySet()) if (key instanceof String name) names.add(name);
-    names.sort(Comparator.comparingLong(k -> index(k) < 0 ? Long.MAX_VALUE : index(k)));
-    return names;
+    List<String> names = new ArrayList<>(properties.size());
+    // Indices come first, in numeric order. Most objects have no indices, so they need no sort.
+    List<String> indices = null;
+    for (Object key : properties.keySet())
+      if (key instanceof String name) {
+        if (index(name) < 0) names.add(name);
+        else {
+          if (indices == null) indices = new ArrayList<>();
+          indices.add(name);
+        }
+      }
+    if (indices == null) return names;
+    indices.sort(Comparator.comparingLong(JsObject::index));
+    indices.addAll(names);
+    return indices;
   }
 
   public boolean enumerable(Object key) {
@@ -182,11 +193,53 @@ public class JsObject {
   }
 
   public Iterator<String> enumerate() {
-    Set<String> seen = new HashSet<>();
     List<String> result = new ArrayList<>();
-    for (JsObject o = this; o != null; o = o.prototype)
-      for (String name : o.ownNames()) if (seen.add(name) && o.enumerable(name)) result.add(name);
-    return result.stream().filter(this::has).iterator();
+    List<String> own = ownNames();
+    for (String name : own) if (enumerable(name)) result.add(name);
+    // A name shadows the same name further along the chain. Most prototypes have no enumerable
+    // names, so the code makes the set of names only when a prototype has one. Until then, it
+    // keeps the lists.
+    List<List<String>> earlier = new ArrayList<>();
+    earlier.add(own);
+    Set<String> seen = null;
+    for (JsObject o = prototype; o != null; o = o.prototype) {
+      List<String> names = o.ownNames();
+      // For these objects, the test of a name has no effect that the script can see.
+      boolean plain = o.getClass() == JsObject.class || o instanceof PropertyCache.Literal;
+      for (int k = 0; k < names.size(); k++) {
+        String name = names.get(k);
+        if (seen == null) {
+          if (plain && !o.enumerable(name)) continue;
+          seen = new HashSet<>();
+          for (List<String> list : earlier) seen.addAll(list);
+          seen.addAll(names.subList(0, k));
+        }
+        if (seen.add(name) && o.enumerable(name)) result.add(name);
+      }
+      if (seen == null) earlier.add(names);
+    }
+    // The loop skips a name that is gone when it comes to it.
+    Iterator<String> names = result.iterator();
+    return new Iterator<>() {
+      private String next;
+
+      @Override
+      public boolean hasNext() {
+        while (next == null && names.hasNext()) {
+          String name = names.next();
+          if (has(name)) next = name;
+        }
+        return next != null;
+      }
+
+      @Override
+      public String next() {
+        if (!hasNext()) throw new NoSuchElementException();
+        String name = next;
+        next = null;
+        return name;
+      }
+    };
   }
 
   public boolean has(Object key) {

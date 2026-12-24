@@ -1,0 +1,343 @@
+package ie.gaus.rocksteady.internal.runtime;
+
+import static ie.gaus.rocksteady.Engine.UNDEFINED;
+import static ie.gaus.rocksteady.internal.runtime.Values.boxedNumber;
+import static ie.gaus.rocksteady.internal.runtime.Values.number;
+import static ie.gaus.rocksteady.internal.runtime.Values.primitive;
+
+import ie.gaus.rocksteady.internal.builtins.BigInt;
+import ie.gaus.rocksteady.internal.objects.JsObject;
+import ie.gaus.rocksteady.internal.objects.Symbol;
+import java.math.BigInteger;
+import java.util.Objects;
+import java.util.function.DoubleBinaryOperator;
+
+/// The binary operators on any values. Optimized code calls the method of its operator, so it does
+/// not select the operator again on each run. Each method first does the case of two numbers, which
+/// needs no conversion.
+public final class Operators {
+  private Operators() {}
+
+  /// The operator with the given token, for code that keeps the token.
+  ///
+  /// @param op the token of the operator
+  /// @param x the left operand
+  /// @param y the right operand
+  /// @return the result
+  public static Object binary(String op, Object x, Object y) {
+    return switch (op) {
+      case "+" -> add(x, y);
+      case "-" -> subtract(x, y);
+      case "*" -> multiply(x, y);
+      case "/" -> divide(x, y);
+      case "%" -> remainder(x, y);
+      case "**" -> power(x, y);
+      case "&" -> and(x, y);
+      case "|" -> or(x, y);
+      case "^" -> xor(x, y);
+      case "<<" -> shiftLeft(x, y);
+      case ">>" -> shiftRight(x, y);
+      case ">>>" -> shiftRightUnsigned(x, y);
+      case "<" -> less(x, y);
+      case "<=" -> lessEqual(x, y);
+      case ">" -> greater(x, y);
+      case ">=" -> greaterEqual(x, y);
+      case "==" -> looseEquals(x, y);
+      case "!=" -> looseNotEquals(x, y);
+      case "===" -> strictEquals(x, y);
+      case "!==" -> strictNotEquals(x, y);
+      case "in" -> in(x, y);
+      case "instanceof" -> instanceOf(x, y);
+      default -> throw new AssertionError(op);
+    };
+  }
+
+  /// `x + y`.
+  ///
+  /// @param x the left operand
+  /// @param y the right operand
+  /// @return the result
+  public static Object add(Object x, Object y) {
+    if (x instanceof Double a && y instanceof Double b) return boxedNumber(a + b);
+    // Addition first obtains both primitives.
+    if (x instanceof JsObject o) x = primitive(o, "default");
+    if (y instanceof JsObject o) y = primitive(o, "default");
+    if (x instanceof String || y instanceof String) return Values.string(x) + Values.string(y);
+    if (x instanceof BigInteger || y instanceof BigInteger) return BigInt.binary("+", x, y);
+    return boxedNumber(number(x) + number(y));
+  }
+
+  /// `x - y`.
+  ///
+  /// @param x the left operand
+  /// @param y the right operand
+  /// @return the result
+  public static Object subtract(Object x, Object y) {
+    if (x instanceof Double a && y instanceof Double b) return boxedNumber(a - b);
+    return numeric("-", x, y, (a, b) -> a - b);
+  }
+
+  /// `x * y`.
+  ///
+  /// @param x the left operand
+  /// @param y the right operand
+  /// @return the result
+  public static Object multiply(Object x, Object y) {
+    if (x instanceof Double a && y instanceof Double b) return boxedNumber(a * b);
+    return numeric("*", x, y, (a, b) -> a * b);
+  }
+
+  /// `x / y`.
+  ///
+  /// @param x the left operand
+  /// @param y the right operand
+  /// @return the result
+  public static Object divide(Object x, Object y) {
+    if (x instanceof Double a && y instanceof Double b) return boxedNumber(a / b);
+    return numeric("/", x, y, (a, b) -> a / b);
+  }
+
+  /// `x % y`.
+  ///
+  /// @param x the left operand
+  /// @param y the right operand
+  /// @return the result
+  public static Object remainder(Object x, Object y) {
+    if (x instanceof Double a && y instanceof Double b) return boxedNumber(a % b);
+    return numeric("%", x, y, (a, b) -> a % b);
+  }
+
+  /// `x ** y`.
+  ///
+  /// @param x the left operand
+  /// @param y the right operand
+  /// @return the result
+  public static Object power(Object x, Object y) {
+    if (x instanceof Double a && y instanceof Double b) return boxedNumber(Math.pow(a, b));
+    return numeric("**", x, y, Math::pow);
+  }
+
+  /// `x & y`.
+  ///
+  /// @param x the left operand
+  /// @param y the right operand
+  /// @return the result
+  public static Object and(Object x, Object y) {
+    if (x instanceof Double a && y instanceof Double b)
+      return boxedNumber(RuntimeRealm.int32(a) & RuntimeRealm.int32(b));
+    return numeric("&", x, y, (a, b) -> RuntimeRealm.int32(a) & RuntimeRealm.int32(b));
+  }
+
+  /// `x | y`.
+  ///
+  /// @param x the left operand
+  /// @param y the right operand
+  /// @return the result
+  public static Object or(Object x, Object y) {
+    if (x instanceof Double a && y instanceof Double b)
+      return boxedNumber(RuntimeRealm.int32(a) | RuntimeRealm.int32(b));
+    return numeric("|", x, y, (a, b) -> RuntimeRealm.int32(a) | RuntimeRealm.int32(b));
+  }
+
+  /// `x ^ y`.
+  ///
+  /// @param x the left operand
+  /// @param y the right operand
+  /// @return the result
+  public static Object xor(Object x, Object y) {
+    if (x instanceof Double a && y instanceof Double b)
+      return boxedNumber(RuntimeRealm.int32(a) ^ RuntimeRealm.int32(b));
+    return numeric("^", x, y, (a, b) -> RuntimeRealm.int32(a) ^ RuntimeRealm.int32(b));
+  }
+
+  /// `x << y`.
+  ///
+  /// @param x the left operand
+  /// @param y the right operand
+  /// @return the result
+  public static Object shiftLeft(Object x, Object y) {
+    if (x instanceof Double a && y instanceof Double b)
+      return boxedNumber(RuntimeRealm.int32(a) << RuntimeRealm.int32(b));
+    return numeric("<<", x, y, (a, b) -> RuntimeRealm.int32(a) << RuntimeRealm.int32(b));
+  }
+
+  /// `x >> y`.
+  ///
+  /// @param x the left operand
+  /// @param y the right operand
+  /// @return the result
+  public static Object shiftRight(Object x, Object y) {
+    if (x instanceof Double a && y instanceof Double b)
+      return boxedNumber(RuntimeRealm.int32(a) >> RuntimeRealm.int32(b));
+    return numeric(">>", x, y, (a, b) -> RuntimeRealm.int32(a) >> RuntimeRealm.int32(b));
+  }
+
+  /// `x >>> y`.
+  ///
+  /// @param x the left operand
+  /// @param y the right operand
+  /// @return the result
+  public static Object shiftRightUnsigned(Object x, Object y) {
+    if (x instanceof Double a && y instanceof Double b) return boxedNumber(unsigned(a, b));
+    return numeric(">>>", x, y, Operators::unsigned);
+  }
+
+  private static double unsigned(double a, double b) {
+    return Integer.toUnsignedLong(RuntimeRealm.int32(a) >>> RuntimeRealm.int32(b));
+  }
+
+  // Arithmetic converts the left operand to a numeric value before it converts the right one.
+  private static Object numeric(String op, Object x, Object y, DoubleBinaryOperator numbers) {
+    if (x instanceof JsObject o) x = primitive(o, "number");
+    if (x instanceof Symbol)
+      throw new GuestException("TypeError", "Cannot implicitly convert symbol to number");
+    if (y instanceof JsObject o) y = primitive(o, "number");
+    if (x instanceof BigInteger || y instanceof BigInteger) return BigInt.binary(op, x, y);
+    double a = number(x);
+    return boxedNumber(numbers.applyAsDouble(a, number(y)));
+  }
+
+  /// `x < y`.
+  ///
+  /// @param x the left operand
+  /// @param y the right operand
+  /// @return the result
+  public static Object less(Object x, Object y) {
+    if (x instanceof Double a && y instanceof Double b) return a < b;
+    return relational("<", x, y);
+  }
+
+  /// `x <= y`.
+  ///
+  /// @param x the left operand
+  /// @param y the right operand
+  /// @return the result
+  public static Object lessEqual(Object x, Object y) {
+    if (x instanceof Double a && y instanceof Double b) return a <= b;
+    return relational("<=", x, y);
+  }
+
+  /// `x > y`.
+  ///
+  /// @param x the left operand
+  /// @param y the right operand
+  /// @return the result
+  public static Object greater(Object x, Object y) {
+    if (x instanceof Double a && y instanceof Double b) return a > b;
+    return relational(">", x, y);
+  }
+
+  /// `x >= y`.
+  ///
+  /// @param x the left operand
+  /// @param y the right operand
+  /// @return the result
+  public static Object greaterEqual(Object x, Object y) {
+    if (x instanceof Double a && y instanceof Double b) return a >= b;
+    return relational(">=", x, y);
+  }
+
+  // Relational operators first obtain both primitives. Two strings compare by code units.
+  private static Object relational(String op, Object x, Object y) {
+    if (x instanceof JsObject o) x = primitive(o, "number");
+    if (y instanceof JsObject o) y = primitive(o, "number");
+    if (x instanceof BigInteger || y instanceof BigInteger) return BigInt.binary(op, x, y);
+    double a, b;
+    if (x instanceof String s && y instanceof String t) {
+      a = s.compareTo(t);
+      b = 0;
+    } else {
+      a = number(x);
+      b = number(y);
+    }
+    return switch (op) {
+      case "<" -> a < b;
+      case "<=" -> a <= b;
+      case ">" -> a > b;
+      default -> a >= b;
+    };
+  }
+
+  /// `x == y`.
+  ///
+  /// @param x the left operand
+  /// @param y the right operand
+  /// @return the result
+  public static Object looseEquals(Object x, Object y) {
+    if (x instanceof Double a && y instanceof Double b) return a.doubleValue() == b.doubleValue();
+    return looseEqual(x, y);
+  }
+
+  /// `x != y`.
+  ///
+  /// @param x the left operand
+  /// @param y the right operand
+  /// @return the result
+  public static Object looseNotEquals(Object x, Object y) {
+    if (x instanceof Double a && y instanceof Double b) return a.doubleValue() != b.doubleValue();
+    return !looseEqual(x, y);
+  }
+
+  static boolean looseEqual(Object x, Object y) {
+    if (x == null || x == UNDEFINED) return y == null || y == UNDEFINED || Values.htmlDda(y);
+    if (y == null || y == UNDEFINED) return Values.htmlDda(x);
+    if (x instanceof JsObject a) {
+      if (y instanceof JsObject) return x == y;
+      return looseEqual(primitive(a, "default"), y);
+    }
+    if (y instanceof JsObject b) return looseEqual(x, primitive(b, "default"));
+    if (x instanceof Symbol || y instanceof Symbol) return x == y;
+    if (x instanceof BigInteger a) return Objects.equals(BigInt.compare(a, y), 0);
+    if (y instanceof BigInteger b) return Objects.equals(BigInt.compare(b, x), 0);
+    if (x instanceof Boolean
+        || y instanceof Boolean
+        || x instanceof String && y instanceof Double
+        || y instanceof String && x instanceof Double) return number(x) == number(y);
+    return Values.strictEqual(x, y);
+  }
+
+  /// `x === y`.
+  ///
+  /// @param x the left operand
+  /// @param y the right operand
+  /// @return the result
+  public static Object strictEquals(Object x, Object y) {
+    return Values.strictEqual(x, y);
+  }
+
+  /// `x !== y`.
+  ///
+  /// @param x the left operand
+  /// @param y the right operand
+  /// @return the result
+  public static Object strictNotEquals(Object x, Object y) {
+    return !Values.strictEqual(x, y);
+  }
+
+  /// `x in y`.
+  ///
+  /// @param x the left operand
+  /// @param y the right operand
+  /// @return the result
+  public static Object in(Object x, Object y) {
+    Object key = Values.propertyKey(x);
+    if (y instanceof GuestException)
+      return key.equals("name") || key.equals("message") || key.equals("constructor");
+    if (!(y instanceof JsObject target)) throw new GuestException("TypeError", "Expected object");
+    return target.has(key);
+  }
+
+  /// `x instanceof y`.
+  ///
+  /// @param x the left operand
+  /// @param y the right operand
+  /// @return the result
+  public static Object instanceOf(Object x, Object y) {
+    if (y instanceof JsObject rhs) {
+      Object method = rhs.owner.read(rhs, rhs.owner.hasInstanceKey);
+      if (method != null && method != UNDEFINED && method != rhs.owner.defaultHasInstance)
+        return Values.truth(rhs.owner.invokeCallback(method, rhs, x));
+    }
+    return Values.ordinaryHasInstance(y, x);
+  }
+}

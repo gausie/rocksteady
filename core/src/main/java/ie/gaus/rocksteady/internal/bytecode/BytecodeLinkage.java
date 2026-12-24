@@ -7,6 +7,7 @@ import ie.gaus.rocksteady.internal.objects.PropertyCache;
 import ie.gaus.rocksteady.internal.runtime.Activation;
 import ie.gaus.rocksteady.internal.runtime.Frame;
 import ie.gaus.rocksteady.internal.runtime.Functions;
+import ie.gaus.rocksteady.internal.runtime.Operators;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
 import ie.gaus.rocksteady.internal.runtime.TierSupport;
 import java.lang.classfile.CodeBuilder;
@@ -135,11 +136,8 @@ final class BytecodeLinkage {
     static final Target TRUTH = support("truth", CD_boolean, CD_Object);
     static final Target TYPE_OF = support("typeOf", CD_String, CD_Object);
     static final Target TRUTH_NUMBER = support("truth", CD_boolean, CD_double);
-    static final Target ADD_VALUES = support("add", CD_Object, CD_Object, CD_Object);
     static final Target STRICT_EQUALS = support("strictEquals", CD_boolean, CD_Object, CD_Object);
-    static final Target LESS_VALUES = support("less", CD_Object, CD_Object, CD_Object);
-    static final Target BINARY_VALUES =
-        support("binary", CD_Object, CD_Object, CD_Object, CD_String);
+    static final ClassDesc OPERATORS = descriptor(Operators.class);
     static final Target POW = support("pow", CD_double, CD_double, CD_double);
     static final Target AND = support("and", CD_double, CD_double, CD_double);
     static final Target OR = support("or", CD_double, CD_double, CD_double);
@@ -147,6 +145,38 @@ final class BytecodeLinkage {
     static final Target SHL = support("shl", CD_double, CD_double, CD_double);
     static final Target SAR = support("sar", CD_double, CD_double, CD_double);
     static final Target SHR = support("shr", CD_double, CD_double, CD_double);
+
+    // The method of a binary operator on any values.
+    static Target operator(String op) {
+      String name =
+          switch (op) {
+            case "+" -> "add";
+            case "-" -> "subtract";
+            case "*" -> "multiply";
+            case "/" -> "divide";
+            case "%" -> "remainder";
+            case "**" -> "power";
+            case "&" -> "and";
+            case "|" -> "or";
+            case "^" -> "xor";
+            case "<<" -> "shiftLeft";
+            case ">>" -> "shiftRight";
+            case ">>>" -> "shiftRightUnsigned";
+            case "<" -> "less";
+            case "<=" -> "lessEqual";
+            case ">" -> "greater";
+            case ">=" -> "greaterEqual";
+            case "==" -> "looseEquals";
+            case "!=" -> "looseNotEquals";
+            case "===" -> "strictEquals";
+            case "!==" -> "strictNotEquals";
+            case "in" -> "in";
+            case "instanceof" -> "instanceOf";
+            default -> throw new AssertionError(op);
+          };
+      return new Target(
+          Opcode.INVOKESTATIC, OPERATORS, name, MethodTypeDesc.of(CD_Object, CD_Object, CD_Object));
+    }
 
     private static Target realm(String name, ClassDesc result, ClassDesc... params) {
       return new Target(Opcode.INVOKEVIRTUAL, REALM, name, MethodTypeDesc.of(result, params));

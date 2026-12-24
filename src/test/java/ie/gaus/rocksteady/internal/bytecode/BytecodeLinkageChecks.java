@@ -22,6 +22,16 @@ public final class BytecodeLinkageChecks {
           child.name(),
           child.type().resolveConstantDesc(lookup));
     }
+    var operators = new java.util.ArrayList<>(Body.ARITHMETIC);
+    operators.addAll(Body.COMPARISON);
+    operators.addAll(List.of("in", "instanceof"));
+    for (String op : operators) {
+      var target = BytecodeLinkage.Optimized.operator(op);
+      lookup.findStatic(
+          target.owner().resolveConstantDesc(lookup),
+          target.name(),
+          target.type().resolveConstantDesc(lookup));
+    }
     for (var field : BytecodeLinkage.Optimized.class.getDeclaredFields()) {
       if (field.getType() != BytecodeLinkage.Target.class) continue;
       var target = (BytecodeLinkage.Target) field.get(null);

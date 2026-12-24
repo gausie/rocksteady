@@ -1,0 +1,160 @@
+package ie.gaus.rocksteady.internal.objects;
+
+import ie.gaus.rocksteady.internal.binary.TypedArray;
+import ie.gaus.rocksteady.internal.binary.TypedArrayBuiltins;
+import ie.gaus.rocksteady.internal.builtins.JsProxy;
+import ie.gaus.rocksteady.internal.modules.ModuleNamespace;
+import ie.gaus.rocksteady.internal.runtime.Activation;
+import ie.gaus.rocksteady.internal.runtime.BindingCell;
+import ie.gaus.rocksteady.internal.runtime.Functions.Builtin;
+import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
+import ie.gaus.rocksteady.internal.runtime.Values;
+
+/// Element reads and writes at a number key. Optimized code links its sites here when the key is a
+/// double in a JVM local, so the code does not box the key. A site takes the same step at the same
+/// pc as the general path. If it cannot do that, it declines and does nothing. The sites keep no
+/// cache, so they retain no object and no realm.
+///
+/// The first method of each pair is small, so HotSpot inlines it into the site. It does the common
+/// case, an element that an ordinary array has. The second method does the other cases.
+public final class ElementSites {
+  private ElementSites() {}
+
+  static Object read(RuntimeRealm realm, Activation f, Object receiver, double key, int pc) {
+    int index = (int) key;
+    if (receiver instanceof JsObject obj
+        && obj.array
+        && obj.getClass() == JsObject.class
+        && obj.properties instanceof ArrayMap elements
+        && index == key) {
+      // The item is null for a hole or for an index outside the dense part.
+      Object item = elements.at(index);
+      if (item != null && !(item instanceof PropertyAccessor) && !(item instanceof BindingCell))
+        return realm.payAt(f, pc) ? item : RuntimeRealm.DECLINED;
+    }
+    return readOther(realm, f, receiver, key, pc);
+  }
+
+  // Reads from a string, a typed array, the elements of an arguments object, or an index key
+  // that an ordinary array or a literal keeps in its table. A key that is not an index needs
+  // opPROPERTY.
+  static Object readOther(RuntimeRealm realm, Activation f, Object receiver, double key, int pc) {
+    int index = (int) key;
+    if (index != key || index < 0) return RuntimeRealm.DECLINED;
+    if (receiver instanceof TypedArray typed) {
+      if (index >= typed.count() || !realm.payAt(f, pc)) return RuntimeRealm.DECLINED;
+      return typed.readIndex(index);
+    }
+    if (receiver instanceof String text) {
+      if (index >= text.length() || !realm.payAt(f, pc)) return RuntimeRealm.DECLINED;
+      return PropertyCache.character(text.charAt(index));
+    }
+    if (!(receiver instanceof JsObject obj)) return RuntimeRealm.DECLINED;
+    Object item = null;
+    if (PropertyCache.elementsOf(obj) instanceof ArrayMap elements) item = elements.at(index);
+    if (item == null
+        && (obj.array && obj.getClass() == JsObject.class || obj instanceof PropertyCache.Literal))
+      item = obj.properties.get(Values.integerString(index));
+    if (item == null || !PropertyCache.plain(item) || !realm.payAt(f, pc))
+      return RuntimeRealm.DECLINED;
+    return item;
+  }
+
+  static boolean write(
+      RuntimeRealm realm, Activation f, Object receiver, double key, Object value, int pc) {
+    int index = (int) key;
+    if (receiver instanceof JsObject obj
+        && obj.array
+        && obj.getClass() == JsObject.class
+        && obj.flags == null
+        && obj.properties instanceof ArrayMap elements
+        && index == key) {
+      Object item = elements.at(index);
+      if (item != null && !(item instanceof PropertyAccessor) && !(item instanceof BindingCell)) {
+        if (!realm.payAt(f, pc)) return false;
+        elements.set(index, value);
+        return true;
+      }
+    }
+    return writeOther(realm, f, receiver, key, value, pc);
+  }
+
+  static boolean writeOther(
+      RuntimeRealm realm, Activation f, Object receiver, double key, Object value, int pc) {
+    Object target = target(receiver, key, value);
+    if (target == null || !realm.payAt(f, pc)) return false;
+    store(target, (int) key, value);
+    return true;
+  }
+
+  /// Finds what an assignment of the value at the key can write without opPUT, before the step of
+  /// the assignment. This is the elements of an ordinary array that has the element or appends it,
+  /// or a typed array. The result is null if opPUT must do the assignment.
+  ///
+  /// @param receiver the object of the assignment
+  /// @param key the key, a number
+  /// @param value the value to assign
+  /// @return the target for [#store], or null
+  public static Object target(Object receiver, double key, Object value) {
+    int index = (int) key;
+    if (index != key || index < 0) return null;
+    // A number needs no conversion, so the write cannot run guest code or throw.
+    if (receiver instanceof TypedArray typed)
+      return value instanceof Double
+              && typed.numeric()
+              && index < typed.count()
+              && !typed.buffer.immutable
+          ? typed
+          : null;
+    if (!(receiver instanceof JsObject obj)
+        || obj.flags != null
+        || !obj.array
+        || obj.getClass() != JsObject.class
+        || !(obj.properties instanceof ArrayMap elements)) return null;
+    if (elements.at(index) instanceof Object item)
+      return PropertyCache.plain(item) ? elements : null;
+    // An element past the end, which opPUT adds when no prototype has the index.
+    if (index != elements.count() || !elements.packed() || !obj.extensible) return null;
+    String name = Values.integerString(index);
+    for (JsObject proto = obj.prototype; proto != null; proto = proto.prototype)
+      if (proto instanceof JsProxy
+          || proto instanceof TypedArray
+          || proto instanceof ModuleNamespace
+          || proto.properties.containsKey(name)) return null;
+    return elements;
+  }
+
+  /// Does the assignment that [#target] found.
+  ///
+  /// @param target what target returned, not null
+  /// @param index the key, as an int
+  /// @param value the value to assign
+  public static void store(Object target, int index, Object value) {
+    if (target instanceof ArrayMap elements) {
+      if (index < elements.count()) elements.set(index, value);
+      else elements.appendAt(index, value);
+    } else ((TypedArray) target).storeIndex(index, (Double) value);
+  }
+
+  /// Gives the length of a typed array if a read of `length` finds the built-in getter. That getter
+  /// calls nothing and cannot throw.
+  ///
+  /// @param typed the receiver of the read
+  /// @return the length, or null if the read needs the general path
+  public static Double typedLength(TypedArray typed) {
+    for (JsObject current = typed; current != null; current = current.prototype) {
+      if (current instanceof JsProxy || current instanceof ModuleNamespace) return null;
+      Object value = current.properties.get("length");
+      if (value == null) {
+        if (current.properties.containsKey("length")) return null;
+        continue;
+      }
+      return value instanceof PropertyAccessor accessor
+              && accessor.read() instanceof Builtin getter
+              && getter.body == TypedArrayBuiltins.LENGTH
+          ? Values.boxedNumber(typed.count())
+          : null;
+    }
+    return null;
+  }
+}

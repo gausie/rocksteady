@@ -269,19 +269,26 @@ public final class PropertyCache {
 
   // The elements of an ordinary array or of an arguments object, whose own data properties a read
   // can take as they are. A mapped index is a cell, which plain refuses.
-  private static ArrayMap elementsOf(JsObject obj) {
+  static ArrayMap elementsOf(JsObject obj) {
     return (obj.array && obj.getClass() == JsObject.class || obj instanceof ArgumentsObject)
             && obj.properties instanceof ArrayMap elements
         ? elements
         : null;
   }
 
-  private static boolean plain(Object value) {
+  static boolean plain(Object value) {
     return !(value instanceof PropertyAccessor || value instanceof BindingCell);
   }
 
   public static CallSite linkRead(MethodHandles.Lookup ignored, String name, MethodType type)
       throws ReflectiveOperationException {
+    // Element sites whose key is a double.
+    if (name.startsWith("putIndex"))
+      return new ConstantCallSite(
+          MethodHandles.lookup().findStatic(ElementSites.class, "write", type));
+    if (name.startsWith("index"))
+      return new ConstantCallSite(
+          MethodHandles.lookup().findStatic(ElementSites.class, "read", type));
     if (name.startsWith("framelessPutAt")) {
       var target = MethodHandles.lookup().findStatic(WriteSite.class, "assignAt", type);
       return new ConstantCallSite(target);
@@ -400,31 +407,8 @@ public final class PropertyCache {
     // each run, so this keeps no cache. False if it did nothing.
     static boolean assignAt(
         RuntimeRealm realm, Activation f, Object receiver, Object raw, Object value, int pc) {
+      if (raw instanceof Double n) return ElementSites.write(realm, f, receiver, n, value, pc);
       if (!(receiver instanceof JsObject obj) || obj.flags != null) return false;
-      if (raw instanceof Double n) {
-        int index = n.intValue();
-        if (index < 0
-            || index != n
-            || !obj.array
-            || obj.getClass() != JsObject.class
-            || !(obj.properties instanceof ArrayMap elements)) return false;
-        if (elements.at(index) instanceof Object item && plain(item)) {
-          if (!realm.payAt(f, pc)) return false;
-          elements.set(index, value);
-          return true;
-        }
-        // An element past the end, as opPUT adds it when no prototype has the index.
-        if (index != elements.count() || !elements.packed() || !obj.extensible) return false;
-        String key = Values.integerString(index);
-        for (JsObject proto = obj.prototype; proto != null; proto = proto.prototype)
-          if (proto instanceof JsProxy
-              || proto instanceof TypedArray
-              || proto instanceof ModuleNamespace
-              || proto.properties.containsKey(key)) return false;
-        if (!realm.payAt(f, pc)) return false;
-        elements.appendAt(index, value);
-        return true;
-      }
       if (!(raw instanceof String key) || JsObject.index(key) >= 0) return false;
       ShapedMap map = shaped(receiver);
       if (map == null) return false;
@@ -485,6 +469,11 @@ public final class PropertyCache {
     }
   }
 
+  // Gives the string of one character. Most characters need no new string.
+  static String character(char ch) {
+    return ch < 256 ? SmallKeys.characters[ch] : String.valueOf(ch);
+  }
+
   private static final class SmallKeys {
     static final String[] characters = new String[256];
 
@@ -501,31 +490,11 @@ public final class PropertyCache {
     // The reads below are the ones read answers without opPROPERTY, on values in JVM locals.
     // They take the same step at the same pc, or answer DECLINED having done nothing.
     Object computed(RuntimeRealm realm, Activation f, Object receiver, Object raw, int pc) {
-      if (raw instanceof Double n) {
-        int index = n.intValue();
-        if (index >= 0 && index == n) {
-          if (receiver instanceof String text && index < text.length()) {
-            if (!realm.payAt(f, pc)) return RuntimeRealm.DECLINED;
-            char ch = text.charAt(index);
-            return ch < 256 ? SmallKeys.characters[ch] : String.valueOf(ch);
-          }
-          if (receiver instanceof TypedArray typed && index < typed.count()) {
-            if (!realm.payAt(f, pc)) return RuntimeRealm.DECLINED;
-            return typed.readIndex(index);
-          }
-          if (receiver instanceof JsObject obj
-              && elementsOf(obj) instanceof ArrayMap elements
-              && elements.at(index) instanceof Object item
-              && plain(item)) {
-            if (!realm.payAt(f, pc)) return RuntimeRealm.DECLINED;
-            return item;
-          }
-          raw = Values.integerString(index);
-        }
-      }
+      if (raw instanceof Double n) return ElementSites.read(realm, f, receiver, n, pc);
+      // An own data property of an ordinary object. Anything else needs opPROPERTY.
       if (raw instanceof String key
           && receiver instanceof JsObject obj
-          && (obj.array && obj.getClass() == JsObject.class || obj instanceof Literal)) {
+          && (obj.getClass() == JsObject.class || obj instanceof Literal)) {
         Object item = obj.properties.get(key);
         if (item != null && plain(item)) {
           if (!realm.payAt(f, pc)) return RuntimeRealm.DECLINED;
@@ -630,6 +599,10 @@ public final class PropertyCache {
         // Only its own data properties. A mapped index is a cell, which plain refuses.
         Object item = arguments.properties.get(key);
         return item == null || !plain(item) ? RuntimeRealm.DECLINED : item;
+      } else if (receiver instanceof TypedArray typed
+          && key.equals("length")
+          && ElementSites.typedLength(typed) instanceof Double length) {
+        return length;
       } else return RuntimeRealm.DECLINED;
       // Not an own slot: what opPROPERTY finds along the prototypes of an ordinary object,
       // unless finding it could run anything. The shaped receiver does not have the key, so the
@@ -708,6 +681,14 @@ public final class PropertyCache {
       if (receiver instanceof String text && "length".equals(i.data()) && i.right() == 0) {
         realm.next(f);
         f.regs[i.dest()] = Values.boxedNumber(text.length());
+        return;
+      }
+      if (receiver instanceof TypedArray typed
+          && "length".equals(i.data())
+          && i.right() == 0
+          && ElementSites.typedLength(typed) instanceof Double length) {
+        realm.next(f);
+        f.regs[i.dest()] = length;
         return;
       }
       if (i.data() instanceof String key && i.right() == 0) {

@@ -65,6 +65,7 @@ import ie.gaus.rocksteady.internal.modules.ModuleNamespace;
 import ie.gaus.rocksteady.internal.objects.ArgumentsObject;
 import ie.gaus.rocksteady.internal.objects.ArrayMap;
 import ie.gaus.rocksteady.internal.objects.CachePolicy;
+import ie.gaus.rocksteady.internal.objects.ElementSites;
 import ie.gaus.rocksteady.internal.objects.JsObject;
 import ie.gaus.rocksteady.internal.objects.PropertyAccessor;
 import ie.gaus.rocksteady.internal.objects.PropertyAttributes;
@@ -1106,6 +1107,10 @@ public final class RuntimeRealm {
   public boolean numbersReady, stringsReady, symbolsReady;
 
   public static int int32(double x) {
+    // Most operands are in int range, where truncation is the full conversion. The remainder
+    // operation is a library call, so the code does it only for values out of range, NaN and the
+    // infinities.
+    if (x > -2147483649d && x < 2147483648d) return (int) x;
     return (int) (long) (x % 4294967296d);
   }
 
@@ -3464,6 +3469,14 @@ public final class RuntimeRealm {
     var r = f.regs;
 
     if (r[a] == null || r[a] == UNDEFINED) throw new GuestException("TypeError", "Nullish base");
+    // An element of an array or a typed array does not need a string key.
+    if (data instanceof Integer slot
+        && i.dest() == 0
+        && r[slot] instanceof Double n
+        && ElementSites.target(r[a], n, r[b]) instanceof Object target) {
+      ElementSites.store(target, n.intValue(), r[b]);
+      return;
+    }
     Object key = data instanceof Integer slot ? propertyKey(r[slot]) : data;
     if (key instanceof PrivateName p) {
       key = f.env.resolve(p.id()).value;
@@ -4050,7 +4063,7 @@ public final class RuntimeRealm {
 
     if (r[a] instanceof Double left && r[b] instanceof Double right)
       r[d] = Values.boxedNumber(left + right);
-    else r[d] = Values.binary("+", r[a], r[b]);
+    else r[d] = Operators.add(r[a], r[b]);
   }
 
   public void opLESS(Frame f) {
@@ -4061,7 +4074,7 @@ public final class RuntimeRealm {
     var r = f.regs;
 
     if (r[a] instanceof Double left && r[b] instanceof Double right) r[d] = left < right;
-    else r[d] = Values.binary("<", r[a], r[b]);
+    else r[d] = Operators.less(r[a], r[b]);
   }
 
   public void opPRIVATE_IN(Frame f) {
@@ -4082,7 +4095,7 @@ public final class RuntimeRealm {
     var d = i.dest();
     var data = i.data();
     var r = f.regs;
-    r[d] = Values.binary((String) data, r[a], r[b]);
+    r[d] = Operators.binary((String) data, r[a], r[b]);
   }
 
   public void opUPDATE(Frame f) {

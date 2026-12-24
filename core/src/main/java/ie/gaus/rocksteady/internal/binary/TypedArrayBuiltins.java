@@ -16,6 +16,7 @@ import ie.gaus.rocksteady.internal.builtins.ArrayBuiltins;
 import ie.gaus.rocksteady.internal.objects.JsObject;
 import ie.gaus.rocksteady.internal.objects.PropertyAttributes;
 import ie.gaus.rocksteady.internal.runtime.Functions.Builtin;
+import ie.gaus.rocksteady.internal.runtime.Functions.NativeBody;
 import ie.gaus.rocksteady.internal.runtime.Functions.TargetConstructor;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
 import java.nio.ByteBuffer;
@@ -245,6 +246,11 @@ public final class TypedArrayBuiltins {
     return out;
   }
 
+  /// The body of the `length` getter. Property sites compare with it to know that a read of
+  /// `length` gives the count without a call.
+  public static final NativeBody LENGTH =
+      (s, a) -> (double) ((TypedArray) DataViewBuiltins.view(null, s, true)).count();
+
   static void typedArrays(BinaryData binary) {
     Builtin base =
         binary.constructor(
@@ -260,10 +266,7 @@ public final class TypedArrayBuiltins {
         binary.typedProto,
         binary.r.tagKey,
         (s, a) -> s instanceof TypedArray t ? t.kind + "Array" : UNDEFINED);
-    binary.getter(
-        binary.typedProto,
-        "length",
-        (s, a) -> (double) ((TypedArray) DataViewBuiltins.view(binary, s, true)).count());
+    binary.getter(binary.typedProto, "length", LENGTH);
     for (ElementType k : ElementType.values()) {
       JsObject proto = new JsObject(binary.r, binary.typedProto);
       binary.prototypes.put(k, proto);

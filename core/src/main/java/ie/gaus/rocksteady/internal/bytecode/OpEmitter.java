@@ -185,21 +185,13 @@ abstract sealed class OpEmitter permits FramedEmitter, FramelessEmitter {
     var i = body.ops.get(pc);
     int[] st = flow.state(pc);
     loadObject(i.left(), st[i.left()]);
-    boolean named = i.data() instanceof String;
-    if (named) out.ldc((String) i.data());
-    else loadObject((Integer) i.data(), st[(Integer) i.data()]);
+    ClassDesc key = key(i.data(), st);
     out.loadConstant(pc)
         .invokedynamic(
             DynamicCallSiteDesc.of(
                 LINK,
-                (named ? "frameless" : "framelessAt") + pc,
-                MethodTypeDesc.of(
-                    CD_Object,
-                    REALM,
-                    ACTIVATION,
-                    CD_Object,
-                    named ? CD_String : CD_Object,
-                    CD_int)));
+                (key == CD_String ? "frameless" : key == CD_double ? "index" : "framelessAt") + pc,
+                MethodTypeDesc.of(CD_Object, REALM, ACTIVATION, CD_Object, key, CD_int)));
   }
 
   // An assignment through the property site. The realm and the activation are on the stack.
@@ -208,23 +200,18 @@ abstract sealed class OpEmitter permits FramedEmitter, FramelessEmitter {
     var i = body.ops.get(pc);
     int[] st = flow.state(pc);
     loadObject(i.left(), st[i.left()]);
-    boolean named = i.data() instanceof String;
-    if (named) out.ldc((String) i.data());
-    else loadObject((Integer) i.data(), st[(Integer) i.data()]);
+    ClassDesc key = key(i.data(), st);
     loadObject(i.right(), st[i.right()]);
     out.loadConstant(pc)
         .invokedynamic(
             DynamicCallSiteDesc.of(
                 LINK,
-                (named ? "framelessPut" : "framelessPutAt") + pc,
+                (key == CD_String
+                        ? "framelessPut"
+                        : key == CD_double ? "putIndex" : "framelessPutAt")
+                    + pc,
                 MethodTypeDesc.of(
-                    CD_boolean,
-                    REALM,
-                    ACTIVATION,
-                    CD_Object,
-                    named ? CD_String : CD_Object,
-                    CD_Object,
-                    CD_int)));
+                    CD_boolean, REALM, ACTIVATION, CD_Object, key, CD_Object, CD_int)));
   }
 
   void nativeOp(int pc) {
@@ -441,19 +428,28 @@ abstract sealed class OpEmitter permits FramedEmitter, FramelessEmitter {
       storeBoolean(d);
       return;
     }
-    switch (i.op()) {
-      case ADD -> ADD_VALUES.emit(out);
-      case LESS -> LESS_VALUES.emit(out);
-      default -> {
-        out.ldc(op);
-        BINARY_VALUES.emit(out);
-      }
-    }
+    operator(op).emit(out);
     if (!flow.speculated(pc, st)) {
       storeObject(d);
       return;
     }
     speculatedResult(pc);
+  }
+
+  // Pushes the key of a property site and returns its type. A number key goes as a double, so
+  // the site does not box it.
+  ClassDesc key(Object data, int[] st) {
+    if (data instanceof String name) {
+      out.ldc(name);
+      return CD_String;
+    }
+    int r = (Integer) data;
+    if (st[r] == D) {
+      loadDouble(r);
+      return CD_double;
+    }
+    loadObject(r, st[r]);
+    return CD_Object;
   }
 
   // Leaves the callee's result on the stack, or SUSPENDED, or DECLINED before anything happened.

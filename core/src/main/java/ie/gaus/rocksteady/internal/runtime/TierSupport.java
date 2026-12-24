@@ -30,20 +30,6 @@ public final class TierSupport {
     return index < args.length ? args[index] : UNDEFINED;
   }
 
-  public static Object add(Object x, Object y) {
-    if (x instanceof Double a && y instanceof Double b) return Values.boxedNumber(a + b);
-    return Values.binary("+", x, y);
-  }
-
-  public static Object less(Object x, Object y) {
-    if (x instanceof Double a && y instanceof Double b) return a < b;
-    return Values.binary("<", x, y);
-  }
-
-  public static Object binary(Object x, Object y, String op) {
-    return Values.binary(op, x, y);
-  }
-
   // A boxed number for a call that wants a double, or PASSED for anything else.
   public static boolean strictEquals(Object x, Object y) {
     return Values.strictEqual(x, y);

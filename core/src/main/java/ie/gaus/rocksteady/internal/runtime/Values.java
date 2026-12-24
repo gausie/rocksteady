@@ -3,7 +3,6 @@ package ie.gaus.rocksteady.internal.runtime;
 import static ie.gaus.rocksteady.Engine.UNDEFINED;
 import static ie.gaus.rocksteady.Engine.display;
 
-import ie.gaus.rocksteady.internal.builtins.BigInt;
 import ie.gaus.rocksteady.internal.builtins.JsProxy;
 import ie.gaus.rocksteady.internal.builtins.JsString;
 import ie.gaus.rocksteady.internal.objects.JsObject;
@@ -225,36 +224,8 @@ public final class Values {
         : x == y;
   }
 
-  private static boolean looseEqual(Object x, Object y) {
-    if (x == null || x == UNDEFINED) return y == null || y == UNDEFINED || htmlDda(y);
-    if (y == null || y == UNDEFINED) return htmlDda(x);
-    if (x instanceof JsObject a) {
-      if (y instanceof JsObject) return x == y;
-      return looseEqual(primitive(a, "default"), y);
-    }
-    if (y instanceof JsObject b) return looseEqual(x, primitive(b, "default"));
-    if (x instanceof Symbol || y instanceof Symbol) return x == y;
-    if (x instanceof BigInteger a) return Objects.equals(BigInt.compare(a, y), 0);
-    if (y instanceof BigInteger b) return Objects.equals(BigInt.compare(b, x), 0);
-    if (x instanceof Boolean
-        || y instanceof Boolean
-        || x instanceof String && y instanceof Double
-        || y instanceof String && x instanceof Double) return number(x) == number(y);
-    return strictEqual(x, y);
-  }
-
-  private static double arithmetic(double n, double y, String op) {
-    return switch (op) {
-      case "*" -> n * y;
-      case "-" -> n - y;
-      case "/" -> n / y;
-      case "%" -> n % y;
-      default -> throw new AssertionError(op);
-    };
-  }
-
   public static boolean ordinaryHasInstance(Object y, Object x) {
-    if (y instanceof Bound b) return truth(binary("instanceof", x, b.target));
+    if (y instanceof Bound b) return truth(Operators.instanceOf(x, b.target));
     if (y instanceof ErrorConstructor ctor) {
       if (x instanceof JsObject obj) {
         for (JsObject p = obj.prototype; p != null; p = p.prototype)
@@ -277,92 +248,5 @@ public final class Values {
       if (p == proto) return true;
     }
     return false;
-  }
-
-  static Object binary(String op, Object x, Object y) {
-    // Two numbers do not need the operand tests below. For baseline code that runs much
-    // arithmetic, such as compiled C, those tests cost more than the operation.
-    if (x instanceof Double p && y instanceof Double q) {
-      double a = p, b = q;
-      switch (op) {
-        case "&":
-          return boxedNumber(RuntimeRealm.int32(a) & RuntimeRealm.int32(b));
-        case "|":
-          return boxedNumber(RuntimeRealm.int32(a) | RuntimeRealm.int32(b));
-        case "^":
-          return boxedNumber(RuntimeRealm.int32(a) ^ RuntimeRealm.int32(b));
-        case "<<":
-          return boxedNumber(RuntimeRealm.int32(a) << RuntimeRealm.int32(b));
-        case ">>":
-          return boxedNumber(RuntimeRealm.int32(a) >> RuntimeRealm.int32(b));
-        case ">>>":
-          return boxedNumber(
-              Integer.toUnsignedLong(RuntimeRealm.int32(a) >>> RuntimeRealm.int32(b)));
-        case "+":
-          return boxedNumber(a + b);
-        case "-", "*", "/", "%":
-          return boxedNumber(arithmetic(a, b, op));
-        case "<":
-          return a < b;
-        case "<=":
-          return a <= b;
-        case ">":
-          return a > b;
-        case ">=":
-          return a >= b;
-        default:
-      }
-    }
-    if (op.equals("in")) {
-      Object key = propertyKey(x);
-      if (y instanceof GuestException)
-        return key.equals("name") || key.equals("message") || key.equals("constructor");
-      if (!(y instanceof JsObject target)) throw new GuestException("TypeError", "Expected object");
-      return target.has(key);
-    }
-    if (op.equals("instanceof")) {
-      if (y instanceof JsObject rhs) {
-        Object method = rhs.owner.read(rhs, rhs.owner.hasInstanceKey);
-        if (method != null && method != UNDEFINED && method != rhs.owner.defaultHasInstance)
-          return truth(rhs.owner.invokeCallback(method, rhs, x));
-      }
-      return ordinaryHasInstance(y, x);
-    }
-    if (op.equals("==") || op.equals("!=")) return looseEqual(x, y) == op.equals("==");
-    if (op.equals("===") || op.equals("!==")) return strictEqual(x, y) == op.equals("===");
-    if (x instanceof JsObject o) x = primitive(o, op.equals("+") ? "default" : "number");
-    // Arithmetic converts the left operand to numeric before coercing the right.
-    // Addition and relational operators first obtain both primitives.
-    if (x instanceof Symbol && !Set.of("+", "<", ">", "<=", ">=").contains(op))
-      throw new GuestException("TypeError", "Cannot implicitly convert symbol to number");
-    if (y instanceof JsObject o) y = primitive(o, op.equals("+") ? "default" : "number");
-    if (op.equals("+") && (x instanceof String || y instanceof String))
-      return string(x) + string(y);
-    if (x instanceof BigInteger || y instanceof BigInteger) return BigInt.binary(op, x, y);
-    double a = number(x), b = number(y);
-    if (x instanceof String s
-        && y instanceof String t
-        && Set.of("<", ">", "<=", ">=").contains(op)) {
-      a = s.compareTo(t);
-      b = 0;
-    }
-    return switch (op) {
-      case "&" -> (double) (RuntimeRealm.int32(a) & RuntimeRealm.int32(b));
-      case "|" -> (double) (RuntimeRealm.int32(a) | RuntimeRealm.int32(b));
-      case "^" -> (double) (RuntimeRealm.int32(a) ^ RuntimeRealm.int32(b));
-      case "<<" -> (double) (RuntimeRealm.int32(a) << RuntimeRealm.int32(b));
-      case ">>" -> (double) (RuntimeRealm.int32(a) >> RuntimeRealm.int32(b));
-      case ">>>" ->
-          (double) Integer.toUnsignedLong(RuntimeRealm.int32(a) >>> RuntimeRealm.int32(b));
-      case "+" -> boxedNumber(a + b);
-      case "-", "*", "/", "%" -> boxedNumber(arithmetic(a, b, op));
-      case "**" -> Math.pow(a, b);
-
-      case "<" -> a < b;
-      case "<=" -> a <= b;
-      case ">" -> a > b;
-      case ">=" -> a >= b;
-      default -> throw new AssertionError(op);
-    };
   }
 }
