@@ -1,7 +1,8 @@
 package ie.gaus.rocksteady;
 
-import static ie.gaus.rocksteady.Checks.eq;
 import static ie.gaus.rocksteady.Checks.fails;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import ie.gaus.rocksteady.nativeapi.NativeArguments;
 import ie.gaus.rocksteady.nativeapi.NativeModule;
@@ -10,6 +11,7 @@ import ie.gaus.rocksteady.nativeapi.NativeType;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.function.Supplier;
+import org.junit.jupiter.api.Test;
 
 final class NativeChecks {
   private static final class Counter {
@@ -34,30 +36,34 @@ final class NativeChecks {
     }
   }
 
-  static void run() {
+  @Test
+  void wrapperIdentity() {
     identity(() -> new Counter(1));
     identity(Linked::new);
-    concurrentWrap();
-    NativeValueChecks.run();
-    emptyArguments();
-    moduleArguments();
-    properties();
+  }
+
+  @Test
+  void intrinsicIdentity() {
     var json = Engine.compile("JSON.parse;");
     var first = new Realm();
-    if (first.run(json) == new Realm().run(json) || first.run(json) != first.run(json))
-      throw new AssertionError("JSON identity");
-    eq(
-        true,
-        first.run(
-            Engine.compile(
-                "JSON.parse.length===2&&JSON.stringify.length===3&&!Object.keys(JSON).length;")));
+    assertThat(first.run(json)).isNotSameAs(new Realm().run(json));
+    assertThat(first.run(json)).isSameAs(first.run(json));
+    assertThat(
+            first.run(
+                Engine.compile(
+                    "JSON.parse.length===2&&JSON.stringify.length===3&&!Object.keys(JSON).length;")))
+        .isEqualTo(true);
     var mathRealm = new Realm();
-    eq(
-        true,
-        mathRealm.run(Engine.compile("Math.sqrt===Math.sqrt && Math.sqrt(16)===4 && Math.PI>3")));
+    assertThat(
+            mathRealm.run(
+                Engine.compile("Math.sqrt===Math.sqrt && Math.sqrt(16)===4 && Math.PI>3")))
+        .isEqualTo(true);
     var math = Engine.compile("Math.sqrt;");
-    if (mathRealm.run(math) == new Realm().run(math))
-      throw new AssertionError("Shared math function");
+    assertThat(mathRealm.run(math)).isNotSameAs(new Realm().run(math));
+  }
+
+  @Test
+  void nativeTypes() {
     Counter shared = new Counter(2);
     var type =
         NativeType.<Counter>builder("Counter")
@@ -110,21 +116,19 @@ final class NativeChecks {
     var resolver =
         ModuleResolver.builder().nativeModule("counter", module).resolver(sources).build();
     var exports = realm.runModule("main", resolver);
-    eq(true, exports.get("ok"));
+    assertThat(exports.get("ok")).isEqualTo(true);
     var functions = realm.runModule("counter", resolver);
-    if (realm.call(functions.get("shared")) != exports.get("c"))
-      throw new AssertionError("Wrapper identity");
-    eq("a", realm.call(functions.get("format"), "a"));
+    assertThat(realm.call(functions.get("shared"))).isSameAs(exports.get("c"));
+    assertThat(realm.call(functions.get("format"), "a")).isEqualTo("a");
     var calls = new ArrayList<Object[]>();
     realm.function("capture", (context, args) -> calls.add(args.toArray()));
     realm.run(Engine.compile("capture(); capture();"));
-    if (calls.size() != 2 || calls.get(0) == calls.get(1))
-      throw new AssertionError("Shared Host arguments");
-    eq(
-        true,
-        realm.run(
-            Engine.compile(
-                """
+    assertThat(calls).hasSize(2);
+    assertThat(calls.get(0)).isNotSameAs(calls.get(1));
+    assertThat(
+            realm.run(
+                Engine.compile(
+                    """
                 const C = host.Counter;
                 const Bound = C.bind(null);
                 const Intercepted = new Proxy(C, {
@@ -135,7 +139,8 @@ final class NativeChecks {
                   && new C(...[11]).value === 11 && new Bound(12).value === 12
                   && new Intercepted(13).value === 14
                   && Reflect.construct(C, [15]).value === 15;
-                """)));
+                """)))
+        .isEqualTo(true);
     for (String script :
         List.of(
             "host.shared().doubleValue=1",
@@ -152,23 +157,15 @@ final class NativeChecks {
             "host.shared().add('1')")) {
       fails("TypeError", () -> realm.run(Engine.compileStrict(script)));
     }
-    eq(
-        "Native callback failed",
-        realm.run(Engine.compile("try{host.broken()}catch(e){e.message}")));
+    assertThat(realm.run(Engine.compile("try{host.broken()}catch(e){e.message}")))
+        .isEqualTo("Native callback failed");
     fails("Error", () -> realm.run(Engine.compile("host.leak()")));
     var second = new Realm().nativeGlobal("host", module);
-    if (second.run(Engine.compile("host.shared()")) == exports.get("c"))
-      throw new AssertionError("Cross-realm wrapper");
-    try {
-      second.call(second.run(Engine.compile("host.same")), exports.get("c"));
-      throw new AssertionError("Foreign argument");
-    } catch (IllegalArgumentException expected) {
-    }
-    try {
-      NativeModule.builder().constant("x", 1).function("x", (c, a) -> null);
-      throw new AssertionError("duplicate");
-    } catch (IllegalArgumentException expected) {
-    }
+    assertThat(second.run(Engine.compile("host.shared()"))).isNotSameAs(exports.get("c"));
+    assertThatThrownBy(() -> second.call(second.run(Engine.compile("host.same")), exports.get("c")))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThatThrownBy(() -> NativeModule.builder().constant("x", 1).function("x", (c, a) -> null))
+        .isInstanceOf(IllegalArgumentException.class);
     var dynamic =
         realm.runModule(
             "importer",
@@ -176,10 +173,11 @@ final class NativeChecks {
                 .nativeModule("counter", module)
                 .resolver(id -> "export const v=(await import('counter')).version;")
                 .build());
-    eq(1d, dynamic.get("v"));
+    assertThat(dynamic.get("v")).isEqualTo(1d);
   }
 
-  private static void emptyArguments() {
+  @Test
+  void emptyArguments() {
     var seen = new ArrayList<NativeArguments>();
     var type =
         NativeType.<Counter>builder("Counter")
@@ -197,20 +195,21 @@ final class NativeChecks {
     NativeArguments previous = null;
     for (int i = 0; i < 2; i++) {
       new Realm().nativeGlobals(module).run(script);
-      if (seen.getFirst() == previous) throw new AssertionError("Arguments crossed realms");
+      assertThat(seen.getFirst()).isNotSameAs(previous);
       previous = seen.getFirst();
-      eq(42, seen.get(1).getInt(0));
+      assertThat(seen.get(1).getInt(0)).isEqualTo(42);
       for (int index : List.of(0, 2, 3)) {
         var args = seen.get(index);
-        eq(0, args.size());
-        eq(Engine.UNDEFINED, args.get(0));
-        if (args.toArray() == args.toArray()) throw new AssertionError("Shared argument copy");
+        assertThat(args.size()).isEqualTo(0);
+        assertThat(args.get(0)).isEqualTo(Engine.UNDEFINED);
+        assertThat(args.toArray()).isNotSameAs(args.toArray());
       }
       seen.clear();
     }
   }
 
-  private static void moduleArguments() {
+  @Test
+  void moduleArguments() {
     var seen = new ArrayList<NativeArguments>();
     var module = NativeModule.builder().function("record", (ctx, args) -> seen.add(args)).build();
     var script =
@@ -221,35 +220,35 @@ final class NativeChecks {
             """);
     for (var mode : ExecutionMode.values()) {
       Realm.builder().budget(100_000).execution(mode).build().nativeGlobals(module).run(script);
-      eq(6, seen.size());
-      eq(0, seen.getFirst().size());
-      eq(1, seen.get(1).size());
-      eq(null, seen.get(1).get(0));
-      eq(1, seen.get(2).size());
-      eq(Engine.UNDEFINED, seen.get(2).get(0));
+      assertThat(seen.size()).isEqualTo(6);
+      assertThat(seen.getFirst().size()).isEqualTo(0);
+      assertThat(seen.get(1).size()).isEqualTo(1);
+      assertThat(seen.get(1).get(0)).isNull();
+      assertThat(seen.get(2).size()).isEqualTo(1);
+      assertThat(seen.get(2).get(0)).isEqualTo(Engine.UNDEFINED);
       var one = seen.get(3);
       one.toArray()[0] = "changed";
-      eq("x", one.getString(0));
-      eq(Engine.UNDEFINED, one.get(1));
-      eq(0, seen.get(4).size());
-      eq("y", seen.getLast().getString(0));
-      eq(1, seen.getLast().getInt(1));
+      assertThat(one.getString(0)).isEqualTo("x");
+      assertThat(one.get(1)).isEqualTo(Engine.UNDEFINED);
+      assertThat(seen.get(4).size()).isEqualTo(0);
+      assertThat(seen.getLast().getString(0)).isEqualTo("y");
+      assertThat(seen.getLast().getInt(1)).isEqualTo(1);
       seen.clear();
     }
   }
 
-  private static void properties() {
+  @Test
+  void properties() {
     var type =
         NativeType.<Counter>builder("Item")
             .constructor(0, (ctx, args) -> new Counter(1))
             .method("read", 0, (c, ctx, args) -> c.n)
             .build();
     var realm = new Realm().nativeGlobal("api", NativeModule.builder().type(type).build());
-    eq(
-        true,
-        realm.run(
-            Engine.compile(
-                """
+    assertThat(
+            realm.run(
+                Engine.compile(
+                    """
                 const Item = api.Item, empty = new Item(), first = new Item(), symbol = Symbol();
                 const descriptor = Object.defineProperty(new Item(), "value", {get() { return 42; }});
                 const key = new Item();
@@ -269,7 +268,8 @@ final class NativeChecks {
                   && Method.call(new Method(new Item())) === 33
                   && delete empty.absent && Reflect.ownKeys(empty).length === 0
                   && Object.freeze(empty).read() === 1 && !Reflect.set(empty, "label", 0);
-                """)));
+                """)))
+        .isEqualTo(true);
   }
 
   private static <T> void identity(Supplier<T> create) {
@@ -299,9 +299,8 @@ final class NativeChecks {
             .build();
     var first = new Realm().nativeGlobal("api", api);
     for (String expression : List.of("api.shared().leak()", "new api.B()")) {
-      eq(
-          "Native callback failed",
-          first.run(Engine.compile("try {" + expression + "} catch(e) {e.message}")));
+      assertThat(first.run(Engine.compile("try {" + expression + "} catch(e) {e.message}")))
+          .isEqualTo("Native callback failed");
     }
     var exports =
         first.runModule(
@@ -322,17 +321,16 @@ final class NativeChecks {
                     && alias() !== item && alias() instanceof B && !(alias() instanceof A);
                 """)
                 .build());
-    eq(true, exports.get("ok"));
+    assertThat(exports.get("ok")).isEqualTo(true);
     fails("TypeError", () -> first.run(Engine.compile("api.again(api.alias())")));
     fails(
         "TypeError", () -> first.run(Engine.compile("api.A.prototype.isShared.call(api.alias())")));
     var second = new Realm().nativeGlobal("api", api);
-    eq(
-        true,
-        second.run(
-            Engine.compile("api.shared().note === undefined && api.shared() === new api.A()")));
-    if (second.run(Engine.compile("api.shared()")) == exports.get("item"))
-      throw new AssertionError("shared native identity across realms");
+    assertThat(
+            second.run(
+                Engine.compile("api.shared().note === undefined && api.shared() === new api.A()")))
+        .isEqualTo(true);
+    assertThat(second.run(Engine.compile("api.shared()"))).isNotSameAs(exports.get("item"));
   }
 
   private static final class Linked extends NativeObject implements Cloneable {
@@ -341,7 +339,8 @@ final class NativeChecks {
     }
   }
 
-  private static void concurrentWrap() {
+  @Test
+  void concurrentWrap() {
     var values = new Linked[32];
     Arrays.setAll(values, i -> new Linked());
     var type = NativeType.<Linked>builder("Value").build();
@@ -367,7 +366,8 @@ final class NativeChecks {
             if (realm.call(get, i) != wrappers[i])
               throw new AssertionError("lost concurrent wrapper");
           }
-          eq(true, realm.run(Engine.compile("api.copy(api.get(0)) !== api.get(0)")));
+          assertThat(realm.run(Engine.compile("api.copy(api.get(0)) !== api.get(0)")))
+              .isEqualTo(true);
           return wrappers;
         };
     try (var executor = Executors.newFixedThreadPool(2)) {
@@ -376,7 +376,7 @@ final class NativeChecks {
       var left = one.get();
       var right = two.get();
       for (int i = 0; i < values.length; i++) {
-        if (left[i] == right[i]) throw new AssertionError("shared concurrent wrapper");
+        assertThat(left[i]).isNotSameAs(right[i]);
       }
     } catch (InterruptedException ex) {
       Thread.currentThread().interrupt();

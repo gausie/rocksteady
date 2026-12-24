@@ -50,8 +50,28 @@ code, or code without `with`, slower.
 
 ## Build and test
 
-The tests are `main()` programs, not JUnit: `Checks`, `OptimizedChecks`, `SloppyChecks`,
-`SpecializationChecks`, `Suite` and others. Before you fix a bug, write a check that fails.
+The tests use JUnit 5 and AssertJ. Each check class in `src/test/java`, for example `Checks`,
+`OptimizedChecks`, `SloppyChecks` and `SpecializationChecks`, is a JUnit test class. Before you
+fix a bug, write a test that fails.
+
+- Write assertions with AssertJ, for example `assertThat(actual).isEqualTo(expected)`. If a script
+  must throw a JavaScript error, use `Checks.fails(kind, action)`. For other exceptions, use
+  `assertThatThrownBy`.
+- If a test must run in each execution mode, make it a `@ParameterizedTest` with
+  `@EnumSource(ExecutionMode.class)`.
+- `./gradlew test` runs all JUnit tests, and `check` runs them too. The report is in
+  `build/reports/tests/test/index.html`.
+- To run one test class or one test method, use `--tests`:
+
+  ```
+  ./gradlew test --tests ie.gaus.rocksteady.SloppyChecks
+  ./gradlew test --tests 'ie.gaus.rocksteady.OptimizedChecks.tailCalls'
+  ```
+
+- Some checks need a different JVM configuration, so they are separate Gradle tasks that `check`
+  runs: the installation and module path checks, `verifyBindings` and `verifyNativeLifetime`.
+  The disk cache test starts its own JVMs.
+- The Test262 runner `Suite`, `conformance` and the benchmarks are `main()` programs.
 
 Run all of these before you say that a change is complete:
 
@@ -64,7 +84,8 @@ tools/verify-distributions
 
 - Test262 must pass 103,958 of 103,958 upstream tests, with 0 lost. The baseline is in
   `src/test/test262-baseline/`. `unresolved.tsv` must stay empty.
-- When you move or split code, make sure that the number of tests does not change.
+- When you move or split code, make sure that the number of tests in the test report does not
+  change.
 - CI runs on Linux. There the default thread stack is 1 MB, and on macOS it is 2 MB. Deep
   recursion can pass on macOS and fail in CI. Test deep cases on a thread with a small stack.
 - `:rocksteady-bindings:javadoc` alone gives "reference not found" errors. This is a known

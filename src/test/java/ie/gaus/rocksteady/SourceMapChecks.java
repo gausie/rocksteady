@@ -1,13 +1,16 @@
 package ie.gaus.rocksteady;
 
-import static ie.gaus.rocksteady.Checks.eq;
 import static ie.gaus.rocksteady.Checks.fails;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.catchThrowableOfType;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
 import java.util.concurrent.atomic.*;
+import org.junit.jupiter.api.Test;
 
 final class SourceMapChecks {
   private static JsFrame generated(int column) {
@@ -27,7 +30,8 @@ final class SourceMapChecks {
         + Base64.getEncoder().encodeToString(text.getBytes(StandardCharsets.UTF_8));
   }
 
-  private static void mappings() {
+  @Test
+  void mappings() {
     String data = map("EACEA,I,ICDG;ADAA");
     var originals = new SourceMaps(id -> null);
     var frames =
@@ -42,7 +46,7 @@ final class SourceMapChecks {
             new JsFrame("out/min.js", "", 3, 2),
             new JsFrame("out/min.js", "", 0, 0),
             new JsFrame("other.js", "", 1, 4));
-    eq(frames, originals.original(frames));
+    assertThat(originals.original(frames)).isEqualTo(frames);
     var a = new JsFrame(Path.of("src", "a.ts").toString(), "run", 2, 3);
     var b = new JsFrame(Path.of("src", "b.ts").toString(), "run", 1, 6);
     var c = new JsFrame(Path.of("src", "a.ts").toString(), "inner", 1, 6);
@@ -61,13 +65,14 @@ final class SourceMapChecks {
     originals.register(
         "out/min.js",
         "code\r\n   //# sourceMappingURL=" + inline(data) + " \n// trailing comment\n");
-    eq(expected, originals.original(frames));
-    eq(11, frames.get(5).column());
+    assertThat(originals.original(frames)).isEqualTo(expected);
+    assertThat(frames.get(5).column()).isEqualTo(11);
     originals.register("out/min.js", "code");
-    eq(frames, originals.original(frames));
+    assertThat(originals.original(frames)).isEqualTo(frames);
   }
 
-  private static void authorization() {
+  @Test
+  void authorization() {
     var reads = new AtomicInteger();
     var allowed = new AtomicBoolean(false);
     var requests = new ArrayList<ModuleResolver.Request>();
@@ -97,31 +102,32 @@ final class SourceMapChecks {
             .sourceMaps(maps)
             .allow((req, id) -> readable.get())
             .build();
-    eq(null, modules.source("out/min.js"));
-    eq(frames, maps.original(frames));
+    assertThat(modules.source("out/min.js")).isNull();
+    assertThat(maps.original(frames)).isEqualTo(frames);
     readable.set(true);
-    eq("ok\n//# sourceMappingURL=min.js.map", modules.source("out/min.js"));
-    eq(0, requests.size());
-    eq(frames, maps.original(frames));
-    eq(0, reads.get());
-    eq(
-        List.of(
-            new ModuleResolver.Request(
-                "out/min.js", "min.js.map", ModuleResolver.Kind.SOURCE_MAP, Map.of())),
-        requests);
+    assertThat(modules.source("out/min.js")).isEqualTo("ok\n//# sourceMappingURL=min.js.map");
+    assertThat(requests.size()).isEqualTo(0);
+    assertThat(maps.original(frames)).isEqualTo(frames);
+    assertThat(reads.get()).isEqualTo(0);
+    assertThat(requests)
+        .isEqualTo(
+            List.of(
+                new ModuleResolver.Request(
+                    "out/min.js", "min.js.map", ModuleResolver.Kind.SOURCE_MAP, Map.of())));
     allowed.set(true);
     var a = new JsFrame(Path.of("src", "a.ts").toString(), "run", 1, 1);
-    eq(List.of(a, a), maps.original(frames));
-    eq(1, reads.get());
+    assertThat(maps.original(frames)).isEqualTo(List.of(a, a));
+    assertThat(reads.get()).isEqualTo(1);
     allowed.set(false);
-    eq(frames, maps.original(frames));
-    eq(1, reads.get());
+    assertThat(maps.original(frames)).isEqualTo(frames);
+    assertThat(reads.get()).isEqualTo(1);
     maps.register("out/min.js", "//# sourceMappingURL=" + inline(map("AAAA")));
-    eq(frames, maps.original(frames));
-    eq(3, requests.size());
+    assertThat(maps.original(frames)).isEqualTo(frames);
+    assertThat(requests.size()).isEqualTo(3);
   }
 
-  private static void fallback() {
+  @Test
+  void fallback() {
     var frames = List.of(generated(20));
     var maps =
         new SourceMaps(
@@ -147,7 +153,7 @@ final class SourceMapChecks {
             "AAAAC",
             "?AAA")) {
       maps.register("out/min.js", "//# sourceMappingURL=" + inline(map(bad)));
-      eq(frames, maps.original(frames));
+      assertThat(maps.original(frames)).isEqualTo(frames);
     }
     for (var text :
         List.of(
@@ -163,7 +169,7 @@ final class SourceMapChecks {
             map("AAAA").replace("\"b.ts\"", "false"),
             "[".repeat(300) + "]".repeat(300))) {
       maps.register("out/min.js", "//@ sourceMappingURL=" + inline(text));
-      eq(frames, maps.original(frames));
+      assertThat(maps.original(frames)).isEqualTo(frames);
     }
     var good = inline(map("AAAA"));
     for (String source :
@@ -177,11 +183,12 @@ final class SourceMapChecks {
             "//# sourceMappingURL=" + good + "\n//# sourceMappingURL=",
             "const t = " + (char) 96 + "\n//# sourceMappingURL=" + good + "\n" + (char) 96)) {
       maps.register("out/min.js", source);
-      eq(frames, maps.original(frames));
+      assertThat(maps.original(frames)).isEqualTo(frames);
     }
   }
 
-  private static void sharedCode() {
+  @Test
+  void sharedCode() {
     var cache = new ModuleCache(2, 4096);
     String js = "throw 17;\n//# sourceMappingURL=min.js.map";
     for (String name : List.of("one.ts", "two.ts")) {
@@ -189,7 +196,7 @@ final class SourceMapChecks {
       var maps =
           new SourceMaps(
               id -> {
-                eq("min.js.map", id);
+                assertThat(id).isEqualTo("min.js.map");
                 reads.incrementAndGet();
                 return map("AAAA").replace("a.ts", name);
               });
@@ -200,23 +207,27 @@ final class SourceMapChecks {
               .build();
       var realm =
           Realm.builder().modules(scripts).moduleCache(cache).captureStack().commonJS().build();
-      try {
-        realm.requireMain("out/min.js").exports();
-        throw new AssertionError();
-      } catch (JsException error) {
-        eq(0, reads.get());
-        eq("out/min.js", error.frames().getFirst().source());
-        eq(
-            name,
-            Path.of(maps.original(error.frames()).getFirst().source()).getFileName().toString());
-        eq(1, reads.get());
-        eq("out/min.js", error.frames().getFirst().source());
-      }
-      eq(name.equals("one.ts") ? 0L : 1L, realm.diagnostics().get("moduleCodeHits"));
+      assertThatThrownBy(() -> realm.requireMain("out/min.js").exports())
+          .isInstanceOfSatisfying(
+              JsException.class,
+              error -> {
+                assertThat(reads.get()).isEqualTo(0);
+                assertThat(error.frames().getFirst().source()).isEqualTo("out/min.js");
+                assertThat(
+                        Path.of(maps.original(error.frames()).getFirst().source())
+                            .getFileName()
+                            .toString())
+                    .isEqualTo(name);
+                assertThat(reads.get()).isEqualTo(1);
+                assertThat(error.frames().getFirst().source()).isEqualTo("out/min.js");
+              });
+      assertThat(realm.diagnostics().get("moduleCodeHits"))
+          .isEqualTo(name.equals("one.ts") ? 0L : 1L);
     }
   }
 
-  private static void files() throws IOException {
+  @Test
+  void files() throws IOException {
     Path root = Files.createTempDirectory("rocksteady-map-").toRealPath();
     try {
       Path out = Files.createDirectory(root.resolve("out"));
@@ -229,23 +240,20 @@ final class SourceMapChecks {
       var modules = ModuleResolver.builder().directory(root).sourceMaps(maps).build();
       var realm = Realm.builder().modules(modules).commonJS().captureStack().build();
       var entry = realm.entryPoint(realm.requireMain("out/run.js"), "main");
-      try {
-        entry.call();
-        throw new AssertionError();
-      } catch (JsException e) {
-        var frames = e.frames();
-        eq("err", e.thrownValue());
-        eq(List.of(new JsFrame(file.toString(), "run", 1, code.indexOf("throw") + 1)), frames);
-        eq(frames, maps.original(frames));
-        Files.writeString(external, map("AACC"));
-        eq(
-            List.of(new JsFrame(root.resolve("src/a.ts").toString(), "run", 2, 2)),
-            maps.original(frames));
-        Files.writeString(external, "not JSON");
-        eq(frames, maps.original(frames));
-        maps.register(file.toString(), "//# sourceMappingURL=../../outside.map");
-        eq(frames, maps.original(frames));
-      }
+      var e = catchThrowableOfType(JsException.class, entry::call);
+      assertThat(e).isNotNull();
+      var frames = e.frames();
+      assertThat(e.thrownValue()).isEqualTo("err");
+      assertThat(frames)
+          .isEqualTo(List.of(new JsFrame(file.toString(), "run", 1, code.indexOf("throw") + 1)));
+      assertThat(maps.original(frames)).isEqualTo(frames);
+      Files.writeString(external, map("AACC"));
+      assertThat(maps.original(frames))
+          .isEqualTo(List.of(new JsFrame(root.resolve("src/a.ts").toString(), "run", 2, 2)));
+      Files.writeString(external, "not JSON");
+      assertThat(maps.original(frames)).isEqualTo(frames);
+      maps.register(file.toString(), "//# sourceMappingURL=../../outside.map");
+      assertThat(maps.original(frames)).isEqualTo(frames);
       var blocked =
           ModuleResolver.builder()
               .directory(root)
@@ -266,13 +274,5 @@ final class SourceMapChecks {
         for (var path : paths.sorted(Comparator.reverseOrder()).toList()) Files.delete(path);
       }
     }
-  }
-
-  static void run() throws IOException {
-    mappings();
-    authorization();
-    fallback();
-    files();
-    sharedCode();
   }
 }

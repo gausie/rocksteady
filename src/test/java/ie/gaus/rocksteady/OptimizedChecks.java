@@ -1,59 +1,23 @@
 package ie.gaus.rocksteady;
 
-import static ie.gaus.rocksteady.Checks.eq;
 import static ie.gaus.rocksteady.Checks.fails;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import ie.gaus.rocksteady.nativeapi.NativeModule;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
+import org.junit.jupiter.api.Test;
 
 /** Optimized code is only faster: every mode gives the same results, steps, stops and stacks. */
 final class OptimizedChecks {
-  static void run() throws Exception {
-    typeChangeInLoop();
-    typeChangeInRecursion();
-    budgetParity();
-    callbackBudgetParity();
-    interruptInLoop();
-    stacks();
-    redefinedCallee();
-    deepRecursion();
-    builtinRecursion();
-    shapeGuards();
-    localObjects();
-    cachedGlobals();
-    numberCalls();
-    longLoopHandover();
-    arrayGuards();
-    callbackPaths();
-    sortCalls();
-    jsonPaths();
-    stringPaths();
-    hostCalls();
-    readOnlyLength();
-    generators();
-    asyncFunctions();
-    tryStatements();
-    suspendingCode();
-    suspendedStops();
-    notPlainFunctions();
-    framelessRecursion();
-    framelessStacks();
-    framelessStops();
-    framelessHandovers();
-    framelessNumbers();
-    framelessColdPaths();
-    numericCallees();
-    tailCalls();
-    framelessConstructs();
-    framelessBuiltins();
-  }
 
   // A call with new runs without a frame and gives the result a framed construction gives: the
   // new object, or an object the constructor returns. A constructor that needs a frame part way
   // continues as a construction. Steps and stack traces stay the same.
-  private static void framelessConstructs() {
+  @Test
+  void framelessConstructs() {
     String source =
         """
         function Point(x, y) { this.x = x; this.y = y; }
@@ -113,7 +77,7 @@ final class OptimizedChecks {
           for (int i = 0; i < 200; i++) realm.call(make, i);
           long before = Checks.framed(realm);
           Object result = realm.call(make, 4);
-          eq(mode == ExecutionMode.BASELINE, Checks.framed(realm) > before);
+          assertThat(Checks.framed(realm) > before).isEqualTo(mode == ExecutionMode.BASELINE);
           return result;
         });
     // The budget runs out at the same step of the same construction in each mode.
@@ -154,7 +118,8 @@ final class OptimizedChecks {
 
   // Built-ins with up to three arguments and the methods of strings, called from code without a
   // frame, give the same values and steps as the framed calls.
-  private static void framelessBuiltins() {
+  @Test
+  void framelessBuiltins() {
     String source =
         """
         function pick(s, i) {
@@ -197,7 +162,7 @@ final class OptimizedChecks {
           var realm = realm(mode);
           Object result = null;
           for (String source : sources) result = realm.run(Engine.compile(source));
-          eq(expected, result);
+          assertThat(result).isEqualTo(expected);
           return result;
         });
   }
@@ -210,16 +175,19 @@ final class OptimizedChecks {
   private static <T> List<T> each(Function<ExecutionMode, T> test) {
     var results = new ArrayList<T>();
     for (var mode : ExecutionMode.values()) results.add(test.apply(mode));
-    for (var result : results) eq(results.getFirst(), result);
+    for (var result : results) assertThat(result).isEqualTo(results.getFirst());
     return results;
   }
 
   private static void deoptimized(ExecutionMode mode, Realm realm) {
-    eq(mode != ExecutionMode.BASELINE, realm.diagnostics().get("deoptimizations") > 0);
-    eq(mode != ExecutionMode.BASELINE, realm.diagnostics().get("optimizedRuns") > 0);
+    assertThat(realm.diagnostics().get("deoptimizations") > 0)
+        .isEqualTo(mode != ExecutionMode.BASELINE);
+    assertThat(realm.diagnostics().get("optimizedRuns") > 0)
+        .isEqualTo(mode != ExecutionMode.BASELINE);
   }
 
-  private static void typeChangeInLoop() {
+  @Test
+  void typeChangeInLoop() {
     each(
         mode -> {
           var realm = realm(mode);
@@ -234,19 +202,20 @@ final class OptimizedChecks {
                   })
                   """));
           Object numbers = realm.run(Engine.compile("Array.from({length: 40}, (_, i) => i)"));
-          for (int i = 0; i < 100; i++) eq(1560d, realm.call(sum, numbers));
+          for (int i = 0; i < 100; i++) assertThat(realm.call(sum, numbers)).isEqualTo(1560d);
           // The element turns into a string half way through one run of the loop.
           Object mixed =
               realm.run(
                   Engine.compile(
                       "Array.from({length: 40}, (_, i) => i === 20 ? '7' : i === 30 ? 'x' : i)"));
           Object result = realm.call(sum, mixed);
-          eq(Double.NaN, result);
-          eq(
-              1520d,
-              realm.call(
-                  sum,
-                  realm.run(Engine.compile("[...Array(40).keys()].map(i => i === 20 ? '0' : i)"))));
+          assertThat(result).isEqualTo(Double.NaN);
+          assertThat(
+                  realm.call(
+                      sum,
+                      realm.run(
+                          Engine.compile("[...Array(40).keys()].map(i => i === 20 ? '0' : i)"))))
+              .isEqualTo(1520d);
           deoptimized(mode, realm);
           // Concatenation after a guard fails mid-loop keeps every earlier addition.
           Object join =
@@ -264,7 +233,8 @@ final class OptimizedChecks {
         });
   }
 
-  private static void typeChangeInRecursion() {
+  @Test
+  void typeChangeInRecursion() {
     each(
         mode -> {
           var realm = realm(mode);
@@ -273,25 +243,27 @@ final class OptimizedChecks {
                   "function sum(list, i) { return i === list.length ? 0 : list[i] * 1 + sum(list, i + 1); }"));
           Object sum = realm.run(Engine.compile("sum"));
           Object numbers = realm.run(Engine.compile("[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]"));
-          for (int i = 0; i < 100; i++) eq(55d, realm.call(sum, numbers, 0));
+          for (int i = 0; i < 100; i++) assertThat(realm.call(sum, numbers, 0)).isEqualTo(55d);
           // The guard fails eight optimized activations deep, with their callers on the JVM stack.
           Object deep = realm.run(Engine.compile("[1, 2, 3, 4, 5, 6, 7, 8, 'a', 10]"));
           Object result = realm.call(sum, deep, 0);
-          eq(Double.NaN, result);
+          assertThat(result).isEqualTo(Double.NaN);
           Object text =
               realm.run(Engine.compile("[1, 2, 3, 4, 5, 6, 7, {valueOf() { return 'b'; }}, 9]"));
           Object concatenated =
               realm.run(
                   Engine.compile(
                       "function cat(list, i) { return i === list.length ? '' : list[i] + cat(list, i + 1); } cat"));
-          for (int i = 0; i < 100; i++) eq("12345678910", realm.call(concatenated, numbers, 0));
+          for (int i = 0; i < 100; i++)
+            assertThat(realm.call(concatenated, numbers, 0)).isEqualTo("12345678910");
           deoptimized(mode, realm);
           return List.of(result, realm.call(concatenated, text, 0), realm.call(sum, numbers, 0));
         });
   }
 
   // Exhaustion stops at the same instruction in every mode, whatever the budget.
-  private static void budgetParity() {
+  @Test
+  void budgetParity() {
     String source =
         """
         function step(x) { return (x * 3 + 1) % 11; }
@@ -338,7 +310,8 @@ final class OptimizedChecks {
 
   // Built-ins charge a callback the same steps whether it runs with a frame or without, and
   // whether it is compared or visited. The callbacks count, and the cleanup reports the count.
-  private static void callbackBudgetParity() {
+  @Test
+  void callbackBudgetParity() {
     String source =
         """
         var count = 0;
@@ -373,7 +346,8 @@ final class OptimizedChecks {
     }
   }
 
-  private static void interruptInLoop() {
+  @Test
+  void interruptInLoop() {
     each(
         mode -> {
           var polls = new AtomicInteger();
@@ -392,7 +366,8 @@ final class OptimizedChecks {
         });
   }
 
-  private static void stacks() {
+  @Test
+  void stacks() {
     String source =
         """
         function inner(x) {
@@ -415,16 +390,16 @@ final class OptimizedChecks {
               });
           realm.run(Engine.compile(source, "stack.js"));
           Object outer = realm.run(Engine.compile("outer"));
-          for (int i = 0; i < 100; i++) eq(8d, realm.call(outer, 1));
-          eq(16d, realm.call(outer, 3));
-          try {
-            realm.call(outer, 4);
-            throw new AssertionError("Expected RangeError");
-          } catch (JsException e) {
-            eq("RangeError", e.kind().jsName());
-            traces.add(e.frames());
-          }
-          eq(3, traces.size());
+          for (int i = 0; i < 100; i++) assertThat(realm.call(outer, 1)).isEqualTo(8d);
+          assertThat(realm.call(outer, 3)).isEqualTo(16d);
+          assertThatThrownBy(() -> realm.call(outer, 4))
+              .isInstanceOfSatisfying(
+                  JsException.class,
+                  e -> {
+                    assertThat(e.kind().jsName()).isEqualTo("RangeError");
+                    traces.add(e.frames());
+                  });
+          assertThat(traces.size()).isEqualTo(3);
           return traces;
         });
     // Without stack capture, an error records the names of its callers.
@@ -441,7 +416,8 @@ final class OptimizedChecks {
         });
   }
 
-  private static void redefinedCallee() {
+  @Test
+  void redefinedCallee() {
     each(
         mode -> {
           var realm = realm(mode);
@@ -450,7 +426,7 @@ final class OptimizedChecks {
               realm.run(
                   Engine.compile(
                       "var target = function(x) { return x + 1; }; (function(x) { return target(x) * 2; })"));
-          for (int i = 0; i < 100; i++) eq(4d, realm.call(caller, 1));
+          for (int i = 0; i < 100; i++) assertThat(realm.call(caller, 1)).isEqualTo(4d);
           realm.run(Engine.compile("target = function(x) { return x + 10; }"));
           var results = new ArrayList<Object>();
           results.add(realm.call(caller, 1));
@@ -461,14 +437,15 @@ final class OptimizedChecks {
           realm.run(Engine.compile("target = 5"));
           fails("TypeError", () -> realm.call(caller, 1));
           realm.run(Engine.compile("target = function(x) { return x - 1; }"));
-          for (int i = 0; i < 100; i++) eq(2d, realm.call(caller, 2));
-          eq(22d, results.getFirst());
+          for (int i = 0; i < 100; i++) assertThat(realm.call(caller, 2)).isEqualTo(2d);
+          assertThat(results.getFirst()).isEqualTo(22d);
           return results;
         });
   }
 
   // Direct JVM calls stop well short of the guest limit, which still applies unchanged.
-  private static void deepRecursion() throws Exception {
+  @Test
+  void deepRecursion() throws Exception {
     String source = "function depth(n) { return n === 0 ? 0 : 1 + depth(n - 1); }";
     each(
         mode -> {
@@ -496,7 +473,7 @@ final class OptimizedChecks {
           } catch (InterruptedException e) {
             throw new AssertionError(e);
           }
-          eq(2, outcome.size());
+          assertThat(outcome.size()).isEqualTo(2);
           return outcome;
         });
   }
@@ -505,7 +482,8 @@ final class OptimizedChecks {
   // as deep as plain recursion and stops with a RangeError a script can catch, at the same point
   // and with the same steps and stack in every mode. The thread has room for the deepest it may
   // go.
-  private static void builtinRecursion() {
+  @Test
+  void builtinRecursion() {
     String source =
         """
         function viaCall(n) { return n === 0 ? 0 : 1 + viaCall.call(null, n - 1); }
@@ -555,15 +533,17 @@ final class OptimizedChecks {
             } catch (InterruptedException e) {
               throw new AssertionError(e);
             }
-            eq(1, outcome.size());
-            eq(true, outcome.getFirst().toString().startsWith("1000,true,Maximum call stack"));
+            assertThat(outcome.size()).isEqualTo(1);
+            assertThat(outcome.getFirst().toString().startsWith("1000,true,Maximum call stack"))
+                .isTrue();
             return outcome;
           });
     }
   }
 
   // Property sites cached on a hot shape must notice every change that makes the slot unsafe.
-  private static void shapeGuards() {
+  @Test
+  void shapeGuards() {
     String reader =
         """
         function read(o) { return o.x; }
@@ -641,7 +621,8 @@ final class OptimizedChecks {
   }
 
   // Objects kept in locals behave as real ones wherever they escape or are read through.
-  private static void localObjects() {
+  @Test
+  void localObjects() {
     script(
         "3,10,2,x,3,1",
         """
@@ -680,7 +661,8 @@ final class OptimizedChecks {
 
   // Cached global reads follow every later change to the bindings they found. Intrinsics are
   // global bindings that later scripts can shadow or delete.
-  private static void cachedGlobals() {
+  @Test
+  void cachedGlobals() {
     each(
         mode -> {
           var realm = realm(mode);
@@ -700,13 +682,15 @@ final class OptimizedChecks {
               realm.run(Engine.compile("const before = readLater(); let later = 5; before")));
           results.add(realm.run(Engine.compile("readLater()")));
           results.add(realm.run(Engine.compile("globalThis.JSON = {stringify: () => 3}; readJ()")));
-          eq(List.of("1:2", "shadow", "ReferenceError", "ReferenceError", 5d, 3d), results);
+          assertThat(results)
+              .isEqualTo(List.of("1:2", "shadow", "ReferenceError", "ReferenceError", 5d, 3d));
           return results;
         });
   }
 
   // Unboxed arguments and results between optimized functions, and every way out of that.
-  private static void numberCalls() {
+  @Test
+  void numberCalls() {
     script(
         "55,NaN,a,6,3,10,8,x1",
         """
@@ -730,7 +714,8 @@ final class OptimizedChecks {
   }
 
   // Generic code that loops long enough hands over to specialized code at the loop header.
-  private static void longLoopHandover() {
+  @Test
+  void longLoopHandover() {
     String source =
         """
         function work() {
@@ -761,7 +746,8 @@ final class OptimizedChecks {
 
   // Dense array fast paths step aside for frozen, sealed and subclassed arrays, holes, getters,
   // indexed prototype properties, replaced methods, proxies and typed arrays.
-  private static void arrayGuards() {
+  @Test
+  void arrayGuards() {
     script(
         "3|TypeError|TypeError|TypeError|1-9|2|1--3|-1|true|1-g-3|1|7|3|false|0-p-2|5-p-6|2|0,1,length|4,5|2|true|1,2,3",
         """
@@ -816,7 +802,8 @@ final class OptimizedChecks {
   // Built-ins call a callback through its frameless entry once it has one, with new frames while
   // it warms up, and through one reused frame if it keeps needing one. Each gives the same values,
   // receivers, coercions and stacks, and recursion through them still stops cleanly.
-  private static void callbackPaths() throws Exception {
+  @Test
+  void callbackPaths() throws Exception {
     script(
         "316200|24,26,NaN,30,32,0,2,4,6,8,10,12,8,16|1179x1516012345648910111213141516"
             + "0123456789101112131415160123456789101112|0,1,2,3,4,4,[object Object],5,5,6,6,7,"
@@ -877,14 +864,15 @@ final class OptimizedChecks {
           } catch (InterruptedException e) {
             throw new AssertionError(e);
           }
-          eq(2, outcome.size());
+          assertThat(outcome.size()).isEqualTo(2);
           return outcome;
         });
   }
 
   // Sorting through the frameless entry, a reused activation or a recognised subtraction keeps the
   // general order, stability, coercion and exception behaviour.
-  private static void sortCalls() {
+  @Test
+  void sortCalls() {
     script(
         "1,2,3,4,5|3,2,1|1,9,10|1,2,|-1,[object Object],1|true|0|29|RangeError|3,2,1|4|true|false|undefined|100,20,3|a,b|1,2,3|TypeError",
         """
@@ -917,7 +905,8 @@ final class OptimizedChecks {
   }
 
   // JSON parsing into shaped objects and dense arrays, and stringify straight into one buffer.
-  private static void jsonPaths() {
+  @Test
+  void jsonPaths() {
     script(
         "7||true|1500|12345678901234567000|2|true|1|3|__proto__,b|SyntaxError|SyntaxError|SyntaxError|SyntaxError|SyntaxError|SyntaxError|SyntaxError|SyntaxError|{\"a\":[1,null,0,1500,12345678901234567000,\"é\\n\",{\"__proto__\":1,\"b\":3}],\"c\":true}|[1,null,3]|{\"2\":\"two\",\"x\":1,\"y\":2}|[null,null,null]|{\"d\":\"1970-01-01T00:00:00.000Z\",\"t\":\"k:t\"}|9|{\"a\":1,\"c\":3}|{\"b\":2}|\"😀 \\ud800 \\\"q\\\" \\\\\"|{\"a\":1}|[[],{},[[]]]|plain|42",
         """
@@ -943,7 +932,8 @@ final class OptimizedChecks {
   }
 
   // String reads and built-in calls from optimized code, with replaced prototype methods.
-  private static void stringPaths() {
+  @Test
+  void stringPaths() {
     script(
         "4|97,55357,56832,98|8|128512|true|xD|S|14|a,S|<a>.<b>.|AB.AB.|a.b.|NaN|true|3|5|4|0|a",
         """
@@ -971,7 +961,8 @@ final class OptimizedChecks {
 
   // One-argument host calls from optimized code pick the same overload, receiver, errors and
   // steps as the general call path.
-  private static void hostCalls() {
+  @Test
+  void hostCalls() {
     each(
         mode -> {
           var module =
@@ -1003,7 +994,8 @@ final class OptimizedChecks {
                       out.push(twice('3'), twice(), typeof all);
                       out.join('|');
                       """));
-          eq("one:4.0,two:5.0,1,8,one:4.0,4,b|Error|TypeError|6|NaN|function", result);
+          assertThat(result)
+              .isEqualTo("one:4.0,two:5.0,1,8,one:4.0,4,b|Error|TypeError|6|NaN|function");
           return result;
         });
     // Exhaustion lands on the same call in every mode.
@@ -1025,7 +1017,8 @@ final class OptimizedChecks {
 
   // A read-only length stops every way of adding an index past it, and pop still deletes the
   // last element before it throws.
-  private static void readOnlyLength() {
+  @Test
+  void readOnlyLength() {
     script(
         "TypeError|2|1-2|false|TypeError|2|false|undefined|9-2|TypeError|2|TypeError|9-2|TypeError|9-|TypeError|1|TypeError|TypeError|0|1|TypeError|0",
         """
@@ -1052,7 +1045,8 @@ final class OptimizedChecks {
 
   // Generator bodies run optimized and resume after each yield, including a return or throw
   // part way through a loop and a guard that fails after resuming.
-  private static void generators() {
+  @Test
+  void generators() {
     script(
         "1333333000|89700|{\"value\":7,\"done\":true}|{\"done\":true}|closed@299|201|{\"value\":21900,\"done\":true}|{\"done\":true}|boom|{\"done\":true}|2495055|249505511|NaN|200|0,1,3,6,10",
         """
@@ -1098,7 +1092,8 @@ final class OptimizedChecks {
   }
 
   // Async functions resume after each await, and a rejected await lands in the catch block.
-  private static void asyncFunctions() {
+  @Test
+  void asyncFunctions() {
     each(
         mode -> {
           var realm = realm(mode);
@@ -1131,16 +1126,17 @@ final class OptimizedChecks {
                   """));
           realm.drainJobs();
           Object result = realm.run(Engine.compile("out.join('|')"));
-          eq(
-              "124750|17171:159|no0,no1,no2,no3,no4,no5,no6,no7,no8,no9,no10,no11,no12,no13,no14,no15,no16,no17,no18,no19|5|at 50|0,1,2,3,4,5",
-              result);
+          assertThat(result)
+              .isEqualTo(
+                  "124750|17171:159|no0,no1,no2,no3,no4,no5,no6,no7,no8,no9,no10,no11,no12,no13,no14,no15,no16,no17,no18,no19|5|at 50|0,1,2,3,4,5");
           return result;
         });
   }
 
   // Catch and finally blocks inside optimized loops, including early return, break and continue
   // through finally, rethrow, and a throw from a directly called function.
-  private static void tryStatements() {
+  @Test
+  void tryStatements() {
     script(
         "48985200|84|43|41|850|3500|3|80600|f5|54|closed61|TypeError|-124251last|NaN|12.5",
         """
@@ -1244,16 +1240,17 @@ final class OptimizedChecks {
                   """));
           realm.drainJobs();
           Object result = realm.run(Engine.compile("out.push(arrowResult); out.join('|')"));
-          eq(
-              "0,x,1,x,2,x,5,2,1,9,3,9|10100|0,11,22|15,24,42,{\"value\":9,\"done\":true}|{\"value\":6,\"done\":true}|3|3,6,9|ReferenceError|TypeError1|ab|z|45",
-              result);
+          assertThat(result)
+              .isEqualTo(
+                  "0,x,1,x,2,x,5,2,1,9,3,9|10100|0,11,22|15,24,42,{\"value\":9,\"done\":true}|{\"value\":6,\"done\":true}|3|3,6,9|ReferenceError|TypeError1|ab|z|45");
           return result;
         });
   }
 
   // The bodies of generators, async functions and functions with try run in the optimizing tier
   // rather than baseline.
-  private static void suspendingCode() {
+  @Test
+  void suspendingCode() {
     String source =
         """
         function* numbers(n) { for (let i = 0; i < n; i++) yield i * 2; }
@@ -1268,15 +1265,17 @@ final class OptimizedChecks {
             long before = realm.diagnostics().get("optimizedRuns");
             Object result = realm.run(Engine.compile(run));
             realm.drainJobs();
-            eq(mode != ExecutionMode.BASELINE, realm.diagnostics().get("optimizedRuns") > before);
-            eq(0L, realm.diagnostics().get("optimizedExits"));
+            assertThat(realm.diagnostics().get("optimizedRuns") > before)
+                .isEqualTo(mode != ExecutionMode.BASELINE);
+            assertThat(realm.diagnostics().get("optimizedExits")).isEqualTo(0L);
             return result instanceof Double ? result : "promise";
           });
   }
 
   // Exhaustion and interrupts stop at the same instruction whether the generator is running or
   // suspended, and the cleanup reserve runs the same finally blocks with the same values.
-  private static void suspendedStops() {
+  @Test
+  void suspendedStops() {
     String source =
         """
         function* gen() {
@@ -1309,7 +1308,7 @@ final class OptimizedChecks {
                 });
         if (marks.getFirst().toString().contains("-1.0:")) cleaned[0]++;
       }
-    eq(true, cleaned[0] > 0);
+    assertThat(cleaned[0] > 0).isTrue();
     each(
         mode -> {
           var polls = new AtomicInteger();
@@ -1356,7 +1355,8 @@ final class OptimizedChecks {
   // shortcuts for plain functions (frameless calls, array callbacks, comparators, string tests)
   // must
   // still call them as generators and async functions.
-  private static void notPlainFunctions() {
+  @Test
+  void notPlainFunctions() {
     each(
         mode -> {
           var realm = realm(mode);
@@ -1385,13 +1385,16 @@ final class OptimizedChecks {
                   """));
           realm.drainJobs();
           Object result = realm.run(Engine.compile("out.join('|')"));
-          eq("{\"value\":23,\"done\":true}|function,true|true|1,2|3,1,2|ab,b,ac|2,4,6|6", result);
+          assertThat(result)
+              .isEqualTo(
+                  "{\"value\":23,\"done\":true}|function,true|true|1,2|3,1,2|ab,b,ac|2,4,6|6");
           return result;
         });
   }
 
   private static void frameless(ExecutionMode mode, Realm realm) {
-    eq(mode != ExecutionMode.BASELINE, realm.diagnostics().get("framelessCalls") > 0);
+    assertThat(realm.diagnostics().get("framelessCalls") > 0)
+        .isEqualTo(mode != ExecutionMode.BASELINE);
   }
 
   // Runs a script that warms itself up, and checks its calls ran without frames.
@@ -1400,14 +1403,15 @@ final class OptimizedChecks {
         mode -> {
           var realm = realm(mode);
           Object result = realm.run(Engine.compile(source));
-          eq(expected, result);
+          assertThat(result).isEqualTo(expected);
           frameless(mode, realm);
           return result;
         });
   }
 
   // Calls between optimized functions keep objects and strings in JVM locals as well as numbers.
-  private static void framelessRecursion() {
+  @Test
+  void framelessRecursion() {
     recursion(
         "316:63:63:<<-n1->n2<-n1->>",
         """
@@ -1511,7 +1515,7 @@ final class OptimizedChecks {
                   out.push(sum(t), sum(make(7, 2)), sum(t), scale(1.5, 6), scale('3', 6), scale({ valueOf: function () { return 2; } }, 3), scale(undefined, 2), scale(1.5, 6));
                   out.join('|');
                   """));
-          eq("247|76543x114112657120|247|96|192|16|NaN|96", result);
+          assertThat(result).isEqualTo("247|76543x114112657120|247|96|192|16|NaN|96");
           frameless(mode, realm);
           deoptimized(mode, realm);
           return result;
@@ -1519,7 +1523,8 @@ final class OptimizedChecks {
   }
 
   // A call without a frame is in every stack a call with one would be in, at the same position.
-  private static void framelessStacks() {
+  @Test
+  void framelessStacks() {
     // Strict, as only strict code has tail calls.
     String source =
         """
@@ -1544,15 +1549,12 @@ final class OptimizedChecks {
                   });
               realm.run(Engine.compile(source, "frames.js"));
               Object top = realm.run(Engine.compile("top"));
-              for (int i = 0; i < 100; i++) eq("seen", realm.call(top, 3, "here"));
+              for (int i = 0; i < 100; i++)
+                assertThat(realm.call(top, 3, "here")).isEqualTo("seen");
               traces.clear();
               realm.call(top, 5, "here");
-              try {
-                realm.call(top, 5, "throw");
-                throw new AssertionError("Expected TypeError");
-              } catch (JsException e) {
-                traces.add(e.frames());
-              }
+              assertThatThrownBy(() -> realm.call(top, 5, "throw"))
+                  .isInstanceOfSatisfying(JsException.class, e -> traces.add(e.frames()));
               traces.add(realm.call(top, 5, "stack"));
               // More callers than a trace keeps.
               realm.call(top, 60, "here");
@@ -1561,10 +1563,10 @@ final class OptimizedChecks {
             });
     // Six activations of down and one of top, or fail in place of the last down, then the cap.
     var traces = captured.getFirst();
-    eq(4, traces.size());
-    eq(7, ((List<?>) traces.get(0)).size());
-    eq(7, ((List<?>) traces.get(1)).size());
-    eq(32, ((List<?>) traces.get(3)).size());
+    assertThat(traces.size()).isEqualTo(4);
+    assertThat(((List<?>) traces.get(0)).size()).isEqualTo(7);
+    assertThat(((List<?>) traces.get(1)).size()).isEqualTo(7);
+    assertThat(((List<?>) traces.get(3)).size()).isEqualTo(32);
     // Without stack capture an error still names its callers.
     var named =
         each(
@@ -1576,12 +1578,13 @@ final class OptimizedChecks {
               frameless(mode, realm);
               return realm.call(top, 4, "stack");
             });
-    eq(7, named.getFirst().toString().split("\n").length);
+    assertThat(named.getFirst().toString().split("\n").length).isEqualTo(7);
   }
 
   // Steps and the host's interrupt polls are those of the same calls made with frames: a stop
   // lands on the same instruction of the same activation in every mode.
-  private static void framelessStops() {
+  @Test
+  void framelessStops() {
     String source =
         """
         function grow(n) { return n === 0 ? null : { next: grow(n - 1), v: n }; }
@@ -1607,19 +1610,19 @@ final class OptimizedChecks {
                     "mark", (context, args) -> marks.add(args.get(0) + ":" + args.get(1)));
                 realm.run(Engine.compile(source, "stops.js"));
                 frameless(mode, realm);
-                try {
-                  realm.run(Engine.compile("work()"));
-                  throw new AssertionError("Missing Cancelled");
-                } catch (JsException e) {
-                  eq("Cancelled", e.kind().jsName());
-                  marks.add(e.frames());
-                }
+                assertThatThrownBy(() -> realm.run(Engine.compile("work()")))
+                    .isInstanceOfSatisfying(
+                        JsException.class,
+                        e -> {
+                          assertThat(e.kind().jsName()).isEqualTo("Cancelled");
+                          marks.add(e.frames());
+                        });
                 return marks;
               });
       if (((List<?>) stops.getFirst().getLast()).size() > 4) inside[0] = true;
     }
     // Some budget ran out several calls down.
-    eq(true, inside[0]);
+    assertThat(inside[0]).isTrue();
     // The cleanup reserve runs the finally blocks of the frames between the frameless calls.
     int[] cleaned = {0};
     for (int budget = 400_000; budget < 400_040; budget++) {
@@ -1638,7 +1641,7 @@ final class OptimizedChecks {
               });
       if (stops.getFirst().getLast().toString().startsWith("-1")) cleaned[0]++;
     }
-    eq(true, cleaned[0] > 0);
+    assertThat(cleaned[0] > 0).isTrue();
     // The host's predicate is asked at the same steps.
     for (int after : new int[] {3, 4, 9}) {
       each(
@@ -1654,13 +1657,13 @@ final class OptimizedChecks {
             realm.function("mark", (context, args) -> marks.add(args.get(0) + ":" + args.get(1)));
             realm.run(Engine.compile(source, "stops.js"));
             armed[0] = true;
-            try {
-              realm.run(Engine.compile("work()"));
-              throw new AssertionError("Missing Aborted");
-            } catch (JsException e) {
-              eq("Aborted", e.kind().jsName());
-              marks.add(e.frames());
-            }
+            assertThatThrownBy(() -> realm.run(Engine.compile("work()")))
+                .isInstanceOfSatisfying(
+                    JsException.class,
+                    e -> {
+                      assertThat(e.kind().jsName()).isEqualTo("Aborted");
+                      marks.add(e.frames());
+                    });
             marks.add(polls.get());
             return marks;
           });
@@ -1685,7 +1688,7 @@ final class OptimizedChecks {
             } catch (JsException e) {
               marks.add(e.kind().jsName());
             } finally {
-              eq(true, Thread.interrupted());
+              assertThat(Thread.interrupted()).isTrue();
             }
             return marks;
           });
@@ -1726,13 +1729,13 @@ final class OptimizedChecks {
                     realm.run(Engine.compile(entry));
                     throw new AssertionError("Missing stop");
                   } catch (JsException e) {
-                    eq("Cancelled", e.kind().jsName());
+                    assertThat(e.kind().jsName()).isEqualTo("Cancelled");
                   } finally {
-                    eq(true, Thread.interrupted());
+                    assertThat(Thread.interrupted()).isTrue();
                   }
                   return seen[1];
                 });
-        eq(0, after.getFirst());
+        assertThat(after.getFirst()).isEqualTo(0);
       }
     }
     // A loop that calls nothing is stopped too, with far more budget than it could use.
@@ -1757,16 +1760,17 @@ final class OptimizedChecks {
         realm.run(Engine.compile("quiet(-1)"));
         throw new AssertionError("Missing stop");
       } catch (JsException e) {
-        eq("Cancelled", e.kind().jsName());
+        assertThat(e.kind().jsName()).isEqualTo("Cancelled");
       } finally {
-        eq(true, Thread.interrupted());
+        assertThat(Thread.interrupted()).isTrue();
       }
     }
   }
 
   // Numbers pass between frameless calls as doubles. Anything else a call is given or returns
   // takes the boxed way, and the NaN that marks it is still an ordinary NaN to a script.
-  private static void framelessNumbers() {
+  @Test
+  void framelessNumbers() {
     recursion(
         "610|40|7|NaN|-Infinity|-Infinity|8|1536|2|1.5625|1.5|8|number2|text|null|undefined|1|13|true|3000|a111|7|16|a|4|NaN|number|NaN|undefined|2|260.5|-3|55|numberNaN",
         """
@@ -1814,24 +1818,25 @@ final class OptimizedChecks {
                     "mark", (context, args) -> marks.add(args.get(0) + ":" + args.get(1)));
                 realm.run(Engine.compile(source, "numbers.js"));
                 frameless(mode, realm);
-                try {
-                  realm.run(Engine.compile("work()"));
-                  throw new AssertionError("Missing Cancelled");
-                } catch (JsException e) {
-                  eq("Cancelled", e.kind().jsName());
-                  marks.add(e.frames());
-                }
+                assertThatThrownBy(() -> realm.run(Engine.compile("work()")))
+                    .isInstanceOfSatisfying(
+                        JsException.class,
+                        e -> {
+                          assertThat(e.kind().jsName()).isEqualTo("Cancelled");
+                          marks.add(e.frames());
+                        });
                 return marks;
               });
       if (((List<?>) stops.getFirst().getLast()).size() > 4) inside[0] = true;
     }
-    eq(true, inside[0]);
+    assertThat(inside[0]).isTrue();
   }
 
   // Instructions the frameless code leaves to a frame: scopes, closures, loops that call, and
   // callees that suspend. Methods, inherited properties, writes and built-ins it does itself,
   // until a proxy, an accessor or a frozen object needs the full operation.
-  private static void framelessHandovers() {
+  @Test
+  void framelessHandovers() {
     // The same instructions, but an arrow function's receiver is not the call's.
     recursion(
         "true|true",
@@ -1905,7 +1910,8 @@ final class OptimizedChecks {
   // What frameless code does when a guess fails is in separate methods of the generated class:
   // deoptimizing, handing over to a frame, adopting a suspended callee, a built-in the site
   // calls itself, and the last block that also pays for the return. Each at several depths.
-  private static void framelessColdPaths() {
+  @Test
+  void framelessColdPaths() {
     String source =
         """
         function grow(x, n, k) { return n === 0 ? x : grow(n === k ? String(x) : x, n - 1, k) + 1; }
@@ -1959,18 +1965,18 @@ final class OptimizedChecks {
                     "mark", (context, args) -> marks.add(args.get(0) + ":" + args.get(1)));
                 realm.run(Engine.compile(work, "cold.js"));
                 frameless(mode, realm);
-                try {
-                  realm.run(Engine.compile("work()"));
-                  throw new AssertionError("Missing Cancelled");
-                } catch (JsException e) {
-                  eq("Cancelled", e.kind().jsName());
-                  marks.add(e.frames());
-                }
+                assertThatThrownBy(() -> realm.run(Engine.compile("work()")))
+                    .isInstanceOfSatisfying(
+                        JsException.class,
+                        e -> {
+                          assertThat(e.kind().jsName()).isEqualTo("Cancelled");
+                          marks.add(e.frames());
+                        });
                 return marks;
               });
       if (((List<?>) stops.getFirst().getLast()).size() > 4) inside[0] = true;
     }
-    eq(true, inside[0]);
+    assertThat(inside[0]).isTrue();
     // Stacks through calls that handed over or deoptimized part way down, with tail calls.
     String stacks =
         """
@@ -1999,23 +2005,20 @@ final class OptimizedChecks {
           for (int k : new int[] {-1, 0, 2, 4}) {
             realm.call(deep, 6, k, "here");
             traces.add(realm.call(deep, 6, k, "stack"));
-            try {
-              realm.call(deep, 6, k, "throw");
-              throw new AssertionError("Expected TypeError");
-            } catch (JsException e) {
-              traces.add(e.frames());
-            }
+            assertThatThrownBy(() -> realm.call(deep, 6, k, "throw"))
+                .isInstanceOfSatisfying(JsException.class, e -> traces.add(e.frames()));
           }
           frameless(mode, realm);
-          eq(7, ((List<?>) traces.getFirst()).size());
-          eq(7, ((List<?>) traces.get(2)).size());
+          assertThat(((List<?>) traces.getFirst()).size()).isEqualTo(7);
+          assertThat(((List<?>) traces.get(2)).size()).isEqualTo(7);
           return traces;
         });
   }
 
   // Optimized code calls numeric functions through the frameless call site, with numbers unboxed,
   // as invoke would call them: same step, same position, same fallbacks.
-  private static void numericCallees() {
+  @Test
+  void numericCallees() {
     String source =
         """
         function add(a, b) { return a + b; }
@@ -2046,9 +2049,11 @@ final class OptimizedChecks {
                           out.push(twice(5), loop(10, -1), walk(3));
                           out.map(String).join('|');
                           """));
-          eq("450|76|3|8|9|605|461|NaN|number|NaN|a1|NaN|3|NaN|25|0|19|10|90|23.5", result);
+          assertThat(result)
+              .isEqualTo("450|76|3|8|9|605|461|NaN|number|NaN|a1|NaN|3|NaN|25|0|19|10|90|23.5");
           // Baseline makes about 54,000 calls in frames here; warm-up and fallbacks a few hundred.
-          eq(mode != ExecutionMode.BASELINE, realm.diagnostics().get("framedCalls") < 1000);
+          assertThat(realm.diagnostics().get("framedCalls") < 1000)
+              .isEqualTo(mode != ExecutionMode.BASELINE);
           return result;
         });
     // A budget runs out at the same step, inside or outside frameless code, with and without a
@@ -2070,13 +2075,13 @@ final class OptimizedChecks {
             var realm = builder.build();
             realm.function("mark", (context, args) -> marks.add(args.get(0) + ":" + args.get(1)));
             realm.run(Engine.compile(work, "numeric.js"));
-            try {
-              realm.run(Engine.compile("work()"));
-              throw new AssertionError("Missing Cancelled");
-            } catch (JsException e) {
-              eq("Cancelled", e.kind().jsName());
-              marks.add(e.frames());
-            }
+            assertThatThrownBy(() -> realm.run(Engine.compile("work()")))
+                .isInstanceOfSatisfying(
+                    JsException.class,
+                    e -> {
+                      assertThat(e.kind().jsName()).isEqualTo("Cancelled");
+                      marks.add(e.frames());
+                    });
             return marks;
           });
     }
@@ -2095,13 +2100,13 @@ final class OptimizedChecks {
             realm.function("mark", (context, args) -> marks.add(args.get(0) + ":" + args.get(1)));
             realm.run(Engine.compile(work, "numeric.js"));
             armed[0] = true;
-            try {
-              realm.run(Engine.compile("work()"));
-              throw new AssertionError("Missing Aborted");
-            } catch (JsException e) {
-              eq("Aborted", e.kind().jsName());
-              marks.add(e.frames());
-            }
+            assertThatThrownBy(() -> realm.run(Engine.compile("work()")))
+                .isInstanceOfSatisfying(
+                    JsException.class,
+                    e -> {
+                      assertThat(e.kind().jsName()).isEqualTo("Aborted");
+                      marks.add(e.frames());
+                    });
             marks.add(polls.get());
             return marks;
           });
@@ -2124,7 +2129,7 @@ final class OptimizedChecks {
                           try { out.push(thrice(1)); } catch (e) { out.push(e.name); }
                           out.join('|');
                           """));
-          eq("4|0|TypeError", result);
+          assertThat(result).isEqualTo("4|0|TypeError");
           return result;
         });
     // Calls at the guest depth limit take the general path, which reports it.
@@ -2154,7 +2159,8 @@ final class OptimizedChecks {
   // its exit are never charged and depth does not grow. Every mode must agree on where a budget
   // runs out, on what the stops saw, and on the frames of the exception, with and without stack
   // capture, for tail calls between numeric, property-reading, recursive and throwing functions.
-  private static void tailCalls() {
+  @Test
+  void tailCalls() {
     String source =
         """
         function add(a, b) { return a + b; }
@@ -2190,13 +2196,13 @@ final class OptimizedChecks {
                 (context, args) -> marks.add(args.get(0) + ":" + args.get(1) + ":" + args.get(2)));
             realm.run(Engine.compile(source, "tail.js"));
             marks.add(realm.run(Engine.compile("big")));
-            try {
-              realm.run(Engine.compile("work()"));
-              throw new AssertionError("Missing Cancelled");
-            } catch (JsException e) {
-              eq("Cancelled", e.kind().jsName());
-              marks.add(e.frames());
-            }
+            assertThatThrownBy(() -> realm.run(Engine.compile("work()")))
+                .isInstanceOfSatisfying(
+                    JsException.class,
+                    e -> {
+                      assertThat(e.kind().jsName()).isEqualTo("Cancelled");
+                      marks.add(e.frames());
+                    });
             return marks;
           });
     }

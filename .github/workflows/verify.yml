@@ -37,6 +37,15 @@ jobs:
           git -C test262 checkout --quiet --detach FETCH_HEAD
       - name: Check the engine, Java hosts, installations and Test262 smoke tests
         run: ./gradlew --no-daemon check conformance
+      - name: Keep the test reports on failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-reports-${{ github.sha }}
+          path: |
+            build/reports/tests/test
+            build/test-results/test
+          retention-days: 30
       - name: Check every pinned Test262 variant
         if: github.event_name != 'pull_request' && !inputs.compare_latest
         run: ./gradlew --no-daemon verifyTest262

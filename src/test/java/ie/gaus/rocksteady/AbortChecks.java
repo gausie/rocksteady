@@ -1,91 +1,98 @@
 package ie.gaus.rocksteady;
 
-import static ie.gaus.rocksteady.Checks.eq;
 import static ie.gaus.rocksteady.Checks.fails;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import ie.gaus.rocksteady.nativeapi.NativeContext;
 import ie.gaus.rocksteady.nativeapi.NativeModule;
 import ie.gaus.rocksteady.nativeapi.NativeType;
 import java.util.*;
 import java.util.concurrent.atomic.*;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 final class AbortChecks {
-  static void run() {
-    for (var mode : ExecutionMode.values()) {
-      stopInCallback(mode);
-      stopBeforeCallback(mode);
-      stopInBoundNumber(mode);
-      budgetCleanup(mode);
-      for (String action :
-          List.of(
-              "halt()",
-              "new Promise(resolve => { resolve(); halt(); })",
-              "reenter(halt)",
-              "try { halt() } finally { return 4 }",
-              "try { halt() } finally { throw 'lost' }",
-              "for(;;) try { halt() } finally { break }",
-              "(async () => { try { halt() } finally { await 5 } })()",
-              "Promise.resolve().then(halt).catch(caught)")) {
-        var calls = new ArrayList<>();
-        var realm = Realm.builder().captureStack().execution(mode).build();
-        var lib =
-            NativeModule.builder()
-                .function(
-                    "halt",
-                    (ctx, args) -> {
-                      throw ctx.abort("stop");
-                    })
-                .function("reenter", (ctx, args) -> ctx.call(args.get(0)))
-                .function("caught", (ctx, args) -> calls.add("caught"))
-                .function("cleanup", (ctx, args) -> calls.add("finally"))
-                .build();
-        realm.nativeGlobals(lib);
-        try {
-          realm.await(
-              realm.runCommand(
-                  "function go() { try { "
-                      + action
-                      + "; } catch(e) {caught()} finally {cleanup()} } go();",
-                  "abort.js"));
-          throw new AssertionError("Unexpected completion " + action);
-        } catch (JsException abort) {
-          eq("Aborted", abort.kind().jsName());
-          eq("stop", abort.detail());
-          eq(false, abort.hasThrownValue());
-          if (!action.startsWith("Promise.resolve"))
-            eq("abort.js", abort.frames().getFirst().source());
-        }
-        eq(List.of("finally"), calls);
-        fails("Cancelled", () -> realm.drainJobs());
-      }
-      for (String code :
-          List.of(
-              "for(;;){}",
-              "Array(100000).includes(1)",
-              "function work(n){let i=0; while(i < n) i=i+1; return i} work(100000)")) {
-        var polls = new AtomicInteger();
-        var cleaned = new AtomicBoolean();
-        var realm =
-            Realm.builder()
-                .execution(mode)
-                .interruptWhen(() -> polls.incrementAndGet() >= 2)
-                .build();
-        realm.function(
-            "mark",
-            (context, args) -> {
-              cleaned.set(true);
-              return null;
-            });
-        try {
-          realm.runCommand("try { " + code + " } catch(e) {} finally {mark()}", "poll.js");
-          throw new AssertionError("Missing interruption " + code);
-        } catch (JsException e) {
-          eq("Aborted", e.kind().jsName());
-        }
-        eq(true, cleaned.get());
-        eq(2, polls.get());
-      }
+  @ParameterizedTest
+  @EnumSource(ExecutionMode.class)
+  void abortRunsFinally(ExecutionMode mode) {
+    for (String action :
+        List.of(
+            "halt()",
+            "new Promise(resolve => { resolve(); halt(); })",
+            "reenter(halt)",
+            "try { halt() } finally { return 4 }",
+            "try { halt() } finally { throw 'lost' }",
+            "for(;;) try { halt() } finally { break }",
+            "(async () => { try { halt() } finally { await 5 } })()",
+            "Promise.resolve().then(halt).catch(caught)")) {
+      var calls = new ArrayList<>();
+      var realm = Realm.builder().captureStack().execution(mode).build();
+      var lib =
+          NativeModule.builder()
+              .function(
+                  "halt",
+                  (ctx, args) -> {
+                    throw ctx.abort("stop");
+                  })
+              .function("reenter", (ctx, args) -> ctx.call(args.get(0)))
+              .function("caught", (ctx, args) -> calls.add("caught"))
+              .function("cleanup", (ctx, args) -> calls.add("finally"))
+              .build();
+      realm.nativeGlobals(lib);
+      assertThatThrownBy(
+              () ->
+                  realm.await(
+                      realm.runCommand(
+                          "function go() { try { "
+                              + action
+                              + "; } catch(e) {caught()} finally {cleanup()} } go();",
+                          "abort.js")))
+          .isInstanceOfSatisfying(
+              JsException.class,
+              abort -> {
+                assertThat(abort.kind().jsName()).isEqualTo("Aborted");
+                assertThat(abort.detail()).isEqualTo("stop");
+                assertThat(abort.hasThrownValue()).isFalse();
+                if (!action.startsWith("Promise.resolve"))
+                  assertThat(abort.frames().getFirst().source()).isEqualTo("abort.js");
+              });
+      assertThat(calls).isEqualTo(List.of("finally"));
+      fails("Cancelled", () -> realm.drainJobs());
     }
+  }
+
+  @ParameterizedTest
+  @EnumSource(ExecutionMode.class)
+  void interruptPolls(ExecutionMode mode) {
+    for (String code :
+        List.of(
+            "for(;;){}",
+            "Array(100000).includes(1)",
+            "function work(n){let i=0; while(i < n) i=i+1; return i} work(100000)")) {
+      var polls = new AtomicInteger();
+      var cleaned = new AtomicBoolean();
+      var realm =
+          Realm.builder().execution(mode).interruptWhen(() -> polls.incrementAndGet() >= 2).build();
+      realm.function(
+          "mark",
+          (context, args) -> {
+            cleaned.set(true);
+            return null;
+          });
+      assertThatThrownBy(
+              () ->
+                  realm.runCommand("try { " + code + " } catch(e) {} finally {mark()}", "poll.js"))
+          .isInstanceOfSatisfying(
+              JsException.class, e -> assertThat(e.kind().jsName()).isEqualTo("Aborted"));
+      assertThat(cleaned.get()).isTrue();
+      assertThat(polls.get()).isEqualTo(2);
+    }
+  }
+
+  @Test
+  void pollingKeepsBudget() {
     // Polling does not add to or round down the host's original budget.
     for (String code :
         List.of(
@@ -95,10 +102,11 @@ final class AbortChecks {
       while (low < high) {
         long mid = (low + high) >>> 1;
         try {
-          eq(7000d, Realm.builder().budget(mid).build().runCommand(code, "exact"));
+          assertThat(Realm.builder().budget(mid).build().runCommand(code, "exact"))
+              .isEqualTo(7000d);
           high = mid;
         } catch (JsException e) {
-          eq("Cancelled", e.kind().jsName());
+          assertThat(e.kind().jsName()).isEqualTo("Cancelled");
           low = mid + 1;
         }
       }
@@ -112,22 +120,27 @@ final class AbortChecks {
                     return false;
                   })
               .build();
-      eq(7000d, enough.runCommand(code, "exact"));
-      eq(true, polls.get() > 1);
+      assertThat(enough.runCommand(code, "exact")).isEqualTo(7000d);
+      assertThat(polls.get() > 1).isTrue();
       var shortByOne = Realm.builder().budget(low - 1).interruptWhen(() -> false).build();
       fails("Cancelled", () -> shortByOne.runCommand(code, "short"));
       var reserved = Realm.builder().budget(low + 1000, 1000).build();
-      eq(7000d, reserved.runCommand(code, "exact"));
+      assertThat(reserved.runCommand(code, "exact")).isEqualTo(7000d);
       var over = Realm.builder().budget(low + 999, 1000).build();
       fails("Cancelled", () -> over.runCommand(code, "short"));
     }
+  }
+
+  @Test
+  void invalidReserve() {
     for (long reserve : new long[] {-1, 10, 11}) {
-      try {
-        Realm.builder().budget(10, reserve).build();
-        throw new AssertionError("Invalid reserve " + reserve);
-      } catch (IllegalArgumentException expected) {
-      }
+      assertThatThrownBy(() -> Realm.builder().budget(10, reserve).build())
+          .isInstanceOf(IllegalArgumentException.class);
     }
+  }
+
+  @Test
+  void abortInFinallyCancels() {
     var realm = Realm.builder().budget(5000).build();
     var ctx = realm.nativeContext();
     realm.function(
@@ -136,11 +149,10 @@ final class AbortChecks {
           throw ctx.abort("stop");
         });
     fails("Cancelled", () -> realm.run(Engine.compile("try{halt()}finally{for(;;){}}")));
-    hardStops();
-    eq(42d, new Realm().runCommand("41+1", "after"));
   }
 
-  private static void hardStops() {
+  @Test
+  void hardStops() {
     // A reserve is only for running out of work steps. Other resource limits stay hard.
     for (String cause : List.of("interrupt(); for(;;) {}", "function f(){ reenter(f) } f()")) {
       var realm = Realm.builder().budget(100000, 10000).build();
@@ -157,14 +169,18 @@ final class AbortChecks {
         fails(
             "Cancelled", () -> realm.runCommand("try {" + cause + "} finally {cleanup()}", "hard"));
       } finally {
-        eq(cause.startsWith("interrupt"), Thread.interrupted());
+        assertThat(Thread.interrupted()).isEqualTo(cause.startsWith("interrupt"));
       }
-      eq(false, cleaned.get());
+      assertThat(cleaned.get()).isFalse();
       fails("Cancelled", realm::drainJobs);
     }
+    // A hard stop must not affect the next realm.
+    assertThat(new Realm().runCommand("41+1", "after")).isEqualTo(42d);
   }
 
-  private static void budgetCleanup(ExecutionMode mode) {
+  @ParameterizedTest
+  @EnumSource(ExecutionMode.class)
+  void budgetCleanup(ExecutionMode mode) {
     var events = new ArrayList<String>();
     var module =
         NativeModule.builder()
@@ -208,16 +224,16 @@ final class AbortChecks {
               .interruptWhen(() -> false)
               .build();
       realm.nativeGlobals(module);
-      try {
-        realm.await(realm.runCommand(source, "limit.js"));
-        throw new AssertionError("Ignored limit " + source);
-      } catch (JsException e) {
-        eq("Cancelled", e.kind().jsName());
-        eq("Execution limit exceeded", e.detail());
-        eq(false, e.hasThrownValue());
-        eq("limit.js", e.frames().getFirst().source());
-      }
-      eq(List.of("inner", "outer"), events);
+      assertThatThrownBy(() -> realm.await(realm.runCommand(source, "limit.js")))
+          .isInstanceOfSatisfying(
+              JsException.class,
+              e -> {
+                assertThat(e.kind().jsName()).isEqualTo("Cancelled");
+                assertThat(e.detail()).isEqualTo("Execution limit exceeded");
+                assertThat(e.hasThrownValue()).isFalse();
+                assertThat(e.frames().getFirst().source()).isEqualTo("limit.js");
+              });
+      assertThat(events).isEqualTo(List.of("inner", "outer"));
       events.clear();
       fails("Cancelled", realm::drainJobs);
     }
@@ -225,16 +241,17 @@ final class AbortChecks {
     var hard = Realm.builder().execution(mode).budget(1000, 100).budget(1000).build();
     hard.nativeGlobals(module);
     fails("Cancelled", () -> hard.runCommand("try { for (;;) {} } finally { mark('no') }", "hard"));
-    eq(List.of(), events);
+    assertThat(events).isEqualTo(List.of());
 
     // An early stop and ordinary exhaustion must each release the same reserve just once.
     int normal = cleanupCalls(mode, module, "for (;;) {}");
-    eq(true, normal > 0);
-    eq(normal, cleanupCalls(mode, module, "snapshot(Array(50000))"));
-    eq(normal, cleanupCalls(mode, module, "new ShadowRealm().evaluate('for (;;) {}')"));
-    eq(normal, cleanupCalls(mode, module, "halt()"));
-    eq(normal, cleanupCalls(mode, module, "recover(halt)"));
-    eq(normal, cleanupCalls(mode, module, "requestStop()"));
+    assertThat(normal > 0).isTrue();
+    assertThat(cleanupCalls(mode, module, "snapshot(Array(50000))")).isEqualTo(normal);
+    assertThat(cleanupCalls(mode, module, "new ShadowRealm().evaluate('for (;;) {}')"))
+        .isEqualTo(normal);
+    assertThat(cleanupCalls(mode, module, "halt()")).isEqualTo(normal);
+    assertThat(cleanupCalls(mode, module, "recover(halt)")).isEqualTo(normal);
+    assertThat(cleanupCalls(mode, module, "requestStop()")).isEqualTo(normal);
   }
 
   private static int cleanupCalls(ExecutionMode mode, NativeModule module, String source) {
@@ -245,18 +262,22 @@ final class AbortChecks {
     realm.nativeGlobals(module);
     realm.function("requestStop", (context, args) -> stop.getAndSet(true));
     realm.function("count", (context, args) -> calls.incrementAndGet());
-    try {
-      realm.runCommand("try { " + source + " } finally { for (;;) count() }", "runaway");
-      throw new AssertionError("Ignored hard limit");
-    } catch (JsException e) {
-      eq("Cancelled", e.kind().jsName());
-      eq("Execution limit exceeded during cleanup", e.detail());
-    }
+    assertThatThrownBy(
+            () ->
+                realm.runCommand("try { " + source + " } finally { for (;;) count() }", "runaway"))
+        .isInstanceOfSatisfying(
+            JsException.class,
+            e -> {
+              assertThat(e.kind().jsName()).isEqualTo("Cancelled");
+              assertThat(e.detail()).isEqualTo("Execution limit exceeded during cleanup");
+            });
     fails("Cancelled", () -> realm.runCommand("42", "retired"));
     return calls.get();
   }
 
-  private static void stopBeforeCallback(ExecutionMode mode) {
+  @ParameterizedTest
+  @EnumSource(ExecutionMode.class)
+  void stopBeforeCallback(ExecutionMode mode) {
     var polls = new AtomicInteger();
     var realm =
         Realm.builder().execution(mode).interruptWhen(() -> polls.incrementAndGet() >= 2).build();
@@ -266,11 +287,13 @@ final class AbortChecks {
     fails(
         "Aborted",
         () -> realm.runCommand("try {mark('unexpected')} finally {mark('cleanup')}", "poll"));
-    eq(List.of("cleanup"), events);
-    eq(2, polls.get());
+    assertThat(events).isEqualTo(List.of("cleanup"));
+    assertThat(polls.get()).isEqualTo(2);
   }
 
-  private static void stopInBoundNumber(ExecutionMode mode) {
+  @ParameterizedTest
+  @EnumSource(ExecutionMode.class)
+  void stopInBoundNumber(ExecutionMode mode) {
     var requested = new AtomicBoolean();
     var realm = Realm.builder().execution(mode).interruptWhen(requested::get).build();
     realm.numericFunction(
@@ -280,8 +303,8 @@ final class AbortChecks {
           return x + 1;
         });
     var work = realm.bindUnary(realm.runCommand("x => work(x)", "bound"));
-    eq(42d, work.applyAsDouble(41));
-    eq(mode == ExecutionMode.BASELINE ? 1L : 0L, Checks.framed(realm));
+    assertThat(work.applyAsDouble(41)).isEqualTo(42d);
+    assertThat(Checks.framed(realm)).isEqualTo(mode == ExecutionMode.BASELINE ? 1L : 0L);
     fails("Aborted", () -> work.applyAsDouble(-1));
     fails("Cancelled", () -> work.applyAsDouble(1));
   }
@@ -296,7 +319,9 @@ final class AbortChecks {
     }
   }
 
-  private static void stopInCallback(ExecutionMode mode) {
+  @ParameterizedTest
+  @EnumSource(ExecutionMode.class)
+  void stopInCallback(ExecutionMode mode) {
     var key = new NativeContext.Key<Request>();
     var type =
         NativeType.<Request>builder("Request")
@@ -347,9 +372,10 @@ final class AbortChecks {
               request.stop();
               return x;
             });
-        try {
-          realm.runCommand(
-              """
+        assertThatThrownBy(
+                () ->
+                    realm.runCommand(
+                        """
           try {
             recover(() => visit(function inner() {
               try { %s; mark("continued"); } finally { mark("inner"); }
@@ -357,22 +383,24 @@ final class AbortChecks {
             mark("returned");
           } catch (e) { mark("caught"); } finally { mark("outer"); }
           """
-                  .formatted(action, recovery),
-              "nested.js");
-          throw new AssertionError("Ignored stop from " + action + ": " + request.events);
-        } catch (JsException e) {
-          eq("Aborted", e.kind().jsName());
-          eq("inner", e.frames().getFirst().function());
-        }
-        eq(List.of("inner", "outer"), request.events);
+                            .formatted(action, recovery),
+                        "nested.js"))
+            .isInstanceOfSatisfying(
+                JsException.class,
+                e -> {
+                  assertThat(e.kind().jsName()).isEqualTo("Aborted");
+                  assertThat(e.frames().getFirst().function()).isEqualTo("inner");
+                });
+        assertThat(request.events).isEqualTo(List.of("inner", "outer"));
         fails("Cancelled", () -> realm.runCommand("1", "retired"));
       }
     var next = new Request();
     var realm = Realm.builder().execution(mode).interruptWhen(() -> next.stopped).build();
     realm.nativeContext().bind(key, next);
     realm.nativeGlobals(api);
-    eq(42d, realm.runCommand("visit(() => { mark('ok'); return 42; })", "after"));
-    eq(-1d, realm.runCommand("recover(() => { throw Error('expected'); })", "catchable"));
-    eq(List.of("ok"), next.events);
+    assertThat(realm.runCommand("visit(() => { mark('ok'); return 42; })", "after")).isEqualTo(42d);
+    assertThat(realm.runCommand("recover(() => { throw Error('expected'); })", "catchable"))
+        .isEqualTo(-1d);
+    assertThat(next.events).isEqualTo(List.of("ok"));
   }
 }

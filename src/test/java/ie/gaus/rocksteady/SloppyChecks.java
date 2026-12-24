@@ -1,35 +1,18 @@
 package ie.gaus.rocksteady;
 
-import static ie.gaus.rocksteady.Checks.eq;
 import static ie.gaus.rocksteady.Checks.fails;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.*;
 import java.util.function.Function;
+import org.junit.jupiter.api.Test;
 
 /**
  * Non-strict code gives the same results, steps and stacks in every mode, and reaches the fast
  * tiers like strict code does.
  */
 final class SloppyChecks {
-  static void run() {
-    receivers();
-    implicitGlobals();
-    silentFailures();
-    evalDeclarations();
-    deletion();
-    argumentsObjects();
-    names();
-    classes();
-    earlyErrors();
-    blockFunctions();
-    legacyTargets();
-    withStatements();
-    references();
-    legacyReflection();
-    tiers();
-    budgets();
-    stacks();
-  }
 
   static CompiledScript sloppy(String source) {
     return Engine.compile(source);
@@ -46,7 +29,7 @@ final class SloppyChecks {
           var realm = realm(mode);
           Object result = null;
           for (String source : sources) result = realm.run(sloppy(source));
-          eq(expected, result);
+          assertThat(result).isEqualTo(expected);
           return result;
         });
   }
@@ -54,14 +37,15 @@ final class SloppyChecks {
   private static <T> List<T> each(Function<ExecutionMode, T> test) {
     var results = new ArrayList<T>();
     for (var mode : ExecutionMode.values()) results.add(test.apply(mode));
-    for (var result : results) eq(results.getFirst(), result);
+    for (var result : results) assertThat(result).isEqualTo(results.getFirst());
     return results;
   }
 
   // A hot loop makes the tiers take over half way, so the answer covers both.
   private static final String HOT = "for (var i = 0; i < 300; i++) check(); check()";
 
-  private static void receivers() {
+  @Test
+  void receivers() {
     script(
         "true true object true true",
         """
@@ -89,7 +73,8 @@ final class SloppyChecks {
         """);
   }
 
-  private static void implicitGlobals() {
+  @Test
+  void implicitGlobals() {
     script(
         "301 true true undefined 2:1",
         """
@@ -107,7 +92,8 @@ final class SloppyChecks {
         "let shadowed = 2; seen.join(' ') + ' ' + shadowed + ':' + globalThis.shadowed");
   }
 
-  private static void silentFailures() {
+  @Test
+  void silentFailures() {
     script(
         "1 1 1 undefined undefined 1 2 0",
         """
@@ -160,7 +146,8 @@ final class SloppyChecks {
   }
 
   // Sloppy eval code declares var and function names in its caller's variable scope.
-  private static void evalDeclarations() {
+  @Test
+  void evalDeclarations() {
     script(
         "1 true undefined 3 2 f SyntaxError SyntaxError SyntaxError",
         """
@@ -198,11 +185,12 @@ final class SloppyChecks {
         """);
     // A command keeps its own vars, and so does eval code that it runs.
     var commands = realm(ExecutionMode.TIERED);
-    eq(1d, commands.runCommand("eval('var kept = 1'); kept", "first"));
-    eq("undefined", commands.runCommand("typeof kept", "second"));
+    assertThat(commands.runCommand("eval('var kept = 1'); kept", "first")).isEqualTo(1d);
+    assertThat(commands.runCommand("typeof kept", "second")).isEqualTo("undefined");
   }
 
-  private static void deletion() {
+  @Test
+  void deletion() {
     script(
         "false false false false true true false",
         """
@@ -215,7 +203,8 @@ final class SloppyChecks {
   }
 
   // Sloppy functions with simple parameters share them with the arguments object, in every tier.
-  private static void argumentsObjects() {
+  @Test
+  void argumentsObjects() {
     script(
         "10,20,2|10,,1|5|7|3,4|2,2,3|1|g|true,true,5|2,3|second|1|2:2|0,1,length,callee",
         """
@@ -269,12 +258,13 @@ final class SloppyChecks {
         mode -> {
           var realm = realm(mode);
           Object fn = realm.run(sloppy("(function (a) { arguments[0] = 'host'; return a; })"));
-          for (int i = 0; i < 300; i++) eq("host", realm.call(fn, 1));
+          for (int i = 0; i < 300; i++) assertThat(realm.call(fn, 1)).isEqualTo("host");
           return realm.call(fn, 2);
         });
   }
 
-  private static void names() {
+  @Test
+  void names() {
     script(
         "8 65 8 1 2 7 3 6 7 4",
         """
@@ -293,7 +283,8 @@ final class SloppyChecks {
   }
 
   // A class heritage or computed key runs in the sloppy function's frame but is strict code.
-  private static void classes() {
+  @Test
+  void classes() {
     script(
         "TypeError TypeError TypeError object",
         """
@@ -311,7 +302,8 @@ final class SloppyChecks {
         """);
   }
 
-  private static void earlyErrors() {
+  @Test
+  void earlyErrors() {
     for (String source :
         List.of(
             "if (1) l: function f() {}",
@@ -339,7 +331,8 @@ final class SloppyChecks {
 
   // A function declared in a block of sloppy code also sets a var of the same name when the
   // declaration runs, unless a var there would be an early error (Annex B.3.3).
-  private static void blockFunctions() {
+  @Test
+  void blockFunctions() {
     script(
         "301 undefined:function a b 1 2 inner 123 undefined undefined",
         """
@@ -400,17 +393,18 @@ final class SloppyChecks {
       for (boolean strict : List.of(true, false)) {
         var realm = realm(mode);
         realm.run(strict ? Engine.compileStrict(source) : sloppy(source));
-        for (int i = 0; i < 200; i++) eq(1225d, realm.run(sloppy("check()")));
+        for (int i = 0; i < 200; i++) assertThat(realm.run(sloppy("check()"))).isEqualTo(1225d);
         long before = Checks.framed(realm);
         for (int i = 0; i < 20; i++) realm.run(sloppy("check()"));
         framed.add(Checks.framed(realm) - before);
       }
-      eq(framed.getFirst(), framed.getLast());
+      assertThat(framed.getLast()).isEqualTo(framed.getFirst());
     }
   }
 
   // Initializers in for-in heads, and calls as assignment targets that fail only when they run.
-  private static void legacyTargets() {
+  @Test
+  void legacyTargets() {
     script(
         "0 1 ReferenceError:1 ReferenceError:2 ReferenceError:3",
         """
@@ -435,7 +429,8 @@ final class SloppyChecks {
 
   // Each use of a name in a with body asks the object again, in the order the spec gives, and a
   // call through the object passes it as this.
-  private static void withStatements() {
+  @Test
+  void withStatements() {
     script(
         "303 has:y,get:Symbol(Symbol.unscopables),has:y,get:y,has:y,set:y outer true,true,false",
         """
@@ -496,7 +491,8 @@ final class SloppyChecks {
 
   // A reference resolves once, before the right side runs, even when a sloppy direct eval there
   // adds or deletes the binding.
-  private static void references() {
+  @Test
+  void references() {
     script(
         "5,3 1,7,number 10,2 4,2",
         """
@@ -524,7 +520,8 @@ final class SloppyChecks {
   }
 
   // fn.caller and fn.arguments of a sloppy function, from the stack (legacy function reflection).
-  private static void legacyReflection() {
+  @Test
+  void legacyReflection() {
     script(
         "true true true 3:2 true , true TypeError",
         """
@@ -546,7 +543,8 @@ final class SloppyChecks {
   }
 
   // Sloppy code with var and this is optimized and runs without frames as often as strict code.
-  private static void tiers() {
+  @Test
+  void tiers() {
     String source =
         """
         function Vec(x, y) { this.x = x; this.y = y; }
@@ -565,18 +563,20 @@ final class SloppyChecks {
       for (boolean strict : List.of(true, false)) {
         var realm = realm(mode);
         realm.run(strict ? Engine.compileStrict(source) : sloppy(source));
-        for (int i = 0; i < 200; i++) eq(strict ? 1350d : 1300d, realm.run(sloppy("check()")));
+        for (int i = 0; i < 200; i++)
+          assertThat(realm.run(sloppy("check()"))).isEqualTo(strict ? 1350d : 1300d);
         long before = Checks.framed(realm);
         for (int i = 0; i < 20; i++) realm.run(sloppy("check()"));
         framed.add(Checks.framed(realm) - before);
-        eq(true, realm.diagnostics().get("optimizedRuns") > 0);
+        assertThat(realm.diagnostics().get("optimizedRuns") > 0).isTrue();
       }
-      eq(framed.getFirst(), framed.getLast());
+      assertThat(framed.getLast()).isEqualTo(framed.getFirst());
     }
   }
 
   // The same steps in every mode, and the same steps as the strict copy of the same code.
-  private static void budgets() {
+  @Test
+  void budgets() {
     String source =
         """
         function step(x) { var y = x * 3 + 1; return y % 11; }
@@ -611,11 +611,12 @@ final class SloppyChecks {
               });
       var marks = runs.getFirst();
       int split = marks.indexOf("|");
-      eq(marks.subList(0, split), marks.subList(split + 1, marks.size() - 1));
+      assertThat(marks.subList(split + 1, marks.size() - 1)).isEqualTo(marks.subList(0, split));
     }
   }
 
-  private static void stacks() {
+  @Test
+  void stacks() {
     String source =
         """
         function inner(x) {
@@ -638,15 +639,15 @@ final class SloppyChecks {
               });
           realm.run(Engine.compile(source, "stack.js"));
           Object outer = realm.run(sloppy("outer"));
-          for (int i = 0; i < 100; i++) eq(8d, realm.call(outer, 1));
-          eq(16d, realm.call(outer, 3));
-          try {
-            realm.call(outer, 4);
-            throw new AssertionError("Expected ReferenceError");
-          } catch (JsException e) {
-            eq("ReferenceError", e.kind().jsName());
-            traces.add(e.frames());
-          }
+          for (int i = 0; i < 100; i++) assertThat(realm.call(outer, 1)).isEqualTo(8d);
+          assertThat(realm.call(outer, 3)).isEqualTo(16d);
+          assertThatThrownBy(() -> realm.call(outer, 4))
+              .isInstanceOfSatisfying(
+                  JsException.class,
+                  e -> {
+                    assertThat(e.kind().jsName()).isEqualTo("ReferenceError");
+                    traces.add(e.frames());
+                  });
           return traces;
         });
   }

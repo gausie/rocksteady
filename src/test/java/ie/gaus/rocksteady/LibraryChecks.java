@@ -1,44 +1,48 @@
 package ie.gaus.rocksteady;
 
-import static ie.gaus.rocksteady.Checks.eq;
 import static ie.gaus.rocksteady.Checks.eval;
+import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.List;
 import java.util.Map;
+import org.junit.jupiter.api.Test;
 
 /** Behavior shared by the standalone engine and the complete component installation. */
 final class LibraryChecks {
-  static void run() {
+  @Test
+  void instanceProperties() {
     properties("Date", "0");
     properties("Map", "");
     properties("Set", "");
     properties("WeakMap", "");
     properties("WeakSet", "");
-    collectionIterators();
     properties("DisposableStack", "");
     properties("AsyncDisposableStack", "");
     properties("Temporal.PlainDate", "2024,2,29");
     properties("Temporal.Instant", "0n");
     properties("Intl.NumberFormat", "'en-US'");
     properties("Intl.Locale", "'tr'");
+  }
+
+  @Test
+  void namespaces() {
     var first = new Realm();
     var second = new Realm();
     var sources =
         Map.of(
             "main", "import cfg from 'config' with { type: 'json' }; export default cfg.n;",
             "config", "{\"n\":42}");
-    eq(42d, first.runModule("main", sources::get).get("default"));
+    assertThat(first.runModule("main", sources::get).get("default")).isEqualTo(42d);
     for (String name : List.of("Math", "JSON", "Intl", "Temporal")) {
       var script = Engine.compile(name);
       Object ns = first.run(script);
-      if (ns != first.run(script) || ns == second.run(script))
-        throw new AssertionError(name + " namespace identity");
+      assertThat(first.run(script)).as(name).isSameAs(ns);
+      assertThat(second.run(script)).as(name).isNotSameAs(ns);
     }
-    eq(
-        true,
-        first.run(
-            Engine.compile(
-                """
+    assertThat(
+            first.run(
+                Engine.compile(
+                    """
                 function method(obj, key) {
                   const d = Object.getOwnPropertyDescriptor(obj, key);
                   return d.writable && d.configurable && !d.enumerable;
@@ -61,25 +65,31 @@ final class LibraryChecks {
                   && method(date.prototype, "constructor") && date.prototype.constructor === date
                   && access(date.prototype, "year") && access(fmt.prototype, "format")
                   && [Math, JSON, Intl, Temporal].every(o => !Object.keys(o).length);
-                """)));
-    eq(true, first.run(Engine.compile("Math.sqrt = () => 1; delete JSON.parse; true;")));
-    eq(true, second.run(Engine.compile("Math.sqrt(81) === 9 && JSON.parse('42') === 42")));
+                """)))
+        .isEqualTo(true);
+    assertThat(first.run(Engine.compile("Math.sqrt = () => 1; delete JSON.parse; true;")))
+        .isEqualTo(true);
+    assertThat(second.run(Engine.compile("Math.sqrt(81) === 9 && JSON.parse('42') === 42")))
+        .isEqualTo(true);
+  }
+
+  @Test
+  void intrinsics() {
     // Locale and Date methods use the realm's intrinsics even if a guest replaced the globals.
-    eq(
-        true,
-        eval(
-            """
+    assertThat(
+            eval(
+                """
             delete globalThis.Intl;
             globalThis.Temporal = 41;
             const initial = (1234).toLocaleString('en-US');
             const instant = new Date(42).toTemporalInstant();
             initial === "1,234" && instant.epochMilliseconds === 42
               && Temporal === 41 && typeof Intl === "undefined";
-            """));
-    eq(
-        true,
-        eval(
-            """
+            """))
+        .isEqualTo(true);
+    assertThat(
+            eval(
+                """
             class Day extends Temporal.PlainDate {}
             class Money extends Intl.NumberFormat {}
             const day = new Day(2024, 2, 29);
@@ -87,11 +97,11 @@ final class LibraryChecks {
             day instanceof Day && day.year === 2024 && money instanceof Money
               && money.format === money.format && money.format(1234) === '1,234'
               && new Date(123).toTemporalInstant().epochMilliseconds === 123;
-            """));
-    eq(
-        true,
-        eval(
-            """
+            """))
+        .isEqualTo(true);
+    assertThat(
+            eval(
+                """
             const df = new Intl.DurationFormat("en");
             const fmt = new Intl.DateTimeFormat("en", {year: "numeric"});
             const d = Temporal.PlainDate.from('2020-01-01');
@@ -111,14 +121,14 @@ final class LibraryChecks {
               && fails(TypeError, () => fmt.formatRange(d, 0))
               && fails(TypeError, () => fmt.formatRange(d, Temporal.PlainTime.from("01:00")))
               && fails(RangeError, () => fmt.formatRange(d, y.withCalendar("gregory")));
-            """));
+            """))
+        .isEqualTo(true);
     var related = new Realm();
     related.function("createRealm", (context, args) -> related.runtime.createRelatedRealm());
-    eq(
-        true,
-        related.run(
-            Engine.compile(
-                """
+    assertThat(
+            related.run(
+                Engine.compile(
+                    """
                 const other = createRealm().global;
                 const target = other.Function(''); target.prototype = null;
                 const fmt = Reflect.construct(Intl.NumberFormat, ['en-US'], target);
@@ -126,15 +136,16 @@ final class LibraryChecks {
                 Object.getPrototypeOf(fmt) === other.Intl.NumberFormat.prototype
                   && fmt.format(42) === '42'
                   && Intl.DateTimeFormat('en', {year:'numeric'}).format(x) === '2001';
-                """)));
+                """)))
+        .isEqualTo(true);
   }
 
   // Empty instances support the same JS property operations as ordinary objects.
-  private static void collectionIterators() {
-    eq(
-        "a,c,d:1:1:true",
-        eval(
-            """
+  @Test
+  void collectionIterators() {
+    assertThat(
+            eval(
+                """
             const map = new Map([['a',1],['b',2],['c',3]]), it = map.keys();
             const next = it.next, seen = [];
             let reads = 0, closed = 0;
@@ -152,11 +163,11 @@ final class LibraryChecks {
               }
             }
             seen + ':' + reads + ':' + closed + ':' + next.call(it).done;
-            """));
-    eq(
-        true,
-        eval(
-            """
+            """))
+        .isEqualTo("a,c,d:1:1:true");
+    assertThat(
+            eval(
+                """
             const s = new Set([undefined, null, 2]);
             const [first,,last] = s;
             const p = Object.getPrototypeOf(s.values()), next = p.next, results = [];
@@ -169,11 +180,11 @@ final class LibraryChecks {
             const values = [...s];
             first === undefined && last === 2 && values.join() === '1,2,3'
                 && results.length === 4 && results[0].value === 1 && results[3].done;
-            """));
-    eq(
-        true,
-        eval(
-            """
+            """))
+        .isEqualTo(true);
+    assertThat(
+            eval(
+                """
             const it = new Map([[1, 2]]).entries();
             const first = it.next(), end = it.next(), again = it.next();
             const d = Object.getOwnPropertyDescriptor(first, "value");
@@ -184,11 +195,11 @@ final class LibraryChecks {
             first.tag = 1;
             first.value === 7 && !("done" in first) && first.tag === 1
                 && end !== again && end.value === undefined && end.done && again.done;
-            """));
-    eq(
-        "next,done,value,failed",
-        eval(
-            """
+            """))
+        .isEqualTo(true);
+    assertThat(
+            eval(
+                """
             const log = [];
             const source = { [Symbol.iterator]() { return this; },
               next() {
@@ -200,7 +211,8 @@ final class LibraryChecks {
             };
             try { for (const x of source) log.push(x); } catch (e) { log.push(e); }
             log.join();
-            """));
+            """))
+        .isEqualTo("next,done,value,failed");
   }
 
   private static void properties(String name, String args) {
@@ -260,6 +272,6 @@ final class LibraryChecks {
             new Derived(...args).read() === 33 && Private.read(new Private(make())) === 42;
             """
                 .formatted(name, args));
-    if (!Boolean.TRUE.equals(realm.run(script))) throw new AssertionError(name);
+    assertThat(realm.run(script)).as(name).isEqualTo(true);
   }
 }

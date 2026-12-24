@@ -200,15 +200,29 @@ tasks.register('stageAotJar', Copy) {
     rename { 'rocksteady.jar' }
 }
 
-['verifyEngine','benchmark','conformance'].each { taskName ->
+['benchmark','conformance'].each { taskName ->
     tasks.register(taskName, JavaExec) {
         classpath = sourceSets.test.runtimeClasspath
         mainClass = 'ie.gaus.rocksteady.Checks'
         args taskName
     }
 }
-check.dependsOn verifyEngine
-test { failOnNoDiscoveredTests = false }
+
+dependencies {
+    testImplementation platform('org.junit:junit-bom:5.14.5')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testImplementation 'org.assertj:assertj-core:3.27.7'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+// The engine checks run here. Checks that need other JVM options, a different classpath or the
+// module path stay separate tasks below.
+test {
+    useJUnitPlatform()
+    testLogging {
+        events 'failed', 'skipped'
+        exceptionFormat = 'full'
+    }
+}
 
 tasks.named('conformance') {
     def revision = providers.exec {
@@ -429,12 +443,6 @@ tasks.register('verifyReduced', Exec) {
     dependsOn reducedSuites
     commandLine 'tools/verify-reduced'
 }
-
-tasks.register('compatibility', JavaExec) {
-    classpath = sourceSets.test.runtimeClasspath
-    mainClass = 'ie.gaus.rocksteady.Compatibility'
-}
-check.dependsOn compatibility
 
 // Excess retention must fail in a long-lived realm even on machines with a large default heap.
 tasks.register('verifyNativeLifetime', JavaExec) {

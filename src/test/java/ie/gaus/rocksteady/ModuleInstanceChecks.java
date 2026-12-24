@@ -1,13 +1,15 @@
 package ie.gaus.rocksteady;
 
-import static ie.gaus.rocksteady.Checks.eq;
 import static ie.gaus.rocksteady.Checks.fails;
+import static org.assertj.core.api.Assertions.assertThat;
 
 import ie.gaus.rocksteady.ModuleResolver.Resolution;
 import java.util.*;
+import org.junit.jupiter.api.Test;
 
 final class ModuleInstanceChecks {
-  static void run() {
+  @Test
+  void moduleReuse() {
     int[] reads = {0};
     boolean[] allowed = {true};
     Map<String, String> sources =
@@ -34,50 +36,50 @@ final class ModuleInstanceChecks {
             .build();
     var builder = Realm.builder().modules(resolver);
     var fresh = builder.build();
-    eq(false, fresh.runModule("main").get("ref") == fresh.runModule("alias").get("ref"));
+    assertThat(fresh.runModule("main").get("ref") == fresh.runModule("alias").get("ref")).isFalse();
     reads[0] = 0;
     var live = builder.reuseModules().build();
     var first = live.runModule("main");
     var again = live.runModule("alias");
-    eq(3, reads[0]);
-    eq(first.get("ref"), again.get("ref"));
-    eq(1d, live.call(first.get("next")));
-    eq(2d, live.call(again.get("next")));
-    eq(2d, live.runModule("a").get("n"));
+    assertThat(reads[0]).isEqualTo(3);
+    assertThat(again.get("ref")).isEqualTo(first.get("ref"));
+    assertThat(live.call(first.get("next"))).isEqualTo(1d);
+    assertThat(live.call(again.get("next"))).isEqualTo(2d);
+    assertThat(live.runModule("a").get("n")).isEqualTo(2d);
     var other = builder.build();
-    eq(1d, other.call(other.runModule("main").get("next")));
-    eq(false, first.get("ref") == other.runModule("alias").get("ref"));
+    assertThat(other.call(other.runModule("main").get("next"))).isEqualTo(1d);
+    assertThat(first.get("ref") == other.runModule("alias").get("ref")).isFalse();
     allowed[0] = false;
     fails("ResolutionError", () -> live.runModule("alias"));
     sources.put("wrapper", "export * from 'main';");
     fails("ResolutionError", () -> live.runModule("wrapper"));
     allowed[0] = true;
-    eq(3d, live.call(live.runModule("wrapper").get("next")));
-    eq(live.runModule("async").get("marker"), live.runModule("async").get("marker"));
+    assertThat(live.call(live.runModule("wrapper").get("next"))).isEqualTo(3d);
+    assertThat(live.runModule("async").get("marker"))
+        .isEqualTo(live.runModule("async").get("marker"));
     var data = live.runModule("data");
-    eq("{\"v\":7}", data.get("text"));
-    eq(false, data.get("text").equals(data.get("json")));
+    assertThat(data.get("text")).isEqualTo("{\"v\":7}");
+    assertThat(data.get("text").equals(data.get("json"))).isFalse();
     sources.put("json2", "export {default as j} from 'value' with {type:'json'};");
-    eq(data.get("json"), live.runModule("json2").get("j"));
+    assertThat(live.runModule("json2").get("j")).isEqualTo(data.get("json"));
     var log = new ArrayList<Object>();
     live.function("observe", (context, args) -> log.add(args.get(0)));
     live.run(Engine.compile("import('alias').then(m=>observe(m.ref));"));
     live.drainJobs();
-    eq(List.of(first.get("ref")), log);
+    assertThat(log).isEqualTo(List.of(first.get("ref")));
     sources.put("b", "export function inc(n){return n+10;}");
-    eq(4d, live.call(live.runModule("main").get("next")));
+    assertThat(live.call(live.runModule("main").get("next"))).isEqualTo(4d);
     live.clearModules();
-    eq(10d, live.call(live.runModule("main").get("next")));
-    eq(5d, live.call(first.get("next")));
+    assertThat(live.call(live.runModule("main").get("next"))).isEqualTo(10d);
+    assertThat(live.call(first.get("next"))).isEqualTo(5d);
     // An explicit compiled entry can use the same ID without replacing a cached source.
     var supplied = live.runModule("main", Engine.compileModule("export const x=9;"), resolver);
-    eq(9d, supplied.get("x"));
-    eq(20d, live.call(live.runModule("main").get("next")));
-    lateNamespace();
-    failures();
+    assertThat(supplied.get("x")).isEqualTo(9d);
+    assertThat(live.call(live.runModule("main").get("next"))).isEqualTo(20d);
   }
 
-  private static void lateNamespace() {
+  @Test
+  void lateNamespace() {
     var files =
         Map.of(
             "counter", "export let n=1; export function increment(){ n++; }",
@@ -92,15 +94,16 @@ final class ModuleInstanceChecks {
     // Linking the earlier entry did not need either form of namespace.
     var view = realm.runModule("view");
     var read = realm.runModule("lazy").get("read");
-    eq(1d, realm.call(view.get("read")));
-    eq(1d, realm.call(read));
+    assertThat(realm.call(view.get("read"))).isEqualTo(1d);
+    assertThat(realm.call(read)).isEqualTo(1d);
     realm.call(increment);
-    eq(2d, realm.call(view.get("read")));
-    eq(2d, realm.call(read));
-    eq(view.get("ns"), realm.runModule("again").get("ns"));
+    assertThat(realm.call(view.get("read"))).isEqualTo(2d);
+    assertThat(realm.call(read)).isEqualTo(2d);
+    assertThat(realm.runModule("again").get("ns")).isEqualTo(view.get("ns"));
   }
 
-  private static void failures() {
+  @Test
+  void failures() {
     var files = new HashMap<String, String>();
     var live = Realm.builder().modules(files::get).reuseModules().build();
     var effects = new ArrayList<Object>();
@@ -109,11 +112,11 @@ final class ModuleInstanceChecks {
     var stable = live.runModule("stable").get("obj");
     files.put("null", "export default null;");
     var value = live.runModule("null");
-    eq(true, value.containsKey("default") && value.get("default") == null);
+    assertThat(value.containsKey("default") && value.get("default") == null).isTrue();
     files.put("parse", "export const =;");
     fails("SyntaxError", () -> live.runModule("parse"));
     files.put("parse", "export const v=5;");
-    eq(5d, live.runModule("parse").get("v"));
+    assertThat(live.runModule("parse").get("v")).isEqualTo(5d);
     files.put(
         "link",
         "import j from 'json' with {type:'json'};import {x} from 'absent'; export const out=j.v+x;");
@@ -121,8 +124,8 @@ final class ModuleInstanceChecks {
     fails("ResolutionError", () -> live.runModule("link"));
     files.put("absent", "export const x=1;");
     files.put("json", "{\"v\":10}");
-    eq(11d, live.runModule("link").get("out"));
-    eq(stable, live.runModule("stable").get("obj"));
+    assertThat(live.runModule("link").get("out")).isEqualTo(11d);
+    assertThat(live.runModule("stable").get("obj")).isEqualTo(stable);
     files.put("throw", "effect(1);throw new Error('broken');");
     files.put("reject", "effect(2);await Promise.reject(new Error('rejected'));");
     for (String id : List.of("throw", "reject")) {
@@ -130,10 +133,10 @@ final class ModuleInstanceChecks {
       files.put(id, "export const ok=true;");
       fails("Error", () -> live.runModule(id));
     }
-    eq(List.of(1d, 2d), effects);
+    assertThat(effects).isEqualTo(List.of(1d, 2d));
     live.clearModules();
-    eq(true, live.runModule("throw").get("ok"));
-    eq(true, live.runModule("reject").get("ok"));
+    assertThat(live.runModule("throw").get("ok")).isEqualTo(true);
+    assertThat(live.runModule("reject").get("ok")).isEqualTo(true);
     files.put("reenter", "nested(); export const ok=true;");
     live.function(
         "nested",
@@ -141,6 +144,6 @@ final class ModuleInstanceChecks {
           fails("ResolutionError", () -> live.runModule("reenter"));
           return Engine.UNDEFINED;
         });
-    eq(true, live.runModule("reenter").get("ok"));
+    assertThat(live.runModule("reenter").get("ok")).isEqualTo(true);
   }
 }

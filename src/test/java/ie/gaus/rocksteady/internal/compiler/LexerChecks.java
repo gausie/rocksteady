@@ -1,12 +1,21 @@
 package ie.gaus.rocksteady.internal.compiler;
 
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
 import ie.gaus.rocksteady.JsException;
+import org.junit.jupiter.api.Test;
 
 /** Check maximal munch, source positions and the boundary with non-ASCII tokens. */
 public final class LexerChecks {
-  public static void run() {
+  @Test
+  void syntaxErrors() {
     error("0_1n", "Invalid numeric separator at offset 0");
     error("async\n(foo) => { }", "Invalid async arrow prefix at offset 6");
+  }
+
+  @Test
+  void maximalMunch() {
     String symbols =
         "( ) [ ] { } ; : , @ ~ . ... + ++ += - -- -= * ** *= **= / /= % %= ^ ^= ! != !== = == === => < <= << <<= > >= >> >>= >>> >>>= & &= && &&= | |= || ||= ? ?. ?? ??=";
     tokens(symbols, symbols.split(" "));
@@ -34,23 +43,32 @@ public final class LexerChecks {
         ".12",
         "1n");
     tokens(" ".repeat(1024) + "a1 a2 a1 abc abd abc", "a1", "a2", "a1", "abc", "abd", "abc");
+  }
+
+  @Test
+  void sourcePositions() {
     var parser = new ScriptCompiler("x/*\n*/\n a=>a");
-    if (parser.lineBefore || parser.pos != 0 || parser.end != 1) throw new AssertionError();
+    assertThat(parser.lineBefore).isFalse();
+    assertThat(parser.pos).isEqualTo(0);
+    assertThat(parser.end).isEqualTo(1);
     parser.advance();
-    if (!parser.lineBefore || parser.pos != 8 || parser.end != 9) throw new AssertionError();
-    strictness();
+    assertThat(parser.lineBefore).isTrue();
+    assertThat(parser.pos).isEqualTo(8);
+    assertThat(parser.end).isEqualTo(9);
+  }
+
+  @Test
+  void instructionBufferIsImmutable() {
     var code = new ScriptCompiler("var x=3; x;").compile();
-    try {
-      code.instructions().clear();
-      throw new AssertionError("Mutable instruction buffer");
-    } catch (UnsupportedOperationException expected) {
-      // The compiler transfers ownership of its buffer to the script.
-    }
+    // The compiler transfers ownership of its buffer to the script.
+    assertThatThrownBy(() -> code.instructions().clear())
+        .isInstanceOf(UnsupportedOperationException.class);
   }
 
   // Strictness is decided when a token is consumed and when a directive is found, so the
   // tokens around a strict region follow the code they belong to.
-  private static void strictness() {
+  @Test
+  void strictness() {
     sloppy("function f() { 'use strict' }\n010");
     sloppy("function f() { 'use strict' }\n'\\01'");
     sloppy("var C = class {}\n'\\01'");
@@ -83,32 +101,25 @@ public final class LexerChecks {
   }
 
   private static void sloppyError(String source, String expected) {
-    try {
-      new ScriptCompiler(source, false, true).compile();
-      throw new AssertionError("Expected a syntax error in " + source);
-    } catch (JsException ex) {
-      if (!ex.getMessage().equals("SyntaxError: " + expected)) throw new AssertionError(source, ex);
-    }
+    assertThatThrownBy(() -> new ScriptCompiler(source, false, true).compile())
+        .as(source)
+        .isInstanceOf(JsException.class)
+        .hasMessage("SyntaxError: " + expected);
   }
 
   private static void error(String source, String expected) {
-    try {
-      new ScriptCompiler(source).compile();
-      throw new AssertionError("Expected a syntax error");
-    } catch (JsException ex) {
-      if (!ex.getMessage().equals("SyntaxError: " + expected)) throw new AssertionError(ex);
-    }
+    assertThatThrownBy(() -> new ScriptCompiler(source).compile())
+        .isInstanceOf(JsException.class)
+        .hasMessage("SyntaxError: " + expected);
   }
 
   private static void tokens(String source, String... expected) {
     var parser = new ScriptCompiler(source);
     for (String item : expected) {
-      if (!item.equals(parser.token))
-        throw new AssertionError(
-            "Token at " + parser.pos + " expected " + item + " got " + parser.token);
+      assertThat(parser.token).as("token at %d", parser.pos).isEqualTo(item);
       parser.advance();
     }
-    if (!parser.token.isEmpty() || parser.pos != source.length())
-      throw new AssertionError("Unconsumed token " + parser.token);
+    assertThat(parser.token).as("unconsumed token").isEmpty();
+    assertThat(parser.pos).isEqualTo(source.length());
   }
 }

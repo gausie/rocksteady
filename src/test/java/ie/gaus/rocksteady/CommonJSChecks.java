@@ -1,7 +1,8 @@
 package ie.gaus.rocksteady;
 
-import static ie.gaus.rocksteady.Checks.eq;
 import static ie.gaus.rocksteady.Checks.fails;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import ie.gaus.rocksteady.ModuleResolver.Kind;
 import ie.gaus.rocksteady.ModuleResolver.Request;
@@ -9,14 +10,17 @@ import ie.gaus.rocksteady.ModuleResolver.Resolution;
 import ie.gaus.rocksteady.nativeapi.NativeModule;
 import java.nio.file.*;
 import java.util.*;
+import org.junit.jupiter.api.Test;
 
 final class CommonJSChecks {
-  static void run() throws Exception {
-    try {
-      new Realm().requireMain("main").exports();
-      throw new AssertionError("CommonJS enabled by default");
-    } catch (IllegalStateException expected) {
-    }
+  @Test
+  void disabledByDefault() {
+    assertThatThrownBy(() -> new Realm().requireMain("main").exports())
+        .isInstanceOf(IllegalStateException.class);
+  }
+
+  @Test
+  void requireAndExports() throws Exception {
     var files = new HashMap<String, String>();
     files.put(
         "a",
@@ -66,49 +70,50 @@ final class CommonJSChecks {
     var realm = Realm.builder().modules(resolver).commonJS().build();
     var aModule = realm.requireMain("alias");
     var a = aModule.exports();
-    eq("start-end", realm.callExport(aModule, "finished"));
-    eq(a, realm.requireMain("a").exports());
+    assertThat(realm.callExport(aModule, "finished")).isEqualTo("start-end");
+    assertThat(realm.requireMain("a").exports()).isEqualTo(a);
     var description = realm.requireMain("alias");
-    eq("a", description.id());
-    eq(a, description.exports());
-    eq(Set.of("hidden", "b"), description.declaredNames());
-    eq(Set.of(), realm.requireMain("data.json").declaredNames());
-    eq(new Request(null, "alias", Kind.REQUIRE_MAIN, Map.of()), requests.getFirst());
-    eq(true, requests.contains(new Request("a", "b", Kind.REQUIRE, Map.of())));
-    eq(true, requests.contains(new Request("b", "a", Kind.REQUIRE, Map.of())));
+    assertThat(description.id()).isEqualTo("a");
+    assertThat(description.exports()).isEqualTo(a);
+    assertThat(description.declaredNames()).isEqualTo(Set.of("hidden", "b"));
+    assertThat(realm.requireMain("data.json").declaredNames()).isEqualTo(Set.of());
+    assertThat(requests.getFirst())
+        .isEqualTo(new Request(null, "alias", Kind.REQUIRE_MAIN, Map.of()));
+    assertThat(requests.contains(new Request("a", "b", Kind.REQUIRE, Map.of()))).isTrue();
+    assertThat(requests.contains(new Request("b", "a", Kind.REQUIRE, Map.of()))).isTrue();
     var exported = realm.requireMain("mod");
-    eq(42d, realm.callExport(exported, "default", 19, 23));
-    eq(42d, realm.callExport(exported, "plus", 40));
-    eq(true, realm.callExport(exported, "self"));
-    eq("undefined", realm.callExport(exported, "check"));
-    eq(Engine.UNDEFINED, realm.callExport(exported, "detached"));
-    eq(a, realm.callExport(exported, "loaded"));
+    assertThat(realm.callExport(exported, "default", 19, 23)).isEqualTo(42d);
+    assertThat(realm.callExport(exported, "plus", 40)).isEqualTo(42d);
+    assertThat(realm.callExport(exported, "self")).isEqualTo(true);
+    assertThat(realm.callExport(exported, "check")).isEqualTo("undefined");
+    assertThat(realm.callExport(exported, "detached")).isEqualTo(Engine.UNDEFINED);
+    assertThat(realm.callExport(exported, "loaded")).isEqualTo(a);
     fails("RangeError", () -> realm.callExport(exported, "fail"));
     fails("TypeError", () -> realm.callExport(exported, "missing"));
     fails("TypeError", () -> realm.callExport(exported, "toString"));
     fails("TypeError", () -> realm.callExport(exported, "base"));
-    eq(15d, realm.callExport(realm.requireMain("fn"), "default", 5));
-    eq(5d, realm.requireMain("json").exports());
-    eq(
-        true,
-        realm.run(
-            Engine.compile(
-                """
+    assertThat(realm.callExport(realm.requireMain("fn"), "default", 5)).isEqualTo(15d);
+    assertThat(realm.requireMain("json").exports()).isEqualTo(5d);
+    assertThat(
+            realm.run(
+                Engine.compile(
+                    """
       typeof require==='undefined' && typeof module==='undefined' &&
       typeof exports==='undefined' && typeof hidden==='undefined' &&
       typeof __filename==='undefined' && typeof __dirname==='undefined';
-      """)));
+      """)))
+        .isEqualTo(true);
     block[0] = true;
     fails("ResolutionError", () -> realm.requireMain("alias"));
     fails("ResolutionError", () -> realm.callExport(exported, "loaded"));
     block[0] = false;
     realm.clearModules();
-    eq(false, a == realm.requireMain("a").exports());
-    eq(a, realm.callExport(exported, "loaded"));
+    assertThat(a == realm.requireMain("a").exports()).isFalse();
+    assertThat(realm.callExport(exported, "loaded")).isEqualTo(a);
     var other = Realm.builder().modules(resolver).commonJS().build();
-    eq(false, a == other.requireMain("a").exports());
+    assertThat(a == other.requireMain("a").exports()).isFalse();
     files.put("sloppy", "with ({}) undeclared = 1; module.exports = globalThis.undeclared;");
-    eq(1d, realm.requireMain("sloppy").exports());
+    assertThat(realm.requireMain("sloppy").exports()).isEqualTo(1d);
     var strict = Realm.builder().modules(resolver).commonJS().forceStrict().build();
     files.put("strict", "with ({}) {}");
     fails("SyntaxError", () -> strict.requireMain("strict"));
@@ -121,15 +126,18 @@ final class CommonJSChecks {
     files.put("strict", "exports.x=1; throw new Error('fail');");
     fails("Error", () -> realm.requireMain("strict"));
     files.put("strict", "module.exports=9;");
-    eq(9d, realm.requireMain("strict").exports());
+    assertThat(realm.requireMain("strict").exports()).isEqualTo(9d);
     realm.numericFunction("price", x -> x + 1);
     String wrapped = "module.exports = (x,n)=>price(x)*n;";
     files.put("global", wrapped);
     files.put("local", "const price = x=>x+5;" + wrapped);
     files.put("nested", "const price=x=>x+10; (function(){" + wrapped + "})();");
-    eq(6d, realm.bindBinary(realm.requireMain("global").exports()).applyAsDouble(2, 2));
-    eq(14d, realm.bindBinary(realm.requireMain("local").exports()).applyAsDouble(2, 2));
-    eq(24d, realm.bindBinary(realm.requireMain("nested").exports()).applyAsDouble(2, 2));
+    assertThat(realm.bindBinary(realm.requireMain("global").exports()).applyAsDouble(2, 2))
+        .isEqualTo(6d);
+    assertThat(realm.bindBinary(realm.requireMain("local").exports()).applyAsDouble(2, 2))
+        .isEqualTo(14d);
+    assertThat(realm.bindBinary(realm.requireMain("nested").exports()).applyAsDouble(2, 2))
+        .isEqualTo(24d);
     files.put("bad", "require(7);");
     fails("TypeError", () -> realm.requireMain("bad"));
     files.put("loop", "for(;;){}");
@@ -144,23 +152,17 @@ final class CommonJSChecks {
     fails("Cancelled", () -> limited.callExport(untouched, "fn"));
     java.util.concurrent.CompletableFuture.runAsync(
             () -> {
-              try {
-                realm.callExport(untouched, "fn");
-                throw new AssertionError("Export call on the wrong thread");
-              } catch (IllegalStateException expected) {
-                eq("Wrong owner thread", expected.getMessage());
-              }
+              assertThatThrownBy(() -> realm.callExport(untouched, "fn"))
+                  .isInstanceOfSatisfying(
+                      IllegalStateException.class,
+                      expected ->
+                          assertThat(expected.getMessage()).isEqualTo("Wrong owner thread"));
             })
         .join();
-    entryIdentity();
-    entryPoints();
-    cachedResolution();
-    declarations();
-    interop();
-    paths();
   }
 
-  private static void entryPoints() {
+  @Test
+  void entryPoints() {
     var files =
         Map.of(
             "named",
@@ -195,56 +197,47 @@ final class CommonJSChecks {
             """);
     var realm = Realm.builder().modules(files::get).commonJS().build();
     var named = realm.entryPoint(realm.requireMain("named"), "main");
-    eq(true, named.isCallable());
-    eq(42d, named.call(1));
-    eq(43d, named.call(2));
+    assertThat(named.isCallable()).isTrue();
+    assertThat(named.call(1)).isEqualTo(42d);
+    assertThat(named.call(2)).isEqualTo(43d);
     var marked = realm.requireMain("default");
-    eq(42d, realm.entryPoint(marked, "main").call(2));
-    eq(0d, realm.callExport(marked, "main"));
-    eq(42d, realm.entryPoint(realm.requireMain("direct"), "main").call(42));
-    eq(42d, realm.entryPoint(realm.requireMain("proxy"), "main").call(2));
+    assertThat(realm.entryPoint(marked, "main").call(2)).isEqualTo(42d);
+    assertThat(realm.callExport(marked, "main")).isEqualTo(0d);
+    assertThat(realm.entryPoint(realm.requireMain("direct"), "main").call(42)).isEqualTo(42d);
+    assertThat(realm.entryPoint(realm.requireMain("proxy"), "main").call(2)).isEqualTo(42d);
     var present = realm.entryPoint(realm.requireMain("declared"), "main");
-    eq(true, present.isPresent());
-    eq(false, present.isCallable());
+    assertThat(present.isPresent()).isTrue();
+    assertThat(present.isCallable()).isFalse();
     fails("TypeError", () -> present.call());
     for (var file : List.of("missing", "plain")) {
       var absent = realm.entryPoint(realm.requireMain(file), "main");
-      eq(false, absent.isPresent());
-      eq(false, absent.isCallable());
+      assertThat(absent.isPresent()).isFalse();
+      assertThat(absent.isCallable()).isFalse();
       fails("TypeError", () -> absent.call());
     }
     var throwing = realm.entryPoint(realm.requireMain("throw"), "main");
     fails("RangeError", () -> throwing.call());
-    try {
-      realm.entryPoint(realm.requireMain("getter"), "main");
-      throw new AssertionError("swallowed a throwing export getter");
-    } catch (JsException expected) {
-      eq("broken", expected.thrownValue());
-    }
+    assertThatThrownBy(() -> realm.entryPoint(realm.requireMain("getter"), "main"))
+        .isInstanceOfSatisfying(
+            JsException.class, expected -> assertThat(expected.thrownValue()).isEqualTo("broken"));
     var other = new Realm();
-    try {
-      named.call(other.nativeContext().object(Map.of()));
-      throw new AssertionError("accepted foreign arguments");
-    } catch (IllegalArgumentException expected) {
-    }
+    assertThatThrownBy(() -> named.call(other.nativeContext().object(Map.of())))
+        .isInstanceOf(IllegalArgumentException.class);
     java.util.concurrent.CompletableFuture.runAsync(
             () -> {
-              try {
-                named.call(1);
-                throw new AssertionError("entry on a foreign thread");
-              } catch (IllegalStateException expected) {
-                eq("Wrong owner thread", expected.getMessage());
-              }
+              assertThatThrownBy(() -> named.call(1))
+                  .isInstanceOfSatisfying(
+                      IllegalStateException.class,
+                      expected ->
+                          assertThat(expected.getMessage()).isEqualTo("Wrong owner thread"));
             })
         .join();
-    try {
-      other.entryPoint(marked, "main");
-      throw new AssertionError("accepted foreign module");
-    } catch (IllegalArgumentException expected) {
-    }
+    assertThatThrownBy(() -> other.entryPoint(marked, "main"))
+        .isInstanceOf(IllegalArgumentException.class);
   }
 
-  private static void cachedResolution() {
+  @Test
+  void cachedResolution() {
     var nativeLibrary = NativeModule.builder().constant("n", 42).build();
     var resolver =
         ModuleResolver.builder()
@@ -260,12 +253,12 @@ final class CommonJSChecks {
                 """))
             .build();
     var realm = Realm.builder().modules(resolver).commonJS().build();
-    eq(1d, realm.requireMain("script").exports());
-    eq(2d, realm.requireMain("script").exports());
+    assertThat(realm.requireMain("script").exports()).isEqualTo(1d);
+    assertThat(realm.requireMain("script").exports()).isEqualTo(2d);
     var entry = realm.requireMain("native");
-    eq(42d, realm.nativeContext().get(entry.exports(), "n"));
-    eq(Set.of(), entry.declaredNames());
-    eq(3d, realm.requireMain("script").exports());
+    assertThat(realm.nativeContext().get(entry.exports(), "n")).isEqualTo(42d);
+    assertThat(entry.declaredNames()).isEqualTo(Set.of());
+    assertThat(realm.requireMain("script").exports()).isEqualTo(3d);
 
     // The host may revoke permission between two calls with the very same specifier.
     boolean[] allowed = {true};
@@ -275,15 +268,16 @@ final class CommonJSChecks {
             .allow((request, id) -> allowed[0])
             .build();
     var restricted = Realm.builder().modules(policy).commonJS().build();
-    eq(42d, restricted.requireMain("entry").exports());
+    assertThat(restricted.requireMain("entry").exports()).isEqualTo(42d);
     allowed[0] = false;
     fails("ResolutionError", () -> restricted.requireMain("entry"));
     fails("ResolutionError", () -> restricted.requireMain("entry"));
     allowed[0] = true;
-    eq(42d, restricted.requireMain("entry").exports());
+    assertThat(restricted.requireMain("entry").exports()).isEqualTo(42d);
   }
 
-  private static void declarations() {
+  @Test
+  void declarations() {
     var files =
         Map.of(
             "entry.cts",
@@ -306,22 +300,24 @@ final class CommonJSChecks {
     for (int i = 0; i < 2; i++) {
       var realm = Realm.builder().modules(files::get).moduleCache(cache).commonJS().build();
       var entry = realm.requireMain("entry.cts");
-      eq(Set.of("main", "outer", "a", "b", "C", "first", "alias"), entry.declaredNames());
+      assertThat(entry.declaredNames())
+          .isEqualTo(Set.of("main", "outer", "a", "b", "C", "first", "alias"));
       var context = realm.nativeContext();
-      eq(true, context.has(entry.exports(), "blank"));
-      eq(true, context.has(entry.exports(), "bad"));
-      eq(true, context.has(entry.exports(), "inherited"));
-      eq(false, context.has(entry.exports(), "main"));
-      eq(Engine.UNDEFINED, context.get(entry.exports(), "blank"));
-      eq(Engine.UNDEFINED, context.get(entry.exports(), "main"));
+      assertThat(context.has(entry.exports(), "blank")).isTrue();
+      assertThat(context.has(entry.exports(), "bad")).isTrue();
+      assertThat(context.has(entry.exports(), "inherited")).isTrue();
+      assertThat(context.has(entry.exports(), "main")).isFalse();
+      assertThat(context.get(entry.exports(), "blank")).isEqualTo(Engine.UNDEFINED);
+      assertThat(context.get(entry.exports(), "main")).isEqualTo(Engine.UNDEFINED);
       fails("Error", () -> context.get(entry.exports(), "bad"));
-      eq(Set.of(), realm.requireMain("esm.mjs").declaredNames());
-      eq(Set.of("local"), realm.requireMain("short").declaredNames());
-      eq(null, realm.requireMain("short").exports());
+      assertThat(realm.requireMain("esm.mjs").declaredNames()).isEqualTo(Set.of());
+      assertThat(realm.requireMain("short").declaredNames()).isEqualTo(Set.of("local"));
+      assertThat(realm.requireMain("short").exports()).isNull();
     }
   }
 
-  private static void entryIdentity() {
+  @Test
+  void entryIdentity() {
     var files =
         Map.of(
             "entry",
@@ -344,20 +340,21 @@ final class CommonJSChecks {
     var realm = Realm.builder().modules(files::get).moduleCache(cache).commonJS().build();
     var firstModule = realm.requireMain("entry");
     var first = firstModule.exports();
-    eq(true, realm.callExport(firstModule, "same"));
-    eq("other", realm.requireMain("other").exports());
-    eq("entry", realm.callExport(firstModule, "id"));
-    eq(true, realm.callExport(firstModule, "late"));
+    assertThat(realm.callExport(firstModule, "same")).isEqualTo(true);
+    assertThat(realm.requireMain("other").exports()).isEqualTo("other");
+    assertThat(realm.callExport(firstModule, "id")).isEqualTo("entry");
+    assertThat(realm.callExport(firstModule, "late")).isEqualTo(true);
     realm.clearModules();
     var nextModule = realm.requireMain("entry");
     var next = nextModule.exports();
-    eq(false, first == next);
-    eq(true, realm.callExport(nextModule, "same"));
-    eq(true, realm.callExport(nextModule, "late"));
-    eq(true, realm.callExport(firstModule, "late"));
+    assertThat(first == next).isFalse();
+    assertThat(realm.callExport(nextModule, "same")).isEqualTo(true);
+    assertThat(realm.callExport(nextModule, "late")).isEqualTo(true);
+    assertThat(realm.callExport(firstModule, "late")).isEqualTo(true);
   }
 
-  private static void interop() {
+  @Test
+  void interop() {
     var files = new HashMap<String, String>();
     files.put(
         "module.mjs", "import * as api from 'host';export {api};export const get=()=>api.id();");
@@ -382,21 +379,22 @@ final class CommonJSChecks {
     var events = new ArrayList<Object>();
     r.function("report", (context, args) -> events.add(args.get(0)));
     var esm = r.runModule("module.mjs");
-    eq(42d, r.callExport(esm, "get"));
-    eq(esm.get("api"), r.requireMain("host").exports());
+    assertThat(r.callExport(esm, "get")).isEqualTo(42d);
+    assertThat(r.requireMain("host").exports()).isEqualTo(esm.get("api"));
     var cjs = r.requireMain("caller");
-    eq(true, r.callExport(cjs, "same"));
+    assertThat(r.callExport(cjs, "same")).isEqualTo(true);
     r.callExport(cjs, "delay");
     fails("TypeError", () -> r.requireMain("through.mjs"));
     fails("TypeError", () -> r.call(r.requireMain("load").exports()));
-    eq(List.of(), events);
+    assertThat(events).isEqualTo(List.of());
     r.drainJobs();
-    eq(List.of(true), events);
-    eq(1d, r.runModule("through.mjs").get("x"));
-    eq(List.of(true, "side effect"), events);
+    assertThat(events).isEqualTo(List.of(true));
+    assertThat(r.runModule("through.mjs").get("x")).isEqualTo(1d);
+    assertThat(events).isEqualTo(List.of(true, "side effect"));
   }
 
-  private static void paths() throws Exception {
+  @Test
+  void paths() throws Exception {
     var dir = Files.createTempDirectory("require").toRealPath();
     try {
       var nested = Files.createDirectory(dir.resolve("nested"));
@@ -415,8 +413,8 @@ final class CommonJSChecks {
               .modules(ModuleResolver.builder().directory(dir).build())
               .build();
       var math = r.requireMain("entry.cjs");
-      eq(42d, r.callExport(math, "add", 20, 22));
-      eq(nested.resolve("math.cts") + " @ " + nested, r.callExport(math, "path"));
+      assertThat(r.callExport(math, "add", 20, 22)).isEqualTo(42d);
+      assertThat(r.callExport(math, "path")).isEqualTo(nested.resolve("math.cts") + " @ " + nested);
       fails("ResolutionError", () -> r.callExport(math, "escape"));
     } finally {
       try (var entries = Files.walk(dir)) {

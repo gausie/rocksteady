@@ -2,10 +2,12 @@ package ie.gaus.rocksteady.internal.bytecode;
 
 import ie.gaus.rocksteady.internal.compiler.Instructions.Op;
 import java.lang.invoke.MethodHandles;
+import org.junit.jupiter.api.Test;
 
 /** Resolve every target even if no example happens to emit its instruction. */
 public final class BytecodeLinkageChecks {
-  public static void run() throws ReflectiveOperationException {
+  @Test
+  void everyTargetResolves() throws ReflectiveOperationException {
     var lookup = MethodHandles.lookup();
     var owner = BytecodeLinkage.REALM.resolveConstantDesc(lookup);
     var signature = BytecodeLinkage.OP.resolveConstantDesc(lookup);

@@ -1,29 +1,31 @@
 package ie.gaus.rocksteady;
 
-import static ie.gaus.rocksteady.Checks.eq;
 import static ie.gaus.rocksteady.Checks.fails;
 import static ie.gaus.rocksteady.Checks.framed;
+import static org.assertj.core.api.Assertions.assertThat;
 
 import java.math.BigInteger;
+import java.util.Arrays;
+import java.util.stream.Stream;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 
 /** A type annotation or a previous numeric call never changes the next JavaScript operation. */
 final class SpecializationChecks {
-  static void run() {
-    for (var mode : ExecutionMode.values()) {
-      for (boolean ts : new boolean[] {false, true}) {
-        arguments(mode, ts);
-        results(mode, ts);
-        reassignment(mode, ts);
-        stringTests(mode, ts);
-      }
-    }
+  // Each check runs in every mode, once with JavaScript source and once with TypeScript source.
+  static Stream<Arguments> modesAndLanguages() {
+    return Arrays.stream(ExecutionMode.values())
+        .flatMap(mode -> Stream.of(Arguments.of(mode, false), Arguments.of(mode, true)));
   }
 
   private static CompiledScript compile(boolean ts, String js, String typescript) {
     return ts ? Engine.compileTypeScript(typescript) : Engine.compile(js);
   }
 
-  private static void stringTests(ExecutionMode mode, boolean ts) {
+  @ParameterizedTest(name = "{0}, TypeScript {1}")
+  @MethodSource("modesAndLanguages")
+  void stringTests(ExecutionMode mode, boolean ts) {
     var script =
         compile(
             ts,
@@ -32,17 +34,17 @@ final class SpecializationChecks {
     var a = Realm.builder().budget(100_000).execution(mode).build();
     var search = a.run(script);
     for (int i = 0; i < 96; i++) {
-      eq(i % 2 == 0, a.call(search, "abc", i % 2 == 0 ? "a" : "z"));
+      assertThat(a.call(search, "abc", i % 2 == 0 ? "a" : "z")).isEqualTo(i % 2 == 0);
     }
     // Only a literal key is recognised, so the callback runs for each call. In baseline each call
     // needs a frame for itself and one for the callback. The optimizer runs the callback without
     // a frame.
     long warm = framed(a);
-    for (int i = 0; i < 10; i++) eq(true, a.call(search, "abc", "b"));
-    eq(mode == ExecutionMode.BASELINE ? 20L : 10L, framed(a) - warm);
+    for (int i = 0; i < 10; i++) assertThat(a.call(search, "abc", "b")).isEqualTo(true);
+    assertThat(framed(a) - warm).isEqualTo(mode == ExecutionMode.BASELINE ? 20L : 10L);
     long hits = framed(a);
     var custom = a.run(Engine.compile("({tag:'ok', includes(k){return this.tag+k;}})"));
-    eq("ok!", a.call(search, custom, "!"));
+    assertThat(a.call(search, custom, "!")).isEqualTo("ok!");
     int[] coercions = {0};
     a.function(
         "key",
@@ -50,12 +52,12 @@ final class SpecializationChecks {
           ++coercions[0];
           return "b";
         });
-    eq(true, a.call(search, "abc", a.run(Engine.compile("({toString:key})"))));
-    eq(1, coercions[0]);
+    assertThat(a.call(search, "abc", a.run(Engine.compile("({toString:key})")))).isEqualTo(true);
+    assertThat(coercions[0]).isEqualTo(1);
     fails("TypeError", () -> a.call(search, "abc", a.run(Engine.compile("/a/"))));
     // None of these are strings, so no callback was skipped. In baseline each ran in a frame. The
     // optimizer runs some of these calls without a frame, and how many depends on the tier.
-    if (mode == ExecutionMode.BASELINE) eq(hits + 7, framed(a));
+    if (mode == ExecutionMode.BASELINE) assertThat(framed(a)).isEqualTo(hits + 7);
 
     // The same body can have unrelated methods and captured values in another realm.
     var b = Realm.builder().budget(100_000).execution(mode).build();
@@ -68,9 +70,9 @@ final class SpecializationChecks {
           get() { ++reads; return function(k) { return this + ":" + k; }; }
         });
         """));
-    eq("abc:z", b.call(second, "abc", "z"));
-    eq(1d, b.run(Engine.compile("reads")));
-    eq(false, a.call(search, "abc", "z"));
+    assertThat(b.call(second, "abc", "z")).isEqualTo("abc:z");
+    assertThat(b.run(Engine.compile("reads"))).isEqualTo(1d);
+    assertThat(a.call(search, "abc", "z")).isEqualTo(false);
     a.run(Engine.compile("String.prototype.includes = () => { throw new RangeError('stop'); };"));
     fails("RangeError", () -> a.call(search, "abc", "a"));
 
@@ -88,14 +90,16 @@ final class SpecializationChecks {
         const last = values.map(x => x.startsWith("a")).slice(-4);
         [words.every(x => x.endsWith("c")), ...last].join();
         """;
-    eq("true,true,a,false,true", c.run(compile(ts, walk, walk)));
+    assertThat(c.run(compile(ts, walk, walk))).isEqualTo("true,true,a,false,true");
     // Past the samples it takes to recognise the shape, the callbacks run without frames.
     var reference = Realm.builder().budget(100_000).execution(ExecutionMode.BASELINE).build();
-    eq("true,true,a,false,true", reference.run(compile(ts, walk, walk)));
-    eq(mode != ExecutionMode.BASELINE, framed(c) <= framed(reference) - 64);
+    assertThat(reference.run(compile(ts, walk, walk))).isEqualTo("true,true,a,false,true");
+    assertThat(framed(c) <= framed(reference) - 64).isEqualTo(mode != ExecutionMode.BASELINE);
   }
 
-  private static void arguments(ExecutionMode mode, boolean ts) {
+  @ParameterizedTest(name = "{0}, TypeScript {1}")
+  @MethodSource("modesAndLanguages")
+  void arguments(ExecutionMode mode, boolean ts) {
     var realm = Realm.builder().budget(100_000).execution(mode).build();
     Object plus =
         realm.run(
@@ -110,30 +114,32 @@ final class SpecializationChecks {
                 "(function(x, y) { return x + y; });",
                 "(function(x: number, y: number): number { return x + y; });"));
     for (int i = 0; i < 96; i++) {
-      eq(5d, realm.call(plus, 4));
-      eq(5d, realm.call(sum, 3, 2));
+      assertThat(realm.call(plus, 4)).isEqualTo(5d);
+      assertThat(realm.call(sum, 3, 2)).isEqualTo(5d);
     }
-    eq(mode != ExecutionMode.BASELINE, framed(realm) < 192);
+    assertThat(framed(realm) < 192).isEqualTo(mode != ExecutionMode.BASELINE);
     var unary = realm.bindUnary(plus);
     var binary = realm.bindBinary(sum);
     long before = framed(realm);
-    eq(5d, unary.applyAsDouble(4));
-    eq(5d, binary.applyAsDouble(3, 2));
+    assertThat(unary.applyAsDouble(4)).isEqualTo(5d);
+    assertThat(binary.applyAsDouble(3, 2)).isEqualTo(5d);
     long step = mode == ExecutionMode.BASELINE ? 2 : 0;
-    eq(before + step, framed(realm));
+    assertThat(framed(realm)).isEqualTo(before + step);
     // Anything but numbers fails a type guard, and at worst takes the ordinary call.
-    eq("41", realm.call(plus, "4"));
-    eq("32", realm.call(sum, 3, "2"));
-    eq("32", realm.call(sum, "3", 2));
+    assertThat(realm.call(plus, "4")).isEqualTo("41");
+    assertThat(realm.call(sum, 3, "2")).isEqualTo("32");
+    assertThat(realm.call(sum, "3", 2)).isEqualTo("32");
     fails("TypeError", () -> realm.call(plus, BigInteger.ONE));
     long typed = framed(realm);
-    eq(true, typed <= before + step + 4);
-    eq(7d, unary.applyAsDouble(6));
-    eq(7d, binary.applyAsDouble(4, 3));
-    eq(typed + step, framed(realm));
+    assertThat(typed <= before + step + 4).isTrue();
+    assertThat(unary.applyAsDouble(6)).isEqualTo(7d);
+    assertThat(binary.applyAsDouble(4, 3)).isEqualTo(7d);
+    assertThat(framed(realm)).isEqualTo(typed + step);
   }
 
-  private static void results(ExecutionMode mode, boolean ts) {
+  @ParameterizedTest(name = "{0}, TypeScript {1}")
+  @MethodSource("modesAndLanguages")
+  void results(ExecutionMode mode, boolean ts) {
     var realm = Realm.builder().budget(100_000).execution(mode).build();
     Object[] reply = {3d};
     int[] effects = {0};
@@ -150,20 +156,20 @@ final class SpecializationChecks {
                 "(function(x, y) { return quote(x) * y; });",
                 "(function(x: number, y: number): number { return quote(x) * y; });"));
     var multiply = realm.bindBinary(total);
-    for (int i = 0; i < 96; i++) eq(6d, multiply.applyAsDouble(1, 2));
-    eq(mode == ExecutionMode.BASELINE ? 96L : 0L, framed(realm));
+    for (int i = 0; i < 96; i++) assertThat(multiply.applyAsDouble(1, 2)).isEqualTo(6d);
+    assertThat(framed(realm)).isEqualTo(mode == ExecutionMode.BASELINE ? 96L : 0L);
     reply[0] = "7";
-    eq(14d, multiply.applyAsDouble(1, 2));
-    eq(14d, realm.call(total, 1, 2));
-    eq(14d, realm.call(total, "sku", 2));
-    eq(99, effects[0]);
+    assertThat(multiply.applyAsDouble(1, 2)).isEqualTo(14d);
+    assertThat(realm.call(total, 1, 2)).isEqualTo(14d);
+    assertThat(realm.call(total, "sku", 2)).isEqualTo(14d);
+    assertThat(effects[0]).isEqualTo(99);
     reply[0] = BigInteger.TWO;
     fails("TypeError", () -> multiply.applyAsDouble(1, 2));
     reply[0] = 5d;
-    eq(10d, multiply.applyAsDouble(1, 2));
+    assertThat(multiply.applyAsDouble(1, 2)).isEqualTo(10d);
     // Specialized code that sees a string gives way to general code with frames for a while.
-    if (mode == ExecutionMode.BASELINE) eq(101L, framed(realm));
-    eq(101, effects[0]);
+    if (mode == ExecutionMode.BASELINE) assertThat(framed(realm)).isEqualTo(101L);
+    assertThat(effects[0]).isEqualTo(101);
 
     // A Java primitive binding converts the result. Ordinary JS receives the actual value.
     Object text =
@@ -173,9 +179,9 @@ final class SpecializationChecks {
                 "(function(x) { return quote(x); });",
                 "(function(x: number): number { return quote(x); });"));
     reply[0] = "17";
-    eq("17", realm.call(text, 0));
-    eq(17d, realm.bindUnary(text).applyAsDouble(0));
-    eq(103, effects[0]);
+    assertThat(realm.call(text, 0)).isEqualTo("17");
+    assertThat(realm.bindUnary(text).applyAsDouble(0)).isEqualTo(17d);
+    assertThat(effects[0]).isEqualTo(103);
     Object read =
         realm.run(
             compile(
@@ -184,10 +190,12 @@ final class SpecializationChecks {
                 "(function(x: number): number { return quote(x)!.price; });"));
     reply[0] = null;
     fails("TypeError", () -> realm.call(read, 0));
-    eq(104, effects[0]);
+    assertThat(effects[0]).isEqualTo(104);
   }
 
-  private static void reassignment(ExecutionMode mode, boolean ts) {
+  @ParameterizedTest(name = "{0}, TypeScript {1}")
+  @MethodSource("modesAndLanguages")
+  void reassignment(ExecutionMode mode, boolean ts) {
     var realm = Realm.builder().budget(100_000).execution(mode).build();
     int[] effects = {0};
     realm.function(
@@ -203,18 +211,18 @@ final class SpecializationChecks {
                 "function original(x){return x*2;} let target=original; (function(x){return target(x)+1;});",
                 "function original(x: number): number {return x*2;} let target=original; (function(x: number): number {return target(x)+1;});"));
     var call = realm.bindUnary(fn);
-    for (int i = 0; i < 96; i++) eq(7d, call.applyAsDouble(3));
+    for (int i = 0; i < 96; i++) assertThat(call.applyAsDouble(3)).isEqualTo(7d);
     // Once both functions are warm, neither needs a frame.
     var before = framed(realm);
-    eq(7d, call.applyAsDouble(3));
-    eq(before + (mode == ExecutionMode.BASELINE ? 2 : 0), framed(realm));
+    assertThat(call.applyAsDouble(3)).isEqualTo(7d);
+    assertThat(framed(realm)).isEqualTo(before + (mode == ExecutionMode.BASELINE ? 2 : 0));
     // A changed binding reaches both calls, and restoring it brings the original back.
     realm.run(Engine.compile("target = replacement;"));
-    eq("41", realm.call(fn, 3));
-    eq(41d, call.applyAsDouble(3));
-    eq(2, effects[0]);
+    assertThat(realm.call(fn, 3)).isEqualTo("41");
+    assertThat(call.applyAsDouble(3)).isEqualTo(41d);
+    assertThat(effects[0]).isEqualTo(2);
     realm.run(Engine.compile("target = original;"));
-    eq(9d, call.applyAsDouble(4));
-    eq(2, effects[0]);
+    assertThat(call.applyAsDouble(4)).isEqualTo(9d);
+    assertThat(effects[0]).isEqualTo(2);
   }
 }

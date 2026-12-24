@@ -1,16 +1,18 @@
 package ie.gaus.rocksteady;
 
-import static ie.gaus.rocksteady.Checks.eq;
 import static ie.gaus.rocksteady.Checks.fails;
+import static org.assertj.core.api.Assertions.assertThat;
 
 import ie.gaus.rocksteady.ModuleResolver.Kind;
 import ie.gaus.rocksteady.ModuleResolver.Request;
 import ie.gaus.rocksteady.ModuleResolver.Resolution;
 import ie.gaus.rocksteady.nativeapi.NativeModule;
 import java.util.*;
+import org.junit.jupiter.api.Test;
 
 final class ModuleAccessChecks {
-  static void run() {
+  @Test
+  void requestAttributes() {
     var realm = new Realm();
     var seen = new ArrayList<Request>();
     var events = new ArrayList<Object>();
@@ -68,28 +70,28 @@ final class ModuleAccessChecks {
                 })
             .build();
     var exports = realm.runModule("main", resolver);
-    eq("7!", exports.get("value"));
-    eq(4d, exports.get("other"));
+    assertThat(exports.get("value")).isEqualTo("7!");
+    assertThat(exports.get("other")).isEqualTo(4d);
     realm.call(exports.get("start"));
     realm.drainJobs();
-    eq(4, events.size());
-    eq(true, events.containsAll(List.of(4d, 3d, true, 44d)));
-    eq(1, Collections.frequency(reads, "dep"));
-    eq(2L, seen.stream().filter(r -> r.kind() == Kind.RE_EXPORT).count());
-    eq(
-        Map.of("lang", "fr", "type", "text"),
-        seen.stream()
-            .filter(r -> r.specifier().equals("text"))
-            .findFirst()
-            .orElseThrow()
-            .attributes());
-    eq(
-        Map.of("tag", "later"),
-        seen.stream()
-            .filter(r -> r.kind() == Kind.DYNAMIC_IMPORT)
-            .findFirst()
-            .orElseThrow()
-            .attributes());
+    assertThat(events.size()).isEqualTo(4);
+    assertThat(events.containsAll(List.of(4d, 3d, true, 44d))).isTrue();
+    assertThat(Collections.frequency(reads, "dep")).isEqualTo(1);
+    assertThat(seen.stream().filter(r -> r.kind() == Kind.RE_EXPORT).count()).isEqualTo(2L);
+    assertThat(
+            seen.stream()
+                .filter(r -> r.specifier().equals("text"))
+                .findFirst()
+                .orElseThrow()
+                .attributes())
+        .isEqualTo(Map.of("lang", "fr", "type", "text"));
+    assertThat(
+            seen.stream()
+                .filter(r -> r.kind() == Kind.DYNAMIC_IMPORT)
+                .findFirst()
+                .orElseThrow()
+                .attributes())
+        .isEqualTo(Map.of("tag", "later"));
     for (Kind kind :
         List.of(
             Kind.ENTRY,
@@ -103,8 +105,6 @@ final class ModuleAccessChecks {
             Kind.SHADOW_IMPORT))
       if (seen.stream().noneMatch(r -> r.kind() == kind))
         throw new AssertionError("Missing access check for " + kind);
-    deny();
-    restoreOrigin();
   }
 
   // The public API takes a script's resolver from the realm. These checks need a different
@@ -114,14 +114,15 @@ final class ModuleAccessChecks {
     return realm.runtime.scripts.run(script.code, script.dynamicImport, id, resolver);
   }
 
-  private static void restoreOrigin() {
+  @Test
+  void restoreOrigin() {
     var realm = new Realm();
     var events = new ArrayList<Object>();
     realm.function("observe", (context, args) -> events.add(args.get(0)));
     realm.function(
         "nested",
         (context, args) -> {
-          eq(1d, realm.runModule("inner", id -> "export const x=1;").get("x"));
+          assertThat(realm.runModule("inner", id -> "export const x=1;").get("x")).isEqualTo(1d);
           fails("Error", () -> realm.runModule("broken", id -> "throw new Error('stop');"));
           fails("Throw", () -> run(realm, "throw 1;", "script", id -> null));
           return Engine.UNDEFINED;
@@ -130,8 +131,8 @@ final class ModuleAccessChecks {
         ModuleResolver.builder()
             .custom(
                 request -> {
-                  eq("outer", request.importer());
-                  eq(Kind.SHADOW_IMPORT, request.kind());
+                  assertThat(request.importer()).isEqualTo("outer");
+                  assertThat(request.kind()).isEqualTo(Kind.SHADOW_IMPORT);
                   return Resolution.source("dep", "export const x=42;");
                 })
             .build();
@@ -145,10 +146,11 @@ final class ModuleAccessChecks {
     realm.run(
         Engine.compile("new ShadowRealm().importValue('dep','x').catch(e=>observe(e.name));"));
     realm.drainJobs();
-    eq(List.of(42d, "TypeError"), events);
+    assertThat(events).isEqualTo(List.of(42d, "TypeError"));
   }
 
-  private static void deny() {
+  @Test
+  void deny() {
     var realm = new Realm();
     var events = new ArrayList<Object>();
     realm.function("observe", (context, a) -> events.add(a.get(0)));
@@ -168,8 +170,8 @@ final class ModuleAccessChecks {
         "ResolutionError",
         () -> realm.runModule("start", Engine.compileModule("observe(1);"), denyAll));
     fails("ResolutionError", () -> run(realm, "observe(1);", "start", denyAll));
-    eq(0, reads[0]);
-    eq(List.of(), events);
+    assertThat(reads[0]).isEqualTo(0);
+    assertThat(events).isEqualTo(List.of());
     for (String js :
         List.of(
             "import 'blocked';",
@@ -189,7 +191,7 @@ final class ModuleAccessChecks {
               .build();
       fails("ResolutionError", () -> realm.runModule("main", resolver));
     }
-    eq(0, reads[0]);
+    assertThat(reads[0]).isEqualTo(0);
     // The first request may read the module. All later attempts must still consult policy.
     var resolver =
         ModuleResolver.builder()
@@ -207,8 +209,8 @@ final class ModuleAccessChecks {
         """);
     realm.runModule("main", entry, resolver);
     realm.drainJobs();
-    eq(1, reads[0]);
-    eq(Collections.nCopies(4, "TypeError"), events);
+    assertThat(reads[0]).isEqualTo(1);
+    assertThat(events).isEqualTo(Collections.nCopies(4, "TypeError"));
     var def = NativeModule.builder().constant("x", 8).build();
     var noNative =
         ModuleResolver.builder()

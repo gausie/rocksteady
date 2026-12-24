@@ -1,34 +1,33 @@
 package ie.gaus.rocksteady;
 
-import static ie.gaus.rocksteady.Checks.eq;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import ie.gaus.rocksteady.nativeapi.NativeModule;
 import java.io.IOException;
 import java.nio.file.*;
 import java.util.*;
+import org.junit.jupiter.api.Test;
 
 final class GuestStackChecks {
   private static void fileError(Path file, String first, String last, String token, String kind)
       throws IOException {
     Files.writeString(file, first + last);
     var realm = Realm.builder().captureStack().build();
-    try {
-      realm.await(realm.runtime.scripts.run(file));
-      throw new AssertionError("Expected " + kind);
-    } catch (JsException e) {
-      eq(kind, e.kind().jsName());
-      eq(
-          List.of(
-              new JsFrame(
-                  file.toRealPath().toString(),
-                  "",
-                  first.isEmpty() ? 1 : 2,
-                  last.indexOf(token) + 1)),
-          e.frames());
-    }
+    var frame =
+        new JsFrame(
+            file.toRealPath().toString(), "", first.isEmpty() ? 1 : 2, last.indexOf(token) + 1);
+    assertThatThrownBy(() -> realm.await(realm.runtime.scripts.run(file)))
+        .isInstanceOfSatisfying(
+            JsException.class,
+            e -> {
+              assertThat(e.kind().jsName()).isEqualTo(kind);
+              assertThat(e.frames()).isEqualTo(List.of(frame));
+            });
   }
 
-  private static void files() throws IOException {
+  @Test
+  void files() throws IOException {
     Path file = Files.createTempFile("rocksteady-trace-", ".ts");
     try {
       fileError(file, "", "'unterminated", "'", "SyntaxError");
@@ -54,7 +53,8 @@ final class GuestStackChecks {
     }
   }
 
-  private static void largeSource() {
+  @Test
+  void largeSource() {
     // CR and LF straddle a checkpoint. The next two blocks include both Unicode separators.
     String header = "/*" + "x".repeat(4093) + "\r\n" + "x".repeat(4094) + "\u2028\u2029\r\n\r";
     String last = "*/'😀'; here();";
@@ -71,15 +71,14 @@ final class GuestStackChecks {
     for (String id : List.of("first.js", "second.js")) {
       var realm = Realm.builder().captureStack().build();
       realm.nativeGlobals(api);
-      eq(1d, realm.run(Engine.compile(header + last, id)));
-      eq(List.of(new JsFrame(id, "", 6, last.indexOf('(') + 1)), seen);
+      assertThat(realm.run(Engine.compile(header + last, id))).isEqualTo(1d);
+      assertThat(seen).isEqualTo(List.of(new JsFrame(id, "", 6, last.indexOf('(') + 1)));
       seen.clear();
     }
   }
 
-  static void run() throws IOException {
-    files();
-    largeSource();
+  @Test
+  void stackTraces() throws IOException {
     var modules =
         Map.of(
             "entry.js", "const x = require('lib.js');\nx.run();",
@@ -103,54 +102,60 @@ final class GuestStackChecks {
             .function("reenter", (c, a) -> realm.call(a.get(0)))
             .build();
     realm.nativeGlobals(api);
-    eq(4d, realm.runCommand("const location = 4; location", "one"));
-    eq(3d, realm.runCommand("reenter(function inner(){\n location();\n return 3;\n});", "two"));
-    eq(List.of(new JsFrame("two", "inner", 2, 10), new JsFrame("two", "", 1, 8)), seen);
-    eq(List.of(), ctx.stackTrace());
-    try {
-      realm.requireMain("entry.js").exports();
-      throw new AssertionError("missing throw");
-    } catch (JsException e) {
-      eq("broken", e.thrownValue());
-      eq(
-          List.of("lib.js", "lib.js", "entry.js"),
-          e.frames().stream().map(JsFrame::source).toList());
-      eq(List.of(2, 4, 2), e.frames().stream().map(JsFrame::line).toList());
-      eq(List.of("fail", "wrapper", ""), e.frames().stream().map(JsFrame::function).toList());
-    }
-    eq(List.of(), ctx.stackTrace());
-    try {
-      realm.requireMain("syntax.js").exports();
-      throw new AssertionError("missing syntax error");
-    } catch (JsException e) {
-      eq(true, e.detail().endsWith("at offset 16"));
-      eq("syntax.js", e.frames().getFirst().source());
-      eq(2, e.frames().getFirst().line());
-    }
-    try {
-      realm.runModule("importer.mjs");
-      throw new AssertionError("missing dependency syntax error");
-    } catch (JsException e) {
-      eq("SyntaxError", e.kind().jsName());
-      eq(List.of(new JsFrame("./broken.mts", "", 3, 1)), e.frames());
-    }
-    try {
-      realm.callExport(realm.runModule("module.mjs"), "go");
-      throw new AssertionError("missing module error");
-    } catch (JsException e) {
-      eq("module.mjs", e.frames().getFirst().source());
-      eq(2, e.frames().getFirst().line());
-    }
-    try {
-      realm.await(realm.runCommand("Promise.reject(\n new Error('broken')\n)", "async"));
-      throw new AssertionError("missing rejection");
-    } catch (JsException e) {
-      eq("Error: broken", e.getMessage());
-      eq("broken", e.detail());
-      eq("Error: broken", Engine.display(e.thrownValue()));
-      eq(List.of(new JsFrame("async", "", 2, 11)), ctx.stackTrace(e.thrownValue()));
-      eq(ctx.stackTrace(e.thrownValue()), e.frames());
-    }
+    assertThat(realm.runCommand("const location = 4; location", "one")).isEqualTo(4d);
+    assertThat(realm.runCommand("reenter(function inner(){\n location();\n return 3;\n});", "two"))
+        .isEqualTo(3d);
+    assertThat(seen)
+        .isEqualTo(List.of(new JsFrame("two", "inner", 2, 10), new JsFrame("two", "", 1, 8)));
+    assertThat(ctx.stackTrace()).isEqualTo(List.of());
+    assertThatThrownBy(() -> realm.requireMain("entry.js").exports())
+        .isInstanceOfSatisfying(
+            JsException.class,
+            e -> {
+              assertThat(e.thrownValue()).isEqualTo("broken");
+              assertThat(e.frames().stream().map(JsFrame::source).toList())
+                  .isEqualTo(List.of("lib.js", "lib.js", "entry.js"));
+              assertThat(e.frames().stream().map(JsFrame::line).toList())
+                  .isEqualTo(List.of(2, 4, 2));
+              assertThat(e.frames().stream().map(JsFrame::function).toList())
+                  .isEqualTo(List.of("fail", "wrapper", ""));
+            });
+    assertThat(ctx.stackTrace()).isEqualTo(List.of());
+    assertThatThrownBy(() -> realm.requireMain("syntax.js").exports())
+        .isInstanceOfSatisfying(
+            JsException.class,
+            e -> {
+              assertThat(e.detail().endsWith("at offset 16")).isTrue();
+              assertThat(e.frames().getFirst().source()).isEqualTo("syntax.js");
+              assertThat(e.frames().getFirst().line()).isEqualTo(2);
+            });
+    assertThatThrownBy(() -> realm.runModule("importer.mjs"))
+        .isInstanceOfSatisfying(
+            JsException.class,
+            e -> {
+              assertThat(e.kind().jsName()).isEqualTo("SyntaxError");
+              assertThat(e.frames()).isEqualTo(List.of(new JsFrame("./broken.mts", "", 3, 1)));
+            });
+    assertThatThrownBy(() -> realm.callExport(realm.runModule("module.mjs"), "go"))
+        .isInstanceOfSatisfying(
+            JsException.class,
+            e -> {
+              assertThat(e.frames().getFirst().source()).isEqualTo("module.mjs");
+              assertThat(e.frames().getFirst().line()).isEqualTo(2);
+            });
+    assertThatThrownBy(
+            () ->
+                realm.await(realm.runCommand("Promise.reject(\n new Error('broken')\n)", "async")))
+        .isInstanceOfSatisfying(
+            JsException.class,
+            e -> {
+              assertThat(e.getMessage()).isEqualTo("Error: broken");
+              assertThat(e.detail()).isEqualTo("broken");
+              assertThat(Engine.display(e.thrownValue())).isEqualTo("Error: broken");
+              assertThat(ctx.stackTrace(e.thrownValue()))
+                  .isEqualTo(List.of(new JsFrame("async", "", 2, 11)));
+              assertThat(e.frames()).isEqualTo(ctx.stackTrace(e.thrownValue()));
+            });
     var error =
         realm.runCommand(
             """
@@ -163,28 +168,24 @@ final class GuestStackChecks {
       problem
       """,
             "hostile");
-    eq("hostile", ctx.stackTrace(error).getFirst().source());
-    eq("TypeError: x", Engine.display(error));
+    assertThat(ctx.stackTrace(error).getFirst().source()).isEqualTo("hostile");
+    assertThat(Engine.display(error)).isEqualTo("TypeError: x");
     realm.runCommand("Object.defineProperty(problem, 'message', {get: unexpected})", "accessor");
-    eq("TypeError", Engine.display(error));
-    try {
-      realm.runCommand("throw problem", "rethrow");
-      throw new AssertionError("missing throw");
-    } catch (JsException e) {
-      eq("", e.detail());
-      eq(error, e.thrownValue());
-    }
-    eq(
-        "[object Object]",
-        Engine.display(realm.runCommand("new Proxy(problem, {get: unexpected})", "proxy")));
-    eq(0d, realm.runCommand("reads", "checked"));
-    eq(List.of(), ctx.stackTrace(null));
+    assertThat(Engine.display(error)).isEqualTo("TypeError");
+    assertThatThrownBy(() -> realm.runCommand("throw problem", "rethrow"))
+        .isInstanceOfSatisfying(
+            JsException.class,
+            e -> {
+              assertThat(e.detail()).isEqualTo("");
+              assertThat(e.thrownValue()).isEqualTo(error);
+            });
+    assertThat(Engine.display(realm.runCommand("new Proxy(problem, {get: unexpected})", "proxy")))
+        .isEqualTo("[object Object]");
+    assertThat(realm.runCommand("reads", "checked")).isEqualTo(0d);
+    assertThat(ctx.stackTrace(null)).isEqualTo(List.of());
     var plain = new Realm();
-    try {
-      plain.run(Engine.compile("throw null"));
-      throw new AssertionError("missing throw");
-    } catch (JsException e) {
-      eq(List.of(), e.frames());
-    }
+    assertThatThrownBy(() -> plain.run(Engine.compile("throw null")))
+        .isInstanceOfSatisfying(
+            JsException.class, e -> assertThat(e.frames()).isEqualTo(List.of()));
   }
 }
