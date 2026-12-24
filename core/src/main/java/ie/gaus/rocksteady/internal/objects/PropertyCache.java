@@ -4,6 +4,7 @@ import ie.gaus.rocksteady.Engine;
 import ie.gaus.rocksteady.internal.binary.TypedArray;
 import ie.gaus.rocksteady.internal.builtins.JsProxy;
 import ie.gaus.rocksteady.internal.modules.ModuleNamespace;
+import ie.gaus.rocksteady.internal.regexp.RegExp;
 import ie.gaus.rocksteady.internal.runtime.Activation;
 import ie.gaus.rocksteady.internal.runtime.BindingCell;
 import ie.gaus.rocksteady.internal.runtime.Frame;
@@ -181,6 +182,15 @@ public final class PropertyCache {
         : null;
   }
 
+  // The elements of an ordinary array or of an arguments object, whose own data properties a read
+  // can take as they are. A mapped index is a cell, which plain refuses.
+  private static ArrayMap elementsOf(JsObject obj) {
+    return (obj.array && obj.getClass() == JsObject.class || obj instanceof ArgumentsObject)
+            && obj.properties instanceof ArrayMap elements
+        ? elements
+        : null;
+  }
+
   private static boolean plain(Object value) {
     return !(value instanceof PropertyAccessor || value instanceof BindingCell);
   }
@@ -218,7 +228,9 @@ public final class PropertyCache {
     boolean assign(
         RuntimeRealm realm, Activation f, Object receiver, String key, Object value, int pc) {
       ShapedMap map = shaped(receiver);
-      if (map == null || ((JsObject) receiver).flags != null) return false;
+      if (map == null)
+        return receiver instanceof RegExp rx && lastIndex(realm, f, rx, key, value, pc);
+      if (((JsObject) receiver).flags != null) return false;
       Shape shape = map.shape;
       Hit hit = last;
       boolean known = hit != null && hit.shape == shape && hit.key.equals(key);
@@ -232,6 +244,18 @@ public final class PropertyCache {
       if (known) realm.cacheHits++;
       if (!realm.payAt(f, pc)) return false;
       map.setSlot(slot, value);
+      return true;
+    }
+
+    // A regular expression keeps lastIndex as an own data property, which code that matches
+    // from a position sets before each match.
+    private static boolean lastIndex(
+        RuntimeRealm realm, Activation f, RegExp rx, String key, Object value, int pc) {
+      if (!key.equals("lastIndex")
+          || !(rx.properties.get(key) instanceof Object old && plain(old))
+          || !rx.attributes(key).writable()
+          || !realm.payAt(f, pc)) return false;
+      rx.properties.put(key, value);
       return true;
     }
 
@@ -276,8 +300,9 @@ public final class PropertyCache {
       return true;
     }
 
-    // A new own property, as opPUT adds it when no prototype has the key. A prototype that has
-    // it can have a setter or a read-only value, so opPUT does that write.
+    // A new own property, as opPUT adds it when no prototype has the key, or when the first one
+    // that has it has a data property that permits writes. A setter or a read-only value needs
+    // opPUT.
     private static boolean add(
         RuntimeRealm realm,
         Activation f,
@@ -288,11 +313,15 @@ public final class PropertyCache {
         int pc,
         boolean known) {
       if (!receiver.extensible) return false;
-      for (JsObject proto = receiver.prototype; proto != null; proto = proto.prototype)
+      for (JsObject proto = receiver.prototype; proto != null; proto = proto.prototype) {
         if (proto instanceof JsProxy
             || proto instanceof TypedArray
-            || proto instanceof ModuleNamespace
-            || proto.properties.containsKey(key)) return false;
+            || proto instanceof ModuleNamespace) return false;
+        Object found = proto.properties.get(key);
+        if (found == null && !proto.properties.containsKey(key)) continue;
+        if (!plain(found) || !proto.attributes(key).writable()) return false;
+        break;
+      }
       if (known) realm.cacheHits++;
       if (!realm.payAt(f, pc)) return false;
       map.put(key, value);
@@ -356,9 +385,7 @@ public final class PropertyCache {
             return typed.readIndex(index);
           }
           if (receiver instanceof JsObject obj
-              && obj.array
-              && obj.getClass() == JsObject.class
-              && obj.properties instanceof ArrayMap elements
+              && elementsOf(obj) instanceof ArrayMap elements
               && elements.at(index) instanceof Object item
               && plain(item)) {
             if (!realm.payAt(f, pc)) return RuntimeRealm.DECLINED;
@@ -453,8 +480,15 @@ public final class PropertyCache {
         if (!realm.stringsReady || JsObject.index(key) >= 0) return RuntimeRealm.DECLINED;
         obj = realm.stringPrototype;
       } else if (receiver instanceof JsObject object
-          && (object.getClass() == JsObject.class || object instanceof Literal)) obj = object;
-      else return RuntimeRealm.DECLINED;
+          && (object.getClass() == JsObject.class
+              || object instanceof Literal
+              || object instanceof RegExp)) obj = object;
+      else if (receiver instanceof ArgumentsObject arguments) {
+        // Only its own data properties. A mapped index is a cell, which plain refuses.
+        Object item = arguments.properties.get(key);
+        if (item == null || !plain(item) || !realm.payAt(f, pc)) return RuntimeRealm.DECLINED;
+        return item;
+      } else return RuntimeRealm.DECLINED;
       // Not an own slot: what opPROPERTY finds along the prototypes of an ordinary object,
       // unless finding it could run anything.
       Object found = Engine.UNDEFINED;
@@ -492,9 +526,7 @@ public final class PropertyCache {
             return;
           }
           if (receiver instanceof JsObject obj
-              && obj.array
-              && obj.getClass() == JsObject.class
-              && obj.properties instanceof ArrayMap elements
+              && elementsOf(obj) instanceof ArrayMap elements
               && elements.at(index) instanceof Object item
               && plain(item)) {
             realm.next(f);

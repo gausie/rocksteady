@@ -3,12 +3,14 @@ package ie.gaus.rocksteady.internal.bytecode;
 import ie.gaus.rocksteady.Engine;
 import ie.gaus.rocksteady.internal.runtime.Activation;
 import ie.gaus.rocksteady.internal.runtime.Construction;
+import ie.gaus.rocksteady.internal.runtime.Functions.Builtin;
 import ie.gaus.rocksteady.internal.runtime.Functions.Closure;
 import ie.gaus.rocksteady.internal.runtime.HandoverStats;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
 import java.lang.invoke.*;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.function.DoubleUnaryOperator;
 
@@ -39,7 +41,11 @@ final class FramelessSite extends MutableCallSite {
       CONSTRUCTIBLE,
       BEGIN,
       FINISH,
-      COUNT;
+      COUNT,
+      THROUGH,
+      APPLY_THROUGH,
+      FIT,
+      SELECT;
 
   static {
     try {
@@ -139,9 +145,121 @@ final class FramelessSite extends MutableCallSite {
               FramelessSite.class,
               "count",
               MethodType.methodType(void.class, String.class, Object.class, RuntimeRealm.class));
+      THROUGH =
+          lookup.findStatic(
+              RuntimeRealm.class,
+              "callsThrough",
+              FRAMELESS.type().changeParameterType(0, byte.class));
+      APPLY_THROUGH =
+          lookup.findStatic(
+              FramelessSite.class,
+              "applyThrough",
+              HOST.type()
+                  .insertParameterTypes(0, MethodHandle.class)
+                  .appendParameterTypes(Object.class));
+      FIT =
+          lookup.findStatic(
+              FramelessSite.class,
+              "fit",
+              MethodType.methodType(Object[].class, Object[].class, int.class));
+      SELECT =
+          lookup.findStatic(
+              FramelessSite.class,
+              "select",
+              MethodType.methodType(
+                      MethodHandle.class, MethodHandle.class, int.class, boolean.class)
+                  .appendParameterTypes(FRAMELESS.type().dropParameterTypes(0, 1).parameterList()));
     } catch (ReflectiveOperationException e) {
       throw new ExceptionInInitializerError(e);
     }
+  }
+
+  // The entry of the code that a site with too many callees calls, if the callee is one that can
+  // run without a frame now, or the site's way to decline.
+  private static MethodHandle select(
+      MethodHandle declined,
+      int passed,
+      boolean spread,
+      Object fn,
+      RuntimeRealm realm,
+      Activation caller,
+      int pc,
+      int depth,
+      int nesting) {
+    OptimizedCode code = realm.framelessTarget(fn);
+    return code != null && RuntimeRealm.frameless(code, fn, realm, caller, pc, depth, nesting)
+        ? code.generic(passed, spread)
+        : declined;
+  }
+
+  // The entry of the code for a call that is not in tail position, with every value boxed: the
+  // site's prefix, then the arguments, or one array of them if spread is set.
+  static MethodHandle generic(OptimizedCode code, int passed, boolean spread) {
+    MethodHandle entry = MethodHandles.insertArguments(code.direct, FRAMELESS_PREFIX, code);
+    entry = MethodHandles.filterArguments(entry, 4, NEXT, NEXT);
+    var types = Collections.<Class<?>>nCopies(passed, Object.class);
+    MethodHandle fitted = fit(entry, code, passed, spread, types);
+    return fitted.asType(fitted.type().changeParameterType(0, Object.class));
+  }
+
+  // The entry with the arguments that the site passes: missing ones are undefined, and extra ones
+  // were evaluated and are not passed. A callee that collects its arguments gets them all.
+  private static MethodHandle fit(
+      MethodHandle target, OptimizedCode code, int passed, boolean spread, List<Class<?>> types) {
+    int declared = target.type().parameterCount() - FRAMELESS_PREFIX;
+    if (code.collects) return spread ? target : target.asCollector(Object[].class, passed);
+    if (spread)
+      return MethodHandles.filterArguments(
+          target.asSpreader(FRAMELESS_PREFIX, Object[].class, declared),
+          FRAMELESS_PREFIX,
+          MethodHandles.insertArguments(FIT, 1, declared));
+    if (passed < declared) {
+      Object[] missing = new Object[declared - passed];
+      Arrays.fill(missing, Engine.UNDEFINED);
+      return MethodHandles.insertArguments(target, FRAMELESS_PREFIX + passed, missing);
+    }
+    if (passed > declared)
+      return MethodHandles.dropArguments(
+          target, FRAMELESS_PREFIX + declared, types.subList(declared, passed));
+    return target;
+  }
+
+  // A callee of the site that is Function.prototype.call or apply: the site calls the function
+  // that the built-in would call, through a site of its own.
+  private record Through(byte kind) {}
+
+  private static final Through CALL_THROUGH = new Through(Builtin.CALL),
+      APPLY = new Through(Builtin.APPLY);
+
+  // f.apply(self, list) as a call of f through a site that takes the arguments in an array. The
+  // steps that apply takes for the list come first, and come back if f declines.
+  private static Object applyThrough(
+      MethodHandle site,
+      Object fn,
+      RuntimeRealm realm,
+      Activation caller,
+      int pc,
+      int depth,
+      int nesting,
+      Object receiver,
+      Object self,
+      Object list)
+      throws Throwable {
+    Object[] args = realm.appliedQuickly(list);
+    if (args == null) return RuntimeRealm.DECLINED;
+    Object value =
+        (Object) site.invokeExact(receiver, realm, caller, pc, depth, nesting, self, args);
+    if (value == RuntimeRealm.DECLINED) realm.refund(args.length);
+    return value;
+  }
+
+  // The arguments for a callee that declares this many parameters. A missing one is undefined,
+  // and the callee cannot see an extra one.
+  private static Object[] fit(Object[] args, int declared) {
+    if (args.length == declared) return args;
+    Object[] fitted = Arrays.copyOf(args, declared);
+    for (int k = args.length; k < declared; k++) fitted[k] = Engine.UNDEFINED;
+    return fitted;
   }
 
   private static void count(String key, Object fn, RuntimeRealm realm) {
@@ -251,27 +369,37 @@ final class FramelessSite extends MutableCallSite {
   // The body each OptimizedCode came from, or null for a built-in.
   private final List<CompiledBody> bodies = new ArrayList<>();
   private final MethodHandle miss, decline;
-  private final boolean tail, construct;
+  // Whether the site passes all the arguments in one array, as apply does.
+  private final boolean tail, construct, spread;
   private int relinks, misses;
+  // The sites for the functions that call and apply call, made when first needed.
+  private FramelessSite called, applied;
 
   FramelessSite(MethodType type, boolean tail, boolean construct) {
+    this(type, tail, construct, false);
+  }
+
+  private FramelessSite(MethodType type, boolean tail, boolean construct, boolean spread) {
     super(type);
     this.tail = tail;
     this.construct = construct;
+    this.spread = spread;
     // Doing the built-in here keeps that path out of the caller's code.
     int passed = type.parameterCount() - FRAMELESS_PREFIX;
     decline =
         adapt(
             construct
                 ? HOST_CONSTRUCT.asCollector(Object[].class, passed)
-                : passed == 1
-                    ? tail ? TAIL_HOST : HOST
-                    : passed <= TierPolicy.SITE_HOST_ARITY
-                        ? (tail ? TAIL_HOSTS : HOSTS).asCollector(Object[].class, passed)
-                        : MethodHandles.dropArguments(
-                            MethodHandles.constant(Object.class, RuntimeRealm.DECLINED),
-                            0,
-                            type.parameterList()));
+                : spread
+                    ? HOSTS
+                    : passed == 1
+                        ? tail ? TAIL_HOST : HOST
+                        : passed <= TierPolicy.SITE_HOST_ARITY
+                            ? (tail ? TAIL_HOSTS : HOSTS).asCollector(Object[].class, passed)
+                            : MethodHandles.dropArguments(
+                                MethodHandles.constant(Object.class, RuntimeRealm.DECLINED),
+                                0,
+                                type.parameterList()));
     // A callee linked by the miss runs at once, so its first call needs no frame either.
     miss =
         MethodHandles.guardWithTest(
@@ -323,6 +451,7 @@ final class FramelessSite extends MutableCallSite {
   // The typed entry, if the site has a number for every parameter it takes as one.
   private boolean typed(OptimizedCode code) {
     if (construct
+        || spread
         || code.typed == null
         || code.typed.type().parameterCount() - 1 != type().parameterCount()) return false;
     for (int k = FRAMELESS_PREFIX; k < type().parameterCount(); k++)
@@ -334,20 +463,92 @@ final class FramelessSite extends MutableCallSite {
   private MethodHandle call(OptimizedCode code) {
     if (typed(code)) return adapt(own(code.typed, code));
     int passed = type().parameterCount() - FRAMELESS_PREFIX;
-    int declared = code.direct.type().parameterCount() - FRAMELESS_PREFIX - 1;
-    MethodHandle target = own(code.direct, code);
-    // Missing arguments are undefined. Extra ones were evaluated and are not passed.
-    if (passed < declared) {
-      Object[] missing = new Object[declared - passed];
-      Arrays.fill(missing, Engine.UNDEFINED);
-      target = MethodHandles.insertArguments(target, FRAMELESS_PREFIX + passed, missing);
-    } else if (passed > declared)
-      target =
-          MethodHandles.dropArguments(
-              target,
-              FRAMELESS_PREFIX + declared,
-              type().parameterList().subList(FRAMELESS_PREFIX + declared, type().parameterCount()));
-    return adapt(target);
+    var types = type().parameterList().subList(FRAMELESS_PREFIX, type().parameterCount());
+    return adapt(fit(own(code.direct, code), code, passed, spread, types));
+  }
+
+  // The target of a site with too many callees to test for each: it finds the entry of the
+  // callee at each call. The JIT cannot inline that entry, but the call needs no frame.
+  private MethodHandle megamorphic() {
+    int passed = type().parameterCount() - FRAMELESS_PREFIX;
+    MethodType generic =
+        spread
+            ? type()
+            : HOST.type()
+                .dropParameterTypes(FRAMELESS_PREFIX, FRAMELESS_PREFIX + 1)
+                .appendParameterTypes(Collections.nCopies(passed, Object.class));
+    MethodHandle declined =
+        spread
+            ? HOSTS
+            : passed == 1
+                ? HOST
+                : passed <= TierPolicy.SITE_HOST_ARITY
+                    ? HOSTS.asCollector(Object[].class, passed)
+                    : MethodHandles.dropArguments(
+                        MethodHandles.constant(Object.class, RuntimeRealm.DECLINED),
+                        0,
+                        generic.parameterList());
+    return adapt(
+        MethodHandles.foldArguments(
+            MethodHandles.exactInvoker(generic),
+            MethodHandles.insertArguments(SELECT, 0, declined, passed, spread)));
+  }
+
+  // A call of Function.prototype.call or apply, as a call of the function it calls. The function
+  // takes the place of the built-in, and the first argument takes the place of the receiver.
+  private MethodHandle through(Through kind) {
+    int passed = type().parameterCount() - FRAMELESS_PREFIX;
+    MethodType outer = type().changeReturnType(Object.class);
+    var prefix = type().parameterList().subList(1, FRAMELESS_PREFIX);
+    MethodHandle target;
+    if (kind == APPLY) {
+      if (applied == null)
+        applied =
+            new FramelessSite(
+                MethodType.methodType(Object.class, Object.class)
+                    .appendParameterTypes(prefix)
+                    .appendParameterTypes(Object[].class),
+                false,
+                false,
+                true);
+      target = MethodHandles.insertArguments(APPLY_THROUGH, 0, applied.dynamicInvoker());
+      // apply(self, list): a missing one is undefined and an extra one is not used.
+      if (passed < 2)
+        target =
+            MethodHandles.insertArguments(
+                target,
+                FRAMELESS_PREFIX + passed,
+                Collections.nCopies(2 - passed, Engine.UNDEFINED).toArray());
+      else
+        target =
+            MethodHandles.dropArguments(
+                target,
+                FRAMELESS_PREFIX + 2,
+                type().parameterList().subList(FRAMELESS_PREFIX + 2, type().parameterCount()));
+      return adapt(target);
+    }
+    var rest =
+        passed > 1
+            ? type().parameterList().subList(FRAMELESS_PREFIX + 1, type().parameterCount())
+            : List.<Class<?>>of();
+    if (called == null)
+      called =
+          new FramelessSite(
+              MethodType.methodType(Object.class, Object.class)
+                  .appendParameterTypes(prefix)
+                  .appendParameterTypes(rest),
+              false,
+              false);
+    target = called.dynamicInvoker();
+    // The receiver of the callee is the first argument, or undefined.
+    if (passed == 0)
+      target = MethodHandles.insertArguments(target, FRAMELESS_PREFIX - 1, Engine.UNDEFINED);
+    else if (type().parameterType(FRAMELESS_PREFIX) == double.class)
+      target = MethodHandles.filterArguments(target, FRAMELESS_PREFIX - 1, OptimizedCode.BOX);
+    int[] order = new int[target.type().parameterCount()];
+    order[0] = FRAMELESS_PREFIX - 1;
+    for (int k = 1; k < order.length; k++) order[k] = k < FRAMELESS_PREFIX - 1 ? k : k + 1;
+    return adapt(MethodHandles.permuteArguments(target, outer, order));
   }
 
   // A call with new: the site replaces its receiver with a new object. The result is that object
@@ -376,7 +577,7 @@ final class FramelessSite extends MutableCallSite {
     if (!(fn instanceof Closure c)) return true;
     var code = c.code;
     return !realm.constructs(fn)
-        || code.usesArguments()
+        || code.mapsParameters()
         || code.async()
         || code.generator()
         || code.methods().refused();
@@ -394,10 +595,26 @@ final class FramelessSite extends MutableCallSite {
     boolean compiled =
         code == null
             && (!construct || realm.constructs(fn))
-            && (code = realm.eagerTarget(fn, site, FRAMELESS_PREFIX)) != null;
+            && (code =
+                    spread
+                        ? realm.eagerTarget(fn, (Object[]) site[FRAMELESS_PREFIX], 0)
+                        : realm.eagerTarget(fn, site, FRAMELESS_PREFIX))
+                != null;
     // A tail call cannot return a built-in's result for the caller, which still has to return.
-    if (code == null && !tail && !construct && type().parameterCount() == FRAMELESS_PREFIX + 1)
-      code = realm.unaryTarget(fn);
+    if (code == null
+        && !tail
+        && !construct
+        && !spread
+        && type().parameterCount() == FRAMELESS_PREFIX + 1) code = realm.unaryTarget(fn);
+    // In tail position the call through a built-in leaves the caller's frame in place, which a
+    // frameless callee of the site would replace.
+    if (code == null && !tail && !construct && !spread)
+      code =
+          switch (realm.callsThrough(fn)) {
+            case Builtin.CALL -> CALL_THROUGH;
+            case Builtin.APPLY -> APPLY;
+            default -> null;
+          };
     if (HandoverStats.ON)
       HandoverStats.count(
           "site miss: "
@@ -410,20 +627,24 @@ final class FramelessSite extends MutableCallSite {
     if (code == null
         ? ++misses > TierPolicy.SITE_MISSES || construct && callees.isEmpty() && never(fn, realm)
         : !callees.contains(code) && ++relinks > TierPolicy.SITE_RELINKS) {
-      // Too many callees, or never one that can run without a frame.
+      // Too many callees, or never one that can run without a frame. A plain call with too many
+      // callees finds the entry of each.
+      boolean generic = code != null && !tail && !construct;
       setTarget(
-          HandoverStats.ON
-              ? MethodHandles.foldArguments(
-                  decline,
-                  MethodHandles.insertArguments(
-                      COUNT,
-                      0,
-                      "declined after giving up on "
-                          + (code == null ? "misses" : "relinks")
-                          + ", arity "
-                          + (type().parameterCount() - FRAMELESS_PREFIX)
-                          + ": "))
-              : decline);
+          generic
+              ? megamorphic()
+              : HandoverStats.ON
+                  ? MethodHandles.foldArguments(
+                      decline,
+                      MethodHandles.insertArguments(
+                          COUNT,
+                          0,
+                          "declined after giving up on "
+                              + (code == null ? "misses" : "relinks")
+                              + ", arity "
+                              + (type().parameterCount() - FRAMELESS_PREFIX)
+                              + ": "))
+                  : decline);
       callees.clear();
       bodies.clear();
     } else if (code != null && !callees.contains(code)) {
@@ -450,6 +671,11 @@ final class FramelessSite extends MutableCallSite {
                       CONSTRUCTIBLE.bindTo(optimized), construction(call(optimized)), target);
               case OptimizedCode optimized ->
                   MethodHandles.guardWithTest(FRAMELESS.bindTo(optimized), call(optimized), target);
+              case Through kind ->
+                  MethodHandles.guardWithTest(
+                      MethodHandles.insertArguments(THROUGH, 0, kind.kind()),
+                      through(kind),
+                      target);
               default ->
                   MethodHandles.guardWithTest(
                       UNARY.bindTo(callee),

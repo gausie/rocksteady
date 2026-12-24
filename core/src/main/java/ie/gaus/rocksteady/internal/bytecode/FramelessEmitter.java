@@ -56,6 +56,21 @@ final class FramelessEmitter extends OpEmitter {
     return MethodTypeDesc.of(CD_Object, types);
   }
 
+  // The frameless entry of a body that collects its arguments takes them in one array.
+  static MethodTypeDesc collectingType() {
+    return MethodTypeDesc.of(
+        CD_Object,
+        CLOSURE,
+        REALM,
+        ACTIVATION,
+        CD_int,
+        CD_int,
+        CD_int,
+        CD_Object,
+        CODE,
+        CD_Object.arrayType());
+  }
+
   static MethodTypeDesc typedType(int arity, int doubles, boolean number) {
     var types =
         new ArrayList<>(
@@ -64,8 +79,11 @@ final class FramelessEmitter extends OpEmitter {
     return MethodTypeDesc.of(number ? CD_double : CD_Object, types);
   }
 
-  // The JVM slot of a parameter of the entry being emitted.
+  // The JVM slot of a parameter of the entry being emitted. A body that collects its arguments
+  // has the array there, and the entry copies each parameter and the arguments object to the
+  // slots after it.
   private int argument(int r) {
+    if (body.collects) return F_ARGS + 1 + r - body.base;
     int at = F_ARGS;
     for (int k = 0; k < r - body.base; k++) at += typedParameter(body.base + k) ? 2 : 1;
     return at;
@@ -104,13 +122,13 @@ final class FramelessEmitter extends OpEmitter {
 
   @Override
   void initialValue(int r) {
-    if (body.parameter(r)) out.aload(argument(r));
+    if (body.given(r)) out.aload(argument(r));
     else out.aconst_null();
   }
 
   @Override
   boolean unset(int r, int s) {
-    return s == INIT && !body.parameter(r) && r < body.registers || s == E;
+    return s == INIT && !body.given(r) && r < body.registers || s == E;
   }
 
   @Override
@@ -187,12 +205,11 @@ final class FramelessEmitter extends OpEmitter {
               int s = st[r];
               if (r >= body.registers || s == 0) return;
               if (storage[r] != LOCAL) {
-                if (s == INIT && !body.parameter(r)) return;
+                if (s == INIT && !body.given(r)) return;
                 if (Integer.bitCount(s) != 1) throw new AssertionError("Inexact state");
               }
               out.aload(tempR).loadConstant(r);
-              if (storage[r] == LOCAL && (s == INIT && !body.parameter(r) || s == E))
-                entryValue(r, s);
+              if (storage[r] == LOCAL && (s == INIT && !body.given(r) || s == E)) entryValue(r, s);
               else if (storage[r] == LOCAL) out.aload(slot[r]);
               else constantOrLocal(r, s);
               out.aastore();
@@ -235,7 +252,7 @@ final class FramelessEmitter extends OpEmitter {
     materialize(0, flow.state(0), new BitSet());
     BitSet live = flow.live(0);
     for (int p = live.nextSetBit(0); p >= 0; p = live.nextSetBit(p + 1))
-      if (body.parameter(p)) out.aload(tempR).loadConstant(p).aload(argument(p)).aastore();
+      if (body.given(p)) out.aload(tempR).loadConstant(p).aload(argument(p)).aastore();
     out.aload(F_REALM).aload(tempF).iconst_0().loadConstant(body.site(0, r));
     DEOPTIMIZE.emit(out);
     out.aload(F_REALM).aload(tempF);
@@ -325,9 +342,9 @@ final class FramelessEmitter extends OpEmitter {
               int s = st[r];
               if (r >= body.registers || s == 0) return;
               if (storage[r] == LOCAL) {
-                if (!(s == INIT && !body.parameter(r) || s == E)) reads.set(slot[r]);
+                if (!(s == INIT && !body.given(r) || s == E)) reads.set(slot[r]);
               } else if (s == D || s == B) reads.set(slot[r]);
-              else if (s == INIT && body.parameter(r)) reads.set(argument(r));
+              else if (s == INIT && body.given(r)) reads.set(argument(r));
             });
     return reads;
   }
@@ -345,7 +362,7 @@ final class FramelessEmitter extends OpEmitter {
     BitSet reads = materialReads(flow.state(0), new BitSet());
     BitSet live = flow.live(0);
     for (int p = live.nextSetBit(0); p >= 0; p = live.nextSetBit(p + 1))
-      if (body.parameter(p)) reads.set(argument(p));
+      if (body.given(p)) reads.set(argument(p));
     return reads;
   }
 
@@ -390,12 +407,12 @@ final class FramelessEmitter extends OpEmitter {
     int width = flow.width, base = body.base, arity = body.arity;
     storage = plan.storage.clone();
     slot = new int[width];
-    int next = argument(base + arity);
+    int next = argument(base + arity) + (body.collects ? 1 : 0);
     act = F_PC;
     for (int r = 0; r < width; r++) {
       if (storage[r] == 0) storage[r] = LOCAL;
       // A boxed parameter stays in its argument, and so does one that arrives as a double.
-      if (storage[r] == LOCAL && body.parameter(r) || typedParameter(r)) slot[r] = argument(r);
+      if (storage[r] == LOCAL && body.given(r) || typedParameter(r)) slot[r] = argument(r);
       else {
         slot[r] = next;
         next += storage[r] == D ? 2 : 1;
@@ -410,14 +427,16 @@ final class FramelessEmitter extends OpEmitter {
     var type =
         typed
             ? typedType(arity, frameless.typedDoubles, frameless.typedReturn)
-            : framelessType(arity);
+            : body.collects ? collectingType() : framelessType(arity);
     for (int k = 0; k < type.parameterCount(); k++) {
-      int at = k < F_ARGS ? k : argument(base + k - F_ARGS);
+      int at = k < F_ARGS || body.collects ? k : argument(base + k - F_ARGS);
       slotTypes[at] = type.parameterType(k);
     }
+    if (body.collects)
+      for (int r = base; r <= base + arity; r++) slotTypes[argument(r)] = CD_Object;
     slotTypes[act] = ACTIVATION;
     for (int r = 0; r < width; r++)
-      if (!(storage[r] == LOCAL && body.parameter(r) || typedParameter(r)))
+      if (!(storage[r] == LOCAL && body.given(r) || typedParameter(r)))
         slotTypes[slot[r]] = storage[r] == D ? CD_double : storage[r] == B ? CD_boolean : CD_Object;
     slotTypes[tempD] = CD_double;
     slotTypes[tempO] = CD_Object;
@@ -447,11 +466,19 @@ final class FramelessEmitter extends OpEmitter {
     Arrays.setAll(labels, k -> out.newLabel());
     out.aload(F_REALM).aload(F_CALLEE).aload(F_CALLER).iload(F_PC);
     ENTER_FRAMELESS.emit(out).astore(act);
+    if (body.collects) {
+      for (int k = 0; k < body.arity; k++) {
+        out.aload(F_ARGS).loadConstant(k);
+        ARGUMENT.emit(out).astore(argument(body.base + k));
+      }
+      out.aload(F_REALM).aload(F_CALLEE).aload(F_ARGS);
+      ARGUMENTS_OBJECT.emit(out).astore(argument(body.base + body.arity));
+    }
     for (int r = initial.nextSetBit(0); r >= 0 && r < flow.width; r = initial.nextSetBit(r + 1)) {
       if (typedParameter(r)) continue;
       if (storage[r] == D) out.dconst_0().dstore(slot[r]);
       else if (storage[r] == B) out.iconst_0().istore(slot[r]);
-      else if (body.parameter(r)) continue;
+      else if (body.given(r)) continue;
       else if (r >= body.base + body.arity && r < body.registers)
         out.getstatic(SUPPORT, "EMPTY", CD_Object).astore(slot[r]);
       else out.aconst_null().astore(slot[r]);

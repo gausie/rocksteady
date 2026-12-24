@@ -103,6 +103,9 @@ final class BytecodeLinkage {
         realm("framelessDefine", CD_void, ACTIVATION, CD_Object, CD_Object, CD_Object, CD_int);
     static final Target FRAMELESS_APPEND =
         realm("framelessAppend", CD_void, ACTIVATION, CD_Object, CD_Object, CD_int);
+    static final Target ARGUMENTS_OBJECT =
+        realm("framelessArguments", CD_Object, CLOSURE, CD_Object.arrayType());
+    static final Target ARGUMENT = support("argument", CD_Object, CD_Object.arrayType(), CD_int);
     static final Target MATERIALIZE =
         realm("materialize", FRAME, CODE, ACTIVATION, CD_Object, CD_int, CD_int, CD_int);
     static final Target FINISH_FRAMELESS = realm("finishFrameless", CD_Object, FRAME, CD_boolean);
@@ -120,6 +123,8 @@ final class BytecodeLinkage {
     static final Target FINISH = support("finish", CD_void, FRAME);
     static final Target DEOPTIMIZE = support("deoptimize", CD_void, REALM, FRAME, CD_int, CD_int);
     static final Target COMPLETE = support("complete", CD_void, FRAME, CD_Object);
+    static final Target TAIL_REPLACES = support("tailReplaces", CD_boolean, FRAME);
+    static final Target TAIL_RETURNED = support("tailReturned", CD_void, REALM, FRAME, CD_Object);
     static final Target ENVIRONMENT = support("environment", CD_Object, FRAME);
     static final Target LEAVE_SCOPE = support("leave", CD_void, FRAME);
     static final Target EXIT_SCOPE = support("exitLoop", CD_void, FRAME, CD_Object);
@@ -127,6 +132,7 @@ final class BytecodeLinkage {
     static final Target UNINITIALIZED = support("uninitialized", CD_void, CD_String);
     static final Target CONSTANT = support("constant", CD_void, CD_String);
     static final Target TRUTH = support("truth", CD_boolean, CD_Object);
+    static final Target TYPE_OF = support("typeOf", CD_String, CD_Object);
     static final Target TRUTH_NUMBER = support("truth", CD_boolean, CD_double);
     static final Target ADD_VALUES = support("add", CD_Object, CD_Object, CD_Object);
     static final Target STRICT_EQUALS = support("strictEquals", CD_boolean, CD_Object, CD_Object);

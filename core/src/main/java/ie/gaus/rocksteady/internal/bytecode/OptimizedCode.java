@@ -29,7 +29,10 @@ public final class OptimizedCode {
   final MethodHandle typed;
   // Whether the frameless entry can return without building a frame. The host builds frames as
   // cheaply as such an entry would, and taking it anyway disturbs the JIT's profile of host calls.
+  // An entry that collects its arguments is not for the host, which passes only those declared.
   public final boolean hostable;
+  // Whether the frameless entry takes all the arguments in one array, for the arguments object.
+  final boolean collects;
 
   OptimizedCode(
       MethodHandle entry,
@@ -37,17 +40,30 @@ public final class OptimizedCode {
       MethodHandle typed,
       BitSet entries,
       boolean speculative,
-      boolean hostable) {
+      boolean hostable,
+      boolean collects) {
     this.entry = entry;
     this.direct = direct;
     this.typed = typed;
     this.entries = entries;
     this.speculative = speculative;
-    this.hostable = hostable;
+    this.hostable = hostable && !collects;
+    this.collects = collects;
   }
 
   public boolean frameless() {
     return direct != null;
+  }
+
+  // The entries that sites with too many callees call, by the number of arguments they pass, and
+  // last the one for a site that passes them in an array.
+  private final MethodHandle[] generic = new MethodHandle[TierPolicy.MAX_FRAMELESS_ARITY + 2];
+
+  MethodHandle generic(int passed, boolean spread) {
+    int k = spread ? generic.length - 1 : passed;
+    var h = generic[k];
+    if (h == null) generic[k] = h = FramelessSite.generic(this, passed, spread);
+    return h;
   }
 
   // Entries for a call from the host or a built-in: the function, the realm, the receiver and the

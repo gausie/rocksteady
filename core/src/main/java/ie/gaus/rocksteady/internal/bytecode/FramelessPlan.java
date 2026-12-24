@@ -44,7 +44,7 @@ final class FramelessPlan {
     int n = body.n;
     if (!CACHES
         || body.base < 0
-        || code.usesArguments()
+        || body.mapped
         || code.async()
         || code.generator()
         || body.arity > TierPolicy.MAX_FRAMELESS_ARITY
@@ -173,7 +173,8 @@ final class FramelessPlan {
 
   // Needs the storage of the framed entry, as a typed parameter must be a number there too.
   void planTyped(StoragePlan plan) {
-    if (frameless == null) return;
+    // An entry that takes its arguments in an array has no typed form.
+    if (frameless == null || body.collects) return;
     int n = body.n;
     BitSet live = flow.live(0);
     int[] entry = flow.state(0);

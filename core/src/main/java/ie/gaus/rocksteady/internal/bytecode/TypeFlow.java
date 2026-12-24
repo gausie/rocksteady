@@ -123,8 +123,11 @@ final class TypeFlow {
       case RETURN -> regions.guards[pc] != null ? Handling.HELPER : Handling.NATIVE;
       case VALUE -> nativeConstant(i.data()) ? Handling.NATIVE : Handling.HELPER;
       case UPDATE -> st[i.left()] == D ? Handling.NATIVE : Handling.HELPER;
+      // typeof cannot throw or run guest code.
       case UNARY ->
-          "!".equals(i.data()) || "-".equals(i.data()) && st[i.left()] == D
+          "!".equals(i.data())
+                  || "typeof".equals(i.data())
+                  || "-".equals(i.data()) && st[i.left()] == D
               ? Handling.NATIVE
               : Handling.HELPER;
       case ENTER -> body.trivialEnter(pc) ? Handling.NATIVE : Handling.HELPER;
@@ -263,7 +266,7 @@ final class TypeFlow {
         out[b] = D;
         out[d] = D;
       }
-      case UNARY -> out[d] = "!".equals(i.data()) ? B : D;
+      case UNARY -> out[d] = "!".equals(i.data()) ? B : "typeof".equals(i.data()) ? O : D;
       case TRUE, FALSE, PRESENT -> {
         edge.to(pc + 1, out);
         edge.to(target(i), out);

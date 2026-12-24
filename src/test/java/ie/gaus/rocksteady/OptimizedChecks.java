@@ -2050,6 +2050,234 @@ final class OptimizedChecks {
         });
   }
 
+  // A function that reads arguments without a mapping to its parameters runs without a frame, and
+  // so do call and apply from optimized code. Results, steps and stacks stay as with frames.
+  @Test
+  void argumentsAndCallThrough() {
+    String source =
+        """
+        var Class = {
+          create: function () { return function () { this.initialize.apply(this, arguments); }; }
+        };
+        var Point = Class.create();
+        Point.prototype.initialize = function (x, y) {
+          this.x = x; this.y = y === undefined ? -1 : y;
+        };
+        function sum() {
+          var s = 0; for (var i = 0; i < arguments.length; i++) s += arguments[i]; return s;
+        }
+        function count() { return arguments.length; }
+        function strictArgs(a) { 'use strict'; a = 5; return arguments[0]; }
+        function mapped(a) { a = 5; return arguments[0]; }
+        function own(o, k) { return Object.prototype.hasOwnProperty.call(o, k); }
+        function add(a, b) { return a + b; }
+        function callAdd(x) { return add.call(null, x, 1); }
+        function applyAdd(x) { return add.apply(null, [x, 2]); }
+        function applyArgs() { return add.apply(null, arguments); }
+        function maxOf(list) { return Math.max.apply(Math, list); }
+        function self() { return typeof this; }
+        function guarded() {
+          try { return arguments.length + arguments[1]; } catch (e) { return e; }
+        }
+        function kept() { return arguments; }
+        function written() { arguments[0] = 9; return arguments[0] + arguments.length; }
+        function run(i) {
+          var p = new Point(i, i + 1), q = new Point(i);
+          return [p.x + p.y, q.y, sum(i, 1, 2), count(), count(1, 2, 3), strictArgs(i), own(p, 'x'),
+            own(p, 'z'), callAdd(i), applyAdd(i), applyArgs(i, 3, 99), maxOf([i, 7, 3]),
+            self.call(p), kept(i, 2).length, kept().callee === kept, add.call(), add.apply(null),
+            add.apply(null, null)].join();
+        }
+        // These take a frame for each call.
+        function framed(i) {
+          return [self.call(5), self.apply('s', []), guarded(i, 4), written(i)].join();
+        }
+        var out = [];
+        for (var i = 0; i < 300; i++) out.push(run(i % 10), framed(i % 10));
+        out.push(mapped(3), add.apply(null, [, 1]), add.apply(null, { length: 2, 0: 'a', 1: 'b' }));
+        try { add.apply(null, 1); } catch (e) { out.push(e.name); }
+        """;
+    each(
+        mode -> {
+          var realm = realm(mode);
+          realm.run(Engine.compile(source, "through.js"));
+          long framed = Checks.framed(realm);
+          Object result =
+              realm.run(Engine.compile("for (var i = 0; i < 100; i++) run(i); out.join('|')"));
+          // Only the first calls in baseline and the warm-up of new sites take frames.
+          assertThat(Checks.framed(realm) - framed < 100).isEqualTo(mode != ExecutionMode.BASELINE);
+          return result;
+        });
+    // A budget runs out at the same step, with the same frames, as apply reads its list.
+    String work =
+        source
+            + """
+            function work() { for (let i = 0; ; i++) mark(i, run(i % 10)); }
+            """;
+    for (int budget = 400_000; budget < 400_040; budget++) {
+      int limit = budget;
+      each(
+          mode -> {
+            var marks = new ArrayList<Object>();
+            var builder = Realm.builder().budget(limit, 5).execution(mode);
+            if (limit % 2 == 0) builder.captureStack();
+            var realm = builder.build();
+            realm.function("mark", (context, args) -> marks.add(args.get(0) + ":" + args.get(1)));
+            realm.run(Engine.compile(work, "through.js"));
+            assertThatThrownBy(() -> realm.run(Engine.compile("work()")))
+                .isInstanceOfSatisfying(
+                    JsException.class,
+                    e -> {
+                      assertThat(e.kind().jsName()).isEqualTo("Cancelled");
+                      marks.add(e.frames());
+                    });
+            return marks;
+          });
+    }
+  }
+
+  // Framed optimized code calls in tail position without a frame for the callee, which takes the
+  // place of the frame as the trampoline would give it.
+  @Test
+  void framedTailCalls() {
+    String source =
+        """
+        'use strict';
+        function add(a, b) { return a + b; }
+        function fail(x) { if (x % 7 === 3) throw new Error('bad' + x); return x; }
+        function framed(x, k) {
+          var s = 0;
+          try { s = add(x, 1); } catch (e) { s = -1; }
+          if (k === 0) return add(s, x);
+          if (k === 1) return fail(x);
+          if (k === 2) return Math.max(s, x);
+          return framed(x - 1, x > 0 ? 3 : 0);
+        }
+        function stackOf(i) { return new Error('s' + i).stack; }
+        function framedStack(i) { try { i++; } catch (e) {} return stackOf(i); }
+        function loop(n) {
+          var s = 0;
+          for (var i = 0; i < n; i++) try { s += framed(i, i % 3); } catch (e) { s -= 1; }
+          return s;
+        }
+        function work() { for (let i = 0; ; i++) mark(i, loop(20), framedStack(i)); }
+        for (let i = 0; i < 150; i++) loop(20);
+        var deep = framed(20000, 3);
+        """;
+    each(
+        mode -> {
+          var realm = realm(mode);
+          realm.function("mark", (context, args) -> null);
+          realm.run(Engine.compile(source, "tail.js"));
+          long framed = Checks.framed(realm);
+          Object result =
+              realm.run(
+                  Engine.compile("var s = 0; for (var i = 0; i < 100; i++) s += loop(20); s"));
+          // Each call of framed needs a frame of its own, but its callees do not.
+          assertThat(Checks.framed(realm) - framed <= 2400)
+              .isEqualTo(mode != ExecutionMode.BASELINE);
+          return List.of(result, realm.run(Engine.compile("deep")));
+        });
+    for (int budget = 1_000_000; budget < 1_000_040; budget++) {
+      int limit = budget;
+      each(
+          mode -> {
+            var marks = new ArrayList<Object>();
+            var builder = Realm.builder().budget(limit, 5).execution(mode);
+            if (limit % 2 == 0) builder.captureStack();
+            var realm = builder.build();
+            realm.function(
+                "mark",
+                (context, args) -> marks.add(args.get(0) + ":" + args.get(1) + ":" + args.get(2)));
+            realm.run(Engine.compile(source, "tail.js"));
+            assertThatThrownBy(() -> realm.run(Engine.compile("work()")))
+                .isInstanceOfSatisfying(
+                    JsException.class,
+                    e -> {
+                      assertThat(e.kind().jsName()).isEqualTo("Cancelled");
+                      marks.add(e.frames());
+                    });
+            return marks;
+          });
+    }
+  }
+
+  // Code without a frame reads the methods and lastIndex of a regular expression and sets
+  // lastIndex. An accessor or a read-only lastIndex takes the general path.
+  @Test
+  void regExpWithoutFrames() {
+    each(
+        mode -> {
+          var realm = realm(mode);
+          realm.run(
+              Engine.compile(
+                  """
+                  var ws = /\\s*/g, odd = /a/g, frozen = Object.freeze(/b/g);
+                  Object.defineProperty(odd, 'exec', {
+                    get: function () { return function () { return ['zz']; }; }
+                  });
+                  function skip(re, s, pos) {
+                    re.lastIndex = pos; var m = re.exec(s); return pos + m[0].length + re.lastIndex;
+                  }
+                  function strictSkip(re, pos) {
+                    'use strict';
+                    try { re.lastIndex = pos; return re.lastIndex; } catch (e) { return e.name; }
+                  }
+                  var out = [];
+                  for (var i = 0; i < 300; i++)
+                    out.push(skip(ws, 'a   b', i % 4), skip(odd, 'aaa', 1),
+                      strictSkip(frozen, 2), strictSkip(ws, 3));
+                  """));
+          long framed = Checks.framed(realm);
+          Object result =
+              realm.run(
+                  Engine.compile(
+                      "var s = 0; for (var i = 0; i < 100; i++) s += skip(ws, 'a   b', i % 4);"
+                          + " [s, out.join()].join(';')"));
+          assertThat(Checks.framed(realm) - framed < 50).isEqualTo(mode != ExecutionMode.BASELINE);
+          return result;
+        });
+  }
+
+  // An assignment without a frame adds an own property over a prototype's data property that
+  // permits writes. A setter or a read-only property on a prototype takes the general path.
+  @Test
+  void shadowedDefaults() {
+    each(
+        mode -> {
+          var realm = realm(mode);
+          long framed;
+          realm.run(
+              Engine.compile(
+                  """
+                  function Color(r) { this.red = r; this.green = r + 1; }
+                  Color.prototype = { red: 0, green: 0 };
+                  var log = [];
+                  function Odd(v) { this.seen = v; this.fixed = v; }
+                  Odd.prototype = { set seen(v) { log.push(v); } };
+                  Object.defineProperty(Odd.prototype, 'fixed', { value: 'kept', writable: false });
+                  function StrictOdd(v) { 'use strict'; this.fixed = v; }
+                  StrictOdd.prototype = Odd.prototype;
+                  function make(i) {
+                    var c = new Color(i), o = new Odd(i), error = null;
+                    try { new StrictOdd(i); } catch (e) { error = e.name; }
+                    return [c.red, c.green, Object.keys(c).join('/'), o.fixed,
+                      Object.keys(o).length, error].join();
+                  }
+                  var out = [];
+                  for (var i = 0; i < 300; i++) out.push(make(i % 7));
+                  """));
+          framed = Checks.framed(realm);
+          Object result =
+              realm.run(
+                  Engine.compile(
+                      "var c; for (var i = 0; i < 100; i++) c = new Color(i);"
+                          + " [out.join('|'), log.length, c.red, Color.prototype.red].join(';')"));
+          assertThat(Checks.framed(realm) - framed < 50).isEqualTo(mode != ExecutionMode.BASELINE);
+          return result;
+        });
+  }
+
   // Optimized code calls numeric functions through the frameless call site, with numbers unboxed,
   // as invoke would call them: same step, same position, same fallbacks.
   @Test

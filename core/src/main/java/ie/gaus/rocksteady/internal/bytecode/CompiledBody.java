@@ -62,7 +62,7 @@ public final class CompiledBody {
     if (packed != Long.MIN_VALUE) return packed;
     var first = code.instructions().getFirst();
     int base =
-        first.op() == Op.LOCALS && !code.usesArguments() && !code.async() && !code.generator()
+        first.op() == Op.LOCALS && !code.mapsParameters() && !code.async() && !code.generator()
             ? first.left()
             : -1;
     return direct = ((long) base << 32) | code.params().size();

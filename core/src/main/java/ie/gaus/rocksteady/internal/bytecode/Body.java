@@ -138,6 +138,9 @@ final class Body {
   final long params;
   // Whether the parameter registers alias a mapped arguments object.
   final boolean mapped;
+  // Whether the frameless entry takes all the arguments in one array and makes the arguments
+  // object from it. The object goes in the register after the parameters.
+  final boolean collects;
   final BitSet spec;
   // Registers that can hold a spread marker. A call with one of them as an argument needs the
   // general path, which expands the marker.
@@ -152,6 +155,7 @@ final class Body {
     this.base = base(code);
     this.arity = code.params().size();
     this.mapped = mapped(code);
+    this.collects = base >= 0 && code.usesArguments() && !mapped;
     this.params = params;
     this.spec = spec;
     for (var i : ops) if (i.op() == Op.SPREAD && i.dest() >= 0) spreads.set(i.dest());
@@ -209,6 +213,11 @@ final class Body {
 
   boolean parameter(int r) {
     return base >= 0 && r >= base && r < base + arity;
+  }
+
+  // A register that has its value when the call starts: a parameter or the arguments object.
+  boolean given(int r) {
+    return parameter(r) || collects && r == base + arity;
   }
 
   static int target(Instruction i) {

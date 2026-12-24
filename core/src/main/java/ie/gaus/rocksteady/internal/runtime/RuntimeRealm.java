@@ -62,6 +62,7 @@ import ie.gaus.rocksteady.internal.compiler.ScriptCompiler.Template;
 import ie.gaus.rocksteady.internal.modules.ModuleGraph;
 import ie.gaus.rocksteady.internal.modules.ModuleInstance;
 import ie.gaus.rocksteady.internal.modules.ModuleNamespace;
+import ie.gaus.rocksteady.internal.objects.ArgumentsObject;
 import ie.gaus.rocksteady.internal.objects.ArrayMap;
 import ie.gaus.rocksteady.internal.objects.CachePolicy;
 import ie.gaus.rocksteady.internal.objects.IndexWatch;
@@ -2304,6 +2305,58 @@ public final class RuntimeRealm {
         && !c.code.arrow();
   }
 
+  // Function.prototype.call or apply of this realm as a frameless call site sees it: the kind of
+  // call through it, or 0. The site then calls the function that the built-in calls.
+  public byte callsThrough(Object fn) {
+    return fn instanceof Builtin b
+            && b.owner == this
+            && shadowPrototype == null
+            && (b.callsThrough == Builtin.CALL || b.callsThrough == Builtin.APPLY)
+        ? b.callsThrough
+        : 0;
+  }
+
+  // The test in front of such a callee at the site.
+  public static boolean callsThrough(
+      byte kind, Object fn, RuntimeRealm realm, Activation caller, int pc, int depth, int nesting) {
+    return fn instanceof Builtin b
+        && b.callsThrough == kind
+        && b.owner == realm
+        && realm.shadowPrototype == null;
+  }
+
+  // The arguments that apply passes on from this array-like, if it can read them without guest
+  // code, and with the step that apply takes for each one already taken. Null, with no step
+  // taken, if apply must do it. The slice must also keep a step for the call, so that no step
+  // here or at the call runs it out, and exhaustion happens where it does with a frame.
+  public Object[] appliedQuickly(Object list) {
+    if (list == null || list == UNDEFINED) return NO_ARGUMENTS;
+    ArrayMap elements =
+        list instanceof ArgumentsObject a && a.properties instanceof ArrayMap own
+            ? own
+            : plainArray(list);
+    if (elements == null || !elements.packed()) return null;
+    int n = elements.count();
+    if (n > Limits.MAX_APPLY_ARGUMENTS
+        || remaining <= n
+        || retired
+        || Thread.currentThread().isInterrupted()) return null;
+    Object[] values = new Object[n];
+    for (int k = 0; k < n; k++) {
+      Object value = elements.at(k);
+      // A hole or a null needs the general path, and so does an accessor.
+      if (value == null || value instanceof PropertyAccessor) return null;
+      values[k] = value instanceof BindingCell cell ? cell.get() : value;
+    }
+    remaining -= n;
+    return values;
+  }
+
+  // Gives back the steps of appliedQuickly when the call it was for declined.
+  public void refund(int steps) {
+    remaining += steps;
+  }
+
   /// Tells if a frameless call site can construct with this function.
   ///
   /// @param fn the callee of `new`
@@ -2425,6 +2478,12 @@ public final class RuntimeRealm {
 
   public void framelessAppend(Activation f, Object array, Object value, int pc) {
     append(step(f, pc), (JsObject) array, value);
+  }
+
+  // The arguments object of a frameless call, as a call with a frame makes it. The values come
+  // from guest code, so they need no import.
+  public Object framelessArguments(Closure callee, Object[] args) {
+    return ArgumentsObject.create(this, callee, args, false, null, 0, null);
   }
 
   // The frame an ordinary call would have built, taking the activation's place among the

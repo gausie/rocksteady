@@ -17,8 +17,17 @@ public final class TierSupport {
     return value == value ? value : Double.NaN;
   }
 
+  public static String typeOf(Object value) {
+    return Values.typeOf(value);
+  }
+
   public static Double box(double value) {
     return Values.boxedNumber(value);
+  }
+
+  // A parameter of a call that passed its arguments in an array. A missing one is undefined.
+  public static Object argument(Object[] args, int index) {
+    return index < args.length ? args[index] : UNDEFINED;
   }
 
   public static Object add(Object x, Object y) {
@@ -101,6 +110,20 @@ public final class TierSupport {
   public static void complete(Frame f, Object value) {
     f.result = value;
     f.pc = f.code.instructions().size();
+  }
+
+  // Whether the trampoline would let the callee of a call in tail position take this frame's
+  // place. A try that is active can need the frame, and so can a constructor.
+  public static boolean tailReplaces(Frame f) {
+    return !f.constructing && f.active == null;
+  }
+
+  // A callee in tail position ran without a frame in place of this one and paid for its return.
+  // The trampoline takes a step when this frame completes, which baseline does not, so the frame
+  // gives it back.
+  public static void tailReturned(RuntimeRealm realm, Frame f, Object value) {
+    realm.refund(1);
+    complete(f, value);
   }
 
   public static void finish(Frame f) {

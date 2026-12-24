@@ -252,14 +252,43 @@ final class FramedEmitter extends OpEmitter {
     TAKEN.emit(out);
   }
 
+  // A call in tail position, outside any try, as the trampoline would make it: the callee takes
+  // the place of this frame. A frameless callee runs as a JVM call and its result is this frame's
+  // result. Baseline takes no step for this frame's return then, but the trampoline does, so the
+  // frame gives that step back first. A callee that left frames hands them over in place of
+  // this frame. A built-in leaves this frame in place, which goes on with its value.
+  @Override
+  boolean tailCall(int pc) {
+    return body.tail(pc) && flow.guards(pc) == null && !body.code.async() && !body.code.generator();
+  }
+
+  private void tailDirectCall(int pc, Label general, Label done) {
+    int d = body.ops.get(pc).dest();
+    Label hosted = out.newLabel(), returned = out.newLabel();
+    TAIL_REPLACES.emit(out.aload(1)).ifeq(general);
+    framelessCall(pc);
+    out.astore(tempO).aload(tempO).getstatic(REALM, "DECLINED", CD_Object).if_acmpeq(general);
+    out.aload(tempO).getstatic(REALM, "SUSPENDED", CD_Object).if_acmpne(hosted);
+    out.aload(0).aload(1).loadConstant(d);
+    ADOPT.emit(out);
+    setPc(pc + 1);
+    out.iconst_1().ireturn();
+    out.labelBinding(hosted);
+    out.aload(tempO).getstatic(REALM, "HOSTED", CD_Object).if_acmpne(returned);
+    out.aload(0);
+    HOSTED.emit(out).astore(tempO);
+    result(pc, done);
+    out.labelBinding(returned);
+    out.aload(0).aload(1).aload(tempO);
+    TAIL_RETURNED.emit(out).iconst_1().ireturn();
+  }
+
   // A closure with a frameless entry runs as a JVM call with its arguments passed straight from
   // this frame's registers, numbers unboxed where both sides allow it. Any other callee, or one
   // the site declines, takes the general path.
   private void directCall(int pc, Label general, Label done) {
     var i = body.ops.get(pc);
-    int[] st = flow.state(pc);
     int d = i.dest();
-    boolean unboxed = flow.speculated(pc, st) && storage[d] == D;
     Label returned = out.newLabel();
     framelessCall(pc);
     out.astore(tempO).aload(tempO).getstatic(REALM, "DECLINED", CD_Object).if_acmpeq(general);
@@ -267,6 +296,14 @@ final class FramedEmitter extends OpEmitter {
     out.aload(0).aload(1).loadConstant(d);
     ADOPT.emit(out).goto_(done);
     out.labelBinding(returned);
+    result(pc, done);
+  }
+
+  // The result of a direct call, in tempO, goes to its register.
+  private void result(int pc, Label done) {
+    int[] st = flow.state(pc);
+    int d = body.ops.get(pc).dest();
+    boolean unboxed = flow.speculated(pc, st) && storage[d] == D;
     if (unboxed) {
       Label boxed = out.newLabel();
       out.aload(tempO).instanceOf(CD_Double).ifeq(boxed);
@@ -284,10 +321,11 @@ final class FramedEmitter extends OpEmitter {
     var i = body.ops.get(pc);
     int[] st = flow.state(pc);
     Label done = null;
-    if (body.direct(pc)) {
+    if (body.direct(pc) || tailCall(pc)) {
       Label general = out.newLabel();
       done = out.newLabel();
-      directCall(pc, general, done);
+      if (body.direct(pc)) directCall(pc, general, done);
+      else tailDirectCall(pc, general, done);
       out.labelBinding(general);
     }
     body.reads(pc).stream().forEach(r -> spill(r, st[r]));

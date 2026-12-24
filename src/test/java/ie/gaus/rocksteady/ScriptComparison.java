@@ -387,17 +387,30 @@ public final class ScriptComparison {
               .add(fork(engine, program, timeout));
         }
 
+    // The first engine to finish sets the result. A different result counts as a failed run, so
+    // one wrong engine does not stop the table for the others.
     var notes = new ArrayList<String>();
     var expected = new HashMap<String, String>();
     for (var program : programs)
-      for (var engine : engines)
-        for (var run : runs.get(program.name() + " " + engine)) {
+      for (var engine : engines) {
+        var forkRuns = runs.get(program.name() + " " + engine);
+        for (int k = 0; k < forkRuns.size(); k++) {
+          var run = forkRuns.get(k);
           if (run.unsupported() != null) continue;
           var previous = expected.putIfAbsent(program.name(), run.result());
           if (previous != null && !previous.equals(run.result()))
-            throw new IllegalStateException(
-                engine + " " + program.name() + " gave " + run.result() + ", not " + previous);
+            forkRuns.set(
+                k,
+                new Fork(
+                    0,
+                    0,
+                    0,
+                    null,
+                    "gave " + run.result() + ", not " + previous,
+                    run.interpreted(),
+                    Map.of()));
         }
+      }
 
     System.out.println("| Program | Lines | KiB |\n|---|---:|---:|");
     for (var program : programs) {

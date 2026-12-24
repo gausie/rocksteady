@@ -264,6 +264,10 @@ abstract sealed class OpEmitter permits FramedEmitter, FramelessEmitter {
           loadDouble(a);
           out.dneg();
           storeDouble(d);
+        } else if ("typeof".equals(i.data())) {
+          loadObject(a, st[a]);
+          TYPE_OF.emit(out);
+          storeObject(d);
         } else {
           truth(a, st[a]);
           out.iconst_1().ixor();

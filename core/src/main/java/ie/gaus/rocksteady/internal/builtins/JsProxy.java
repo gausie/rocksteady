@@ -14,6 +14,7 @@ import ie.gaus.rocksteady.internal.objects.PropertyDescriptors;
 import ie.gaus.rocksteady.internal.objects.Symbol;
 import ie.gaus.rocksteady.internal.runtime.Functions.Builtin;
 import ie.gaus.rocksteady.internal.runtime.GuestException;
+import ie.gaus.rocksteady.internal.runtime.Limits;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
 import java.util.*;
 
@@ -354,7 +355,8 @@ public final class JsProxy extends JsObject {
   public static Object[] args(RuntimeRealm r, Object source) {
     JsObject o = r.requireObject(source);
     long n = r.lengthOf(o);
-    if (n > 65536) throw new GuestException("RangeError", "Too many arguments");
+    if (n > Limits.MAX_APPLY_ARGUMENTS)
+      throw new GuestException("RangeError", "Too many arguments");
     Object[] a = new Object[(int) n];
     for (int i = 0; i < n; i++) {
       r.tick();

@@ -62,7 +62,7 @@ public final class HandoverStats {
     var code = c.code;
     if (code.async() || code.generator()) return "async/generator";
     if (code.instructions().getFirst().op() != Op.LOCALS) return "not lowered";
-    if (code.usesArguments()) return "arguments";
+    if (code.mapsParameters()) return "mapped arguments";
     return code.methods().state(code);
   }
 }

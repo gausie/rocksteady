@@ -46,4 +46,8 @@ public final class Limits {
 
   // Nesting JSON.parse and JSON.stringify accept, which recurse on the JVM stack.
   public static final int JSON_DEPTH = 256;
+
+  // Arguments that apply and Reflect.apply take from an array-like. A longer list gives a
+  // RangeError, so that a large length cannot make an array that fills the memory.
+  public static final int MAX_APPLY_ARGUMENTS = 65536;
 }

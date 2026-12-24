@@ -118,7 +118,10 @@ final class OptimizingCompiler {
                 lookup.lookupClass(),
                 FramelessEmitter.FRAMELESS_NAME,
                 MethodType.fromMethodDescriptorString(
-                    FramelessEmitter.framelessType(payload[0] - 1).descriptorString(),
+                    (payload[11] != 0
+                            ? FramelessEmitter.collectingType()
+                            : FramelessEmitter.framelessType(payload[0] - 1))
+                        .descriptorString(),
                     OptimizingCompiler.class.getClassLoader()));
       if (payload[1] != 0)
         typed =
@@ -134,7 +137,13 @@ final class OptimizingCompiler {
     }
     var result =
         new OptimizedCode(
-            entry, direct, typed, resumes, params != 0 || !spec.isEmpty(), payload[2] != 0);
+            entry,
+            direct,
+            typed,
+            resumes,
+            params != 0 || !spec.isEmpty(),
+            payload[2] != 0,
+            payload[11] != 0);
     synchronized (compiled) {
       compiled.putIfAbsent(key, result);
       if (compiled.size() > TierPolicy.OPTIMIZED_CACHE) compiled.pollFirstEntry();
@@ -144,8 +153,9 @@ final class OptimizingCompiler {
 
   // One more than the parameters of the frameless entry (or 0), whether there is a typed entry
   // (2 if it returns a double), whether the entry can return without a frame, the length of the
-  // entries, which parameters of the typed entry are doubles, the entries, then the class.
-  private static final int HEADER = 11;
+  // entries, which parameters of the typed entry are doubles, whether the frameless entry collects
+  // its arguments, the entries, then the class.
+  private static final int HEADER = 12;
 
   private byte[] payload() {
     analyze();
@@ -157,6 +167,7 @@ final class OptimizingCompiler {
         .put((byte) (frameless.returnsFrameless ? 1 : 0))
         .putInt(resumes.length)
         .putInt(frameless.typedDoubles)
+        .put((byte) (body.collects ? 1 : 0))
         .put(resumes)
         .put(bytes)
         .array();
@@ -166,7 +177,7 @@ final class OptimizingCompiler {
   // so a hit cannot capture another script's globals. The body's part is a digest that its
   // CompiledBody keeps, so each build hashes only what it speculates on.
   private String key() {
-    return "optimized/20/"
+    return "optimized/21/"
         + TierPolicy.CODE_KEY
         + "/"
         + CACHES
