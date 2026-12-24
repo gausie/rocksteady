@@ -51,6 +51,14 @@ public final class CompiledBody {
   private volatile boolean unoptimizable, settled;
   private int heat, attempts;
   private final BitSet failed = new BitSet();
+  // Whether an earlier build of this body split its framed entry, and whether it gave it a
+  // frameless entry that only hands over. A body that respeculates then skips the build that is
+  // too large.
+  volatile boolean split, handOver;
+  // The size of each instruction's framed code in the earlier build, and the size of the code
+  // that no instruction owns. A respeculation plans its parts from them and does not measure.
+  volatile int[] sizes;
+  volatile int unowned;
 
   // Optimized code can call a body directly if it starts with its parameters in registers.
   // The first register of the parameters (or -1) and the number of parameters, packed so that
@@ -201,7 +209,7 @@ public final class CompiledBody {
   }
 
   private void speculating(Code code, Object[] regs) {
-    if (!TierPolicy.mayRespeculate(attempts)) {
+    if (!TierPolicy.mayRespeculate(attempts, split)) {
       settled = true;
       return;
     }

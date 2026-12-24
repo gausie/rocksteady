@@ -35,6 +35,11 @@ public final class TierPolicy {
   // this bounds the recompiles of code whose types never settle.
   static final int SPECULATIONS = 4;
 
+  // Specialized builds for a body with a split framed entry. Each build of such a body costs
+  // several large methods for the JIT. Two builds kept the warm times and cut cold times by up
+  // to 7% on Box2D, PdfJS and Acorn.
+  static final int SPLIT_SPECULATIONS = 2;
+
   // Back edges in one run of generic code before it asks for specialized code: a loop that runs
   // this long is worth a compile even if its function was never called often.
   static final int LOOP_HANDOVER = 1000;
@@ -45,12 +50,20 @@ public final class TierPolicy {
   public static final int SCRIPT_LOOPS = 64, FUNCTION_LOOPS = 16;
 
   // Bodies above this many registers times instructions stay in baseline: the analysis grows
-  // with both and would cost more than the code saves.
-  static final long MAX_ANALYSIS_COST = 400_000;
+  // with both and would cost more than the code saves. Such large bodies need a split framed
+  // entry, and with it the Gameboy bodies up to this cost run faster than in baseline.
+  static final long MAX_ANALYSIS_COST = 1_000_000;
 
   // HotSpot will not JIT a method over 8000 bytes, and such code runs slower interpreted than
   // baseline chunks. Leave room under the limit.
   static final int MAX_METHOD_BYTES = 7900;
+
+  // Bytes of code in each part of a framed entry that is too large for one method. The parts
+  // come from an estimate of the code of each instruction, which was up to 900 bytes too small
+  // in tests, so leave room under MAX_METHOD_BYTES. If a part is too large, each next attempt is
+  // a quarter smaller. Below the minimum, the code that each part needs before its first
+  // instruction is a large fraction of the part, and the compiler stops.
+  static final int PART_BYTES = 6800, MIN_PART_BYTES = 2000;
 
   // Instructions per baseline method, which keeps each chunk well under the JIT limit.
   static final int BASELINE_CHUNK = 128;
@@ -86,7 +99,20 @@ public final class TierPolicy {
   static final int DISK_SLOTS = 4096, DISK_ENTRY_BYTES = 65536;
 
   // Thresholds above that shape the generated classes. Part of the optimized cache key.
-  static final String CODE_KEY = LOOP_HANDOVER + "," + MAX_FRAMELESS_ARITY + "," + MAX_METHOD_BYTES;
+  static final String CODE_KEY =
+      LOOP_HANDOVER
+          + ","
+          + MAX_FRAMELESS_ARITY
+          + ","
+          + MAX_METHOD_BYTES
+          + ","
+          + PART_BYTES
+          + ","
+          + MIN_PART_BYTES;
+
+  static int smallerPart(int bytes) {
+    return Math.max(MIN_PART_BYTES, bytes * 3 / 4);
+  }
 
   static boolean warm(int calls) {
     return calls >= WARM;
@@ -96,8 +122,8 @@ public final class TierPolicy {
     return calls >= HOT;
   }
 
-  static boolean mayRespeculate(int attempts) {
-    return attempts < SPECULATIONS;
+  static boolean mayRespeculate(int attempts, boolean split) {
+    return attempts < (split ? SPLIT_SPECULATIONS : SPECULATIONS);
   }
 
   // Specialization needs a parameter or an instruction worth guarding.

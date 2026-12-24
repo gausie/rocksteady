@@ -14,7 +14,8 @@ public final class Limits {
   static final int GUEST_DEPTH = 4096;
 
   // Optimized activations calling each other on the JVM stack. Each takes far more native stack
-  // than a guest frame on the trampoline, so deeper calls go through the trampoline instead.
+  // than a guest frame on the trampoline, so deeper calls go through the trampoline instead. An
+  // activation of a body with a split framed entry counts twice, as it takes two JVM frames.
   static final int JVM_NESTING = 96;
 
   // Host calls into the realm nested inside guest calls. Each one is a fresh trampoline on the

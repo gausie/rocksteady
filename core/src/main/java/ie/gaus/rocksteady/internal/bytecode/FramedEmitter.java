@@ -16,14 +16,45 @@ import java.util.*;
  * The framed entry, `run`. The frame holds every register on entry and whenever control leaves, so
  * the runtime operations shared with baseline code see the state they expect. It can start at each
  * entry of the plan.
+ *
+ * <p>A framed entry that is too large for the JIT is split into parts, one method for each range of
+ * instructions in a [SplitPlan]. A jump to another part puts the registers in the frame and returns
+ * [#CONTINUE], and `run` calls the part that holds the frame's pc.
  */
 final class FramedEmitter extends OpEmitter {
+  // What a part returns, besides 0 when it cannot start at the frame's pc and 1 when the frame
+  // is done or must continue in the trampoline: continue in the part that holds the frame's pc.
+  static final int CONTINUE = 2;
+  static final String PART_NAME = "part$";
+  static final MethodTypeDesc PART = MethodTypeDesc.of(CD_int, REALM, FRAME);
+
   private final int tempL, tempX;
   private final boolean sites;
+  // The instructions this method holds.
+  private final int lo, hi;
+  private final boolean part, measure;
   private Label redispatch;
 
   FramedEmitter(
       Body body, TypeFlow flow, StoragePlan plan, FramelessPlan frameless, boolean sites) {
+    this(body, flow, plan, frameless, sites, 0, body.n, false, false);
+  }
+
+  /// The method for the instructions from lo to hi, which is a part if part is set.
+  ///
+  /// @param measure true to mark the code of each instruction with a line number and to leave out
+  ///   the code that puts registers in the frame before a jump to another part. The compiler builds
+  ///   such a method only to find the size of each instruction's code.
+  FramedEmitter(
+      Body body,
+      TypeFlow flow,
+      StoragePlan plan,
+      FramelessPlan frameless,
+      boolean sites,
+      int lo,
+      int hi,
+      boolean part,
+      boolean measure) {
     super(body, flow, plan, frameless);
     this.sites = sites;
     storage = plan.storage;
@@ -33,6 +64,16 @@ final class FramedEmitter extends OpEmitter {
     tempF = plan.tempF;
     tempL = plan.tempL;
     tempX = plan.tempX;
+    this.lo = lo;
+    this.hi = hi;
+    this.part = part;
+    this.measure = measure;
+  }
+
+  // Line numbers in a measured method: 0 for code that no instruction owns, else one more than
+  // the instruction's distance from the start of the method's range.
+  private void line(int pc) {
+    if (measure) out.lineNumber(pc < 0 ? 0 : pc - lo + 1);
   }
 
   void emit(CodeBuilder out) {
@@ -40,6 +81,7 @@ final class FramedEmitter extends OpEmitter {
     int n = body.n, registers = body.registers;
     labels = new Label[n + 1];
     Arrays.setAll(labels, k -> out.newLabel());
+    line(-1);
     out.aload(1).getfield(FRAME, "regs", CD_Object.arrayType()).astore(2);
     out.iconst_0().istore(tempL);
     for (int r = 0; r < flow.width; r++) {
@@ -51,6 +93,7 @@ final class FramedEmitter extends OpEmitter {
     List<SwitchCase> cases = new ArrayList<>();
     Map<Integer, Label> resumes = new TreeMap<>();
     plan.entries.stream()
+        .filter(p -> p >= lo && p < hi)
         .forEach(
             p -> {
               Label l = out.newLabel();
@@ -63,14 +106,17 @@ final class FramedEmitter extends OpEmitter {
     Map<String, Label> handlers = new LinkedHashMap<>();
     Map<String, int[]> handlerStates = new HashMap<>();
     Map<String, BitSet> handlerRegisters = new HashMap<>();
+    Map<String, Integer> handlerFirst = new HashMap<>();
     resumes.forEach(
         (p, l) -> {
           out.labelBinding(l);
+          line(p);
           resume(p);
           out.goto_(labels[p]);
         });
-    for (int pc = 0; pc < n; pc++) {
+    for (int pc = lo; pc < hi; pc++) {
       out.labelBinding(labels[pc]);
+      line(pc);
       int[] st = flow.state(pc);
       if (st == null) continue;
       if (plan.handsOverBlock(pc)) {
@@ -110,26 +156,61 @@ final class FramedEmitter extends OpEmitter {
         Label handler = handlers.computeIfAbsent(id, k -> out.newLabel());
         handlerStates.putIfAbsent(id, st);
         handlerRegisters.putIfAbsent(id, saved);
+        handlerFirst.putIfAbsent(id, pc);
         out.exceptionCatch(labels[pc], labels[pc + 1], handler, JS_EXCEPTION);
       }
     }
-    out.labelBinding(labels[n]);
-    out.aload(1);
-    FINISH.emit(out).iconst_1().ireturn();
+    // The end of the range comes next, so the last instruction's handler range ends here.
+    out.labelBinding(labels[hi]);
+    line(-1);
+    leaveFor(hi);
+    for (int to : outside()) {
+      out.labelBinding(labels[to]);
+      line(-1);
+      leaveFor(to);
+    }
     // A throw caught by this activation's own try statements continues here, without unwinding
     // the JVM stack, so a try in a directly called function stays in that function.
     handlers.forEach(
         (id, label) -> {
           out.labelBinding(label).astore(tempX);
+          line(handlerFirst.get(id));
           spillAll(handlerStates.get(id), handlerRegisters.get(id));
           out.aload(0).aload(1).aload(tempX);
           CAUGHT.emit(out).goto_(redispatch);
         });
     // Completions that leave a try block resume at the frame's pc, or leave if it has no entry.
+    // A part leaves for the part that holds the pc, which refuses it if it has no entry there.
     Label leave = out.newLabel();
     out.labelBinding(redispatch);
+    line(-1);
     out.aload(1).getfield(FRAME, "pc", CD_int).lookupswitch(leave, cases);
-    out.labelBinding(leave).iconst_1().ireturn();
+    out.labelBinding(leave).loadConstant(part ? CONTINUE : 1).ireturn();
+  }
+
+  // The instructions outside the range that code in the range jumps to, except its end.
+  private SortedSet<Integer> outside() {
+    var result = new TreeSet<Integer>();
+    for (int pc = lo; pc < hi; pc++)
+      if (flow.reached(pc))
+        for (int to : SplitPlan.jumps(body, flow, pc))
+          if ((to < lo || to > hi) && to <= body.n) result.add(to);
+    return result;
+  }
+
+  // Code that continues at an instruction outside the range: the end of the body, or the part
+  // that holds the instruction, which can start there.
+  private void leaveFor(int to) {
+    if (to == body.n) {
+      out.aload(1);
+      FINISH.emit(out).iconst_1().ireturn();
+    } else if (measure || !flow.reached(to)) out.loadConstant(CONTINUE).ireturn();
+    else {
+      if (!plan.entries.get(to)) throw new AssertionError("Jump to another part at " + to);
+      spillAll(flow.state(to), flow.live(to));
+      setPc(to);
+      out.loadConstant(CONTINUE).ireturn();
+    }
   }
 
   // The frame holds every register on entry. Check what the code assumes and unbox.

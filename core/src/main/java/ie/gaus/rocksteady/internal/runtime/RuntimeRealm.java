@@ -2102,7 +2102,7 @@ public final class RuntimeRealm {
   private void runDirect(Frame f, Frame called, int dest) {
     called.caller = f;
     called.depth = f.depth + 1;
-    called.nesting = f.nesting + 1;
+    called.nesting = f.nesting + 1 + called.opt.extraNesting;
     called.program = CompiledBody.baseline(called.code);
     if (trace != null) trace.active = called;
     if (called.opt.run(this, called)) optimizedRuns++;
@@ -2584,7 +2584,7 @@ public final class RuntimeRealm {
     f.caller = called.caller;
     f.opt = code;
     f.depth = depth;
-    f.nesting = nesting;
+    f.nesting = nesting + code.extraNesting;
     f.program = CompiledBody.baseline(body);
     f.pc = pc;
     if (trace != null) trace.active = f;
@@ -4369,7 +4369,7 @@ public final class RuntimeRealm {
         }
 
         f.depth = depth;
-        f.nesting = 0;
+        f.nesting = f.opt != null ? f.opt.extraNesting : 0;
         if (f.program == null) f.program = CompiledBody.baseline(f.code);
         if (f.opt != null && f.opt.run(this, f)) optimizedRuns++;
         else {

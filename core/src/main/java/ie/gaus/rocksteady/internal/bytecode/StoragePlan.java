@@ -27,7 +27,9 @@ final class StoragePlan {
   final int[] nameSites;
   final int names;
 
-  StoragePlan(Body body, TypeFlow flow, FramelessPlan frameless) {
+  /// @param cuts the starts of the parts of a split framed entry, and the targets of jumps from one
+  ///   part to another, or null if the framed entry is one method
+  StoragePlan(Body body, TypeFlow flow, FramelessPlan frameless, BitSet cuts) {
     this.body = body;
     this.flow = flow;
     int n = body.n, width = flow.width;
@@ -54,6 +56,7 @@ final class StoragePlan {
     }
     entries.clear(n);
     if (frameless.handovers != null) entries.or(frameless.handovers);
+    if (cuts != null) entries.or(cuts);
 
     starts.set(0);
     starts.or(entries);

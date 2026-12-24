@@ -33,6 +33,9 @@ public final class OptimizedCode {
   public final boolean hostable;
   // Whether the frameless entry takes all the arguments in one array, for the arguments object.
   final boolean collects;
+  // JVM frames that an activation of this code takes besides its own: 1 if the framed entry is
+  // split, as it calls a part. They count towards Limits.JVM_NESTING.
+  public final int extraNesting;
 
   OptimizedCode(
       MethodHandle entry,
@@ -41,7 +44,8 @@ public final class OptimizedCode {
       BitSet entries,
       boolean speculative,
       boolean hostable,
-      boolean collects) {
+      boolean collects,
+      boolean split) {
     this.entry = entry;
     this.direct = direct;
     this.typed = typed;
@@ -49,6 +53,7 @@ public final class OptimizedCode {
     this.speculative = speculative;
     this.hostable = hostable && !collects;
     this.collects = collects;
+    this.extraNesting = split ? 1 : 0;
   }
 
   public boolean frameless() {
