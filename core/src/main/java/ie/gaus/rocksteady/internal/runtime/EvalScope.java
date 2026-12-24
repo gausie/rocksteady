@@ -177,6 +177,17 @@ public final class EvalScope {
     }
   }
 
+  /** Whether sloppy eval code from the caller declares its vars in a function's scope. */
+  public static boolean inFunction(RuntimeRealm realm, Frame caller) {
+    return variableScope(realm, caller).cells != realm.globals.cells;
+  }
+
+  /** Whether the caller runs inside a with statement. */
+  public static boolean inWith(Frame caller) {
+    for (Environment e = caller.env; e != null; e = e.parent) if (e.dynamic) return true;
+    return false;
+  }
+
   // Whether e is the scope of sloppy eval code.
   static boolean declaresInto(Environment e) {
     return e.cells.containsKey(VARIABLES);

@@ -23,6 +23,9 @@ final class SloppyChecks {
     earlyErrors();
     blockFunctions();
     legacyTargets();
+    withStatements();
+    references();
+    legacyReflection();
     tiers();
     budgets();
     stacks();
@@ -322,7 +325,10 @@ final class SloppyChecks {
             "for (const let in {}) ;",
             "function* g() { (yield) => 1 }",
             "function* g() { (x = yield) => 1 }",
-            "(function* yield() {})")) fails("SyntaxError", () -> sloppy(source));
+            "(function* yield() {})",
+            "for (a = 0 in {};;) ;",
+            "for (a = () => 0 in {};;) ;",
+            "for (a += 0 in {};;) ;")) fails("SyntaxError", () -> sloppy(source));
     script(
         3d,
         "function* g() { var f = () => { var yield = 3; return yield; }; yield f(); }",
@@ -425,6 +431,109 @@ final class SloppyChecks {
             "f() &&= 1",
             "[f()] = []",
             "f`` = 1")) fails("SyntaxError", () -> sloppy(source));
+  }
+
+  // Each use of a name in a with body asks the object again, in the order the spec gives, and a
+  // call through the object passes it as this.
+  private static void withStatements() {
+    script(
+        "303 has:y,get:Symbol(Symbol.unscopables),has:y,get:y,has:y,set:y outer true,true,false",
+        """
+        var o = { x: 1, f: function () { return this === o; } };
+        function check() { var s = 0; with (o) { s = x + (f() ? 1 : 0); x = x + 1; } return s; }
+        """
+            + HOT,
+        """
+        var log = [];
+        var p = new Proxy({ y: 1 }, {
+          has(t, k) { log.push('has:' + String(k)); return k in t; },
+          get(t, k) { log.push('get:' + String(k)); return t[k]; },
+          set(t, k, v) { log.push('set:' + k); t[k] = v; return true; } });
+        with (p) y += 1;
+        var u = { z: 1, [Symbol.unscopables]: { z: true } }, z = 'outer', r;
+        with (u) r = z;
+        function called() {
+          var t = { m: function () { return this === t; } };
+          with (t) return [m(), (m)(), (0, m)()];
+        }
+        [check(), log.join(), r, called()].join(' ')
+        """);
+    script(
+        "2 global 2 global ReferenceError numberundefined 3,number, true,false undefined",
+        """
+        var del = { a: 1 }, a = 'global';
+        with (del) a = (delete del.a, 2);
+        var gone = { b: 1 }, b = 'global';
+        with (gone) b += (delete gone.b, 1);
+        function strictRead() {
+          var q = { c: 1 };
+          with (q) return (function () {
+            'use strict'; delete q.c; try { return c; } catch (e) { return e.name; } })();
+        }
+        function strictTypeof() {
+          var q = { c: 1 };
+          with (q) return (function () { 'use strict'; return typeof c + typeof nope; })();
+        }
+        function inEval() {
+          var q = { v: 1 };
+          with (q) eval('v = 3; var made = 4');
+          return [q.v, typeof made, q.made];
+        }
+        function deleteIn() { var q = { v: 1 }, r; with (q) r = delete v; return [r, 'v' in q]; }
+        [del.a, a, gone.b, b, strictRead(), strictTypeof(), inEval(), deleteIn(),
+         String(eval('1; with ({}) {}'))].join(' ')
+        """);
+  }
+
+  // A reference resolves once, before the right side runs, even when a sloppy direct eval there
+  // adds or deletes the binding.
+  private static void references() {
+    script(
+        "5,3 1,7,number 10,2 4,2",
+        """
+        function evalVar() {
+          var w = 1;
+          function g() { w += (eval('var w = 5'), 2); return w; }
+          return [g(), w];
+        }
+        function evalDelete() {
+          eval('var e1 = 1'); var before = e1; e1 = (delete e1, 7); return [before, e1, typeof e1];
+        }
+        var x2;
+        function evalShadow() {
+          var res = []; x2 = 1;
+          (function () { x2 += (eval('var x2 = 10'), 1); res.push(x2); })();
+          res.push(x2);
+          return res;
+        }
+        function update() {
+          var n = 1;
+          return (function () { n++; var r = n; eval('var n = 4'); n++; return [n - 1, r]; })();
+        }
+        [evalVar(), evalDelete(), evalShadow(), update()].join(' ')
+        """);
+  }
+
+  // fn.caller and fn.arguments of a sloppy function, from the stack (legacy function reflection).
+  private static void legacyReflection() {
+    script(
+        "true true true 3:2 true , true TypeError",
+        """
+        function inner() { return inner.caller; }
+        function outer() { return inner(); }
+        function viaEval() { return eval('inner()'); }
+        function args() { return args.arguments.length + ':' + args.arguments[1]; }
+        function gen() { return function* () { yield inner(); }().next().value === null; }
+        function after() { return [args.arguments, args.caller]; }
+        function strictAsk() {
+          'use strict'; try { return strictAsk.caller; } catch (e) { return e.name; } }
+        function check() { return outer() === outer && viaEval() === viaEval; }
+        """
+            + HOT,
+        """
+        [check(), outer() === outer, viaEval() === viaEval, args(1, 2, 3), gen(), after(),
+         [0].map(inner)[0] === null, strictAsk()].join(' ')
+        """);
   }
 
   // Sloppy code with var and this is optimized and runs without frames as often as strict code.

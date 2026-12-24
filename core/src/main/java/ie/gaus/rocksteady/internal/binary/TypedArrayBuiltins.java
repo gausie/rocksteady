@@ -395,8 +395,11 @@ public final class TypedArrayBuiltins {
                           t.count());
                   case "reverse", "toReversed" ->
                       ArrayBuiltins.arrayExtra(binary.r, t, name, a, t.count());
-                  default -> ArrayBuiltins.arrayMethod(binary.r, t, name, a, t.count(), true);
+                  default -> null;
                 };
+            if (result == null)
+              return ArrayBuiltins.arrayMethod(binary.r, t, name, a, t.count(), true);
+            // The array methods give a new array where these give a new typed array.
             if (result instanceof JsObject o && o.array) return copy(binary, t.kind, o);
             return result;
           });

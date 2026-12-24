@@ -758,7 +758,11 @@ public class Checks {
                 + " C());"));
     fails("TypeError", () -> eval("function bad(){return 3}@bad class C{}"));
     eq("X", eval("const X=(class {});X.name;"));
-    eq(1d, eval("function f(n){return n?g(n-1):1}function g(n){return f(n)} f(10000);"));
+    // Only strict code has tail calls, so sloppy recursion this deep runs out of stack.
+    eq(1d, strict("function f(n){return n?g(n-1):1}function g(n){return f(n)} f(10000);"));
+    fails(
+        "RangeError",
+        () -> eval("function f(n){return n?g(n-1):1}function g(n){return f(n)} f(10000);"));
     eq(
         2d,
         eval("function fail(){throw 1}function f(){try{return fail()}catch(e){return e+1}}f();"));
@@ -1228,7 +1232,8 @@ public class Checks {
     fails(
         "TypeError",
         () -> strict("function f(){return f.caller;}function g(){'use strict';return f();}g();"));
-    eq(null, eval("function f(){return f.caller;}function g(){return f();}g();"));
+    eq(true, eval("function f(){return f.caller;}function g(){return f();}g()===g;"));
+    eq(null, eval("function f(){return f.caller;}f();"));
     eq(45d, eval("let total=0;for(var i=0;i<10;i++){total+=i;}total;"));
     eq(3d, eval("let n=0;switch(1){case 1:n+=1;case missing():n+=2;break;default:n=9;}n;"));
     eq(4d, eval("let n=0;switch(5){case 1:n=1;break;default:n=4;break;case 2:n=2;}n;"));
@@ -1348,6 +1353,15 @@ public class Checks {
     eq(true, eval("[,].includes(undefined);"));
     eq(-1d, eval("[,].indexOf(undefined);"));
     eq(6d, eval("[1,2,3].reduce(function(a,b){return a+b;});"));
+    // reduce gives what its callback returns, not a typed array.
+    eq(true, eval("Array.isArray(new Int8Array([1,2]).reduce((a,b)=>a.concat(b),[]));"));
+    // A deleted function length leaves no implicit attributes for a later property.
+    eq(
+        "true,true,13",
+        eval(
+            "const g=function(a){};delete g.length;delete Function.prototype.length;g.length=13;"
+                + "const d=Object.getOwnPropertyDescriptor(g,'length');"
+                + "[d.writable,d.enumerable,d.value].join();"));
     eq(3d, eval("const a=[1];a.push(2,3);a.pop();"));
     eq(2d, eval("[1].map(function(x){return x+this.n;},{n:1})[0];"));
     fails(

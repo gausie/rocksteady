@@ -54,7 +54,7 @@ conformance suite. A test counts as a pass only if it passes in all the modes th
 
 | Edition | Tests passed |
 | --- | ---: |
-| ES5–ES2015 | 99.5% |
+| ES5–ES2015 | 100% |
 | ES2016 | 100% |
 | ES2017 | 100% |
 | ES2018 | 100% |
@@ -68,10 +68,6 @@ conformance suite. A test counts as a pass only if it passes in all the modes th
 | Annex B | 100% |
 | `Intl` (ECMA-402) | 100% |
 | `Temporal` | 100% |
-
-Scripts run in sloppy mode, unless they start with `"use strict"`. Modules and TypeScript always
-run in strict mode. The `with` statement is not complete at this time. To run all code in strict
-mode, use `Engine.compileStrict` and `Realm.Builder.forceStrict`.
 
 ## Performance
 

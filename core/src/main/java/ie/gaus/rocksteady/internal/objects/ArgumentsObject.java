@@ -67,6 +67,16 @@ public final class ArgumentsObject extends JsObject {
     return new ArgumentsObject(realm, elements, !mapped);
   }
 
+  /** An unmapped copy of the arguments of a call, for the legacy fn.arguments. */
+  public static ArgumentsObject copy(RuntimeRealm realm, Closure callee, Object[] args) {
+    ArrayBuiltins.arrays(realm);
+    var elements = new ArrayMap(args.clone(), args.length);
+    elements.put("length", (double) args.length);
+    elements.put(iteratorKey, realm.arrayValues);
+    elements.put("callee", callee);
+    return new ArgumentsObject(realm, elements, false);
+  }
+
   private static int initialKey(Object key) {
     return "length".equals(key)
         ? LENGTH

@@ -27,6 +27,11 @@ class InstructionBuilder {
   final Set<String> vars = new HashSet<>();
   boolean exportingVars;
   final BlockFunctionHoisting blockFunctions = new BlockFunctionHoisting();
+  // Name resolution that a with statement or a sloppy direct eval can change (DynamicNames).
+  int start, withDepth;
+  boolean inWith, hasWith, evalNames, directEval, staticReferences;
+  Set<String> params = Set.of();
+  InstructionBuilder parent;
 
   private List<String> lastKeys = List.of();
 

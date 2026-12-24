@@ -54,6 +54,9 @@ public final class ScriptCompiler extends Lexer {
   private final InstructionBuilder scriptBuilder = new InstructionBuilder();
   InstructionBuilder builder = scriptBuilder;
   public boolean directFunctionEval, allowSuperCall, allowSuperProperty;
+  private DynamicNames names = new DynamicNames(Set.of());
+  // Eval code that runs in a function's variable scope: a later eval can add or delete its vars.
+  private boolean functionEval;
   private Map<String, Binding> scope;
   // A monotonic count lets nested loops detect possible captures in their entire
   // header and body without rescanning the same instructions at every nesting level.
@@ -514,6 +517,21 @@ public final class ScriptCompiler extends Lexer {
     builder.classInitializer = initializer;
   }
 
+  /**
+   * Tells the parser of direct eval code where it runs: in a function's variable scope, and inside
+   * a with statement.
+   */
+  public void evalScope(boolean function, boolean inWith) {
+    functionEval = function;
+    scriptBuilder.evalNames = function;
+    scriptBuilder.inWith = inWith;
+  }
+
+  // The vars of sloppy eval code in a function, which a nested eval can delete.
+  private boolean deletableVars() {
+    return functionEval && builder == scriptBuilder && !builder.strict;
+  }
+
   private void usePrivate(String id) {
     if (!privateUses.isEmpty()) privateUses.peek().add(id);
     else if (!enclosingPrivateNames.contains(id)) throw early("Undeclared private name");
@@ -521,7 +539,32 @@ public final class ScriptCompiler extends Lexer {
 
   public Code compile() {
     block(true);
-    return finish(List.of()).withSpan(new SourceSpan(file, 0, source.length()));
+    Code code = finish(List.of()).withSpan(new SourceSpan(file, 0, source.length()));
+    Set<Integer> marked = names.recompile();
+    if (marked == null) return code;
+    var parser = again(source, marked);
+    code = parser.compile();
+    moduleSyntax = parser.moduleSyntax;
+    dynamicImport = parser.dynamicImport;
+    return code;
+  }
+
+  // A parser for the same source that marks the functions with a sloppy direct eval from the
+  // start. See DynamicNames.
+  private ScriptCompiler again(String source, Set<Integer> evalFunctions) {
+    var parser = new ScriptCompiler(source, ts, !scriptBuilder.strict);
+    parser.names = new DynamicNames(evalFunctions);
+    parser.directFunctionEval = directFunctionEval;
+    parser.allowSuperCall = allowSuperCall;
+    parser.allowSuperProperty = allowSuperProperty;
+    parser.enclosingPrivateNames = enclosingPrivateNames;
+    parser.scriptBuilder.classInitializer = scriptBuilder.classInitializer;
+    parser.functionEval = functionEval;
+    parser.scriptBuilder.evalNames = scriptBuilder.evalNames;
+    parser.scriptBuilder.inWith = scriptBuilder.inWith;
+    parser.sourceStart = sourceStart;
+    parser.commonJSBody = commonJSBody;
+    return parser;
   }
 
   @SuppressWarnings("unchecked")
@@ -545,6 +588,8 @@ public final class ScriptCompiler extends Lexer {
     if (builder != root)
       for (String id : blockFunctions)
         if (!id.equals("arguments") || builder.nonSimple && !builder.arrow) builder.vars.add(id);
+    DynamicNames.strictReads(builder, builder.strictPcs);
+    names.finished(builder);
     LocalLowering.lowerLocals(this, params);
     // Transfer the completed instruction buffer. No builder can patch it after this point.
     List<Instruction> body = Collections.unmodifiableList(builder.instructions);
@@ -901,6 +946,7 @@ public final class ScriptCompiler extends Lexer {
         if (!annotations.isEmpty()) throw early("Decorated static block");
         InstructionBuilder parent = builder;
         builder = new InstructionBuilder();
+        names.nested(parent, builder, pos);
         builder.strict = true;
         builder.classInitializer = true;
         builder.awaitRestricted = true;
@@ -955,6 +1001,7 @@ public final class ScriptCompiler extends Lexer {
         if (take("=")) {
           InstructionBuilder parent = builder;
           builder = new InstructionBuilder();
+          names.nested(parent, builder, pos);
           builder.strict = true;
           builder.classInitializer = true;
           emit(Op.ENTER, 0, 0, 0, Map.of());
@@ -1117,6 +1164,11 @@ public final class ScriptCompiler extends Lexer {
   }
 
   private void bindValue(String id, int input, String mode) {
+    bindValue(id, input, mode, -1);
+  }
+
+  // A reference is the register of a RESOLVE that ran before the value was fetched, or -1.
+  private void bindValue(String id, int input, String mode, int reference) {
     switch (mode) {
       case "var" -> {
         if (strict() && (id.equals("eval") || id.equals("arguments")))
@@ -1124,9 +1176,9 @@ public final class ScriptCompiler extends Lexer {
         if (builder.exportingVars) export(id, id);
         builder.vars.add(id);
         for (var names : builder.varScopes) names.add(id);
-        emit(Op.SET, 0, input, 0, id);
+        emit(Op.SET, 0, input, reference + 1, id);
       }
-      case "assign" -> emit(Op.SET, 0, input, 0, id);
+      case "assign" -> emit(Op.SET, 0, input, reference + 1, id);
       default -> {
         if ((mode.equals("let") || mode.equals("const")) && id.equals("let"))
           throw early("Lexical binding named let");
@@ -1170,10 +1222,11 @@ public final class ScriptCompiler extends Lexer {
       if (ref.op() == Op.IMPORT) throw early("Invalid import assignment target");
       if (ref.dest() == target && ref.op() == Op.GET) {
         builder.instructions.removeLast();
+        String id = (String) ref.data();
+        int reference = head ? -1 : targetReference(id, mode);
         if (fetch != null) builder.instructions.add(fetch);
         depth--;
-        bindValue(
-            (String) ref.data(), defaults ? fallback(input, (String) ref.data()) : input, mode);
+        bindValue(id, defaults ? fallback(input, id) : input, mode, reference);
         return;
       }
       if (head && callTarget(target)) {
@@ -1190,7 +1243,8 @@ public final class ScriptCompiler extends Lexer {
     } else if (!pattern()) {
       String id = name();
       if (mode.equals("param")) TypeScriptSyntax.parameterType(this);
-      bindValue(id, defaults ? fallback(input, id) : input, mode);
+      int reference = head ? -1 : resolveBeforeFetch(id, mode, input, defaults);
+      bindValue(id, defaults ? fallback(input, id) : input, mode, reference);
     } else {
       int start = pos;
       bindingGroup();
@@ -1204,6 +1258,61 @@ public final class ScriptCompiler extends Lexer {
       lineBefore = newline;
     }
     depth--;
+  }
+
+  // A destructuring target is resolved before its value is fetched. Where the result can differ
+  // from a search at the end, this emits the RESOLVE and returns its register, or else -1.
+  private int targetReference(String id, String mode) {
+    boolean once =
+        switch (mode) {
+          case "var" -> builder.withDepth > 0 || deletableVars();
+          case "assign" -> !stable(id) && names.dynamic(builder);
+          default -> false;
+        };
+    return once ? emit(Op.RESOLVE, builder.alloc(), 0, 0, id) : -1;
+  }
+
+  // Likewise when the instruction that fetched the value is already emitted: it moves after.
+  private int resolveBeforeFetch(String id, String mode, int input, boolean defaults) {
+    Instruction fetch = null;
+    var last = builder.instructions.getLast();
+    if (last.dest() == input
+        && (last.op() == Op.STEP
+            || last.op() == Op.REST
+            || last.op() == Op.COPY
+            || last.op() == Op.PROPERTY && defaults)) fetch = builder.instructions.removeLast();
+    int reference = targetReference(id, mode);
+    if (fetch != null) builder.instructions.add(fetch);
+    return reference;
+  }
+
+  private boolean stable(String id) {
+    return DynamicNames.stable(builder, scope, id, deletableVars());
+  }
+
+  // Replaces the GET of id just emitted, for a compound assignment or update that writes back to
+  // the binding it read. Returns the register of the reference, or -1 for the static form.
+  private int resolveOnce(int value, String id) {
+    if (stable(id) || !names.dynamic(builder)) return -1;
+    var get = builder.instructions.removeLast();
+    int reference = emitAt(get.offset(), Op.RESOLVE, builder.alloc(), 0, 0, id);
+    emitAt(get.offset(), Op.GET_RESOLVED, value, reference, Instructions.RESOLVED_VALUE, id);
+    return reference;
+  }
+
+  // A call through a name that a with object can hold passes that object as this. Replaces the
+  // GET of the callee just emitted and returns the register of the this value, or -1.
+  private int withReceiver(int fn) {
+    var get = builder.instructions.getLast();
+    if (get.op() != Op.GET || get.dest() != fn) return -1;
+    String id = (String) get.data();
+    if (!DynamicNames.withObject(builder) || DynamicNames.stable(builder, scope, id, false))
+      return -1;
+    builder.instructions.removeLast();
+    int reference = emitAt(get.offset(), Op.RESOLVE, builder.alloc(), 0, 0, id);
+    emitAt(get.offset(), Op.GET_RESOLVED, fn, reference, Instructions.RESOLVED_VALUE, id);
+    return emitAt(
+        get.offset(), Op.GET_RESOLVED, builder.alloc(), reference, Instructions.RESOLVED_THIS, id);
   }
 
   private void endRest(String end) {
@@ -1271,7 +1380,8 @@ public final class ScriptCompiler extends Lexer {
       if (take(":")) binding(item, mode, true);
       else if (shorthand && key instanceof String id && id.matches(ID)) {
         if (reserved(id)) throw early("Reserved shorthand binding " + id);
-        bindValue(id, fallback(item, id), mode);
+        int reference = resolveBeforeFetch(id, mode, item, true);
+        bindValue(id, fallback(item, id), mode, reference);
       } else throw syntax("Expected binding");
       if (!take(",")) {
         need("}");
@@ -1348,6 +1458,8 @@ public final class ScriptCompiler extends Lexer {
   }
 
   private boolean commonJSBody;
+  // Whether the expression that called primary allows in. See expression.
+  private boolean primaryNoIn;
 
   public record CommonJSCode(Code code, Set<String> declaredNames) {}
 
@@ -1363,6 +1475,8 @@ public final class ScriptCompiler extends Lexer {
       parser.commonJSBody = true;
       var code = parser.function(false, false, 0);
       if (!parser.token.isEmpty()) throw parser.syntax("Invalid CommonJS body");
+      if (parser.names.recompile() instanceof Set<Integer> marked)
+        code = parser.again(source, marked).function(false, false, 0);
       // The first scope carries top-level lexical declarations, including functions.
       // Function-scoped var declarations may also occur inside nested statements.
       var lexical = (Map<?, ?>) code.instructions().getFirst().data();
@@ -1383,6 +1497,8 @@ public final class ScriptCompiler extends Lexer {
     ScriptCompiler parser = new ScriptCompiler(prefix + "{\n" + body + "\n}", false, sloppy);
     Code code = parser.function(generator, async, 0);
     if (!parser.token.isEmpty()) throw parser.syntax("Invalid function body");
+    if (parser.names.recompile() instanceof Set<Integer> marked)
+      code = parser.again(parser.source, marked).function(generator, async, 0);
     String full =
         (async ? "async " : "")
             + (generator ? "function* anonymous" : "function anonymous")
@@ -1402,6 +1518,7 @@ public final class ScriptCompiler extends Lexer {
     if (ts && token.equals("<")) TypeScriptSyntax.group(this);
     var parent = builder;
     builder = new InstructionBuilder();
+    names.nested(parent, builder, start);
     builder.strict = parent.strict || strictRegion > 0;
     builder.generator = generator;
     builder.async = async;
@@ -1410,6 +1527,7 @@ public final class ScriptCompiler extends Lexer {
     builder.formal = true;
     if (!token.equals("(")) throw early("Missing function parameter list");
     var params = parameters();
+    builder.params = Set.copyOf(params);
     builder.formal = false;
     TypeScriptSyntax.annotation(this);
     if (!take("{")) throw early("Missing function body");
@@ -1660,7 +1778,7 @@ public final class ScriptCompiler extends Lexer {
     if (!keys) finishIterator(guard, it);
   }
 
-  private static final Set<String> CONTROL = Set.of("while", "do", "for", "if", "switch");
+  private static final Set<String> CONTROL = Set.of("while", "do", "for", "if", "switch", "with");
 
   private boolean labelAhead() {
     int i = afterSpaces();
@@ -1712,7 +1830,10 @@ public final class ScriptCompiler extends Lexer {
       int obj = sequence();
       need(")");
       emit(Op.ENTER, 0, -1, obj, Map.of());
+      builder.withDepth++;
+      builder.hasWith = true;
       statement(false);
+      builder.withDepth--;
       emit(Op.LEAVE, 0, 0, 0, null);
       return;
     }
@@ -2072,8 +2193,9 @@ public final class ScriptCompiler extends Lexer {
         builder.vars.add(id);
         for (var names : builder.varScopes) names.add(id);
         if (take("=")) {
+          int reference = targetReference(id, "var");
           int rhs = named(id);
-          emit(Op.SET, 0, rhs, 0, id);
+          emit(Op.SET, 0, rhs, reference + 1, id);
         }
       } while (take(","));
     } else if (declarations
@@ -2152,6 +2274,7 @@ public final class ScriptCompiler extends Lexer {
     if (ts && token.equals("<")) TypeScriptSyntax.group(this);
     InstructionBuilder parent = builder;
     builder = new InstructionBuilder();
+    names.nested(parent, builder, arrowStart);
     builder.strict = parent.strict || strictRegion > 0;
     builder.async = async;
     builder.arrow = true;
@@ -2192,9 +2315,11 @@ public final class ScriptCompiler extends Lexer {
   }
 
   private int assignment(String id, int site, boolean inferName) {
-    // A declaration in the current scope already determines the reference.
+    // A declaration in the current scope already determines the reference, except in a with body
+    // or for the vars of eval code, which an eval can delete.
     int resolved =
-        builder.vars.contains(id) || scope != null && scope.containsKey(id)
+        (builder.vars.contains(id) && !deletableVars() || scope != null && scope.containsKey(id))
+                && builder.withDepth == 0
             ? -1
             : emitAt(site, Op.RESOLVE, builder.alloc(), 0, 0, id);
     int rhs = inferName ? named(id) : expression(1);
@@ -2266,10 +2391,12 @@ public final class ScriptCompiler extends Lexer {
         throw early("Invalid private membership operand");
       r = emit(Op.PRIVATE_IN, builder.alloc(), expression(9), 0, id);
     } else {
-      boolean previous = builder.noIn;
+      boolean previous = builder.noIn, outer = primaryNoIn;
+      primaryNoIn = previous;
       builder.noIn = false;
       r = primary(min);
       builder.noIn = previous;
+      primaryNoIn = outer;
     }
     boolean logical = false, coalescing = false;
     if (unary && token.equals("**")) throw early("Unary exponent base requires parentheses");
@@ -2418,6 +2545,7 @@ public final class ScriptCompiler extends Lexer {
 
   private int compound(int old, int receiver, Object key, boolean infer) {
     if (receiver >= 0 && key instanceof Integer) key = normalizeKey().data();
+    int reference = receiver < 0 ? resolveOnce(old, (String) key) : -1;
     int operator = pos;
     String assignment = advance();
     String op = assignment.substring(0, assignment.length() - 1);
@@ -2432,7 +2560,7 @@ public final class ScriptCompiler extends Lexer {
     int rhs = infer && branch != null ? named((String) key) : expression(1);
     if (branch != null) emit(Op.MOVE, result, rhs, 0, null);
     else emitAt(operator, Op.BINARY, result, old, rhs, op);
-    if (receiver < 0) emitAt(operator, Op.SET, 0, result, 0, key);
+    if (receiver < 0) emitAt(operator, Op.SET, 0, result, reference + 1, key);
     else emitAt(operator, Op.PUT, 0, receiver, result, key);
     if (branch != null) patch(jump, mark());
     return result;
@@ -2471,9 +2599,10 @@ public final class ScriptCompiler extends Lexer {
     if (ref.dest() != value || ref.op() != Op.GET && ref.op() != Op.PROPERTY)
       throw early("Invalid update target");
     if (ref.op() == Op.PROPERTY && ref.data() instanceof Integer) ref = normalizeKey();
+    int reference = ref.op() == Op.GET ? resolveOnce(value, (String) ref.data()) : -1;
     int old = builder.alloc(), next = builder.alloc();
     emit(Op.UPDATE, next, value, old, op);
-    if (ref.op() == Op.GET) emit(Op.SET, 0, next, 0, ref.data());
+    if (ref.op() == Op.GET) emit(Op.SET, 0, next, reference + 1, ref.data());
     else emit(Op.PUT, ref.right(), ref.left(), next, ref.data());
     return prefix ? next : old;
   }
@@ -2915,11 +3044,17 @@ public final class ScriptCompiler extends Lexer {
       }) throw early("Missing operand before " + token);
       int site = pos;
       String id = name();
+      // The right side of an assignment belongs to the enclosing expression, which can be a for
+      // initializer that does not allow in.
       if (!construct && min == 1 && take("=")) {
+        builder.noIn = primaryNoIn;
         return assignment(id, site, true);
       }
       r = emitAt(site, Op.GET, builder.alloc(), 0, 0, id);
-      if (!construct && min == 1 && COMPOUND.contains(token)) return compound(r, -1, id, true);
+      if (!construct && min == 1 && COMPOUND.contains(token)) {
+        builder.noIn = primaryNoIn;
+        return compound(r, -1, id, true);
+      }
     }
     return postfix(r, min, receiver, parent, construct);
   }
@@ -2929,6 +3064,7 @@ public final class ScriptCompiler extends Lexer {
     while (true) {
       if (token.equals("`")) {
         if (guards != null) throw early("Optional tagged template");
+        if (receiver < 0) receiver = withReceiver(r);
         r = tagged(r, receiver);
         receiver = -1;
         continue;
@@ -2942,6 +3078,7 @@ public final class ScriptCompiler extends Lexer {
                 return token.equals("(");
               })) TypeScriptSyntax.group(this);
       boolean optional = take("?.");
+      if (optional && token.equals("(") && receiver < 0) receiver = withReceiver(r);
       if (optional) {
         if (construct) throw early("Optional constructor");
         if (guards == null) guards = new ArrayList<>();
@@ -2991,7 +3128,9 @@ public final class ScriptCompiler extends Lexer {
           builder.usesArguments = true;
           // Direct eval can introduce import() even if this script contains none.
           dynamicImport = true;
+          if (builder != scriptBuilder || functionEval) names.directEval(builder, strict());
         }
+        if (!construct && receiver < 0) receiver = withReceiver(r);
         int callSite = lastEnd - 1;
         var args = callArguments();
         r =

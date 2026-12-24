@@ -61,12 +61,22 @@ public final class BaselineCompiler {
     return false;
   }
 
-  // Calls whose result is returned, where the callee can replace the caller's frame.
+  // A call whose result its function returns, where the callee can replace the caller's frame.
+  // Only strict code has tail calls; a sloppy function stays on the stack for fn.caller.
+  static boolean tailPosition(Code code, int pc) {
+    var ops = code.instructions();
+    return !code.async()
+        && !code.generator()
+        && (code.strict() || code.strictPcs() != null && code.strictPcs().get(pc))
+        && returnsCall(ops, pc + 1, ops.get(pc).dest());
+  }
+
   private void tailCalls(Code code) {
     var ops = code.instructions();
     for (int pc = 0; pc < ops.size(); pc++) {
-      var i = ops.get(pc);
-      if (i.op() == Op.CALL && returnsCall(ops, pc + 1, i.dest())) {
+      var op = ops.get(pc).op();
+      // A direct eval call whose callee is not the eval function is an ordinary call.
+      if ((op == Op.CALL || op == Op.EVAL) && tailPosition(code, pc)) {
         if (tailCalls == null) tailCalls = new BitSet();
         tailCalls.set(pc);
       }
@@ -74,7 +84,7 @@ public final class BaselineCompiler {
   }
 
   public BaselineCompiler(Code code) {
-    if (!code.async() && !code.generator()) tailCalls(code);
+    tailCalls(code);
     var ins = code.instructions();
     chunks = new MethodHandle[Math.ceilDiv(ins.size(), TierPolicy.BASELINE_CHUNK)];
     for (int k = 0; k < chunks.length; k++) {

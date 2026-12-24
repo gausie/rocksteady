@@ -71,7 +71,7 @@ public final class DiskCodeCache {
     // same slot. Bump the ABI whenever generated runtime contracts change.
     // Generated classes link to this package, even if a host reuses its cache directory.
     byte[] id =
-        ("rocksteady/4/" + Runtime.version().feature() + "/" + key)
+        ("rocksteady/5/" + Runtime.version().feature() + "/" + key)
             .getBytes(StandardCharsets.UTF_8);
     if (id.length > TierPolicy.DISK_ENTRY_BYTES) return generate.get();
     CRC32C crc = new CRC32C();

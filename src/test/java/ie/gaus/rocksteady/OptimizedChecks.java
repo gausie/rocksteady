@@ -1378,8 +1378,10 @@ final class OptimizedChecks {
 
   // A call without a frame is in every stack a call with one would be in, at the same position.
   private static void framelessStacks() {
+    // Strict, as only strict code has tail calls.
     String source =
         """
+        'use strict';
         function down(n, what) {
           if (n === 0) return what === 'here' ? here() : what === 'throw' ? fail() : new Error('made').stack;
           return down(n - 1, what) + '';
@@ -1827,9 +1829,10 @@ final class OptimizedChecks {
       if (((List<?>) stops.getFirst().getLast()).size() > 4) inside[0] = true;
     }
     eq(true, inside[0]);
-    // Stacks through calls that handed over or deoptimized part way down.
+    // Stacks through calls that handed over or deoptimized part way down, with tail calls.
     String stacks =
         """
+        'use strict';
         function deep(n, k, what) {
           if (n === 0) return what === 'throw' ? fail() : what === 'here' ? here() : new Error('made').stack;
           if (n === k) (() => 1)();

@@ -77,8 +77,14 @@ public final class Instructions {
     PROTO,
     PROPERTY,
     // Copies a function in a block of sloppy code to its var binding (Annex B.3.3).
-    HOIST
+    HOIST,
+    // Reads a name through a reference that RESOLVE made, or through one it makes when left is
+    // negative. Right picks the result: the value, its typeof, or the this value of a call.
+    GET_RESOLVED
   }
+
+  // What GET_RESOLVED gives in its right operand.
+  public static final int RESOLVED_VALUE = 0, RESOLVED_TYPE = 1, RESOLVED_THIS = 2;
 
   public record Handler(int catcher, String name, int cleanup, int end) {}
 

@@ -58,6 +58,9 @@ public class JsObject {
     if (properties.remove(key) instanceof BindingCell cell && this == owner.globalObject)
       owner.globalRemoved(key, cell);
     if (flags != null) flags.remove(key);
+    // A function's name and length have implicit attributes, which a new property must not get.
+    if (attributes(key) != PropertyAttributes.DEFAULT)
+      setAttributes(key, PropertyAttributes.DEFAULT);
   }
 
   public final RuntimeRealm owner;

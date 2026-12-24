@@ -48,6 +48,11 @@ public final class Frame extends Activation {
   boolean constructing;
   Object newTarget;
   public Object receiver = UNDEFINED;
+  // The arguments of a guest call that made this frame, for the legacy fn.arguments. A host call
+  // passes values that are not imported yet, so it leaves this null.
+  Object[] args;
+  // The frame that ran direct eval code, which its own frame does not return to.
+  Activation evalCaller;
 
   public Frame(Code code, Environment env, int dest) {
     this.code = code;

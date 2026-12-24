@@ -2,6 +2,7 @@ package ie.gaus.rocksteady.internal.compiler;
 
 import static ie.gaus.rocksteady.internal.compiler.ScriptCompiler.SPECIALIZE;
 
+import ie.gaus.rocksteady.Engine;
 import ie.gaus.rocksteady.internal.compiler.Instructions.Binding;
 import ie.gaus.rocksteady.internal.compiler.Instructions.Code;
 import ie.gaus.rocksteady.internal.compiler.Instructions.Handler;
@@ -173,6 +174,22 @@ final class LocalLowering {
                     id,
                     ins.offset());
             case TYPE_NAME -> new Instruction(Op.TYPE_NAME, ins.dest(), slot, 1, id, ins.offset());
+            // A register local is the nearest binding, so its reference needs no search.
+            case GET_RESOLVED ->
+                switch (ins.right()) {
+                  case Instructions.RESOLVED_TYPE ->
+                      new Instruction(Op.TYPE_NAME, ins.dest(), slot, 1, id, ins.offset());
+                  case Instructions.RESOLVED_THIS ->
+                      new Instruction(Op.VALUE, ins.dest(), 0, 0, Engine.UNDEFINED, ins.offset());
+                  default ->
+                      new Instruction(
+                          binding == null ? Op.MOVE : Op.READ_LOCAL,
+                          ins.dest(),
+                          slot,
+                          0,
+                          id,
+                          ins.offset());
+                };
             case INIT -> new Instruction(Op.MOVE, slot, ins.left(), 0, id, ins.offset());
             case SET ->
                 new Instruction(

@@ -57,6 +57,7 @@ final class OptimizingCompiler {
           Op.SET,
           Op.INIT,
           Op.RESOLVE,
+          Op.GET_RESOLVED,
           Op.TYPE_NAME,
           Op.PROPERTY,
           Op.PUT,
@@ -107,6 +108,7 @@ final class OptimizingCompiler {
       EnumSet.of(
           Op.GET,
           Op.RESOLVE,
+          Op.GET_RESOLVED,
           Op.TYPE_NAME,
           Op.PROPERTY,
           Op.OBJECT,
@@ -139,6 +141,7 @@ final class OptimizingCompiler {
       EnumSet.of(
           Op.GET,
           Op.RESOLVE,
+          Op.GET_RESOLVED,
           Op.TYPE_NAME,
           Op.PROPERTY,
           Op.OBJECT,
@@ -318,7 +321,7 @@ final class OptimizingCompiler {
   // so a hit cannot capture another script's globals. Strings are length-prefixed.
   private String key() {
     var key =
-        new StringBuilder("optimized/17/" + TierPolicy.CODE_KEY + "/")
+        new StringBuilder("optimized/18/" + TierPolicy.CODE_KEY + "/")
             .append(CACHES)
             .append('/')
             .append(code.async())
@@ -1595,9 +1598,7 @@ final class OptimizingCompiler {
   }
 
   private boolean returnsCall(int pc) {
-    return !code.async()
-        && !code.generator()
-        && BaselineCompiler.returnsCall(ops, pc + 1, ops.get(pc).dest());
+    return BaselineCompiler.tailPosition(code, pc);
   }
 
   // A closure with a frameless entry runs as a JVM call with its arguments passed straight from
