@@ -1017,6 +1017,7 @@ public class Checks {
     eq(true, eval("/^\\p{RGI_Emoji}$/v.test('👩‍🚀');"));
     fails("SyntaxError", () -> eval("/[a&&b--c]/v;"));
     anchoredSearches();
+    deepMatches();
     eq(
         "PT2H0S",
         eval(
@@ -1592,6 +1593,33 @@ public class Checks {
                 "const s = big(); let hit = false; for (let i = 0; i < 2000; i++) hit ||="
                     + " /^ab/.test(s); hit;")));
     eq(true, System.nanoTime() - start < 1_000_000_000L);
+  }
+
+  // A repeated group recurses once per repetition in both matchers. On a small thread stack the
+  // match moves to a thread with a large one instead of failing, whatever the platform default.
+  private static void deepMatches() {
+    var outcome = new Object[1];
+    Thread small =
+        new Thread(
+            null,
+            () -> {
+              var realm = Realm.builder().budget(50_000_000).build();
+              outcome[0] =
+                  realm.run(
+                      Engine.compile(
+                          "const s = 'ab'.repeat(100000) + 'cd';"
+                              + " [/^(?:ab|cd)+$/.test(s), /^(ab|cd)+$/.exec(s)[1],"
+                              + " /^(?:ab|cd)+$/.test(s + 'x')].join()"));
+            },
+            "small-stack",
+            256 * 1024);
+    small.start();
+    try {
+      small.join();
+    } catch (InterruptedException e) {
+      throw new AssertionError(e);
+    }
+    eq("true,cd,false", outcome[0]);
   }
 
   private static void systemTimeZones() {

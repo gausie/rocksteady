@@ -27,6 +27,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '25'
+          cache: gradle
       - name: Fetch pinned Test262
         run: |
           pin="$(cat test262.rev)"

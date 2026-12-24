@@ -242,31 +242,43 @@ public final class RegExp extends JsObject {
 
   private MatchResult find(String text, int start, boolean sticky) {
     if (start > text.length()) return null;
-    try {
-      if (captures == null && checkPairs && owner.regexLegacy.hasPairs(text)) {
-        checkPairs = false;
-        try {
-          captures = new RegExpBacktracker(this, literal.source(), compileFlags, false);
-          if (!groupNames.isEmpty()) groupNames.clear();
-          captures.names(groupNames);
-        } catch (IllegalArgumentException unsupported) {
-          captures = null;
-        }
+    if (captures == null && checkPairs && owner.regexLegacy.hasPairs(text)) {
+      checkPairs = false;
+      try {
+        captures = new RegExpBacktracker(this, literal.source(), compileFlags, false);
+        if (!groupNames.isEmpty()) groupNames.clear();
+        captures.names(groupNames);
+      } catch (IllegalArgumentException unsupported) {
+        captures = null;
       }
-      if (captures != null) return captures.find(text, start, sticky);
-      Matcher m = pattern.matcher(new Input(owner, text));
-      // A pattern that only matches at the input start is tried there alone.
-      if (!sticky && startOnly) return start == 0 && m.lookingAt() ? m : null;
-      if (!sticky) return m.find(start) ? m : null;
-      return m.region(start, text.length())
-              .useTransparentBounds(true)
-              .useAnchoringBounds(false)
-              .lookingAt()
-          ? m
-          : null;
-    } catch (IndexOutOfBoundsException | StackOverflowError e) {
-      throw new GuestException("RangeError", "Regular expression matching limit");
     }
+    try {
+      return match(text, start, sticky);
+    } catch (StackOverflowError e) {
+      // Both matchers recurse once per repetition, so a long input can need more stack than the
+      // thread has, which depends on the platform. Retry once where the stack is large.
+      return DeepStack.call(() -> match(text, start, sticky));
+    } catch (IndexOutOfBoundsException e) {
+      throw matchingLimit();
+    }
+  }
+
+  private MatchResult match(String text, int start, boolean sticky) {
+    if (captures != null) return captures.find(text, start, sticky);
+    Matcher m = pattern.matcher(new Input(owner, text));
+    // A pattern that only matches at the input start is tried there alone.
+    if (!sticky && startOnly) return start == 0 && m.lookingAt() ? m : null;
+    if (!sticky) return m.find(start) ? m : null;
+    return m.region(start, text.length())
+            .useTransparentBounds(true)
+            .useAnchoringBounds(false)
+            .lookingAt()
+        ? m
+        : null;
+  }
+
+  static GuestException matchingLimit() {
+    return new GuestException("RangeError", "Regular expression matching limit");
   }
 
   // Avoid walking a chain of range predicates per character for whole-string
