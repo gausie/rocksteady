@@ -22,6 +22,12 @@ public final class CachePolicy {
   // shapes, so arbitrary keys cannot grow the tree without bound.
   static final int SHAPE_TRANSITIONS = 64;
 
+  // Distinct first keys of the objects of one root. The roots serve every realm of the process,
+  // so their first keys grow with the number of object kinds in all loaded code. Esprima alone
+  // needs more than 64, and with that limit its parser context became a dictionary. A weak
+  // reference for each key costs little memory.
+  static final int ROOT_TRANSITIONS = 4096;
+
   // Shapes a property site keeps. Splay and Richards read one key from 2 to 4 shapes at a site.
   // More entries make each miss slower to find, and a site with more shapes is rare.
   static final int SITE_ENTRIES = 4;

@@ -81,9 +81,10 @@ public final class Shape {
       ref = transitions.get(key);
       next = ref == null ? null : ref.get();
       if (next != null) return next;
-      if (transitions.size() >= CachePolicy.SHAPE_TRANSITIONS) {
+      int limit = count == 0 ? CachePolicy.ROOT_TRANSITIONS : CachePolicy.SHAPE_TRANSITIONS;
+      if (transitions.size() >= limit) {
         transitions.values().removeIf(r -> r.get() == null);
-        if (transitions.size() >= CachePolicy.SHAPE_TRANSITIONS) return null;
+        if (transitions.size() >= limit) return null;
       }
       next = new Shape(table.extend(count, key), count + 1, this);
       transitions.put(key, new WeakReference<>(next));

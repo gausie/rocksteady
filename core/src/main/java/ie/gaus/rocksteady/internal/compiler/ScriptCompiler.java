@@ -3107,6 +3107,10 @@ public final class ScriptCompiler extends Lexer {
           return arg;
         }
       }
+      // The result of void is a constant, which optimized code has without a helper. The
+      // instruction stays at the same position, so the steps do not change.
+      if (op.equals("void"))
+        return emitAt(operator, Op.VALUE, builder.alloc(), 0, 0, Engine.UNDEFINED);
       return emitAt(operator, Op.UNARY, builder.alloc(), arg, 0, op);
     } else if (token.equals("/") || token.equals("/=")) r = regex();
     else if (token.equals("`")) r = template();

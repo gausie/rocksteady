@@ -388,6 +388,58 @@ final class OptimizedChecks {
         });
   }
 
+  // void needs no frame. Its operand still runs once, with its effects and errors.
+  @Test
+  void framelessVoid() {
+    String source =
+        """
+        var calls = 0;
+        function touch() { calls++; return 5; }
+        function pick(x) { if (x === void 0) return 1; return void touch() === undefined ? x : 0; }
+        function run(k) { var t = 0; for (var i = 0; i < k; i++) t += pick(i % 2 ? i : undefined); return t; }
+        """;
+    each(
+        mode -> {
+          var realm = realm(mode);
+          realm.run(Engine.compile(source));
+          Object run = realm.run(Engine.compile("run"));
+          for (int i = 0; i < 100; i++) realm.call(run, 10);
+          long framed = Checks.framed(realm);
+          Object result = realm.call(run, 50);
+          if (mode != ExecutionMode.BASELINE) assertThat(Checks.framed(realm)).isEqualTo(framed);
+          assertThat(result).isEqualTo(650.0);
+          assertThat(realm.run(Engine.compile("calls"))).isEqualTo(525.0);
+          fails("ReferenceError", () -> realm.run(Engine.compile("void missing")));
+          return result;
+        });
+  }
+
+  // Objects whose first keys all differ must not use up the shapes of every later object. A
+  // literal made after hundreds of them keeps its shape, and writes to it need no frame.
+  @Test
+  void shapesAfterManyFirstKeys() {
+    String source =
+        """
+        var many = [];
+        for (var i = 0; i < 300; i++) { var o = {}; o['firstKey' + i] = i; many.push(o); }
+        function make() { return {qShapeA: 0, qShapeB: 1}; }
+        function bump(o, v) { o.qShapeA = v; o.qShapeB = v + 1; return o.qShapeA + o.qShapeB; }
+        function run(k) { var t = 0, o = make(); for (var i = 0; i < k; i++) t += bump(o, i); return t; }
+        """;
+    each(
+        mode -> {
+          var realm = realm(mode);
+          realm.run(Engine.compile(source));
+          Object run = realm.run(Engine.compile("run"));
+          for (int i = 0; i < 100; i++) realm.call(run, 10);
+          long framed = Checks.framed(realm);
+          Object result = realm.call(run, 50);
+          if (mode != ExecutionMode.BASELINE) assertThat(Checks.framed(realm)).isEqualTo(framed);
+          assertThat(result).isEqualTo(2500.0);
+          return result;
+        });
+  }
+
   // Runs a script in each mode and checks it gives the expected value every time.
   private static void script(String expected, String... sources) {
     each(
