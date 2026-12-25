@@ -492,18 +492,30 @@ final class OptimizedChecks {
           assertThat(traces.size()).isEqualTo(3);
           return traces;
         });
-    // Without stack capture, an error records the names of its callers.
-    each(
-        mode -> {
-          var realm = realm(mode);
-          realm.run(
-              Engine.compile(
-                  "function a(x) { return x === 0 ? new Error('e').stack : b(x - 1); }"
-                      + " function b(x) { return a(x) + ''; }"));
-          Object a = realm.run(Engine.compile("a"));
-          for (int i = 0; i < 100; i++) realm.call(a, 4);
-          return realm.call(a, 6);
-        });
+    // Without stack capture, the stack of an error is its heading only.
+    var headings =
+        each(
+            mode -> {
+              var realm = realm(mode);
+              realm.run(
+                  Engine.compile(
+                      "function a(x) { return x === 0 ? new Error('e').stack : b(x - 1); }"
+                          + " function b(x) { return a(x) + ''; }"
+                          + " function c(x) { try { return x === 0 ? null.f : c(x - 1); }"
+                          + " catch (e) { return e.stack; } }"
+                          + " function d() { return new RangeError().stack; }"));
+              Object a = realm.run(Engine.compile("a"));
+              Object c = realm.run(Engine.compile("c"));
+              Object d = realm.run(Engine.compile("d"));
+              for (int i = 0; i < 100; i++) {
+                realm.call(a, 4);
+                realm.call(c, 4);
+              }
+              return List.of(realm.call(a, 6), realm.call(c, 6), realm.call(d));
+            });
+    assertThat(headings.getFirst().get(0)).isEqualTo("Error: e");
+    assertThat(headings.getFirst().get(1).toString()).startsWith("TypeError: ");
+    assertThat(headings.getFirst().get(2)).isEqualTo("RangeError");
   }
 
   @Test
@@ -910,8 +922,8 @@ final class OptimizedChecks {
     script(
         "316200|24,26,NaN,30,32,0,2,4,6,8,10,12,8,16|1179x1516012345648910111213141516"
             + "0123456789101112131415160123456789101112|0,1,2,3,4,4,[object Object],5,5,6,6,7,"
-            + "8,8,9,9,10,10,11,12,13,x,11,12,13,14,15,15,16,16|RangeError: at 190\n"
-            + "    at boom (offset 789)|0,1,2,3,4,5,6,7,8,9|true|false|16",
+            + "8,8,9,9,10,10,11,12,13,x,11,12,13,14,15,15,16,16|RangeError: at 190"
+            + "|0,1,2,3,4,5,6,7,8,9|true|false|16",
         """
         const out = [];
         const nums = [];
@@ -1678,7 +1690,7 @@ final class OptimizedChecks {
     assertThat(((List<?>) traces.get(0)).size()).isEqualTo(7);
     assertThat(((List<?>) traces.get(1)).size()).isEqualTo(7);
     assertThat(((List<?>) traces.get(3)).size()).isEqualTo(32);
-    // Without stack capture an error still names its callers.
+    // Without stack capture the stack of an error is its heading only.
     var named =
         each(
             mode -> {
@@ -1689,7 +1701,107 @@ final class OptimizedChecks {
               frameless(mode, realm);
               return realm.call(top, 4, "stack");
             });
-    assertThat(named.getFirst().toString().split("\n").length).isEqualTo(7);
+    assertThat(named.getFirst()).isEqualTo("Error: made");
+  }
+
+  // Each kind of call path gives the same trace in each mode: a tail call, a function that needs
+  // a frame part way, a callback of a built-in and of a getter, a generator, a typed entry, and
+  // more callers than a trace keeps.
+  @Test
+  void callPathTraces() {
+    String source =
+        """
+        'use strict';
+        function leaf(n, what) {
+          if (what === 'here') return here();
+          if (what === 'throw') return null[n];
+          if (what === 'error') return new Error('made ' + n).stack;
+          return n;
+        }
+        function tail(n, what) { return leaf(n, what); }
+        function guarded(n, what) { try { return leaf(n, what) + ''; } finally { n++; } }
+        function closes(n, what) { var k = n; var f = () => k; k = leaf(n, what); return f() + ''; }
+        function mapped(n, what) { return [n].map(function each(x) { return leaf(x, what); })[0] + ''; }
+        function getter(n, what) { var o = { get g() { return leaf(n, what); } }; return o.g + ''; }
+        function* gen(n, what) { yield leaf(n, what); }
+        function generated(n, what) { return gen(n, what).next().value + ''; }
+        function typed(x, y, what) { return what === 'num' ? x * y : leaf(x + y, what) + ''; }
+        function viaTyped(n, what) { return typed(n, 2, what) + typed(n, 3, 'num'); }
+        function down(k, f, n, what) { return k === 0 ? f(n, what) : down(k - 1, f, n, what) + ''; }
+        var routes = [tail, guarded, closes, mapped, getter, generated, viaTyped];
+        function warm() { for (var r = 0; r < routes.length; r++) down(2, routes[r], r, 'none'); }
+        """;
+    each(
+        mode -> {
+          var traces = new ArrayList<Object>();
+          var realm =
+              Realm.builder()
+                  .stepCounting(level)
+                  .budget(100_000_000)
+                  .execution(mode)
+                  .captureStack()
+                  .build();
+          realm.function(
+              "here",
+              (context, args) -> {
+                traces.add(context.stackTrace());
+                return "seen";
+              });
+          realm.run(Engine.compile(source, "paths.js"));
+          Object warm = realm.run(Engine.compile("warm"));
+          Object down = realm.run(Engine.compile("down"));
+          Object routes = realm.run(Engine.compile("routes"));
+          for (int i = 0; i < 150; i++) realm.call(warm);
+          for (int route = 0; route < 7; route++) {
+            Object f = realm.run(Engine.compile("routes[" + route + "]"));
+            for (int k : new int[] {1, 40}) {
+              traces.add(realm.call(down, k, f, route, "here"));
+              traces.add(realm.call(down, k, f, route, "error"));
+              int depth = k;
+              assertThatThrownBy(() -> realm.call(down, depth, f, 1, "throw"))
+                  .isInstanceOfSatisfying(JsException.class, e -> traces.add(e.frames()));
+            }
+          }
+          assertThat(routes).isNotNull();
+          return traces;
+        });
+  }
+
+  // A script that recurses until the RangeError and catches it there sees the error at the same
+  // depth in each mode, also on a thread with a small stack.
+  @Test
+  void recursionLimitPoint() {
+    String source =
+        """
+        function deepest(n) { try { return deepest(n + 1); } catch (e) { return n; } }
+        function strict(n) { 'use strict'; try { return strict(n + 1) + 0; } catch (e) { return n; } }
+        function warm(n) { return n === 0 ? 0 : 1 + warm(n - 1); }
+        for (var i = 0; i < 200; i++) warm(20);
+        """;
+    each(
+        mode -> {
+          var outcome = new ArrayList<Object>();
+          var worker =
+              new Thread(
+                  null,
+                  () -> {
+                    var realm = realm(mode);
+                    realm.run(Engine.compile(source));
+                    outcome.add(realm.run(Engine.compile("deepest(0)")));
+                    outcome.add(realm.run(Engine.compile("strict(0)")));
+                    outcome.add(realm.run(Engine.compile("deepest(0) + strict(0)")));
+                  },
+                  "limit",
+                  512 * 1024);
+          worker.start();
+          try {
+            worker.join();
+          } catch (InterruptedException e) {
+            throw new AssertionError(e);
+          }
+          assertThat(outcome.size()).isEqualTo(3);
+          return outcome;
+        });
   }
 
   // Steps and the host's interrupt polls are those of the same calls made with frames: a stop

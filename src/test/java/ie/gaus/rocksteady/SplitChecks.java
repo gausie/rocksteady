@@ -170,10 +170,9 @@ final class SplitChecks {
     var lines = result.split("\n");
     assertThat(lines[1]).contains("late ").endsWith("!41");
     assertThat(lines[2].split("\\|")[0].split(",")).hasSize(7);
-    // The stack is the rest of the result, one line for each frame.
+    // The realm does not record stacks, so the stack has only the heading.
+    assertThat(lines).hasSize(4);
     assertThat(lines[3]).startsWith("Error: deep ");
-    assertThat(lines[4]).contains("at throws");
-    assertThat(result).contains("at nest", "at stack");
   }
 
   // The same budget runs out at the same instruction in every mode: the host sees the same

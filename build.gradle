@@ -218,6 +218,7 @@ dependencies {
 // module path stay separate tasks below.
 test {
     useJUnitPlatform()
+    systemProperty 'rocksteady.checkStacks', 'true'
     testLogging {
         events 'failed', 'skipped'
         exceptionFormat = 'full'

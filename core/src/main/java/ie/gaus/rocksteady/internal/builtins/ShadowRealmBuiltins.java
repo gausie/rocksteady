@@ -95,6 +95,7 @@ public final class ShadowRealmBuiltins {
   public static JsObject shadowRealms(RuntimeRealm realm) {
     if (realm.shadowPrototype != null) return realm.shadowPrototype;
     JsObject proto = realm.shadowPrototype = new JsObject(realm, realm.objectPrototype);
+    realm.relinkSelf();
     Builtin ctor =
         new Builtin(
             realm,

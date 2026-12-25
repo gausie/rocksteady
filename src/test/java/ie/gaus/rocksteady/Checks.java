@@ -1057,11 +1057,17 @@ public class Checks {
             "let result;Array.fromAsync([Promise.resolve(1),2],async(x,i)=>x+i).then(a=>result=a.join());"));
     asyncArray.drainJobs();
     assertThat(asyncArray.run(Engine.compile("result;"))).isEqualTo("1,3");
+    // Without stack capture the stack is the heading only.
+    assertThat(eval("function capture(){return new Error('test');}capture().stack;"))
+        .isEqualTo("Error: test");
     assertThat(
-            eval(
-                "function capture(){return new Error('test');}capture().stack.includes('at"
-                    + " capture');"))
-        .isEqualTo(true);
+            Realm.builder()
+                .captureStack()
+                .build()
+                .run(
+                    Engine.compile(
+                        "function capture(){return new Error('test');}capture().stack;", "c.js")))
+        .isEqualTo("Error: test\n    at capture (c.js:1:36)\n    at c.js:1:53");
     assertThat(eval("let e=new TypeError();e.stack='custom';e.stack;")).isEqualTo("custom");
     fails("TypeError", () -> eval("new Error().stack=3;"));
     assertThat(eval("let s=Symbol('a');Object(s)[Symbol.toPrimitive]()===s;")).isEqualTo(true);

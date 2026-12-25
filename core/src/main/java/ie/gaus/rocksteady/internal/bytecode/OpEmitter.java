@@ -61,6 +61,9 @@ abstract sealed class OpEmitter permits FramedEmitter, FramelessEmitter {
     return false;
   }
 
+  // Marks the code of a call in tail position, before and after the call.
+  void tailCallLine(int pc, boolean before) {}
+
   // The result of this method, for a tail call.
   ClassDesc entryResult() {
     return CD_Object;
@@ -498,11 +501,13 @@ abstract sealed class OpEmitter permits FramedEmitter, FramelessEmitter {
     int d = i.dest();
     boolean tail = tailCall(pc);
     boolean number = tail ? entryResult() == CD_double : flow.speculated(pc, st) && storage[d] == D;
+    if (tail) tailCallLine(pc, true);
     out.invokedynamic(
         DynamicCallSiteDesc.of(
             LINK_FRAMELESS,
             tail ? "tail" : i.op() == Op.CONSTRUCT ? "construct" : "call",
             MethodTypeDesc.of(number ? CD_double : CD_Object, types)));
+    if (tail) tailCallLine(pc, false);
     if (number) numberReturned(pc);
   }
 }

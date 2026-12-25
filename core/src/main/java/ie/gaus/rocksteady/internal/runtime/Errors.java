@@ -39,18 +39,9 @@ public final class Errors {
       stack = text.toString();
     }
 
-    void capture(Activation frame) {
-      var text = heading();
-      for (int depth = 0;
-          frame != null && depth < Limits.STACK_FRAMES;
-          frame = frame.caller, depth++) {
-        Object name = frame.callee == null ? "<script>" : frame.callee.properties.get("name");
-        text.append("\n    at ")
-            .append(Values.flat(name) instanceof String id && !id.isEmpty() ? id : "<anonymous>");
-        var span = frame.body().span();
-        if (span != null) text.append(" (offset ").append(span.start()).append(')');
-      }
-      stack = text.toString();
+    // A realm without stack capture keeps no guest stack, so the stack is the heading only.
+    void headingOnly() {
+      stack = heading().toString();
     }
 
     public ErrorValue(RuntimeRealm realm, JsObject proto, String kind) {
@@ -94,6 +85,7 @@ public final class Errors {
       } else if (arg(args, 1) instanceof JsObject opts && opts.has("cause"))
         e.detail("cause", owner.read(opts, "cause"));
       if (owner.trace != null) e.capture(owner.stackTrace());
+      else e.headingOnly();
       return e;
     }
   }

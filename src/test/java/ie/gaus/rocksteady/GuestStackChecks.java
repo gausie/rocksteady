@@ -103,6 +103,14 @@ final class GuestStackChecks {
             .build();
     realm.nativeGlobals(api);
     assertThat(realm.runCommand("const location = 4; location", "one")).isEqualTo(4d);
+    // A trace does not ask the object of a with statement for names.
+    assertThat(
+            realm.runCommand(
+                "var p = Proxy.revocable({}, {}); p.revoke();"
+                    + " try { (function () { with (p.proxy) { (attr); } })(); }"
+                    + " catch (e) { e.name }",
+                "with"))
+        .isEqualTo("TypeError");
     assertThat(realm.runCommand("reenter(function inner(){\n location();\n return 3;\n});", "two"))
         .isEqualTo(3d);
     assertThat(seen)

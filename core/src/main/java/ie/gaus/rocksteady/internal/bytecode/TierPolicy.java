@@ -58,6 +58,12 @@ public final class TierPolicy {
   // baseline chunks. Leave room under the limit.
   static final int MAX_METHOD_BYTES = 7900;
 
+  // The size of each range of line numbers in a frameless entry (see FramelessLines). Each
+  // instruction that the entry runs has at least one byte of code, so an entry under
+  // MAX_METHOD_BYTES has fewer instructions than this. Three ranges and the entry line fit in the
+  // 16 bits of a line number.
+  static final int LINE_RANGE = 8192;
+
   // Bytes of code in each part of a framed entry that is too large for one method. The parts
   // come from an estimate of the code of each instruction, which was up to 900 bytes too small
   // in tests, so leave room under MAX_METHOD_BYTES. If a part is too large, each next attempt is

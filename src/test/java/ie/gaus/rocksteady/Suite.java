@@ -125,12 +125,14 @@ public class Suite {
     var signals = new ArrayList<String>();
     var execution =
         Boolean.getBoolean("rocksteady.eager") ? ExecutionMode.EAGER : ExecutionMode.TIERED;
-    var realm =
+    var builder =
         Realm.builder()
             .stepCounting(Agents.stepCounting())
             .budget(stepBudget(file, meta))
-            .execution(execution)
-            .build();
+            .execution(execution);
+    // A run with stack capture tests the positions that come from the JVM stack.
+    if (Boolean.getBoolean("rocksteady.stacks")) builder.captureStack();
+    var realm = builder.build();
     boolean agentTest =
         meta.get("includes") instanceof List<?> deps && deps.contains("atomicsHelper.js")
             || source.contains("$262.agent");

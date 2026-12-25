@@ -39,6 +39,9 @@ final class FramelessEmitter extends OpEmitter {
   // typedReturn is set.
   private final boolean typed;
   private int act, tempR;
+  // The instruction whose code the entry emits now, and whether the entry has line numbers.
+  private int linePc;
+  private boolean lines;
   // Returns whose block has already paid for leaving the call.
   private final BitSet paidReturns = new BitSet();
 
@@ -317,9 +320,25 @@ final class FramelessEmitter extends OpEmitter {
     String name = (typed ? "typed" : "call") + "$" + key;
     Stub stub = stubs.computeIfAbsent(name, k -> stub(k, onStack, reads, body));
     for (int s : stub.inputs()) out.loadLocal(TypeKind.from(slotTypes[s]), s);
+    line(FramelessLines.STUB + linePc);
     out.invokestatic(OPTIMIZED, stub.name(), stub.type());
     if (entryResult() == CD_double) out.dreturn();
     else out.areturn();
+  }
+
+  private void line(int line) {
+    if (lines) out.lineNumber(line);
+  }
+
+  // The code of instruction pc follows.
+  private void at(int pc) {
+    linePc = pc;
+    line(pc + 1);
+  }
+
+  @Override
+  void tailCallLine(int pc, boolean before) {
+    line(before ? FramelessLines.TAIL + pc : pc + 1);
   }
 
   // A stub takes the locals its body reads, then has the temporaries it writes.
@@ -458,10 +477,29 @@ final class FramelessEmitter extends OpEmitter {
         typed ? TYPED_NAME : FRAMELESS_NAME,
         type,
         ClassFile.ACC_STATIC,
-        b -> {
-          out = b;
-          body();
-        });
+        b ->
+            // A line number takes effect only at the next instruction, so that each line covers
+            // some code and the last one does not start at the end of the method.
+            b.transforming(
+                new CodeTransform() {
+                  private LineNumber pending;
+
+                  @Override
+                  public void accept(CodeBuilder c, CodeElement e) {
+                    if (e instanceof LineNumber line) pending = line;
+                    else {
+                      if (pending != null && e instanceof Instruction) {
+                        c.with(pending);
+                        pending = null;
+                      }
+                      c.with(e);
+                    }
+                  }
+                },
+                inner -> {
+                  out = inner;
+                  body();
+                }));
     for (var stub : stubs.values())
       c.withMethodBody(
           stub.name(),
@@ -475,8 +513,11 @@ final class FramelessEmitter extends OpEmitter {
     var initial = frameless.initial;
     labels = new Label[n + 1];
     Arrays.setAll(labels, k -> out.newLabel());
+    lines = FramelessLines.fits(n);
+    line(FramelessLines.ENTRY);
     out.aload(F_REALM).aload(F_CALLEE).aload(F_CALLER).iload(F_PC);
     ENTER_FRAMELESS.emit(out).astore(act);
+    at(0);
     if (body.collects) {
       for (int k = 0; k < body.arity; k++) {
         out.aload(F_ARGS).loadConstant(k);
@@ -524,6 +565,7 @@ final class FramelessEmitter extends OpEmitter {
     for (int pc = 0; pc < n; pc++) {
       out.labelBinding(labels[pc]);
       if (!flow.reached(pc)) continue;
+      at(pc);
       if (!frameless.frameless.get(pc)) {
         if (frameless.handovers.get(pc)) handOverStub(pc);
         continue;
@@ -636,6 +678,7 @@ final class FramelessEmitter extends OpEmitter {
     }
     out.labelBinding(labels[n]);
     if (frameless.falls) {
+      at(n);
       leaveFrameless();
       out.getstatic(SUPPORT, "UNDEFINED_VALUE", CD_Object);
       framelessReturn();
@@ -643,11 +686,13 @@ final class FramelessEmitter extends OpEmitter {
     declined.forEach(
         (pc, label) -> {
           out.labelBinding(label);
+          at(pc);
           handOverStub(pc);
         });
     tails.forEach(
         (pc, label) -> {
           out.labelBinding(label);
+          at(pc);
           tailMarker(
               pc,
               flow.speculated(pc, flow.state(pc))
@@ -657,6 +702,7 @@ final class FramelessEmitter extends OpEmitter {
     unexpected.forEach(
         (pc, label) -> {
           out.labelBinding(label);
+          at(pc);
           boolean typedCall = passed.get(pc);
           if (typedCall) out.pop2();
           callStub("result" + pc, !typedCall, unexpectedReads(pc), () -> unexpected(pc, typedCall));

@@ -107,7 +107,10 @@ Keep offsets in UTF-16 units of the original source. When the parser skips a TS 
 tokens after it keep their offsets. If the token that causes an operation comes before the
 operands, use `emitAt`. [GuestStack](internal/runtime/GuestStack.java) reads the last instruction
 that executed, and it corrects for the CommonJS wrapper. Only immutable [JsFrame](JsFrame.java)
-locations go out of a snapshot.
+locations go out of a snapshot. A call without a frame records only its callee. Its position
+comes from the line number table of its generated method on the JVM stack (see
+[FramelessLines](internal/bytecode/FramelessLines.java)). The tests set
+`rocksteady.checkStacks`, which compares these positions with the guest stack.
 
 The mapping of these locations to a different source belongs in diagnostic formatting. Keep it out
 of parsing, instruction dispatch and the mutable realm. Refer to

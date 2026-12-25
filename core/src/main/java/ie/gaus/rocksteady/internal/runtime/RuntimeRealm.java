@@ -151,6 +151,12 @@ public final class RuntimeRealm {
     if (exact) charge(1);
   }
 
+  // instructionStep at f.pc, in an activation with or without a frame.
+  private void instructionStepAt(Activation f) {
+    if (exact && (--remaining < 0 || retired || Thread.currentThread().isInterrupted()))
+      refillAt(f);
+  }
+
   // The step of a call of a closure at the coarse level. The callee is not on the guest stack
   // yet, so a stop here shows the call in its caller, as at the exact level.
   public void callStep() {
@@ -180,14 +186,38 @@ public final class RuntimeRealm {
     if (--remaining >= 0) return f;
     f = activation(f, callee, caller);
     f.pc = pc;
-    refill();
+    refillAt(f);
     return f;
   }
 
-  // The return of a frameless call at the coarse level, which takes no step.
-  public void leaveCall(Activation called) {
-    if (trace != null) trace.active = called.caller;
+  // The slow path of a step at f.pc. The JVM stack gives the position of an activation without
+  // a frame, but that is the position of the instruction, and the step comes before it. So a
+  // realm that records stacks keeps the pc of the step while the step can stop.
+  private void refillAt(Activation f) {
+    if (trace == null || f instanceof Frame) {
+      refill();
+      return;
+    }
+    trace.topPc = f.pc;
+    try {
+      refill();
+    } finally {
+      trace.topPc = GuestStack.NONE;
+    }
   }
+
+  // tick, for a step at f.pc.
+  private void exactStepAt(Activation f) {
+    if (--remaining < 0 || retired || Thread.currentThread().isInterrupted()) refillAt(f);
+  }
+
+  // pay, for a step at f.pc.
+  private void payStep(Activation f) {
+    if (--remaining < 0) refillAt(f);
+  }
+
+  // The return of a frameless call at the coarse level, which takes no step.
+  public void leaveCall(Activation called) {}
 
   // Charges the steps of a call that a built-in does not make, if the slice covers them all. At
   // the exact level these are the instructions of the callee and its return.
@@ -236,7 +266,7 @@ public final class RuntimeRealm {
     f = activation(f, callee, caller);
     for (int k = 0; k < count; k++) {
       f.pc = start + k;
-      pay();
+      payStep(f);
     }
     return f;
   }
@@ -250,12 +280,11 @@ public final class RuntimeRealm {
       f = activation(f, callee, caller);
       for (int k = 0; k < count; k++) {
         f.pc = start + k;
-        pay();
+        payStep(f);
       }
       f.pc = callee.code.instructions().size();
-      pay();
+      payStep(f);
     }
-    if (trace != null) trace.active = f.caller;
   }
 
   // A step at pc of a call that may have no Activation yet. False, having done nothing, if it
@@ -268,7 +297,7 @@ public final class RuntimeRealm {
       return true;
     }
     f.pc = pc;
-    pay();
+    payStep(f);
     return true;
   }
 
@@ -521,7 +550,8 @@ public final class RuntimeRealm {
     if (proto == null) return error;
     ErrorValue value = new ErrorValue(this, proto, error.kind().jsName());
     value.detail("message", error.detail());
-    if (trace != null) value.capture(error.frames().isEmpty() ? stackTrace() : error.frames());
+    if (trace != null) value.capture(error.frames().isEmpty() ? caughtTrace() : error.frames());
+    else value.headingOnly();
     return value;
   }
 
@@ -2206,16 +2236,28 @@ public final class RuntimeRealm {
     called.depth = f.depth + 1;
     called.nesting = f.nesting + 1 + called.opt.extraNesting;
     called.program = CompiledBody.baseline(called.code);
-    if (trace != null) trace.active = called;
-    if (called.opt.run(this, called)) optimizedRuns++;
+    if (trace != null) runRecorded(f, called);
+    else if (called.opt.run(this, called)) optimizedRuns++;
     else called.opt = null;
     if (called.child != null || called.pc != called.code.instructions().size()) {
       f.child = called;
       return;
     }
     instructionStep();
-    if (trace != null) trace.active = f;
     if (dest != Frame.DISCARD) f.regs[dest] = called.result;
+  }
+
+  // runDirect in a realm that records stacks. The callee takes the place of the caller in the
+  // entry of the caller. This is a separate method, so that runDirect stays small.
+  private void runRecorded(Frame f, Frame called) {
+    int at = trace.top(f);
+    if (at >= 0) trace.entries[at] = called;
+    try {
+      if (called.opt.run(this, called)) optimizedRuns++;
+      else called.opt = null;
+    } finally {
+      if (at >= 0) trace.entries[at] = f;
+    }
   }
 
   // A one-argument call from optimized code to a built-in of this realm, taking the same branch
@@ -2228,7 +2270,7 @@ public final class RuntimeRealm {
         || shadowPrototype != null
         || arg instanceof Spread) return DECLINED;
     f.pc = pc;
-    instructionStep();
+    instructionStepAt(f);
     f.pc = pc + 1;
     Object value = unaryBuiltin(builtin.body, arg);
     return value != EMPTY ? value : builtin.body.apply(flat(receiver), new Object[] {flat(arg)});
@@ -2242,7 +2284,7 @@ public final class RuntimeRealm {
         || shadowPrototype != null) return DECLINED;
     for (Object arg : args) if (arg instanceof Spread) return DECLINED;
     f.pc = pc;
-    instructionStep();
+    instructionStepAt(f);
     f.pc = pc + 1;
     return builtin.body.apply(
         flat(receiver), args.length == 0 ? NO_ARGUMENTS : Values.flatArguments(args));
@@ -2259,7 +2301,7 @@ public final class RuntimeRealm {
       return DECLINED;
     for (Object arg : args) if (arg instanceof Spread) return DECLINED;
     f.pc = pc;
-    instructionStep();
+    instructionStepAt(f);
     f.pc = pc + 1;
     args = args.length == 0 ? NO_ARGUMENTS : Values.flatArguments(args);
     return builtin.construct != null
@@ -2304,7 +2346,7 @@ public final class RuntimeRealm {
   // hostCall for that callee with the number unboxed.
   public double callUnary(DoubleUnaryOperator operation, Activation f, int pc, double x) {
     f.pc = pc;
-    instructionStep();
+    instructionStepAt(f);
     f.pc = pc + 1;
     return TierSupport.number(NumericUnary.apply(operation, x));
   }
@@ -2324,7 +2366,7 @@ public final class RuntimeRealm {
     if (receiver instanceof Rope rope) receiver = rope.toString();
     if (!(receiver instanceof String s)) return pass(hostCall(f, fn, receiver, (Object) x, pc));
     f.pc = pc;
-    instructionStep();
+    instructionStepAt(f);
     f.pc = pc + 1;
     int i = (int) x;
     return i >= 0 && i < s.length() ? s.charAt(i) : Double.NaN;
@@ -2341,7 +2383,7 @@ public final class RuntimeRealm {
     if (elements == null || !elements.packed() || arg instanceof Spread)
       return pass(hostCall(f, fn, receiver, arg, pc));
     f.pc = pc;
-    instructionStep();
+    instructionStepAt(f);
     f.pc = pc + 1;
     elements.append(arg);
     return elements.count();
@@ -2355,7 +2397,7 @@ public final class RuntimeRealm {
     if (value == null || value instanceof PropertyAccessor || value instanceof BindingCell)
       return hostCall(f, fn, receiver, NO_ARGUMENTS, pc);
     f.pc = pc;
-    instructionStep();
+    instructionStepAt(f);
     f.pc = pc + 1;
     var array = (JsObject) receiver;
     array.remove(Values.integerString(last));
@@ -2456,9 +2498,8 @@ public final class RuntimeRealm {
       int nesting) {
     return fn instanceof Closure c
         && c.code.methods().frameless() == expected
-        && c.owner == realm
+        && c.owner == realm.leanSelf
         && !c.classConstructor
-        && realm.shadowPrototype == null
         && nests(depth, nesting);
   }
 
@@ -2474,10 +2515,70 @@ public final class RuntimeRealm {
       int nesting) {
     return fn instanceof Closure c
         && c.code.methods().exactFrameless() == expected
-        && c.owner == realm
+        && c.owner == realm.leanSelf
         && !c.classConstructor
-        && realm.shadowPrototype == null
         && nests(depth, nesting);
+  }
+
+  // The test for a call that records its callee, in a realm that records stacks.
+  public static boolean recorded(
+      OptimizedCode expected,
+      boolean construct,
+      Object fn,
+      RuntimeRealm realm,
+      Activation caller,
+      int pc,
+      int depth,
+      int nesting) {
+    return fn instanceof Closure c
+        && realm.methods(c.code).frameless() == expected
+        && c.owner == realm.recordedSelf
+        && !c.classConstructor
+        && nests(depth, nesting)
+        && (!construct || !c.method && c.initializers == null && !c.code.arrow());
+  }
+
+  /// Tells if calls without a frame in this realm record their callees.
+  ///
+  /// @return true if the realm records stacks
+  public boolean records() {
+    return recordedSelf == this;
+  }
+
+  // The realm itself while calls without a frame can take their usual form, else null. The
+  // other field is the realm itself while they record their callees. A call site then tests the
+  // owner of the callee and the form with one compare. Neither applies in a shadow realm.
+  public RuntimeRealm leanSelf = this, recordedSelf;
+
+  public void relinkSelf() {
+    boolean plain = shadowPrototype == null;
+    leanSelf = plain && trace == null ? this : null;
+    recordedSelf = plain && trace != null ? this : null;
+  }
+
+  // The start of a call that records its callee. Returns what endRecorded takes.
+  public int enterRecorded(Object fn, int depth) {
+    return trace.push(fn, depth + 1);
+  }
+
+  public void endRecorded(int at) {
+    trace.size = at;
+  }
+
+  // The same for a call in tail position, whose callee takes the place of the caller. The step
+  // comes first, because a stop in the step shows the call in its caller.
+  public int enterTail(Object fn, Activation caller, int pc, int depth) {
+    tailCaller(this, caller, pc);
+    return trace.tail(fn, caller, depth);
+  }
+
+  // tailCaller after enterTail took the step.
+  public static Activation tailCallerTaken(RuntimeRealm realm, Activation caller, int pc) {
+    return caller.caller;
+  }
+
+  public void endTail(int at, Activation caller) {
+    trace.tailEnd(at, caller);
   }
 
   // The same for a callee of `new`, which constructFrame accepts without the steps a class
@@ -2587,25 +2688,23 @@ public final class RuntimeRealm {
     if (pc >= 0) {
       if (exact) {
         caller.pc = pc;
-        tick();
+        exactStepAt(caller);
       } else if (--remaining < 0) callStepAt(caller, pc);
       caller.pc = pc + 1;
     } else if (pc == HOST_PC
         && (exact ? retired || Thread.currentThread().isInterrupted() : --remaining < 0))
       hostEntryStep();
     framelessCalls++;
-    // Without traces nothing can ask where a call is until it needs a frame, calls something
-    // or runs out of steps, so its Activation waits until then.
-    if (trace == null) return null;
-    var called = new Activation(callee, caller);
-    trace.active = called;
-    return called;
+    // Nothing can ask where a call is until it needs a frame, calls something or runs out of
+    // steps, so its Activation waits until then. A realm that records stacks has the callee in
+    // its guest stack.
+    return null;
   }
 
   // The slow path of the coarse step of a frameless call, after the step is counted.
   private void callStepAt(Activation caller, int pc) {
     caller.pc = pc + 1;
-    refill();
+    refillAt(caller);
   }
 
   // The slow path of a host call. A host call takes a step at the coarse level. At the exact
@@ -2619,10 +2718,10 @@ public final class RuntimeRealm {
   public static Activation tailCaller(RuntimeRealm realm, Activation caller, int pc) {
     if (realm.exact) {
       caller.pc = pc;
-      realm.tick();
+      realm.exactStepAt(caller);
     } else {
       caller.pc = pc + 1;
-      if (--realm.remaining < 0) realm.refill();
+      if (--realm.remaining < 0) realm.refillAt(caller);
     }
     return caller.caller;
   }
@@ -2640,8 +2739,7 @@ public final class RuntimeRealm {
       called = new Activation(callee, caller);
     }
     called.pc = end;
-    pay();
-    if (trace != null) trace.active = called.caller;
+    payStep(called);
   }
 
   // A cached name lookup, or DECLINED without a step for cachedGet to do the whole thing.
@@ -2692,7 +2790,7 @@ public final class RuntimeRealm {
   // Instructions that take nothing from a frame but their operands and their position.
   private Instruction step(Activation f, int pc) {
     f.pc = pc;
-    if (exact) pay();
+    if (exact) payStep(f);
     f.pc = pc + 1;
     return f.callee.code.instructions().get(pc);
   }
@@ -2746,7 +2844,10 @@ public final class RuntimeRealm {
     f.nesting = nesting + code.extraNesting;
     f.program = CompiledBody.baseline(body);
     f.pc = pc;
-    if (trace != null) trace.active = f;
+    if (trace != null) {
+      int at = trace.top(c);
+      if (at >= 0) trace.entries[at] = f;
+    }
     return f;
   }
 
@@ -2755,7 +2856,6 @@ public final class RuntimeRealm {
     if (!ran) f.opt = null;
     if (f.child != null || f.pc != f.code.instructions().size()) return suspend(f);
     instructionStep();
-    if (trace != null) trace.active = f.caller;
     return f.result;
   }
 
@@ -2833,10 +2933,9 @@ public final class RuntimeRealm {
     if (e instanceof HostAbort abort) unwindAbort(abort);
     else if (e.kind() == JsException.Kind.CANCELLED) throw e;
     if (trace != null && e instanceof GuestException guest && guest.frames().isEmpty())
-      guest.capture(stackTrace());
+      guest.capture(caughtTrace());
     JsException pending = transfer(f, EMPTY, e);
     if (pending != null) throw pending;
-    if (trace != null) trace.active = f;
   }
 
   public Instruction next(Frame f) {
@@ -4003,9 +4102,7 @@ public final class RuntimeRealm {
       r[d] = callbackBoundary(() -> proxy.invoke(this, receiver, args, construct, proxy));
     else if (fn instanceof Builtin builtin) callBuiltin(f, i, builtin, receiver, args);
     else if (fn instanceof ErrorConstructor ctor) {
-      ErrorValue error = (ErrorValue) ctor.invoke(args);
-      if (trace == null) error.capture(f);
-      r[d] = error;
+      r[d] = ctor.invoke(args);
     } else if (construct) constructFrame(f, fn, args, d);
     else if (fn instanceof Closure c && c.classConstructor)
       throw new GuestException("TypeError", "Class requires new");
@@ -4491,9 +4588,17 @@ public final class RuntimeRealm {
 
   public void enableStack() {
     trace = new GuestStack();
+    GuestStack.used = true;
+    relinkSelf();
   }
 
   public List<JsFrame> stackTrace() {
+    return trace == null ? List.of() : trace.snapshot();
+  }
+
+  // The trace for an error that a trampoline or a try statement caught. The activations that
+  // made the error are no longer on the JVM stack.
+  private List<JsFrame> caughtTrace() {
     return trace == null ? List.of() : trace.snapshot();
   }
 
@@ -4503,11 +4608,14 @@ public final class RuntimeRealm {
 
   public Object execute(Frame first) {
     if (trace == null) return executeFrames(first);
-    if (trace.active != null) trace.callers.push(trace.active);
+    var previous = GuestStack.CURRENT.get();
+    GuestStack.CURRENT.set(trace);
+    int base = trace.size;
     try {
       return executeFrames(first);
     } finally {
-      trace.active = trace.callers.poll();
+      trace.size = base;
+      GuestStack.CURRENT.set(previous);
     }
   }
 
@@ -4526,9 +4634,14 @@ public final class RuntimeRealm {
       } else depth++;
       top = next;
     }
+    // The entry of this trampoline in the guest stack, which holds its top frame.
+    int slot = -1;
     while (true) {
       Frame f = top;
-      if (trace != null) trace.active = f;
+      if (trace != null) {
+        if (slot < 0) slot = trace.push(f, 0);
+        else trace.entries[slot] = f;
+      }
 
       try {
         // The callee has not started, so its caller is the first that can catch this.
@@ -4586,7 +4699,7 @@ public final class RuntimeRealm {
         if (e instanceof HostAbort abort) unwindAbort(abort);
         else if (e.kind() == JsException.Kind.CANCELLED) throw e;
         if (trace != null && e instanceof GuestException guest && guest.frames().isEmpty())
-          guest.capture(stackTrace());
+          guest.capture(caughtTrace());
         JsException pending = e;
         while (top != null) {
           pending = transfer(top, EMPTY, pending);

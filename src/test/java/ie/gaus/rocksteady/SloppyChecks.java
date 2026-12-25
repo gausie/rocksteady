@@ -556,6 +556,33 @@ final class SloppyChecks {
         """);
   }
 
+  // A read of fn.caller or fn.arguments deep in calls that run without frames sees the same
+  // callers and arguments as in baseline, at the first read and after it.
+  @Test
+  void legacyReflectionDepth() {
+    script(
+        "down,2,9,0,23|down,2,9,0,63|down,2,9,0,2003|upper|down,2,9,0,63|true",
+        """
+        function leaf(x, y) {
+          return [leaf.caller.name, leaf.arguments.length, y,
+                  down.arguments[0], down.arguments[1]].join();
+        }
+        function calm(x, y) { return x + y; }
+        function down(n, x, f) {
+          return n === 0 ? f(x, 9) + arguments.length : down(n - 1, x, f) + '';
+        }
+        function top(n, f) { return down(n, n * 2, f || leaf); }
+        function asks() { return asks.caller.name; }
+        function check() { return top(3, calm); }
+        """
+            + HOT,
+        """
+        function again() { return top(3); }
+        function upper() { return asks() + '|' + again(); }
+        [top(1), top(3), top(100), upper(), Object.is(top.caller, null)].join('|')
+        """);
+  }
+
   // Sloppy code with var and this is optimized and runs without frames as often as strict code.
   @Test
   void tiers() {

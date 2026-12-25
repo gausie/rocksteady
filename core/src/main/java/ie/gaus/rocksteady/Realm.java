@@ -217,7 +217,11 @@ public final class Realm {
     }
 
     /// Records JavaScript call stacks. Then [JsException#frames()] and the stack trace methods of
-    /// the native context return source locations. The realm keeps a maximum of 32 frames.
+    /// the native context return source locations, and `Error.stack` has a line for each frame. The
+    /// realm keeps a maximum of 32 frames. Without this setting, `Error.stack` has only the name
+    /// and the message of the error.
+    ///
+    /// Each call records its callee, so calls are slower. Use this setting to find problems.
     ///
     /// @return this builder
     public Builder captureStack() {

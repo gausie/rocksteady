@@ -64,12 +64,14 @@ public final class OptimizedCode {
 
   // The entries that sites with too many callees call, by the number of arguments they pass, and
   // last the one for a site that passes them in an array.
-  private final MethodHandle[] generic = new MethodHandle[TierPolicy.MAX_FRAMELESS_ARITY + 2];
+  // The second half is for a realm that records stacks.
+  private final MethodHandle[] generic = new MethodHandle[2 * (TierPolicy.MAX_FRAMELESS_ARITY + 2)];
 
-  MethodHandle generic(int passed, boolean spread) {
-    int k = spread ? generic.length - 1 : passed;
+  MethodHandle generic(int passed, boolean spread, boolean recorded) {
+    int half = generic.length / 2;
+    int k = (spread ? half - 1 : passed) + (recorded ? half : 0);
     var h = generic[k];
-    if (h == null) generic[k] = h = FramelessSite.generic(this, passed, spread);
+    if (h == null) generic[k] = h = FramelessSite.generic(this, passed, spread, recorded);
     return h;
   }
 
