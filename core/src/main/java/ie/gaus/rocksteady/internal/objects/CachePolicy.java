@@ -26,6 +26,14 @@ public final class CachePolicy {
   // More entries make each miss slower to find, and a site with more shapes is rare.
   static final int SITE_ENTRIES = 4;
 
+  // The largest method, in bytes of bytecode, that C2 copies into a hot call site. This is the
+  // default of the HotSpot flag FreqInlineSize. The method of a site that C2 must copy is at most
+  // this size. The method that does the other cases of a site is larger, so that C2 compiles it
+  // one time and calls it. On the 4-core VM, copies of the full site code in each site gave 2 to 3
+  // times the C2 time and 2 to 4 times the instruction cache misses. If a host changes the flag,
+  // the code stays correct and only the speed changes.
+  static final int INLINE_BYTES = 325;
+
   // Prototypes a site entry checks on the way to the holder, or to the end of the chain. An
   // instance of a class 2 levels below Object reaches Object.prototype in 3 steps.
   static final int PROTOTYPE_HOPS = 4;

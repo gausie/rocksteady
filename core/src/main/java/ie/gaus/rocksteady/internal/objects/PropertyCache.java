@@ -179,26 +179,15 @@ public final class PropertyCache {
     // The value this entry finds, or MISS. Accessors and binding cells need the general path.
     // The walk starts at next, the first object after the receiver.
     Object read(JsObject next, ShapedMap map) {
+      Object value;
       if (chain != null) {
         Object holder = holder(next);
         if (holder == null) return MISS;
         if (holder == END) return Engine.UNDEFINED;
-        map = named((JsObject) holder);
-      }
-      Object value = map.slots[slot];
+        JsObject h = (JsObject) holder;
+        value = h.slots != null ? h.slots[slot] : named(h).slots[slot];
+      } else value = map.slots[slot];
       return value instanceof PropertyAccessor || value instanceof BindingCell ? MISS : value;
-    }
-
-    // True if this write entry applies to the object now. An add can shadow a data property of a
-    // prototype that permits writes. Attributes are not in the shape, so they are read again.
-    boolean writes(JsObject obj, ShapedMap map) {
-      if (next == null) return plain(map.slots[slot]);
-      if (!obj.extensible) return false;
-      Object holder = holder(obj.prototype);
-      if (holder == null) return false;
-      if (holder == END) return true;
-      JsObject h = (JsObject) holder;
-      return writable(h, named(h).slots[slot], key);
     }
 
     void apply(ShapedMap map, Object value) {
@@ -240,6 +229,7 @@ public final class PropertyCache {
   // root of a shape tells the kind of object, so a shape that matches an entry also proves the
   // kind. For an array, the shape proves the named keys, which excludes length and the indices.
   public static Shape shapeOf(JsObject p) {
+    if (p.shape != null) return p.shape;
     Map<Object, Object> own = p.properties;
     if (own instanceof ShapedMap map) return map.shape;
     if (own instanceof ArrayMap elements && p.array && p.getClass() == JsObject.class)
@@ -372,51 +362,66 @@ public final class PropertyCache {
     private Entry entries;
 
     // The assignment write makes without opPUT, on values in JVM locals. False if it did nothing.
-    // This part is small so that C2 inlines it into each site.
+    // C2 copies this method into each site, so it tests only the first entry for a write to an
+    // own slot. The other cases, adds too, are in entry, which is too large for C2 to copy.
     boolean assign(
         RuntimeRealm realm, Activation f, Object receiver, String key, Object value, int pc) {
-      Entry e = cached(receiver, key);
-      if (e == null || realm.exact && !realm.payAt(f, pc))
-        return assignSlow(realm, f, receiver, key, value, pc);
-      realm.cacheHits++;
+      Entry e = entries;
+      if (receiver instanceof JsObject obj
+          && obj.flags == null
+          && e != null
+          && obj.shape == e.shape
+          && e.next == null
+          && e.key == key
+          && !(obj.slots[e.slot] instanceof PropertyAccessor)
+          && !(obj.slots[e.slot] instanceof BindingCell)) realm.cacheHits++;
+      else if ((e = entry(realm, receiver, key)) == null)
+        return assignOther(realm, f, receiver, key, value, pc);
+      if (realm.exact && !realm.payAt(f, pc)) return false;
       e.apply((ShapedMap) ((JsObject) receiver).properties, value);
       return true;
     }
 
-    // The entry for the receiver that applies now, or null.
-    private Entry cached(Object receiver, String key) {
-      if (receiver instanceof JsObject obj
-          && obj.properties instanceof ShapedMap map
-          && obj.flags == null) {
-        Shape shape = map.shape;
-        for (Entry e = entries; e != null; e = e.rest)
-          if (e.shape == shape && e.names(key)) return e.writes(obj, map) ? e : null;
-      }
-      return null;
-    }
-
-    private boolean assignSlow(
+    // An assignment that no entry can make.
+    private static boolean assignOther(
         RuntimeRealm realm, Activation f, Object receiver, String key, Object value, int pc) {
       ShapedMap map = shaped(receiver);
       if (map == null)
         return receiver instanceof RegExp rx && lastIndex(realm, f, rx, key, value, pc);
       JsObject obj = (JsObject) receiver;
-      if (obj.flags != null) return false;
-      Entry e = learn(realm, obj, map, key);
-      if (e != null) {
-        if (realm.exact && !realm.payAt(f, pc)) return false;
-        e.apply(map, value);
-        return true;
-      }
-      if (map.shape.index(key) >= 0) return false;
+      if (obj.flags != null || map.shape.index(key) >= 0) return false;
       return add(realm, f, obj, map, key, value, pc, false);
     }
 
-    // An entry for a write to an own data property, or for an add: each prototype on the way is
-    // shaped, and none has the key or the first that has it has data that permits writes. Null
-    // if the write needs a closer look.
-    private Entry learn(RuntimeRealm realm, JsObject obj, ShapedMap map, String key) {
+    // The entry that applies to the receiver now, from the entries or learned now, or null. A
+    // learned entry is for a write to an own data property, or for an add: each prototype on the
+    // way is shaped, and none has the key or the first that has it has data that permits writes.
+    // A matched entry for an add proves that the prototypes still allow it. Attributes are not in
+    // the shape, so they are read again.
+    private Entry entry(RuntimeRealm realm, Object receiver, String key) {
+      if (!(receiver instanceof JsObject obj)
+          || !(obj.properties instanceof ShapedMap map)
+          || obj.flags != null) return null;
       Shape shape = map.shape;
+      for (Entry e = entries; e != null; e = e.rest)
+        if (e.shape == shape && e.names(key)) {
+          boolean writes;
+          if (e.next == null) writes = plain(map.slots[e.slot]);
+          else if (!obj.extensible) writes = false;
+          else {
+            Object holder = e.holder(obj.prototype);
+            writes =
+                holder == END
+                    || holder != null
+                        && writable((JsObject) holder, named((JsObject) holder).slots[e.slot], key);
+          }
+          if (writes) {
+            realm.cacheHits++;
+            return e;
+          }
+          break;
+        }
+      if (shaped(receiver) == null) return null;
       int slot = shape.index(key);
       if (slot >= 0)
         return plain(map.slots[slot]) ? remember(realm, shape, key, slot, null, null) : null;
@@ -508,13 +513,7 @@ public final class PropertyCache {
       var i = f.code.instructions().get(f.pc);
       if (i.dest() == 0 && i.data() instanceof String key) {
         Object receiver = f.regs[i.left()];
-        Entry e = cached(receiver, key);
-        if (e != null) realm.cacheHits++;
-        else {
-          ShapedMap map = shaped(receiver);
-          if (map != null && ((JsObject) receiver).flags == null)
-            e = learn(realm, (JsObject) receiver, map, key);
-        }
+        Entry e = entry(realm, receiver, key);
         if (e != null) {
           realm.next(f);
           e.apply((ShapedMap) ((JsObject) receiver).properties, f.regs[i.right()]);
@@ -588,24 +587,26 @@ public final class PropertyCache {
       return receiver == null ? "null" : receiver.getClass().getSimpleName();
     }
 
-    // A read the entries answer. This part is small so that C2 inlines it into each site.
+    // A read the entries answer. C2 copies this method into each site, so it tests only the first
+    // entry for an own slot, with the shape and slots that the receiver keeps in its fields. The
+    // other cases are in find, which is too large for C2 to copy. A test of the prototypes here
+    // made Box2D and RayTrace slower on the 4-core VM.
     Object named(RuntimeRealm realm, Activation f, Object receiver, String key, int pc) {
-      Object value = cached(realm, receiver, key);
-      if (value == MISS) return namedSlow(realm, f, receiver, key, pc);
-      if (realm.exact && !realm.payAt(f, pc)) return RuntimeRealm.DECLINED;
-      realm.cacheHits++;
-      return value;
-    }
-
-    // The value an entry gives for the receiver, or MISS.
-    private Object cached(RuntimeRealm realm, Object receiver, String key) {
-      if (receiver instanceof JsObject obj && obj.properties instanceof ShapedMap map) {
-        Shape shape = map.shape;
-        for (Entry e = entries; e != null; e = e.rest)
-          if (e.shape == shape && e.names(key)) return e.read(obj.prototype, map);
-        return MISS;
+      Entry e = entries;
+      Object value = MISS;
+      if (receiver instanceof JsObject obj
+          && e != null
+          && obj.shape == e.shape
+          && e.chain == null
+          && e.key == key) {
+        value = obj.slots[e.slot];
+        if (value instanceof PropertyAccessor || value instanceof BindingCell) value = MISS;
+        else realm.cacheHits++;
       }
-      return cachedOther(realm, receiver, key);
+      if (value == MISS) value = find(realm, receiver, key);
+      return value != RuntimeRealm.DECLINED && (!realm.exact || realm.payAt(f, pc))
+          ? value
+          : RuntimeRealm.DECLINED;
     }
 
     // The value an entry gives for a string or an array receiver, or MISS. A string has no own
@@ -630,18 +631,24 @@ public final class PropertyCache {
       return MISS;
     }
 
-    private Object namedSlow(
-        RuntimeRealm realm, Activation f, Object receiver, String key, int pc) {
-      Object value = resolve(realm, receiver, key);
-      if (value == RuntimeRealm.DECLINED || realm.exact && !realm.payAt(f, pc))
-        return RuntimeRealm.DECLINED;
-      return value;
-    }
-
-    // What opPROPERTY finds, or DECLINED if finding it could run anything. Takes no step. A
-    // receiver gets an entry if a shape proves its own keys and each object on the way to the
-    // holder is shaped.
-    private Object resolve(RuntimeRealm realm, Object receiver, String key) {
+    // What opPROPERTY finds, or DECLINED if finding it could run anything. Takes no step. The
+    // entries answer first. Else a receiver gets an entry if a shape proves its own keys and each
+    // object on the way to the holder is shaped.
+    private Object find(RuntimeRealm realm, Object receiver, String key) {
+      Object hit;
+      if (receiver instanceof JsObject obj && obj.properties instanceof ShapedMap map) {
+        hit = MISS;
+        Shape own = map.shape;
+        for (Entry e = entries; e != null; e = e.rest)
+          if (e.shape == own && e.names(key)) {
+            hit = e.read(obj.prototype, map);
+            break;
+          }
+      } else hit = cachedOther(realm, receiver, key);
+      if (hit != MISS) {
+        realm.cacheHits++;
+        return hit;
+      }
       if (receiver instanceof JsObject obj && obj.array && obj.getClass() == JsObject.class) {
         Object item = obj.properties.get(key);
         if (item != null && plain(item)) return item;
@@ -784,9 +791,7 @@ public final class PropertyCache {
         return;
       }
       if (i.data() instanceof String key && i.right() == 0) {
-        Object value = cached(realm, receiver, key);
-        if (value != MISS) realm.cacheHits++;
-        else value = resolve(realm, receiver, key);
+        Object value = find(realm, receiver, key);
         if (value != RuntimeRealm.DECLINED) {
           realm.next(f);
           f.regs[i.dest()] = value;

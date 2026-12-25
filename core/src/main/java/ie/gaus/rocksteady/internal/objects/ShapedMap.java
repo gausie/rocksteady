@@ -22,6 +22,9 @@ public final class ShapedMap extends AbstractMap<Object, Object> {
   // True for good once an index key was added. A hole in an array reads through a prototype, so
   // the array fast paths need to know that no prototype has an index.
   private boolean indexed;
+  // The object that keeps a copy of shape and slots for the property sites, or null. Each change
+  // of the two fields goes to the copy also.
+  private JsObject owner;
 
   public ShapedMap() {
     this(Shape.ROOT);
@@ -40,6 +43,21 @@ public final class ShapedMap extends AbstractMap<Object, Object> {
   }
 
   private static final Object[] EMPTY = new Object[0];
+
+  // Only the first object gets the copy. A second object that uses the same map has no copy, so
+  // its property sites use the map.
+  void own(JsObject obj) {
+    if (owner != null) return;
+    owner = obj;
+    copy();
+  }
+
+  private void copy() {
+    if (owner != null) {
+      owner.shape = shape;
+      owner.slots = slots;
+    }
+  }
 
   public boolean indexed() {
     return indexed;
@@ -71,6 +89,7 @@ public final class ShapedMap extends AbstractMap<Object, Object> {
   private void unshare() {
     slots = slots.clone();
     shared = false;
+    copy();
   }
 
   private LinkedHashMap<Object, Object> table() {
@@ -82,6 +101,7 @@ public final class ShapedMap extends AbstractMap<Object, Object> {
       table = all;
       shape = null;
       slots = null;
+      copy();
     }
     return table;
   }
@@ -134,6 +154,7 @@ public final class ShapedMap extends AbstractMap<Object, Object> {
     }
     slots[size] = value;
     shape = next;
+    copy();
     return null;
   }
 
@@ -146,6 +167,7 @@ public final class ShapedMap extends AbstractMap<Object, Object> {
     }
     slots[size] = value;
     shape = next;
+    copy();
   }
 
   @Override
@@ -166,6 +188,7 @@ public final class ShapedMap extends AbstractMap<Object, Object> {
     shape = shape.root;
     slots = EMPTY;
     shared = false;
+    copy();
   }
 
   @Override

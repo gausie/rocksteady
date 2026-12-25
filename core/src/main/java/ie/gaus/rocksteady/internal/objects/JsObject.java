@@ -171,10 +171,17 @@ public class JsObject {
     this(owner, prototype, new LinkedHashMap<>());
   }
 
+  // The shape and the slots of properties, if it is a shaped map that this object owns, else
+  // null. The map keeps them current. A property site then reads a slot with 2 loads from the
+  // object, not 4 through the map.
+  Shape shape;
+  Object[] slots;
+
   public JsObject(RuntimeRealm owner, JsObject prototype, Map<Object, Object> properties) {
     this.owner = owner;
     this.prototype = prototype;
     this.properties = properties;
+    if (properties instanceof ShapedMap map) map.own(this);
   }
 
   public List<String> ownNames() {

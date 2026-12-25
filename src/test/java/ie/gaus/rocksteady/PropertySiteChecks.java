@@ -107,6 +107,56 @@ public class PropertySiteChecks {
     fails("TypeError", () -> realm.run(Engine.compile("({}) instanceof {};")));
   }
 
+  // The sites test the first entry with the shape and slots that the object keeps in its
+  // fields. Each change of the properties must change that copy also.
+  @ParameterizedTest
+  @EnumSource(ExecutionMode.class)
+  void sitesSeeEachChangeOfShapeAndSlots(ExecutionMode mode) {
+    var realm = realm(mode);
+    realm.run(
+        Engine.compile(
+            """
+            function A() {}
+            A.prototype.m = function () { return 'a'; };
+            function B(x) { this.x = x; }
+            B.prototype = Object.create(A.prototype);
+            var read = function (o) { return o.x + ':' + o.m(); };
+            var write = function (o, v) { o.x = v; return o.x; };
+            var add = function (o, v) { o.y = v; return o.y; };
+            var literal = function () { return { x: 1 }; };
+            var b = new B(1);
+            """));
+    for (int k = 0; k < 40; k++) {
+      realm.run(Engine.compile("read(new B(2)); write(new B(2), 3); add(new B(2), 4);"));
+    }
+    assertThat(hitsOfLastRun(realm, "read(b);", "1:a")).isGreaterThan(0);
+    assertThat(
+            realm.run(
+                Engine.compile(
+                    """
+                    const results = [];
+                    const l = literal();
+                    results.push(write(l, 5), literal().x);
+                    A.prototype.m = function () { return 'changed'; };
+                    results.push(read(b));
+                    B.prototype.m = function () { return 'nearer'; };
+                    results.push(read(b));
+                    const d = new B(6);
+                    delete d.x;
+                    d.x = 7;
+                    results.push(read(d), write(d, 8));
+                    let set = 0;
+                    Object.defineProperty(A.prototype, 'y', { set(v) { set = v; }, configurable: true });
+                    results.push(add(new B(9), 10), set);
+                    Object.defineProperty(A.prototype, 'y', { value: 'fixed' });
+                    results.push(add(new B(9), 11));
+                    const frozen = Object.preventExtensions(new B(1));
+                    results.push(write(frozen, 12), add(new B(1), 13));
+                    results.join();
+                    """)))
+        .isEqualTo("5,1,1:changed,1:nearer,7:nearer,8,,10,fixed,12,fixed");
+  }
+
   @ParameterizedTest
   @EnumSource(ExecutionMode.class)
   void stringReceiverSites(ExecutionMode mode) {

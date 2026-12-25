@@ -1,0 +1,46 @@
+package ie.gaus.rocksteady.internal.objects;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.io.IOException;
+import java.lang.classfile.Attributes;
+import java.lang.classfile.ClassFile;
+import java.lang.classfile.MethodModel;
+import org.junit.jupiter.api.Test;
+
+/// C2 copies a small method into each hot call site and calls a large one. A property site must
+/// copy only its hit test, so these checks read the sizes from the class files.
+final class SiteSizeChecks {
+  // The bytes of bytecode of a method, or 0 if the class has no method of that name.
+  private static int size(Class<?> owner, String method) throws IOException {
+    String file = owner.getName().substring(owner.getPackageName().length() + 1) + ".class";
+    byte[] bytes;
+    try (var in = owner.getResourceAsStream(file)) {
+      bytes = in.readAllBytes();
+    }
+    for (MethodModel m : ClassFile.of().parse(bytes).methods())
+      if (m.methodName().equalsString(method))
+        return m.findAttribute(Attributes.code()).orElseThrow().codeLength();
+    return 0;
+  }
+
+  private static Class<?> nested(String name) throws ClassNotFoundException {
+    return Class.forName(PropertyCache.class.getName() + "$" + name);
+  }
+
+  @Test
+  void hitTestsAreCopied() throws Exception {
+    assertThat(size(nested("ReadSite"), "named"))
+        .isPositive()
+        .isLessThanOrEqualTo(CachePolicy.INLINE_BYTES);
+    assertThat(size(nested("WriteSite"), "assign"))
+        .isPositive()
+        .isLessThanOrEqualTo(CachePolicy.INLINE_BYTES);
+  }
+
+  @Test
+  void otherCasesAreCalled() throws Exception {
+    assertThat(size(nested("ReadSite"), "find")).isGreaterThan(CachePolicy.INLINE_BYTES);
+    assertThat(size(nested("WriteSite"), "entry")).isGreaterThan(CachePolicy.INLINE_BYTES);
+  }
+}

@@ -39,7 +39,9 @@ Each change must keep these properties:
   next call or loop iteration at `EXACT`.
 - Deep recursion gives a `RangeError` that the script can catch. It must not crash the JVM.
 - Generated classes do not hold realm state, so all realms can share them and the disk cache can
-  keep them.
+  keep them. A site in a shared class can keep cache state that is the same for all realms:
+  shapes, property names and references to `Code`. The site can change this state when it links
+  again. A site must not keep objects or other realm data.
 
 If you change generated code, increase the cache key version in `DiskCodeCache` (`rocksteady/N`)
 and in `OptimizingCompiler` (`optimized/N`).
