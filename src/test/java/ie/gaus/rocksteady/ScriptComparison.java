@@ -48,6 +48,10 @@ import org.openjdk.nashorn.api.scripting.NashornScriptEngineFactory;
  */
 public final class ScriptComparison {
   static final List<String> ENGINES = List.of("Rocksteady", "Rhino", "Nashorn");
+
+  // Engines that run only when -Pengines names them. NeonJS needs a newer ASM than Nashorn, so
+  // its forks put its own JARs first on the class path (see the neonjs configuration).
+  static final List<String> OPTIONAL = List.of("NeonJS");
   static final Path GLUE = Path.of("src/test/compare/scripts");
   static final Path CACHE = Path.of("build/compare-scripts");
 
@@ -227,8 +231,23 @@ public final class ScriptComparison {
         var invocable = (Invocable) nashorn;
         yield (name, args) -> String.valueOf(invocable.invokeFunction(name, args));
       }
+      case "NeonJS" -> NeonLoad.load(sources, input);
       default -> throw new IllegalArgumentException(engine);
     };
+  }
+
+  // Apart from load, so that forks of the other engines never resolve NeonJS classes.
+  static final class NeonLoad {
+    static Loaded load(List<Map.Entry<String, String>> sources, String input) {
+      // The defaults: adaptive tiers and no sandbox limits.
+      var engine = dev.mooner.neonjs.NeonEngine.builder().intl(false).build();
+      var context = engine.newContext();
+      context.setFunction("readInput", args -> input);
+      for (var source : sources) context.eval(source.getValue(), source.getKey());
+      var functions = new HashMap<String, dev.mooner.neonjs.NeonValue>();
+      return (name, args) ->
+          String.valueOf(functions.computeIfAbsent(name, context::get).call(args));
+    }
   }
 
   // ---------------------------------------------------------------- child
@@ -319,7 +338,11 @@ public final class ScriptComparison {
         List.of(
             "-Dsteps=" + MicroBench.stepCounting(),
             "-cp",
-            System.getProperty("java.class.path"),
+            engine.equals("NeonJS")
+                ? System.getProperty("neonjsClasspath")
+                    + java.io.File.pathSeparator
+                    + System.getProperty("java.class.path")
+                : System.getProperty("java.class.path"),
             ScriptComparison.class.getName(),
             engine,
             program.name()));
@@ -375,7 +398,14 @@ public final class ScriptComparison {
     int forks = Integer.getInteger("forks", 3);
     long timeout = Long.getLong("timeout", 300);
     var programs = select(PROGRAMS, Program::name, System.getProperty("programs", ""));
-    var engines = select(ENGINES, e -> e, System.getProperty("engines", ""));
+    String wanted = System.getProperty("engines", "");
+    var engines =
+        wanted.isBlank()
+            ? ENGINES
+            : select(
+                java.util.stream.Stream.concat(ENGINES.stream(), OPTIONAL.stream()).toList(),
+                e -> e,
+                wanted);
 
     var files = new LinkedHashSet<String>();
     for (var p : programs) {

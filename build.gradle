@@ -153,10 +153,15 @@ tasks.jar {
 }
 application { mainClass = 'ie.gaus.rocksteady.cli.Main' }
 repositories { mavenCentral() }
+// NeonJS for compareScripts only. Its forks get these JARs first, since it needs a newer ASM than
+// Nashorn.
+configurations { neonjs }
 dependencies {
     testImplementation files(tasks.jar)
     testImplementation 'org.mozilla:rhino:1.9.3'
     testImplementation 'org.openjdk.nashorn:nashorn-core:15.7'
+    testCompileOnly 'dev.mooner.neonjs:neonjs-core:0.1.5'
+    neonjs 'dev.mooner.neonjs:neonjs-core:0.1.5'
     testCompileOnly project(':rocksteady-bindings')
     testAnnotationProcessor project(':rocksteady-bindings')
 }
@@ -218,6 +223,8 @@ dependencies {
 // module path stay separate tasks below.
 test {
     useJUnitPlatform()
+    // NeonJS is only on the class path of compareScripts forks, so JUnit must not load this class.
+    exclude '**/ScriptComparison$NeonLoad.class'
     systemProperty 'rocksteady.checkStacks', 'true'
     systemProperty 'rocksteady.counters', 'true'
     testLogging {
@@ -317,6 +324,9 @@ tasks.register('compareScripts', JavaExec) {
     systemProperty 'timeout', providers.gradleProperty('timeout').getOrElse('300')
     systemProperty 'steps', providers.gradleProperty('steps').getOrElse('coarse')
     systemProperty 'jvmArgs', providers.gradleProperty('jvmArgs').getOrElse('')
+    def neonjs = configurations.neonjs
+    inputs.files(neonjs)
+    doFirst { systemProperty 'neonjsClasspath', neonjs.asPath }
 }
 
 // Rocksteady-only micro rows for call shapes and built-in shortcuts; see MicroBench.
