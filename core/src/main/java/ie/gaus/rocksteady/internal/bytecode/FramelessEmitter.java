@@ -39,6 +39,9 @@ final class FramelessEmitter extends OpEmitter {
   // typedReturn is set.
   private final boolean typed;
   private int act, tempR;
+  // The local that keeps what THIS gives at the coarse level, or -1. The receiver is the same for
+  // the whole call, so the entry finds the value once.
+  private int thisLocal = -1;
   // The instruction whose code the entry emits now, and whether the entry has line numbers.
   private int linePc;
   private boolean lines;
@@ -452,7 +455,8 @@ final class FramelessEmitter extends OpEmitter {
     tempF = next + 3;
     tempR = next + 4;
     stacked = next + 5;
-    slotTypes = new ClassDesc[stacked + 1];
+    thisLocal = sameThis() ? stacked + 1 : -1;
+    slotTypes = new ClassDesc[stacked + 2];
     var type =
         typed
             ? typedType(arity, frameless.typedDoubles, frameless.typedReturn)
@@ -472,6 +476,7 @@ final class FramelessEmitter extends OpEmitter {
     slotTypes[tempF] = FRAME;
     slotTypes[tempR] = CD_Object.arrayType();
     slotTypes[stacked] = CD_Object;
+    slotTypes[stacked + 1] = CD_Object;
     c.withMethodBody(
         typed ? TYPED_NAME : FRAMELESS_NAME,
         type,
@@ -507,6 +512,28 @@ final class FramelessEmitter extends OpEmitter {
           b -> emitStub(b, stub));
   }
 
+  private boolean thisBoxes;
+
+  // Whether the entry runs THIS at the coarse level, each time with the same rule for a primitive
+  // receiver. Such an entry then finds the value of THIS once. A call to super changes the this of
+  // a derived constructor, so a body with SUPER finds it at each THIS.
+  private boolean sameThis() {
+    if (plan.exact) return false;
+    for (var i : body.ops) if (i.op() == Op.SUPER) return false;
+    Boolean boxes = null;
+    var own = frameless.frameless;
+    for (int pc = own.nextSetBit(0); pc >= 0; pc = own.nextSetBit(pc + 1)) {
+      var i = body.ops.get(pc);
+      if (i.op() != Op.THIS || flow.handling(pc) == Handling.NATIVE) continue;
+      boolean b = i.data() == Boolean.TRUE;
+      if (boxes != null && boxes != b) return false;
+      boxes = b;
+    }
+    if (boxes == null) return false;
+    thisBoxes = boxes;
+    return true;
+  }
+
   private void body() {
     int n = body.n;
     var initial = frameless.initial;
@@ -518,6 +545,10 @@ final class FramelessEmitter extends OpEmitter {
     // frame, calls something or runs out of steps, so the Activation waits until then.
     out.aconst_null().astore(act);
     at(0);
+    if (thisLocal >= 0) {
+      out.aload(F_REALM).aload(F_RECEIVER).loadConstant(thisBoxes ? 1 : 0);
+      FRAMELESS_THIS_COARSE.emit(out).astore(thisLocal);
+    }
     if (body.collects) {
       for (int k = 0; k < body.arity; k++) {
         out.aload(F_ARGS).loadConstant(k);
@@ -630,7 +661,8 @@ final class FramelessEmitter extends OpEmitter {
             out.aload(F_REALM).aload(act).aload(F_RECEIVER);
             out.loadConstant(i.data() == Boolean.TRUE ? 1 : 0).loadConstant(pc);
             FRAMELESS_THIS.emit(out);
-          } else {
+          } else if (thisLocal >= 0) out.aload(thisLocal);
+          else {
             out.aload(F_REALM).aload(F_RECEIVER).loadConstant(i.data() == Boolean.TRUE ? 1 : 0);
             FRAMELESS_THIS_COARSE.emit(out);
           }

@@ -351,7 +351,9 @@ public final class PropertyCache {
     String method =
         name.startsWith("framelessAt")
             ? "computed"
-            : name.startsWith("frameless") ? "named" : "read";
+            : name.startsWith("framelessMethod")
+                ? "method"
+                : name.startsWith("frameless") ? "named" : "read";
     if (HandoverStats.ON && !method.equals("read")) method += "Counted";
     var target = MethodHandles.lookup().findVirtual(ReadSite.class, method, type);
     return new ConstantCallSite(target.bindTo(new ReadSite()));
@@ -560,6 +562,12 @@ public final class PropertyCache {
       return RuntimeRealm.DECLINED;
     }
 
+    Object methodCounted(RuntimeRealm realm, Activation f, Object receiver, String key, int pc) {
+      Object value = method(realm, f, receiver, key, pc);
+      if (value == RuntimeRealm.DECLINED) HandoverStats.count("read declined: " + kind(receiver));
+      return value;
+    }
+
     Object namedCounted(RuntimeRealm realm, Activation f, Object receiver, String key, int pc) {
       Object value = named(realm, f, receiver, key, pc);
       if (value == RuntimeRealm.DECLINED) HandoverStats.count("read declined: " + kind(receiver));
@@ -608,6 +616,33 @@ public final class PropertyCache {
       return value != RuntimeRealm.DECLINED && (!realm.exact || realm.payAt(f, pc))
           ? value
           : RuntimeRealm.DECLINED;
+    }
+
+    // A read whose value is the callee of a call on the same receiver. Such a read mostly finds
+    // a method on the first prototype, so this tests that case first. It is apart from named,
+    // because the larger test there made Box2D and RayTrace slower.
+    Object method(RuntimeRealm realm, Activation f, Object receiver, String key, int pc) {
+      Entry e = entries;
+      if (e != null && e.key == key && e.slot >= 0 && e.chain != null && e.chain.length == 1) {
+        Object value = MISS;
+        if (receiver instanceof JsObject obj) {
+          JsObject next = obj.prototype;
+          if (obj.shape == e.shape) {
+            if (next != null && next.shape == e.chain[0]) value = next.slots[e.slot];
+          } else if (obj.array
+              && obj.getClass() == JsObject.class
+              && obj.properties instanceof ArrayMap elements
+              && elements.namedShape() == e.shape) value = e.read(next, null);
+        } else if (receiver instanceof String && e.shape == Shape.STRINGS) {
+          JsObject next = realm.stringPrototype;
+          if (next.shape == e.chain[0]) value = next.slots[e.slot];
+        }
+        if (value != MISS && !(value instanceof PropertyAccessor || value instanceof BindingCell)) {
+          realm.cacheHits++;
+          return !realm.exact || realm.payAt(f, pc) ? value : RuntimeRealm.DECLINED;
+        }
+      }
+      return named(realm, f, receiver, key, pc);
     }
 
     // The value an entry gives for a string or an array receiver, or MISS. A string has no own

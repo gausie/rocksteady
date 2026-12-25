@@ -285,6 +285,19 @@ final class Body {
     return set;
   }
 
+  // Whether the value of the PROPERTY at pc is the callee of a CALL on the same receiver. Such a
+  // read mostly finds a method on a prototype. The search stops at a write to either register.
+  boolean methodRead(int pc) {
+    var p = ops.get(pc);
+    for (int k = pc + 1; k < n && k <= pc + TierPolicy.METHOD_READ_SCAN; k++) {
+      var i = ops.get(k);
+      if (i.op() == Op.CALL && i.left() == p.dest() && i.right() == p.left()) return true;
+      BitSet w = writes(k);
+      if (w.get(p.dest()) || w.get(p.left())) return false;
+    }
+    return false;
+  }
+
   BitSet writes(int pc) {
     var i = ops.get(pc);
     BitSet set = new BitSet();

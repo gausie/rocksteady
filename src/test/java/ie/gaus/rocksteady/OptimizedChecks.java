@@ -467,6 +467,195 @@ final class OptimizedChecks {
         });
   }
 
+  // A method call reads its callee from the prototype of an object, a string or an array. The
+  // read sees each later change to the prototype, an own property that hides the method, and a
+  // getter, in each mode. The budget runs out at the same call in each mode.
+  @Test
+  void methodReadsOnPrototypes() {
+    String source =
+        """
+        function P(v) { this.v = v; }
+        P.prototype.get = function () { return this.v; };
+        P.prototype.twice = function () { return this.get() * 2; };
+        function run(k, o) {
+          var t = 0, list = [], s = 'abc';
+          for (var i = 0; i < k; i++) {
+            t += o.twice() + s.charCodeAt(i % 3);
+            list.push(i);
+            t += list.pop();
+          }
+          return t;
+        }
+        """;
+    String changes =
+        """
+        var p = new P(1), out = [run(5, p)];
+        P.prototype.get = function () { return this.v + 10; };
+        out.push(run(5, p));
+        p.get = function () { return 100; };
+        out.push(run(5, p));
+        Object.defineProperty(P.prototype, 'twice', { get: function () { return () => 7; } });
+        out.push(run(5, new P(2)));
+        String.prototype.charCodeAt = function () { return 1; };
+        Array.prototype.push = function (x) { this[this.length] = x * 3; };
+        out.push(run(5, new P(2)));
+        Object.setPrototypeOf(p, { twice: function () { return -1; } });
+        out.push(run(5, p));
+        out.join()
+        """;
+    each(
+        mode -> {
+          var realm = realm(mode);
+          realm.run(Engine.compile(source));
+          Object run = realm.run(Engine.compile("run"));
+          Object p = realm.run(Engine.compile("new P(3)"));
+          for (int i = 0; i < 100; i++) realm.call(run, 10, p);
+          long framed = Checks.framed(realm);
+          Object result = realm.call(run, 10, p);
+          if (mode != ExecutionMode.BASELINE) assertThat(Checks.framed(realm)).isEqualTo(framed);
+          assertThat(result).isEqualTo(1084.0);
+          assertThat(realm.run(Engine.compile(changes))).isEqualTo("509,609,1499,534,210,90");
+          return result;
+        });
+    for (int budget = 6000; budget < 6040; budget++) {
+      int limit = budget;
+      each(
+          mode -> {
+            var marks = new ArrayList<Object>();
+            var realm = Realm.builder().stepCounting(level).budget(limit).execution(mode).build();
+            realm.function("mark", (context, args) -> marks.add(args.get(0)));
+            realm.run(Engine.compile(source));
+            fails(
+                "Cancelled",
+                () -> realm.run(Engine.compile("for (let i = 0; ; i++) mark(run(3, new P(i)));")));
+            return marks;
+          });
+    }
+  }
+
+  // The receiver of a call is the same for the whole call, so code without a frame finds the value
+  // of this once. A primitive receiver of sloppy code, a missing receiver and this before super
+  // give the same values in each mode, and the budget runs out at the same step.
+  @Test
+  void thisOncePerCall() {
+    String source =
+        """
+        var g = globalThis;
+        function kind() { return this === g ? 'g' : typeof this; }
+        function P(v) { this.v = v; }
+        P.prototype.sum = function (n) { var t = 0; for (var i = 0; i < n; i++) t += this.v + i; return t; };
+        P.prototype.later = function () { var self = this; return [1, 2].map(x => x * this.v + self.v); };
+        class A { constructor(v) { this.a = v; } }
+        class B extends A { constructor(v) { var before = typeof v; super(v); this.b = this.a + before.length; } }
+        function strictKind() { 'use strict'; return this === undefined ? 'u' : typeof this; }
+        function run(k) {
+          var t = 0, p = new P(2);
+          for (var i = 0; i < k; i++) {
+            t += p.sum(3) + new B(i).b + p.later()[1];
+            t += kind.call(i).length + kind.call(undefined).length + kind.call(p).length;
+            t += strictKind.call(i).length + strictKind.call(undefined).length;
+          }
+          return t;
+        }
+        """;
+    each(
+        mode -> {
+          var realm = realm(mode);
+          realm.run(Engine.compile(source));
+          Object run = realm.run(Engine.compile("run"));
+          for (int i = 0; i < 100; i++) realm.call(run, 10);
+          assertThat(realm.call(run, 10)).isEqualTo(455.0);
+          Object result = realm.call(run, 50);
+          assertThat(result).isEqualTo(3275.0);
+          return result;
+        });
+    for (int budget = 5000; budget < 5040; budget++) {
+      int limit = budget;
+      each(
+          mode -> {
+            var marks = new ArrayList<Object>();
+            var realm = Realm.builder().stepCounting(level).budget(limit).execution(mode).build();
+            realm.function("mark", (context, args) -> marks.add(args.get(0)));
+            realm.run(Engine.compile(source));
+            fails("Cancelled", () -> realm.run(Engine.compile("for (;;) mark(run(2));")));
+            return marks;
+          });
+    }
+  }
+
+  // Code without a frame finds this once per call. A derived constructor, an arrow function, a
+  // primitive or missing receiver of sloppy code, a call that continues in a frame, a generator
+  // and an async function each see the same this as in a frame, before and after warm-up.
+  @Test
+  void thisInEachKindOfCall() {
+    String source =
+        """
+        var g = globalThis, out = [];
+        function O(k) { this.k = k; }
+        O.prototype.own = function () { var a = this, b = this; return a === b && a === this && this.k; };
+        O.prototype.mid = function (o) { var a = this; var v = o.g; return (a === this) + ':' + (this.k + v); };
+        O.prototype.arrow = function () { return [1, 2].map(x => this.k + x).join('/'); };
+        O.prototype.gen = function* () { yield this.k; yield this.k + 1; };
+        O.prototype.later = async function () { await null; out.push('async' + this.k); };
+        function same() { var a = this, b = this; return typeof a + (a === b) + (a === g); }
+        function id() { return this; }
+        class A { constructor(v) { this.a = v; } }
+        class B extends A {
+          constructor(v, early) {
+            var f = () => this.a * 10;
+            if (early) { try { this.x = 1; } catch (e) { out.push(e.name); } }
+            super(v);
+            this.b = f() + this.a;
+          }
+        }
+        var getter = { get g() { return 5; } };
+        function run(k) {
+          var t = '';
+          for (var i = 0; i < k; i++) {
+            var o = new O(i);
+            t = [o.own(), o.mid(getter), o.mid({ g: 1 }), o.arrow(), [...o.gen()].join('/'),
+              same.call(i), same.call(undefined), same.call(null), same.call('s'), id.call(i) !== id.call(i),
+              new B(i, i === k - 1).b].join(',');
+          }
+          return t;
+        }
+        var r = run(3);
+        new O(7).later();
+        """;
+    String warm =
+        "9,true:14,true:10,10/11,9/10,objecttruefalse,objecttruetrue,objecttruetrue,"
+            + "objecttruefalse,true,99";
+    each(
+        mode -> {
+          var realm = realm(mode);
+          realm.run(Engine.compile(source));
+          Object first = realm.run(Engine.compile("r + '|' + run(10)"));
+          assertThat(first)
+              .isEqualTo(
+                  "2,true:7,true:3,3/4,2/3,objecttruefalse,objecttruetrue,objecttruetrue,"
+                      + "objecttruefalse,true,22|"
+                      + warm);
+          realm.drainJobs();
+          for (int i = 0; i < 100; i++) realm.run(Engine.compile("run(3)"));
+          assertThat(
+                  realm.run(Engine.compile("run(10) + '|' + out.length + out.indexOf('async7')")))
+              .isEqualTo(warm + "|1042");
+          return first;
+        });
+    for (int budget = 9000; budget < 9040; budget++) {
+      int limit = budget;
+      each(
+          mode -> {
+            var marks = new ArrayList<Object>();
+            var realm = Realm.builder().stepCounting(level).budget(limit).execution(mode).build();
+            realm.function("mark", (context, args) -> marks.add(args.get(0)));
+            realm.run(Engine.compile(source));
+            fails("Cancelled", () -> realm.run(Engine.compile("for (;;) mark(run(2));")));
+            return marks;
+          });
+    }
+  }
+
   // Runs a script in each mode and checks it gives the expected value every time.
   private static void script(String expected, String... sources) {
     each(

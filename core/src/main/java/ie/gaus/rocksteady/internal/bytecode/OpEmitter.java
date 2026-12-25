@@ -207,7 +207,10 @@ abstract sealed class OpEmitter permits FramedEmitter, FramelessEmitter {
         .invokedynamic(
             DynamicCallSiteDesc.of(
                 LINK,
-                (key == CD_String ? "frameless" : key == CD_double ? "index" : "framelessAt") + pc,
+                (key == CD_String
+                        ? body.methodRead(pc) ? "framelessMethod" : "frameless"
+                        : key == CD_double ? "index" : "framelessAt")
+                    + pc,
                 MethodTypeDesc.of(CD_Object, REALM, ACTIVATION, CD_Object, key, CD_int)));
   }
 

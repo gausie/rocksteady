@@ -54,6 +54,10 @@ public final class TierPolicy {
   // entry, and with it the Gameboy bodies up to this cost run faster than in baseline.
   static final long MAX_ANALYSIS_COST = 1_000_000;
 
+  // Instructions after a property read that the compiler searches for the call that takes the
+  // value as its callee. The arguments come between, and most calls have few of them.
+  static final int METHOD_READ_SCAN = 32;
+
   // HotSpot will not JIT a method over 8000 bytes, and such code runs slower interpreted than
   // baseline chunks. Leave room under the limit.
   static final int MAX_METHOD_BYTES = 7900;
