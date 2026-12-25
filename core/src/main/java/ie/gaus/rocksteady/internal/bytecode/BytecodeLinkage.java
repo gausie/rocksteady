@@ -81,6 +81,7 @@ final class BytecodeLinkage {
         realm("payBlock", ACTIVATION, ACTIVATION, CLOSURE, ACTIVATION, CD_int, CD_int);
     static final Target PAY_RETURN =
         realm("payReturn", CD_void, ACTIVATION, CLOSURE, ACTIVATION, CD_int, CD_int);
+    static final Target PAY_AT = realm("payAt", CD_boolean, ACTIVATION, CD_int);
     static final Target POLL_STOP = realm("pollStop", CD_void);
     static final Target LOOP_STEP = realm("loopStep", CD_void, ACTIVATION, CD_int);
     static final Target FRAMELESS_LOOP_STEP =
@@ -101,6 +102,19 @@ final class BytecodeLinkage {
         realm("activation", ACTIVATION, ACTIVATION, CLOSURE, ACTIVATION);
     static final Target FRAMELESS_GET =
         realm("framelessGet", CD_Object, ACTIVATION, CLOSURE, CD_int, CD_int, CD_int);
+    static final Target FRAMELESS_RESOLVE =
+        realm("framelessResolve", CD_Object, ACTIVATION, CLOSURE, CD_int, CD_int, CD_int);
+    static final Target FRAMELESS_SET =
+        realm(
+            "framelessSet",
+            CD_boolean,
+            ACTIVATION,
+            CLOSURE,
+            CD_Object,
+            CD_Object,
+            CD_int,
+            CD_int,
+            CD_int);
     static final Target FRAMELESS_THIS =
         realm("framelessThis", CD_Object, ACTIVATION, CD_Object, CD_boolean, CD_int);
     static final Target FRAMELESS_LITERAL =

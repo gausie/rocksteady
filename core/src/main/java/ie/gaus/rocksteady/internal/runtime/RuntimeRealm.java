@@ -2751,7 +2751,7 @@ public final class RuntimeRealm {
                 && cached.env == c.outer
                 && cached.epoch == bindingEpoch
             ? cached
-            : framelessHit(c, site, sites, (String) c.code.instructions().get(pc).data());
+            : framelessHit(c, site, sites, (String) c.code.instructions().get(pc).data(), false);
     if (hit == null) return DECLINED;
     Object value = hit.cell.value;
     if (value == EMPTY || value instanceof LazyBinding) return DECLINED;
@@ -2760,22 +2760,62 @@ public final class RuntimeRealm {
   }
 
   // What cachedGet would cache for a call without a frame, which reads its closure's scope. A
-  // fresh closure then needs no frame to fill its cache.
-  private NameHit framelessHit(Closure c, int site, int sites, String name) {
+  // fresh closure then needs no frame to fill its cache. A site that writes caches only a cell
+  // that opSET can change with no other effect: not a constant and not an import.
+  private NameHit framelessHit(Closure c, int site, int sites, String name, boolean writes) {
     for (Environment e = c.outer; e != null; e = e.parent) {
       if (e.with != null) return null;
       BindingCell cell = e.cells.get(name);
       if (cell == null) continue;
       if (cell.getClass() != BindingCell.class) return null;
+      if (writes && (cell.constant || !e.imports.isEmpty() && e.imports.contains(name)))
+        return null;
       if (c.names == null) c.names = new Object[sites];
       NameHit hit = c.names[site] instanceof NameHit old ? old : new NameHit();
       hit.env = c.outer;
       hit.cell = cell;
       hit.epoch = bindingEpoch;
+      // The reference that resolve gives for this binding.
+      hit.holder = e.cells == globals.cells ? globals : e;
       c.names[site] = hit;
       return hit;
     }
     return null;
+  }
+
+  // The cached binding of a name site of a call without a frame, or null.
+  private NameHit framelessHit(Closure c, int site, int sites, int pc, boolean writes) {
+    Object[] cache = c.names;
+    if (cache != null
+        && cache[site] instanceof NameHit cached
+        && cached.env == c.outer
+        && cached.epoch == bindingEpoch) return cached;
+    return framelessHit(c, site, sites, (String) c.code.instructions().get(pc).data(), writes);
+  }
+
+  // RESOLVE of a name that an environment holds, as opRESOLVE finds it. A with object, the
+  // global object and a missing name can change without a new epoch, so these give DECLINED
+  // without a step.
+  public Object framelessResolve(Activation f, Closure c, int site, int sites, int pc) {
+    NameHit hit = framelessHit(c, site, sites, pc, false);
+    if (hit == null) return DECLINED;
+    hit.misses = 0;
+    return !exact || payAt(f, pc) ? hit.holder : DECLINED;
+  }
+
+  // SET of a cached binding, with the reference that RESOLVE gave or null if the SET resolves
+  // the name itself. It is the same cell that opSET finds. A binding in its temporal dead zone,
+  // or a reference to a different binding, gives false before any effect, and opSET does the
+  // step with a frame.
+  public boolean framelessSet(
+      Activation f, Closure c, Object ref, Object value, int site, int sites, int pc) {
+    NameHit hit = framelessHit(c, site, sites, pc, true);
+    if (hit == null || ref != null && ref != hit.holder) return false;
+    BindingCell cell = hit.cell;
+    if (cell.value == EMPTY || exact && !payAt(f, pc)) return false;
+    hit.misses = 0;
+    cell.value = value;
+    return true;
   }
 
   // The receiver as opTHIS gives it, unless that would box a primitive: the box must be the
@@ -3433,6 +3473,8 @@ public final class RuntimeRealm {
   private static final class NameHit {
     Environment env;
     BindingCell cell;
+    // The environment that holds the cell, as resolve gives it. Only sites without a frame set it.
+    Environment holder;
     long epoch;
     int misses;
   }

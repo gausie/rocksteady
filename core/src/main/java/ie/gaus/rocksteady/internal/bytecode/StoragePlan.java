@@ -27,7 +27,7 @@ final class StoragePlan {
   // the jumps back to loopHeads.
   final boolean exact;
   final BitSet loopHeads;
-  // The cache slot of each name read.
+  // The cache slot of each name read, write and reference.
   final int[] nameSites;
   final int names;
 
@@ -127,7 +127,8 @@ final class StoragePlan {
     nameSites = new int[n];
     int count = 0;
     for (int pc = 0; pc < n; pc++) {
-      if (body.ops.get(pc).op() == Op.GET) nameSites[pc] = count++;
+      var op = body.ops.get(pc).op();
+      if (op == Op.GET || op == Op.SET || op == Op.RESOLVE) nameSites[pc] = count++;
     }
     names = count;
   }

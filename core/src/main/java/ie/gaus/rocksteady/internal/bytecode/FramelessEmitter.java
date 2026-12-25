@@ -635,6 +635,40 @@ final class FramelessEmitter extends OpEmitter {
           out.loadConstant(plan.nameSites[pc]).loadConstant(plan.names).loadConstant(pc);
           FRAMELESS_GET.emit(out);
         }
+        case UPDATE -> {
+          Label other = declined.computeIfAbsent(pc, k -> out.newLabel());
+          loadObject(i.left(), st[i.left()]);
+          out.instanceOf(CD_Double).ifeq(other);
+          if (plan.exact) {
+            out.aload(F_REALM).aload(act).loadConstant(pc);
+            PAY_AT.emit(out).ifeq(other);
+          }
+          loadObject(i.left(), st[i.left()]);
+          out.checkcast(CD_Double)
+              .invokevirtual(CD_Double, "doubleValue", MethodTypeDesc.of(CD_double));
+          out.dup2().dstore(tempD);
+          storeDouble(i.right());
+          out.dload(tempD).dconst_1();
+          if ("++".equals(i.data())) out.dadd();
+          else out.dsub();
+          storeDouble(d);
+          continue;
+        }
+        case RESOLVE -> {
+          out.aload(F_REALM).aload(act).aload(F_CALLEE);
+          out.loadConstant(plan.nameSites[pc]).loadConstant(plan.names).loadConstant(pc);
+          FRAMELESS_RESOLVE.emit(out);
+        }
+        case SET -> {
+          out.aload(F_REALM).aload(act).aload(F_CALLEE);
+          if (i.right() != 0) loadObject(i.right() - 1, st[i.right() - 1]);
+          else out.aconst_null();
+          loadObject(i.left(), st[i.left()]);
+          out.loadConstant(plan.nameSites[pc]).loadConstant(plan.names).loadConstant(pc);
+          FRAMELESS_SET.emit(out);
+          out.ifeq(declined.computeIfAbsent(pc, k -> out.newLabel()));
+          continue;
+        }
         case PROPERTY -> {
           out.aload(F_REALM).aload(act);
           readSite(pc);

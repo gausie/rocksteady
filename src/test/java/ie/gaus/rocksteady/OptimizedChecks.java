@@ -155,6 +155,127 @@ final class OptimizedChecks {
     }
   }
 
+  // An assignment to a captured or global variable needs no frame. A write that a cached cell
+  // cannot do the same way hands over before any effect: the temporal dead zone, a constant, a
+  // name that resolves to nothing, a with object and a binding that eval adds. Values, errors,
+  // stacks and steps stay the same.
+  @Test
+  void framelessNameWrites() {
+    String source =
+        """
+        var count = 0, last;
+        let shared = 0;
+        const fixed = 1;
+        function make() {
+          var hidden = 0;
+          return function (x) { ++hidden; return hidden + x; };
+        }
+        var inner = make();
+        function step(x) {
+          ++count;
+          last = null;
+          shared = x;
+          return inner(x) + count;
+        }
+        function run(k) { var t = 0; for (var i = 0; i < k; i++) t = step(i); return t + shared; }
+        function toConstant() { fixed = 2; }
+        function strictMissing() { 'use strict'; missing = 3; }
+        function sloppyMissing(v) { created = v; }
+        function viaWith(o) { with (o) { return function (v) { w = v; return w; }; } }
+        function viaEval(code) {
+          var f = function (v) { e = v; return e; };
+          for (var i = 0; i < 200; i++) f(i);
+          eval(code);
+          return [f(6), e, globalThis.e].join();
+        }
+        function setGlobal(v) { g = v; }
+        function bump(o) { o.n++; return --o.m; }
+        """;
+    var answers =
+        each(
+            mode -> {
+              var realm = realm(mode);
+              realm.run(Engine.compile(source, "writes.js"));
+              Object run = realm.run(Engine.compile("run"));
+              for (int i = 0; i < 100; i++) realm.call(run, 10);
+              long framed = Checks.framed(realm);
+              Object result = realm.call(run, 50);
+              if (mode != ExecutionMode.BASELINE)
+                assertThat(Checks.framed(realm)).isEqualTo(framed);
+              var out = new ArrayList<Object>();
+              out.add(result);
+              out.add(realm.run(Engine.compile("count + ',' + last + ',' + shared")));
+              // Each warm function meets the case that it cannot do without a frame.
+              Object other =
+                  realm.run(
+                      Engine.compile(
+                          """
+                      var out = [];
+                      for (var i = 0; i < 200; i++) {
+                        sloppyMissing(i);
+                        delete globalThis.created;
+                        try { toConstant(); } catch (e) { out.length < 1 && out.push(e.name); }
+                        try { strictMissing(); } catch (e) { out.length < 2 && out.push(e.name); }
+                      }
+                      sloppyMissing(5);
+                      out.push(created);
+                      var o = {w: 1}, withWrite = viaWith(o);
+                      for (var i = 0; i < 200; i++) withWrite(i);
+                      out.push(o.w, typeof globalThis.w);
+                      delete o.w;
+                      out.push(withWrite(7), globalThis.w);
+                      out.push(viaEval(''), viaEval('var e = 0'));
+                      globalThis.g = 0;
+                      for (var i = 0; i < 200; i++) setGlobal(i);
+                      var seen = [];
+                      Object.defineProperty(globalThis, 'g', {set(v) { seen.push(v); }});
+                      setGlobal(8);
+                      out.push(seen.join());
+                      Object.defineProperty(globalThis, 'g', {value: 1, writable: false});
+                      setGlobal(9);
+                      out.push(g);
+                      for (var i = 0; i < 200; i++) bump({n: i, m: i});
+                      var calls = 0, o = {n: 1n, m: {valueOf() { calls++; return '5'; }}};
+                      out.push(bump(o), o.n, calls, bump({n: '7', m: 2n}));
+                      out.join('|');
+                      """));
+              out.add(other);
+              // A write in the temporal dead zone throws from a warm function, with the same stack.
+              realm = Realm.builder().stepCounting(level).execution(mode).captureStack().build();
+              Object stack =
+                  realm.run(
+                      Engine.compile(
+                          """
+                      function touch(v) { if (v > 0) later = v; return v; }
+                      for (var i = 0; i < 200; i++) touch(0);
+                      var trace;
+                      try { touch(1); } catch (e) { trace = e.stack; }
+                      let later = 0;
+                      trace;
+                      """,
+                          "tdz.js"));
+              out.add(stack);
+              return out;
+            });
+    assertThat(answers.getFirst().get(2))
+        .isEqualTo("TypeError|ReferenceError|5|199|undefined|7|7|6,6,6|6,6,199|8|1|4|2|1|1");
+    assertThat(answers.getFirst().get(3).toString()).startsWith("ReferenceError: Uninitialized");
+    for (int budget = 3000; budget < 3040; budget++) {
+      int limit = budget;
+      each(
+          mode -> {
+            var marks = new ArrayList<Object>();
+            var realm = Realm.builder().stepCounting(level).budget(limit).execution(mode).build();
+            realm.function("mark", (context, args) -> marks.add(args.get(0)));
+            realm.run(Engine.compile(source));
+            fails(
+                "Cancelled",
+                () -> realm.run(Engine.compile("for (let i = 0; ; i++) mark(step(i))")));
+            return marks;
+          });
+    }
+  }
+
   // Runs a script in each mode and checks it gives the expected value every time.
   private static void script(String expected, String... sources) {
     each(
