@@ -851,6 +851,82 @@ final class OptimizedChecks {
         });
   }
 
+  // A comparison for equality with a string, or a + with a string literal, does not make the
+  // optimizer guard for a number. Such a guard fails and costs a build.
+  @Test
+  void stringOperands() {
+    each(
+        mode -> {
+          var realm = realm(mode);
+          Object count =
+              realm.run(
+                  Engine.compile(
+                      """
+                  (function(list, kind) {
+                    let n = 0;
+                    for (let i = 0; i < list.length; i++) if (list[i].kind === kind) n++;
+                    return n;
+                  })
+                  """));
+          Object list =
+              realm.run(
+                  Engine.compile(
+                      "Array.from({length: 20}, (_, i) => ({kind: i % 3 ? 'a' : 'b', n: i % 3}))"));
+          for (int i = 0; i < 100; i++) assertThat(realm.call(count, list, "b")).isEqualTo(7d);
+          assertThat(realm.diagnostics().get("deoptimizations")).isZero();
+          // A comparison with a number constant still speculates, and its guard holds.
+          Object zeros =
+              realm.run(
+                  Engine.compile(
+                      """
+                  (function(list) {
+                    let n = 0;
+                    for (let i = 0; i < list.length; i++) if (list[i].n == 0) n++;
+                    return n;
+                  })
+                  """));
+          for (int i = 0; i < 100; i++) assertThat(realm.call(zeros, list)).isEqualTo(7d);
+          Object tag =
+              realm.run(Engine.compile("(function(o) { return '<em>' + o.kind + '</em>'; })"));
+          Object item = realm.run(Engine.compile("({kind: 'a'})"));
+          for (int i = 0; i < 100; i++) assertThat(realm.call(tag, item)).isEqualTo("<em>a</em>");
+          assertThat(realm.diagnostics().get("deoptimizations")).isZero();
+          return realm.call(count, list, "a");
+        });
+  }
+
+  // An activation of earlier code can fail a guard that the current code does not have. The body
+  // keeps its current code, so the failure does not cost a build.
+  @Test
+  void staleGuardFailure() {
+    each(
+        mode -> {
+          var realm = realm(mode);
+          Object f =
+              realm.run(
+                  Engine.compile(
+                      """
+                  function f(o, d) {
+                    if (d > 0) f(o, d - 1);
+                    var r = o.x * 2;
+                    if (d >= 0) f(o, -1);
+                    return r;
+                  }
+                  f
+                  """));
+          Object numbers = realm.run(Engine.compile("({x: 1})"));
+          for (int i = 0; i < 100; i++) assertThat(realm.call(f, numbers, 4)).isEqualTo(2d);
+          Object text = realm.run(Engine.compile("({x: 'a'})"));
+          long before = realm.diagnostics().get("optimizerBuilds");
+          // Each activation fails the guard on o.x. Only the first failure needs a new build.
+          Object result = realm.call(f, text, 4);
+          assertThat(realm.diagnostics().get("optimizerBuilds") - before)
+              .isEqualTo(mode == ExecutionMode.BASELINE ? 0L : 1L);
+          for (int i = 0; i < 10; i++) assertThat(realm.call(f, numbers, 4)).isEqualTo(2d);
+          return result;
+        });
+  }
+
   // Exhaustion stops at the same instruction in every mode, whatever the budget.
   @Test
   void budgetParity() {

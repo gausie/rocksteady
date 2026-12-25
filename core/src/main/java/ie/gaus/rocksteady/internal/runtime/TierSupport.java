@@ -124,7 +124,8 @@ public final class TierSupport {
   }
 
   public static void deoptimize(RuntimeRealm realm, Frame f, int pc, int site) {
-    realm.deoptimizations++;
+    // A resume that finds a register of the wrong type is not a failed guard.
+    if (site != Integer.MIN_VALUE) realm.deoptimizations++;
     realm.methods(f.code).deoptimized(site);
     f.opt = null;
     f.pc = pc;

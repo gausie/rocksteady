@@ -69,21 +69,61 @@ final class OptimizingCompiler {
   // Registers that flow into arithmetic or comparisons. Only their sources are worth a guard.
   static BitSet numericUses(Code code) {
     var ops = code.instructions();
+    BitSet targets = new BitSet();
+    for (var i : ops) if (JUMPS.contains(i.op())) targets.set(target(i));
     BitSet wanted = new BitSet();
-    for (var i : ops) {
+    // NUMBER or STRING for a register whose last write in this block surely made one. A write in an
+    // earlier block can come from more than one path. Each block has its own value of block, so a
+    // new block forgets all kinds at once.
+    int[] known = new int[code.registers()];
+    int block = 0;
+    for (int pc = 0; pc < ops.size(); pc++) {
+      if (targets.get(pc)) block += 4;
+      var i = ops.get(pc);
+      Object op = i.data();
       switch (i.op()) {
         case ADD, LESS, BINARY -> {
-          if (ARITHMETIC.contains(i.data()) || COMPARISON.contains(i.data())) {
+          // Equality also compares strings, objects and null, and a number guard on such a value
+          // fails. Thus only a number on one side makes the other side worth a guard. A string on
+          // one side of + makes a string.
+          int left = kind(known, block, i.left()), right = kind(known, block, i.right());
+          if (EQUALITY.contains(op)
+              ? left == NUMBER || right == NUMBER
+              : "+".equals(op)
+                  ? left != STRING && right != STRING
+                  : ARITHMETIC.contains(op) || COMPARISON.contains(op)) {
             wanted.set(i.left());
             wanted.set(i.right());
           }
         }
         case UPDATE -> wanted.set(i.left());
         case UNARY -> {
-          if ("-".equals(i.data())) wanted.set(i.left());
+          if ("-".equals(op)) wanted.set(i.left());
         }
         default -> {}
       }
+      if (JUMPS.contains(i.op()) || i.op() == Op.LOCALS || i.op() == Op.RESET_LOCALS) block += 4;
+      else if (i.op() == Op.UPDATE) {
+        set(known, block, i.dest(), NUMBER);
+        set(known, block, i.right(), NUMBER);
+      } else
+        set(
+            known,
+            block,
+            i.dest(),
+            switch (i.op()) {
+              case VALUE -> op instanceof Double ? NUMBER : op instanceof String ? STRING : 0;
+              case BINARY -> ARITHMETIC.contains(op) ? NUMBER : 0;
+              case UNARY -> NUMERIC_UNARY.contains(op) ? NUMBER : 0;
+              case MOVE -> kind(known, block, i.left());
+              case ADD -> {
+                int left = kind(known, block, i.left()), right = kind(known, block, i.right());
+                yield left == STRING || right == STRING
+                    ? STRING
+                    : left == NUMBER && right == NUMBER ? NUMBER : 0;
+              }
+              default -> 0;
+            });
     }
     boolean changed = true;
     while (changed) {
@@ -98,6 +138,22 @@ final class OptimizingCompiler {
         }
     }
     return wanted;
+  }
+
+  private static final Set<String> EQUALITY = Set.of("==", "!=", "===", "!=="),
+      NUMERIC_UNARY = Set.of("-", "+", "~");
+  private static final Set<Op> JUMPS =
+      EnumSet.of(Op.JUMP, Op.TRUE, Op.FALSE, Op.OPTIONAL, Op.PRESENT, Op.NEXT, Op.EXIT_LOOP);
+
+  private static final int NUMBER = 1, STRING = 2;
+
+  // A known kind is block plus the kind. Kinds are under 4, so the block is a multiple of 4.
+  private static int kind(int[] known, int block, int r) {
+    return r >= 0 && r < known.length && (known[r] & ~3) == block ? known[r] & 3 : 0;
+  }
+
+  private static void set(int[] known, int block, int r, int kind) {
+    if (r >= 0 && r < known.length) known[r] = block | kind;
   }
 
   /** Definitions whose result is worth speculating on, given the registers that want numbers. */
@@ -200,7 +256,7 @@ final class OptimizingCompiler {
   // so a hit cannot capture another script's globals. The body's part is a digest that its
   // CompiledBody keeps, so each build hashes only what it speculates on.
   private String key() {
-    return "optimized/38/"
+    return "optimized/39/"
         + TierPolicy.CODE_KEY
         + "/"
         + CACHES

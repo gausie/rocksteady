@@ -83,6 +83,8 @@ public final class CompiledBody {
   private volatile boolean unoptimizable, settled;
   private int heat, attempts;
   private final BitSet failed = new BitSet();
+  // The guards that the speculative code can have, in the same form as failed.
+  private final BitSet guarded = new BitSet();
   // Whether an earlier build of this body split its framed entry, and the limit of its frameless
   // entry (see FramelessPlan). A body that respeculates then skips the builds that are too large.
   volatile boolean split;
@@ -378,6 +380,9 @@ public final class CompiledBody {
     attempts++;
     speculative = build(code, params, sites);
     if (speculative == null) settled = true;
+    guarded.clear();
+    guarded.or(BitSet.valueOf(new long[] {params}));
+    sites.stream().forEach(pc -> guarded.set(pc + 64));
   }
 
   private BitSet shifted() {
@@ -430,10 +435,16 @@ public final class CompiledBody {
         + " instructions";
   }
 
-  /** A guard failed. Parameters are sites -1 to -64, instructions are their pc. */
+  /// A guard failed. The current code keeps running if it does not have the guard: an activation of
+  /// earlier code failed it, and a new build would not change the code.
+  ///
+  /// @param site -1 to -64 for a parameter, the pc for an instruction, or Integer.MIN_VALUE for a
+  ///   register at a resume that is not the type that the code expects
   public synchronized void deoptimized(int site) {
     if (site == Integer.MIN_VALUE) return;
-    failed.set(site < 0 ? -1 - site : site + 64);
+    int k = site < 0 ? -1 - site : site + 64;
+    failed.set(k);
+    if (!guarded.get(k)) return;
     speculative = null;
     publish();
   }
