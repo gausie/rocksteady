@@ -1,6 +1,5 @@
 package ie.gaus.rocksteady.internal.runtime;
 
-import ie.gaus.rocksteady.internal.compiler.Instructions.Op;
 import ie.gaus.rocksteady.internal.runtime.Functions.Closure;
 import java.util.Map;
 import java.util.TreeMap;
@@ -61,7 +60,7 @@ public final class HandoverStats {
     if (c.classConstructor) return c.derived ? "derived class" : "class";
     var code = c.code;
     if (code.async() || code.generator()) return "async/generator";
-    if (code.instructions().getFirst().op() != Op.LOCALS) return "not lowered";
+    if (code.parameterBase() < 0) return "not lowered";
     if (code.mapsParameters()) return "mapped arguments";
     return code.methods().state(code);
   }

@@ -238,11 +238,6 @@ public final class RuntimeRealm {
     }
   }
 
-  // tick, for a step at f.pc.
-  private void exactStepAt(Activation f) {
-    if (--remaining < 0 || retired || Thread.currentThread().isInterrupted()) refillAt(f);
-  }
-
   // pay, for a step at f.pc.
   private void payStep(Activation f) {
     if (--remaining < 0) refillAt(f);
@@ -579,7 +574,7 @@ public final class RuntimeRealm {
     if (proto == null) return error;
     ErrorValue value = new ErrorValue(this, proto, error.kind().jsName());
     value.detail("message", error.detail());
-    if (trace != null) value.capture(error.frames().isEmpty() ? caughtTrace() : error.frames());
+    if (trace != null) value.capture(error.frames().isEmpty() ? stackTrace() : error.frames());
     else value.headingOnly();
     return value;
   }
@@ -629,7 +624,7 @@ public final class RuntimeRealm {
         || c.code.async()
         || c.code.generator()
         || c.code.params().size() > 4
-        || c.code.instructions().getFirst().op() != Op.LOCALS) return null;
+        || c.code.parameterBase() < 0) return null;
     // Sloppy code boxes a primitive receiver again for each call, so it cannot keep one.
     receiver = CallEntry.stableThis(this, c.code.boxesThis(), receiver);
     if (receiver == DECLINED) return null;
@@ -809,10 +804,6 @@ public final class RuntimeRealm {
     if (fn != newTarget && value instanceof DataView v && !(v instanceof TypedArray))
       v.revalidateConstruction();
     return value;
-  }
-
-  private Object constructUser(Object fn, Object... args) {
-    return constructWithTarget(fn, args, null);
   }
 
   private Object constructWithTarget(Object fn, Object[] args, JsObject target) {
@@ -1986,12 +1977,12 @@ public final class RuntimeRealm {
     Closure c = localClosure(fn);
     if (execution != ExecutionMode.EAGER || trace != null || c == null || !methods(c.code).cold())
       return null;
-    Instruction first = c.code.instructions().getFirst();
-    if (first.op() != Op.LOCALS) return null;
+    int base = c.code.parameterBase();
+    if (base < 0) return null;
     Object[] regs = new Object[c.code.registers()];
     for (int k = 0; k < Math.min(args.length - from, c.code.params().size()); k++) {
       Object value = args[from + k];
-      regs[first.left() + k] = value instanceof Number ? 0d : value;
+      regs[base + k] = value instanceof Number ? 0d : value;
     }
     methods(c.code).optimized(c.code, regs, true);
     return hostTarget(fn);
@@ -2063,11 +2054,6 @@ public final class RuntimeRealm {
       return number(passed == 1 ? call(c, (Object) x) : call(c, (Object) x, (Object) y));
     double value = hostTyped(numbers, c, x, y);
     return Double.doubleToRawLongBits(value) == PASSED ? number(taken()) : value;
-  }
-
-  /** A function of this realm that can be called without new, or null. */
-  public Closure callbackClosure(Object fn) {
-    return localClosure(fn);
   }
 
   // A call from a built-in through the entry a host call takes. Null if the function has none
@@ -2219,11 +2205,10 @@ public final class RuntimeRealm {
     if (!(fn instanceof Closure c) || c.owner != this)
       throw new GuestException("TypeError", "Expected local function");
     int arity = c.code.params().size();
-    Instruction first = c.code.instructions().getFirst();
-    if (first.op() == Op.LOCALS) {
+    int base = c.code.parameterBase();
+    if (base >= 0) {
       Frame result = new Frame(c.code, c.outer, dest);
       result.args = CallEntry.kept(c.code, args, dest);
-      int base = first.left();
       Arrays.fill(result.regs, base + arity, result.regs.length, EMPTY);
       for (int i = 0; i < arity; i++) {
         Object value = arg(args, i);
@@ -2519,8 +2504,8 @@ public final class RuntimeRealm {
     return c != null && shadowPrototype == null ? methods(c.code).frameless() : null;
   }
 
-  // A function of this realm that can be called without new, or null.
-  Closure localClosure(Object fn) {
+  /** A function of this realm that can be called without new, or null. */
+  public Closure localClosure(Object fn) {
     return fn instanceof Closure c && c.owner == this && !c.classConstructor ? c : null;
   }
 
@@ -3124,7 +3109,7 @@ public final class RuntimeRealm {
     if (e instanceof HostAbort abort) unwindAbort(abort);
     else if (e.kind() == JsException.Kind.CANCELLED) throw e;
     if (trace != null && e instanceof GuestException guest && guest.frames().isEmpty())
-      guest.capture(caughtTrace());
+      guest.capture(stackTrace());
     JsException pending = transfer(f, EMPTY, e);
     if (pending != null) throw pending;
   }
@@ -4791,12 +4776,6 @@ public final class RuntimeRealm {
     return trace == null ? List.of() : trace.snapshot();
   }
 
-  // The trace for an error that a trampoline or a try statement caught. The activations that
-  // made the error are no longer on the JVM stack.
-  private List<JsFrame> caughtTrace() {
-    return trace == null ? List.of() : trace.snapshot();
-  }
-
   public List<JsFrame> errorStack(Object value) {
     return value instanceof ErrorValue error ? error.frames : List.of();
   }
@@ -4896,7 +4875,7 @@ public final class RuntimeRealm {
         if (e instanceof HostAbort abort) unwindAbort(abort);
         else if (e.kind() == JsException.Kind.CANCELLED) throw e;
         if (trace != null && e instanceof GuestException guest && guest.frames().isEmpty())
-          guest.capture(caughtTrace());
+          guest.capture(stackTrace());
         JsException pending = e;
         while (top != null) {
           pending = transfer(top, EMPTY, pending);

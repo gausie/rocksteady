@@ -22,6 +22,10 @@ public final class TierPolicy {
    */
   public static final boolean GENERIC = Boolean.getBoolean("rocksteady.generic");
 
+  /// True when the compilers emit specialised instructions and inline caches. It is the opposite of
+  /// GENERIC, so that the code paths that use caches can read the condition without a negation.
+  public static final boolean SPECIALIZED = !GENERIC;
+
   // Calls before a body is compiled again with guards on the types it has seen: enough samples
   // for stable types, few enough that short scripts benefit. Eager mode does it on the first call.
   static final int HOT = 64;

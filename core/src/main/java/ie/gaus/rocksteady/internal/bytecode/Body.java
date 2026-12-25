@@ -15,7 +15,6 @@ final class Body {
   static final int INIT = 1, D = 2, B = 4, E = 8, U = 16, O = 32;
   // Storage of a pseudo register that holds any value in an object local.
   static final byte LOCAL = 8;
-  static final boolean CACHES = !TierPolicy.GENERIC;
 
   enum Handling {
     NATIVE,
@@ -152,7 +151,7 @@ final class Body {
     this.ops = code.instructions();
     this.n = ops.size();
     this.registers = code.registers();
-    this.base = base(code);
+    this.base = code.parameterBase();
     this.arity = code.params().size();
     this.mapped = mapped(code);
     this.collects = base >= 0 && code.usesArguments() && !mapped;
@@ -173,19 +172,13 @@ final class Body {
     }
   }
 
-  // The first parameter register, or -1 if the parameters are not in registers.
-  private static int base(Code code) {
-    var first = code.instructions().getFirst();
-    return first.op() == Op.LOCALS ? first.left() : -1;
-  }
-
   private static boolean mapped(Code code) {
-    return base(code) >= 0 && code.mapsParameters();
+    return code.parameterBase() >= 0 && code.mapsParameters();
   }
 
   // Parameters that the code can speculate on. A mapped arguments object can change them.
   static long speculatedParams(Code code, long params) {
-    return base(code) < 0 || mapped(code) ? 0 : params;
+    return code.parameterBase() < 0 || mapped(code) ? 0 : params;
   }
 
   static boolean nativeConstant(Object data) {
@@ -361,7 +354,7 @@ final class Body {
 
   private boolean callable(int pc) {
     var i = ops.get(pc);
-    if (!CACHES
+    if (!TierPolicy.SPECIALIZED
         || i.op() != Op.CALL && i.op() != Op.CONSTRUCT
         || !(i.data() instanceof List<?> args)
         || args.size() > TierPolicy.MAX_FRAMELESS_ARITY) return false;

@@ -44,7 +44,7 @@ final class FramelessPlan {
     this.flow = flow;
     var code = body.code;
     int n = body.n;
-    if (!CACHES
+    if (!TierPolicy.SPECIALIZED
         || body.base < 0
         || body.mapped
         || code.async()

@@ -43,7 +43,7 @@ final class OptimizingCompiler {
   private StoragePlan plan;
   // Whether the framed entry tries the property sites before its helpers. They make the method
   // larger, so a body that is too large with them goes without them.
-  private boolean framedSites = CACHES;
+  private boolean framedSites = TierPolicy.SPECIALIZED;
   // The parts of the framed entry, or null if it is one method.
   private SplitPlan split;
   private int partBytes = TierPolicy.PART_BYTES;
@@ -259,7 +259,7 @@ final class OptimizingCompiler {
     return "optimized/39/"
         + TierPolicy.CODE_KEY
         + "/"
-        + CACHES
+        + TierPolicy.SPECIALIZED
         + "/"
         + (exact ? "exact" : "coarse")
         + "/"
@@ -329,7 +329,7 @@ final class OptimizingCompiler {
     body = new Body(code, params, spec);
     var regions = new TryRegions(body);
     flow = new TypeFlow(body, regions, null);
-    if (CACHES) {
+    if (TierPolicy.SPECIALIZED) {
       var virtual = Virtualization.find(body, flow);
       if (virtual != null) flow = new TypeFlow(body, regions, virtual);
     }

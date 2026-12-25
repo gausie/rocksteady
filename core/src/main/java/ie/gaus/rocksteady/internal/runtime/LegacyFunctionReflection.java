@@ -2,8 +2,6 @@ package ie.gaus.rocksteady.internal.runtime;
 
 import static ie.gaus.rocksteady.Engine.UNDEFINED;
 
-import ie.gaus.rocksteady.internal.compiler.Instructions.Instruction;
-import ie.gaus.rocksteady.internal.compiler.Instructions.Op;
 import ie.gaus.rocksteady.internal.objects.ArgumentsObject;
 import ie.gaus.rocksteady.internal.runtime.Functions.Closure;
 
@@ -91,11 +89,11 @@ final class LegacyFunctionReflection {
   private static Object[] arguments(Activation active) {
     if (!(active instanceof Frame f)) return new Object[0];
     if (f.args != null) return f.args;
-    Instruction first = f.code.instructions().getFirst();
-    if (first.op() != Op.LOCALS) return new Object[0];
+    int base = f.code.parameterBase();
+    if (base < 0) return new Object[0];
     Object[] values = new Object[f.code.params().size()];
     for (int i = 0; i < values.length; i++) {
-      Object value = f.regs[first.left() + i];
+      Object value = f.regs[base + i];
       values[i] = value == null || value == Values.EMPTY ? UNDEFINED : value;
     }
     return values;

@@ -186,6 +186,13 @@ public final class Instructions {
       return !params.isEmpty() && mappedArguments();
     }
 
+    /// The register of the first parameter, or -1 if the parameters are not in registers. Local
+    /// lowering puts a LOCALS instruction first when it moves the parameters to registers.
+    public int parameterBase() {
+      Instruction first = instructions.getFirst();
+      return first.op() == Op.LOCALS ? first.left() : -1;
+    }
+
     Code withSpan(SourceSpan span) {
       return new Code(
           params,

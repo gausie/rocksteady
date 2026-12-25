@@ -51,7 +51,7 @@ final class Callback {
     this.realm = realm;
     this.fn = fn;
     this.receiver = receiver;
-    closure = realm.callbackClosure(fn);
+    closure = realm.localClosure(fn);
     arity = closure == null ? 0 : closure.code.params().size();
     typed = closure != null && (receiver == UNDEFINED || closure.code.arrow());
     strings = CallbackShortcuts.watchesStrings(realm, closure);

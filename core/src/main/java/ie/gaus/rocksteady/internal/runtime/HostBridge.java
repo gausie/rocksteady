@@ -6,8 +6,6 @@ import static ie.gaus.rocksteady.internal.runtime.Values.typeOf;
 
 import ie.gaus.rocksteady.ExecutionMode;
 import ie.gaus.rocksteady.internal.bytecode.CompiledBody;
-import ie.gaus.rocksteady.internal.compiler.Instructions.Instruction;
-import ie.gaus.rocksteady.internal.compiler.Instructions.Op;
 import ie.gaus.rocksteady.internal.objects.JsObject;
 import ie.gaus.rocksteady.internal.objects.PropertyAttributes;
 import ie.gaus.rocksteady.internal.runtime.Functions.Builtin;
@@ -168,10 +166,10 @@ public final class HostBridge {
     realm.check();
     Closure c = realm.localClosure(function);
     if (c == null) throw new GuestException("TypeError", "Expected local function");
-    Instruction first = c.code.instructions().getFirst();
-    if (realm.execution() == ExecutionMode.BASELINE || first.op() != Op.LOCALS) return c;
+    int base = c.code.parameterBase();
+    if (realm.execution() == ExecutionMode.BASELINE || base < 0) return c;
     Object[] regs = new Object[c.code.registers()];
-    for (int k = 0; k < Math.min(arity, c.code.params().size()); k++) regs[first.left() + k] = 0d;
+    for (int k = 0; k < Math.min(arity, c.code.params().size()); k++) regs[base + k] = 0d;
     realm.methods(c.code).optimized(c.code, regs, true);
     return c;
   }

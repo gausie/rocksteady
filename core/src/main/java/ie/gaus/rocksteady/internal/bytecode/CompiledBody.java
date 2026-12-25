@@ -178,11 +178,8 @@ public final class CompiledBody {
   private long direct(Code code) {
     long packed = direct;
     if (packed != Long.MIN_VALUE) return packed;
-    var first = code.instructions().getFirst();
     int base =
-        first.op() == Op.LOCALS && !code.mapsParameters() && !code.async() && !code.generator()
-            ? first.left()
-            : -1;
+        !code.mapsParameters() && !code.async() && !code.generator() ? code.parameterBase() : -1;
     return direct = ((long) base << 32) | code.params().size();
   }
 
@@ -366,11 +363,11 @@ public final class CompiledBody {
     var sites = OptimizingCompiler.speculable(code, wanted);
     sites.andNot(shifted());
     long params = 0;
-    var first = code.instructions().getFirst();
+    int base = code.parameterBase();
     // The arguments object can store any value in a mapped parameter.
-    if (first.op() == Op.LOCALS && !code.mapsParameters())
+    if (base >= 0 && !code.mapsParameters())
       for (int k = 0; k < Math.min(64, code.params().size()); k++) {
-        int r = first.left() + k;
+        int r = base + k;
         if (wanted.get(r) && !failed.get(k) && regs[r] instanceof Double) params |= 1L << k;
       }
     if (!TierPolicy.worthSpeculating(params, sites)) {

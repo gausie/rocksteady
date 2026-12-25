@@ -482,17 +482,17 @@ final class FramedEmitter extends OpEmitter {
     }
     body.reads(pc).stream().forEach(r -> spill(r, st[r]));
     setPc(pc);
-    if (CACHES && i.op() == Op.PROPERTY)
+    if (TierPolicy.SPECIALIZED && i.op() == Op.PROPERTY)
       out.aload(0)
           .aload(1)
           .invokedynamic(
               DynamicCallSiteDesc.of(LINK, "read" + pc, MethodTypeDesc.of(CD_void, REALM, FRAME)));
-    else if (CACHES && i.op() == Op.PUT)
+    else if (TierPolicy.SPECIALIZED && i.op() == Op.PUT)
       out.aload(0)
           .aload(1)
           .invokedynamic(
               DynamicCallSiteDesc.of(LINK, "write" + pc, MethodTypeDesc.of(CD_void, REALM, FRAME)));
-    else if (CACHES && i.op() == Op.GET)
+    else if (TierPolicy.SPECIALIZED && i.op() == Op.GET)
       CACHED_GET.emit(
           out.aload(0).aload(1).loadConstant(plan.nameSites[pc]).loadConstant(plan.names));
     else out.aload(0).aload(1).invokevirtual(REALM, operation(i.op()), BytecodeLinkage.OP);
