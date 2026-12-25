@@ -391,7 +391,13 @@ final class FramelessSite extends MutableCallSite {
 
   // What a site can link besides a function with frameless code, for the test below. A site of
   // new links only a function that new can call so, and only a plain call links a built-in.
-  private static final int CONSTRUCTS = 1, CALLS_THROUGH = 2, UNARY_BUILTIN = 4, SHORTCUTS = 8;
+  // A site in tail position links only call: the callee of call takes the place of the caller,
+  // as the trampoline does for it. Apply copies its list first, so it keeps the general path.
+  private static final int CONSTRUCTS = 1,
+      CALLS_THROUGH = 2,
+      UNARY_BUILTIN = 4,
+      SHORTCUTS = 8,
+      TAIL_CALLS_THROUGH = 128;
 
   // True if a miss can possibly link this callee: a function with code that runs without a frame,
   // or a built-in that the site can call itself. The test lets every other call decline at once,
@@ -405,6 +411,7 @@ final class FramelessSite extends MutableCallSite {
     return fn instanceof Builtin b
         && ((accepts & CALLS_THROUGH) != 0
                 && (b.callsThrough == Builtin.CALL || b.callsThrough == Builtin.APPLY)
+            || (accepts & TAIL_CALLS_THROUGH) != 0 && b.callsThrough == Builtin.CALL
             || (accepts & UNARY_BUILTIN) != 0 && b.body instanceof NumericUnary
             || b.shortcut != 0 && (accepts & SHORTCUTS << b.shortcut) != 0);
   }
@@ -442,7 +449,8 @@ final class FramelessSite extends MutableCallSite {
   private int accepts() {
     int passed = passed();
     if (construct) return CONSTRUCTS;
-    if (tail || spread) return 0;
+    if (spread) return 0;
+    if (tail) return TAIL_CALLS_THROUGH;
     int accepts = CALLS_THROUGH;
     if (passed == 1)
       accepts |= UNARY_BUILTIN | SHORTCUTS << Builtin.CHAR_CODE_AT | SHORTCUTS << Builtin.PUSH;
@@ -895,7 +903,7 @@ final class FramelessSite extends MutableCallSite {
               MethodType.methodType(Object.class, Object.class)
                   .appendParameterTypes(prefix)
                   .appendParameterTypes(rest),
-              false,
+              tail,
               false);
     target = called.dynamicInvoker();
     // The receiver of the callee is the first argument, or undefined.
@@ -956,13 +964,11 @@ final class FramelessSite extends MutableCallSite {
         && type().parameterCount() == FRAMELESS_PREFIX + 1) code = realm.unaryTarget(fn);
     if (code == null && fn instanceof Builtin b && (accepts() & SHORTCUTS << b.shortcut) != 0)
       code = RuntimeRealm.shortcut(b.shortcut, fn, realm) ? shortcut(b.shortcut, passed()) : null;
-    // In tail position the call through a built-in leaves the caller's frame in place, which a
-    // frameless callee of the site would replace.
-    if (code == null && !tail && !construct && !spread)
+    if (code == null && !construct && !spread)
       code =
           switch (realm.callsThrough(fn)) {
             case Builtin.CALL -> CALL_THROUGH;
-            case Builtin.APPLY -> APPLY;
+            case Builtin.APPLY -> tail ? null : APPLY;
             default -> null;
           };
     if (HandoverStats.ON)

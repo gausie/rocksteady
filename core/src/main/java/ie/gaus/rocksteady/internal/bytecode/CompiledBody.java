@@ -81,10 +81,10 @@ public final class CompiledBody {
   private volatile boolean unoptimizable, settled;
   private int heat, attempts;
   private final BitSet failed = new BitSet();
-  // Whether an earlier build of this body split its framed entry, and whether it gave it a
-  // frameless entry that only hands over. A body that respeculates then skips the build that is
-  // too large.
-  volatile boolean split, handOver;
+  // Whether an earlier build of this body split its framed entry, and the limit of its frameless
+  // entry (see FramelessPlan). A body that respeculates then skips the builds that are too large.
+  volatile boolean split;
+  volatile int framelessLimit = Integer.MAX_VALUE;
   // The size of each instruction's framed code in the earlier build, and the size of the code
   // that no instruction owns. A respeculation plans its parts from them and does not measure.
   volatile int[] sizes;

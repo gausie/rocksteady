@@ -112,7 +112,15 @@ final class SplitChecks {
           + "  for (var k = 0; !r.done; k++) { out.push(r.value); r = g.next(k); }\n"
           + "  return out.join() + '|' + r.value;\n"
           + "}\n"
-          + "function all(n) { return [loops(n), tries(n), generate(n), stack()].join('\\n'); }\n";
+          + "function all(n) { return [loops(n), tries(n), generate(n), stack()].join('\\n'); }\n"
+          + "function early(n) {\n"
+          + "if (n < 0) return n * 2;\n"
+          + LOCALS
+          + statements(0, 30)
+          + "return "
+          + VALUES
+          + ".join();\n"
+          + "}\n";
 
   private static Realm realm(ExecutionMode mode, long budget, List<Object> marks) {
     var realm = Realm.builder().stepCounting(level).budget(budget).execution(mode).build();
@@ -143,6 +151,48 @@ final class SplitChecks {
     for (var mode : ExecutionMode.values()) results.add(test.apply(mode));
     for (var result : results) assertThat(result).isEqualTo(results.getFirst());
     return results;
+  }
+
+  // A function too large for one frameless method still runs its first instructions without a
+  // frame, so a call that returns early makes no frame. Each mode gives the same results, and the
+  // same stop for each budget.
+  @Test
+  void earlyReturnWithoutFrame() {
+    levels(
+        () ->
+            each(
+                mode -> {
+                  var marks = new ArrayList<Object>();
+                  var realm = realm(mode, 100_000_000, marks);
+                  Object early = realm.run(Engine.compile("early"));
+                  Object last = null;
+                  for (int k = 0; k < 300; k++) last = realm.call(early, -k - 1);
+                  long before = Checks.framed(realm);
+                  for (int k = 0; k < 10; k++) last = realm.call(early, -k - 1);
+                  assertThat(Checks.framed(realm) > before)
+                      .isEqualTo(mode == ExecutionMode.BASELINE);
+                  return List.of(last, realm.call(early, 3), marks);
+                }));
+    levels(
+        () -> {
+          for (long budget = 2000; budget < 2400; budget += 37) {
+            long limit = budget;
+            each(
+                mode -> {
+                  var marks = new ArrayList<Object>();
+                  var realm = realm(mode, limit, marks);
+                  Object early = realm.run(Engine.compile("early"));
+                  int k = 0;
+                  try {
+                    for (; k < 1000; k++) realm.call(early, k % 50 == 49 ? 1 : -k);
+                  } catch (JsException e) {
+                    marks.add(e.kind());
+                  }
+                  marks.add(k);
+                  return marks;
+                });
+          }
+        });
   }
 
   // The functions run optimized, as no function in the script is small enough for one method.

@@ -3109,6 +3109,76 @@ final class OptimizedChecks {
     }
   }
 
+  // Strict code that returns f.call(...) replaces its frame with the frame of f, as a tail call
+  // does. Optimized code makes the same call with no frame, with the same steps, stops and frames,
+  // also when f is a built-in or throws.
+  @Test
+  void tailCallsThrough() {
+    String source =
+        """
+        "use strict";
+        var has = Object.prototype.hasOwnProperty;
+        function add(a, b) { return a + b; }
+        function finish(node, kind) { node.kind = kind; return add(node.n, kind.length); }
+        function done(node, kind) { return finish.call(this, node, kind); }
+        function owns(o, k) { return has.call(o, k); }
+        function fail(x) { if (x % 7 === 3) throw new Error('bad' + x); return x; }
+        function thrower(x) { return fail.call(null, x); }
+        function loop(n, k) {
+          var s = 0, node = { n: 1, kind: '' };
+          for (var i = 0; i < n; i++) {
+            s = (s + done(node, i === k ? 'long' : 'id')) % 1000;
+            if (owns(node, i % 2 ? 'n' : 'x')) s++;
+            try { s += thrower(i); } catch (e) { s -= 1; }
+          }
+          return s;
+        }
+        function quiet(n) {
+          var s = 0, node = { n: 1, kind: '' };
+          for (var i = 0; i < n; i++) s = (s + done(node, 'id') + (owns(node, 'n') ? 1 : 0)) % 1000;
+          return s;
+        }
+        function where() { return new Error('w').stack; }
+        function tail() { return where.call(null); }
+        function work() { for (let i = 0; ; i++) mark(i, loop(20, i % 9), new Error('x').stack); }
+        for (let i = 0; i < 150; i++) loop(20, -1), quiet(20);
+        """;
+    // Once warm, the calls need no frame.
+    each(
+        mode -> {
+          var realm = realm(mode);
+          realm.run(Engine.compile(source, "through.js"));
+          Object quiet = realm.run(Engine.compile("quiet"));
+          long before = Checks.framed(realm);
+          Object result = realm.call(quiet, 20);
+          assertThat(Checks.framed(realm) > before).isEqualTo(mode == ExecutionMode.BASELINE);
+          return result;
+        });
+    for (int budget = 2_000_000; budget < 2_000_040; budget++) {
+      int limit = budget;
+      each(
+          mode -> {
+            var marks = new ArrayList<Object>();
+            var builder = Realm.builder().stepCounting(level).budget(limit, 5).execution(mode);
+            if (limit % 2 == 0) builder.captureStack();
+            var realm = builder.build();
+            realm.function(
+                "mark",
+                (context, args) -> marks.add(args.get(0) + ":" + args.get(1) + ":" + args.get(2)));
+            realm.run(Engine.compile(source, "through.js"));
+            marks.add(realm.run(Engine.compile("tail()")));
+            assertThatThrownBy(() -> realm.run(Engine.compile("work()")))
+                .isInstanceOfSatisfying(
+                    JsException.class,
+                    e -> {
+                      assertThat(e.kind().jsName()).isEqualTo("Cancelled");
+                      marks.add(e.frames());
+                    });
+            return marks;
+          });
+    }
+  }
+
   // Objects with many keys keep shapes. Shapes that share a long prefix of keys, then differ,
   // keep their own keys. Order, deletion and JSON output stay as with a hash table.
   @Test

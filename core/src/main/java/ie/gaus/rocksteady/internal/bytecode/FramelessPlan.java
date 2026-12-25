@@ -36,8 +36,10 @@ final class FramelessPlan {
   // Every plain function has a frameless entry, as it is the only direct way in from optimized
   // code. If no path returns without a frame, the entry builds the frame at once and runs the
   // first method, which costs what a framed call would and duplicates no code. A body whose full
-  // frameless entry is too large gets that entry too, if handOverOnly is set.
-  FramelessPlan(Body body, TypeFlow flow, boolean handOverOnly) {
+  // frameless entry is too large runs at most limit instructions itself, the first ones that a
+  // walk from the entry finds, and hands over at the rest. With a limit of 0 the entry only hands
+  // over.
+  FramelessPlan(Body body, TypeFlow flow, int limit) {
     this.body = body;
     this.flow = flow;
     var code = body.code;
@@ -59,7 +61,7 @@ final class FramelessPlan {
     boolean returns = false;
     ArrayDeque<Integer> work = new ArrayDeque<>(), later = new ArrayDeque<>();
     boolean first = true;
-    if (!handOverOnly) work.add(0);
+    if (limit > 0) work.add(0);
     while (!work.isEmpty() || !later.isEmpty()) {
       if (work.isEmpty()) {
         // What only a tail call reaches, when its callee was a built-in.
@@ -79,7 +81,7 @@ final class FramelessPlan {
         continue;
       }
       if (!flow.reached(pc)) continue;
-      if (!framelessOp(pc)) {
+      if (!framelessOp(pc) || own.cardinality() >= limit) {
         leave.set(pc);
         continue;
       }
@@ -109,9 +111,15 @@ final class FramelessPlan {
     entryInits();
   }
 
-  /** Whether a plan with handOverOnly set would differ from this one. */
+  /** Whether a plan with a smaller limit would differ from this one. */
   boolean reducible() {
     return frameless != null && !frameless.isEmpty();
+  }
+
+  /** The limit of a smaller plan, after this one was too large. */
+  int smaller() {
+    int limit = frameless.cardinality() / 2;
+    return limit < TierPolicy.MIN_FRAMELESS_REGION ? 0 : limit;
   }
 
   void dropTyped() {

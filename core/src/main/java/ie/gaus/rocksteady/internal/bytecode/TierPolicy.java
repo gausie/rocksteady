@@ -104,6 +104,11 @@ public final class TierPolicy {
   // The disk cache keeps one entry per slot and skips keys or classes larger than this.
   static final int DISK_SLOTS = 4096, DISK_ENTRY_BYTES = 65536;
 
+  // The fewest instructions that a frameless entry runs itself when the whole body is too large
+  // for one method. Each smaller attempt halves the count. Below this count, the stubs where the
+  // entry hands over take most of its code, and the entry only hands over.
+  static final int MIN_FRAMELESS_REGION = 16;
+
   // Thresholds above that shape the generated classes. Part of the optimized cache key.
   static final String CODE_KEY =
       LOOP_HANDOVER
@@ -114,7 +119,9 @@ public final class TierPolicy {
           + ","
           + PART_BYTES
           + ","
-          + MIN_PART_BYTES;
+          + MIN_PART_BYTES
+          + ","
+          + MIN_FRAMELESS_REGION;
 
   static int smallerPart(int bytes) {
     return Math.max(MIN_PART_BYTES, bytes * 3 / 4);

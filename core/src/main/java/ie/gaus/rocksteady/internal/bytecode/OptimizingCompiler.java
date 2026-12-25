@@ -196,7 +196,7 @@ final class OptimizingCompiler {
   // so a hit cannot capture another script's globals. The body's part is a digest that its
   // CompiledBody keeps, so each build hashes only what it speculates on.
   private String key() {
-    return "optimized/33/"
+    return "optimized/34/"
         + TierPolicy.CODE_KEY
         + "/"
         + CACHES
@@ -273,7 +273,7 @@ final class OptimizingCompiler {
       var virtual = Virtualization.find(body, flow);
       if (virtual != null) flow = new TypeFlow(body, regions, virtual);
     }
-    frameless = new FramelessPlan(body, flow, false);
+    frameless = new FramelessPlan(body, flow, Integer.MAX_VALUE);
     plan = new StoragePlan(body, flow, frameless, null, exact);
     frameless.planTyped(plan);
   }
@@ -284,7 +284,8 @@ final class OptimizingCompiler {
   private byte[] generate() {
     var methods = code.methods();
     if (methods.split) {
-      if (methods.handOver && frameless.reducible()) handOver();
+      if (methods.framelessLimit < Integer.MAX_VALUE && frameless.reducible())
+        reduceFrameless(methods.framelessLimit);
       int[] known = methods.sizes;
       if (known != null && known.length == body.n) {
         sizes = known;
@@ -303,7 +304,7 @@ final class OptimizingCompiler {
         byte[] built = build();
         if (split != null) {
           methods.split = true;
-          methods.handOver = frameless.frameless != null && frameless.frameless.isEmpty();
+          methods.framelessLimit = framelessLimit;
           if (!estimated) {
             methods.unowned = unowned;
             methods.sizes = sizes;
@@ -338,7 +339,7 @@ final class OptimizingCompiler {
       if (HandoverStats.ON)
         HandoverStats.count("body without typed entry: " + CompiledBody.describe(code));
     }
-    if (other) handOver();
+    if (other) reduceFrameless(frameless.smaller());
     if (part && estimated) measured = null;
     else if (smallest) dropSites();
     else if (part) partBytes = TierPolicy.smallerPart(partBytes);
@@ -360,11 +361,17 @@ final class OptimizingCompiler {
       HandoverStats.count("body without framed property sites: " + CompiledBody.describe(code));
   }
 
-  private void handOver() {
-    frameless = new FramelessPlan(body, flow, true);
+  // The limit of the frameless plan of this build.
+  private int framelessLimit = Integer.MAX_VALUE;
+
+  private void reduceFrameless(int limit) {
+    framelessLimit = limit;
+    frameless = new FramelessPlan(body, flow, limit);
     plan = new StoragePlan(body, flow, frameless, null, exact);
     if (HandoverStats.ON)
-      HandoverStats.count("body with hand-over entry: " + CompiledBody.describe(code));
+      HandoverStats.count(
+          (limit == 0 ? "body with hand-over entry: " : "body with smaller frameless entry: ")
+              + CompiledBody.describe(code));
   }
 
   // Plans the parts of the framed entry from the size of each instruction's code.
