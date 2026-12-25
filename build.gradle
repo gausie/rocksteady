@@ -219,6 +219,7 @@ dependencies {
 test {
     useJUnitPlatform()
     systemProperty 'rocksteady.checkStacks', 'true'
+    systemProperty 'rocksteady.counters', 'true'
     testLogging {
         events 'failed', 'skipped'
         exceptionFormat = 'full'

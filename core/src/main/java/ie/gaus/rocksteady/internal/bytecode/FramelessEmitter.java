@@ -110,12 +110,9 @@ final class FramelessEmitter extends OpEmitter {
     } else out.areturn();
   }
 
+  // The return takes a step only at the exact level.
   private void leaveFrameless() {
-    if (!plan.exact) {
-      out.aload(F_REALM).aload(act);
-      LEAVE_CALL.emit(out);
-      return;
-    }
+    if (!plan.exact) return;
     out.aload(F_REALM).aload(act).aload(F_CALLEE).aload(F_CALLER).loadConstant(body.n);
     LEAVE_FRAMELESS.emit(out);
   }
@@ -194,9 +191,11 @@ final class FramelessEmitter extends OpEmitter {
     storeDouble(body.ops.get(pc).dest());
   }
 
+  // A caller without a frame passes no Activation. A stack trace takes its position from the JVM
+  // stack, and a frame that a callee makes gets its callers when they adopt it.
   @Override
   void callContext(int pc) {
-    activation(out.aload(F_REALM)).loadConstant(pc).iload(F_DEPTH).iload(F_NESTING);
+    out.aload(F_REALM).aconst_null().loadConstant(pc).iload(F_DEPTH).iload(F_NESTING);
   }
 
   @Override
@@ -235,7 +234,7 @@ final class FramelessEmitter extends OpEmitter {
     materialize(pc, flow.state(pc), flow.live(pc));
     out.aload(F_REALM).aload(tempF);
     out.aload(F_REALM).aload(tempF).invokestatic(OPTIMIZED, ENTRY_NAME, ENTRY);
-    FINISH_FRAMELESS.emit(out);
+    (plan.exact ? FINISH_FRAMELESS_EXACT : FINISH_FRAMELESS).emit(out);
     framelessReturn();
   }
 
@@ -515,8 +514,9 @@ final class FramelessEmitter extends OpEmitter {
     Arrays.setAll(labels, k -> out.newLabel());
     lines = FramelessLines.fits(n);
     line(FramelessLines.ENTRY);
-    out.aload(F_REALM).aload(F_CALLEE).aload(F_CALLER).iload(F_PC);
-    ENTER_FRAMELESS.emit(out).astore(act);
+    // The call site took the step of the call. Nothing can ask where a call is until it needs a
+    // frame, calls something or runs out of steps, so the Activation waits until then.
+    out.aconst_null().astore(act);
     at(0);
     if (body.collects) {
       for (int k = 0; k < body.arity; k++) {
@@ -626,14 +626,25 @@ final class FramelessEmitter extends OpEmitter {
           continue;
         }
         case THIS -> {
-          out.aload(F_REALM).aload(act).aload(F_RECEIVER);
-          out.loadConstant(i.data() == Boolean.TRUE ? 1 : 0).loadConstant(pc);
-          FRAMELESS_THIS.emit(out);
+          if (plan.exact) {
+            out.aload(F_REALM).aload(act).aload(F_RECEIVER);
+            out.loadConstant(i.data() == Boolean.TRUE ? 1 : 0).loadConstant(pc);
+            FRAMELESS_THIS.emit(out);
+          } else {
+            out.aload(F_REALM).aload(F_RECEIVER).loadConstant(i.data() == Boolean.TRUE ? 1 : 0);
+            FRAMELESS_THIS_COARSE.emit(out);
+          }
         }
         case GET -> {
-          out.aload(F_REALM).aload(act).aload(F_CALLEE);
-          out.loadConstant(plan.nameSites[pc]).loadConstant(plan.names).loadConstant(pc);
-          FRAMELESS_GET.emit(out);
+          if (plan.exact) {
+            out.aload(F_REALM).aload(act).aload(F_CALLEE);
+            out.loadConstant(plan.nameSites[pc]).loadConstant(plan.names).loadConstant(pc);
+            FRAMELESS_GET.emit(out);
+          } else {
+            out.aload(F_REALM).aload(F_CALLEE);
+            out.loadConstant(plan.nameSites[pc]).loadConstant(plan.names).loadConstant(pc);
+            FRAMELESS_GET_COARSE.emit(out);
+          }
         }
         case UPDATE -> {
           Label other = declined.computeIfAbsent(pc, k -> out.newLabel());
@@ -655,17 +666,21 @@ final class FramelessEmitter extends OpEmitter {
           continue;
         }
         case RESOLVE -> {
-          out.aload(F_REALM).aload(act).aload(F_CALLEE);
+          out.aload(F_REALM);
+          if (plan.exact) out.aload(act);
+          out.aload(F_CALLEE);
           out.loadConstant(plan.nameSites[pc]).loadConstant(plan.names).loadConstant(pc);
-          FRAMELESS_RESOLVE.emit(out);
+          (plan.exact ? FRAMELESS_RESOLVE : FRAMELESS_RESOLVE_COARSE).emit(out);
         }
         case SET -> {
-          out.aload(F_REALM).aload(act).aload(F_CALLEE);
+          out.aload(F_REALM);
+          if (plan.exact) out.aload(act);
+          out.aload(F_CALLEE);
           if (i.right() != 0) loadObject(i.right() - 1, st[i.right() - 1]);
           else out.aconst_null();
           loadObject(i.left(), st[i.left()]);
           out.loadConstant(plan.nameSites[pc]).loadConstant(plan.names).loadConstant(pc);
-          FRAMELESS_SET.emit(out);
+          (plan.exact ? FRAMELESS_SET : FRAMELESS_SET_COARSE).emit(out);
           out.ifeq(declined.computeIfAbsent(pc, k -> out.newLabel()));
           continue;
         }

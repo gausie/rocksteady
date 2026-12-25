@@ -196,7 +196,7 @@ final class OptimizingCompiler {
   // so a hit cannot capture another script's globals. The body's part is a digest that its
   // CompiledBody keeps, so each build hashes only what it speculates on.
   private String key() {
-    return "optimized/29/"
+    return "optimized/30/"
         + TierPolicy.CODE_KEY
         + "/"
         + CACHES

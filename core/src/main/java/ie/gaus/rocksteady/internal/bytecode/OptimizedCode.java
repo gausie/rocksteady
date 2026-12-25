@@ -141,7 +141,11 @@ public final class OptimizedCode {
   // Missing arguments are undefined and extra ones, of this type, are dropped. Null if a missing
   // one would have to be a number. Without a receiver parameter the receiver is undefined.
   private MethodHandle hostEntry(MethodHandle entry, int passed, Class<?> extra, boolean receiver) {
-    var h = MethodHandles.insertArguments(entry, 2, null, RuntimeRealm.HOST_PC, 1, 1);
+    var h =
+        MethodHandles.foldArguments(
+            MethodHandles.insertArguments(entry, 2, null, RuntimeRealm.HOST_PC, 1, 1),
+            1,
+            exact ? HOST_STEP_EXACT : HOST_STEP);
     h =
         receiver
             ? MethodHandles.insertArguments(h, 3, this)
@@ -176,7 +180,7 @@ public final class OptimizedCode {
   }
 
   // Shared with FramelessSite, which adapts entries the same way.
-  static final MethodHandle BOX, PASS;
+  static final MethodHandle BOX, PASS, HOST_STEP, HOST_STEP_EXACT;
 
   static {
     try {
@@ -189,6 +193,13 @@ public final class OptimizedCode {
       PASS =
           lookup.findVirtual(
               RuntimeRealm.class, "pass", MethodType.methodType(double.class, Object.class));
+      HOST_STEP =
+          lookup.findStatic(
+              RuntimeRealm.class,
+              "hostCallStep",
+              MethodType.methodType(void.class, RuntimeRealm.class));
+      HOST_STEP_EXACT =
+          lookup.findStatic(RuntimeRealm.class, "hostCallStepExact", HOST_STEP.type());
     } catch (ReflectiveOperationException e) {
       throw new ExceptionInInitializerError(e);
     }

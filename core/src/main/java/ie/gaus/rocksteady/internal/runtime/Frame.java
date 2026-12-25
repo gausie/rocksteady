@@ -18,6 +18,8 @@ public final class Frame extends Activation {
   public int nesting;
   int loops;
 
+  // A frame that is its own child stops to run its instruction at pc again (see rerun in
+  // RuntimeRealm). The code that runs the frame removes the mark when the frame stops.
   public boolean hasChild() {
     return child != null;
   }

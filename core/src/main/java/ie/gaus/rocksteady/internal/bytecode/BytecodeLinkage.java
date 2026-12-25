@@ -86,7 +86,6 @@ final class BytecodeLinkage {
     static final Target LOOP_STEP = realm("loopStep", CD_void, ACTIVATION, CD_int);
     static final Target FRAMELESS_LOOP_STEP =
         realm("loopStep", ACTIVATION, ACTIVATION, CLOSURE, ACTIVATION, CD_int);
-    static final Target LEAVE_CALL = realm("leaveCall", CD_void, ACTIVATION);
     static final Target CHARGE_WHOLE = realm("chargeWhole", CD_boolean, CD_int);
     static final Target LOOP_HOT = realm("loopHot", CD_boolean, FRAME);
     static final ClassDesc JS_EXCEPTION = descriptor(ie.gaus.rocksteady.JsException.class);
@@ -94,8 +93,6 @@ final class BytecodeLinkage {
     static final Target CACHED_GET = realm("cachedGet", CD_void, FRAME, CD_int, CD_int);
     static final Target FRAMED_GET = realm("framedGet", CD_Object, FRAME, CD_int, CD_int);
     static final ClassDesc CODE = descriptor(OptimizedCode.class);
-    static final Target ENTER_FRAMELESS =
-        realm("enterFrameless", ACTIVATION, CLOSURE, ACTIVATION, CD_int);
     static final Target LEAVE_FRAMELESS =
         realm("leaveFrameless", CD_void, ACTIVATION, CLOSURE, ACTIVATION, CD_int);
     static final Target ACTIVATION_OF =
@@ -104,6 +101,18 @@ final class BytecodeLinkage {
         realm("framelessGet", CD_Object, ACTIVATION, CLOSURE, CD_int, CD_int, CD_int);
     static final Target FRAMELESS_RESOLVE =
         realm("framelessResolve", CD_Object, ACTIVATION, CLOSURE, CD_int, CD_int, CD_int);
+    static final Target FRAMELESS_RESOLVE_COARSE =
+        realm("framelessResolveCoarse", CD_Object, CLOSURE, CD_int, CD_int, CD_int);
+    static final Target FRAMELESS_SET_COARSE =
+        realm(
+            "framelessSetCoarse",
+            CD_boolean,
+            CLOSURE,
+            CD_Object,
+            CD_Object,
+            CD_int,
+            CD_int,
+            CD_int);
     static final Target FRAMELESS_SET =
         realm(
             "framelessSet",
@@ -115,8 +124,12 @@ final class BytecodeLinkage {
             CD_int,
             CD_int,
             CD_int);
+    static final Target FRAMELESS_GET_COARSE =
+        realm("framelessGetCoarse", CD_Object, CLOSURE, CD_int, CD_int, CD_int);
     static final Target FRAMELESS_THIS =
         realm("framelessThis", CD_Object, ACTIVATION, CD_Object, CD_boolean, CD_int);
+    static final Target FRAMELESS_THIS_COARSE =
+        realm("framelessThisCoarse", CD_Object, CD_Object, CD_boolean);
     static final Target FRAMELESS_LITERAL =
         realm("framelessLiteral", CD_Object, ACTIVATION, CD_int);
     static final Target FRAMELESS_DEFINE =
@@ -129,6 +142,8 @@ final class BytecodeLinkage {
     static final Target MATERIALIZE =
         realm("materialize", FRAME, CODE, ACTIVATION, CD_Object, CD_int, CD_int, CD_int);
     static final Target FINISH_FRAMELESS = realm("finishFrameless", CD_Object, FRAME, CD_boolean);
+    static final Target FINISH_FRAMELESS_EXACT =
+        realm("finishFramelessExact", CD_Object, FRAME, CD_boolean);
     static final Target SUSPEND = realm("suspend", CD_Object, FRAME);
     static final Target ADOPT = realm("adopt", CD_void, FRAME, CD_int);
     static final Target ADOPT_FRAMELESS = realm("adoptFrameless", CD_Object, FRAME, CD_int);

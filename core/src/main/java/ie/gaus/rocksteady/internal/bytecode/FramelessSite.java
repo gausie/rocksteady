@@ -2,6 +2,7 @@ package ie.gaus.rocksteady.internal.bytecode;
 
 import ie.gaus.rocksteady.Engine;
 import ie.gaus.rocksteady.ExecutionMode;
+import ie.gaus.rocksteady.internal.compiler.Instructions.Code;
 import ie.gaus.rocksteady.internal.runtime.Activation;
 import ie.gaus.rocksteady.internal.runtime.Construction;
 import ie.gaus.rocksteady.internal.runtime.Functions.Builtin;
@@ -47,6 +48,12 @@ final class FramelessSite extends MutableCallSite {
       TAIL_HOSTS,
       HOST_CONSTRUCT,
       TAIL_CALLER,
+      TAIL_CALLER_EXACT,
+      CALL_STEP,
+      CALL_STEP_EXACT,
+      RECORDED_SHARED,
+      LEAN,
+      LEAN_CONSTRUCT,
       NEXT,
       BOXED,
       CONSTRUCTIBLE,
@@ -218,8 +225,32 @@ final class FramelessSite extends MutableCallSite {
           lookup.findStatic(
               RuntimeRealm.class,
               "recorded",
-              FRAMELESS.type().insertParameterTypes(1, boolean.class));
+              FRAMELESS
+                  .type()
+                  .changeParameterType(0, Code.class)
+                  .insertParameterTypes(1, boolean.class));
       TAIL_TAKEN = lookup.findStatic(RuntimeRealm.class, "tailCallerTaken", TAIL_CALLER.type());
+      RECORDED_SHARED =
+          lookup.findStatic(
+              RuntimeRealm.class,
+              "recordedShared",
+              FRAMELESS.type().insertParameterTypes(1, boolean.class));
+      CALL_STEP =
+          lookup.findStatic(
+              RuntimeRealm.class,
+              "callStep",
+              MethodType.methodType(void.class, RuntimeRealm.class, Activation.class, int.class));
+      CALL_STEP_EXACT = lookup.findStatic(RuntimeRealm.class, "callStepExact", CALL_STEP.type());
+      TAIL_CALLER_EXACT =
+          lookup.findStatic(RuntimeRealm.class, "tailCallerExact", TAIL_CALLER.type());
+      LEAN =
+          lookup.findStatic(
+              RuntimeRealm.class, "lean", FRAMELESS.type().changeParameterType(0, Code.class));
+      LEAN_CONSTRUCT =
+          lookup.findStatic(
+              RuntimeRealm.class,
+              "leanConstructible",
+              FRAMELESS.type().changeParameterType(0, Code.class));
       ENTER_TAIL =
           lookup.findStatic(
               FramelessSite.class,
@@ -340,9 +371,23 @@ final class FramelessSite extends MutableCallSite {
     return MethodHandles.foldArguments(body, 0, tail ? ENTER_TAIL : ENTER_RECORDED);
   }
 
-  // The code that a site links for a callee: its entry, which records the callee in a realm
-  // that records stacks.
-  private record Recorded(OptimizedCode code) {}
+  // The code that a site links for a callee: the body of the callee and its entry, which records
+  // the callee in a realm that records stacks. The guard tests the body by identity, so two
+  // bodies with the same content are two callees.
+  private record Linked(Code body, OptimizedCode code, boolean recorded) {
+    @Override
+    public boolean equals(Object other) {
+      return other instanceof Linked l
+          && l.body == body
+          && l.code == code
+          && l.recorded == recorded;
+    }
+
+    @Override
+    public int hashCode() {
+      return System.identityHashCode(body) ^ System.identityHashCode(code);
+    }
+  }
 
   // What a site can link besides a function with frameless code, for the test below. A site of
   // new links only a function that new can call so, and only a plain call links a built-in.
@@ -420,7 +465,8 @@ final class FramelessSite extends MutableCallSite {
     OptimizedCode code = realm.framelessTarget(fn);
     if (code == null) return declined;
     if (realm.records())
-      return RuntimeRealm.recorded(code, false, fn, realm, caller, pc, depth, nesting)
+      return RuntimeRealm.recorded(
+              ((Closure) fn).code, false, fn, realm, caller, pc, depth, nesting)
           ? code.generic(passed, spread, true)
           : declined;
     return (code.exact
@@ -438,7 +484,13 @@ final class FramelessSite extends MutableCallSite {
     var types = Collections.<Class<?>>nCopies(passed, Object.class);
     MethodHandle fitted = fit(entry, code, passed, spread, types);
     fitted = fitted.asType(fitted.type().changeParameterType(0, Object.class));
-    return recorded ? record(fitted, false) : fitted;
+    return step(recorded ? record(fitted, false) : fitted, code);
+  }
+
+  // The step of the call in front of a target that takes the site's prefix. A tail call took its
+  // step already.
+  private static MethodHandle step(MethodHandle target, OptimizedCode code) {
+    return MethodHandles.foldArguments(target, 1, code.exact ? CALL_STEP_EXACT : CALL_STEP);
   }
 
   // The entry with the arguments that the site passes: missing ones are undefined, and extra ones
@@ -740,7 +792,9 @@ final class FramelessSite extends MutableCallSite {
     // call's step taken here. Only the JVM stack grows.
     entry = MethodHandles.filterArguments(entry, 5, NEXT);
     entry = MethodHandles.insertArguments(entry, 3, -1);
-    entry = MethodHandles.collectArguments(entry, 2, recorded ? TAIL_TAKEN : TAIL_CALLER);
+    entry =
+        MethodHandles.collectArguments(
+            entry, 2, recorded ? TAIL_TAKEN : code.exact ? TAIL_CALLER_EXACT : TAIL_CALLER);
     int[] order = new int[entry.type().parameterCount()];
     for (int k = 2; k < order.length; k++) order[k] = k - 1;
     order[1] = 1;
@@ -767,7 +821,8 @@ final class FramelessSite extends MutableCallSite {
       var types = type().parameterList().subList(FRAMELESS_PREFIX, type().parameterCount());
       call = adapt(fit(own(code.direct, code, recorded), code, passed, spread, types));
     }
-    return recorded ? record(call, tail) : call;
+    call = recorded ? record(call, tail) : call;
+    return tail ? call : step(call, code);
   }
 
   // The target of a site with too many callees to test for each: it finds the entry of the
@@ -916,7 +971,8 @@ final class FramelessSite extends MutableCallSite {
               + (code == null
                   ? HandoverStats.callee(fn, realm)
                   : callees.contains(code) ? "linked callee declined (depth)" : "link"));
-    if (records && code instanceof OptimizedCode optimized) code = new Recorded(optimized);
+    if (code instanceof OptimizedCode optimized && fn instanceof Closure c)
+      code = new Linked(c.code, optimized, records);
     // A call can get here after another thread closed the site.
     if (closed) return compiled;
     if (code == null) {
@@ -925,6 +981,19 @@ final class FramelessSite extends MutableCallSite {
       if (++misses > TierPolicy.SITE_MISSES) close(false);
       return compiled;
     }
+    // Two bodies with the same content share their code. One link with the test of the code
+    // serves both, so that a site that sees many such bodies does not run out of links.
+    if (code instanceof Linked l && l.body() != null)
+      for (int k = 0; k < callees.size(); k++)
+        if (callees.get(k) instanceof Linked o
+            && o.code() == l.code()
+            && o.recorded() == l.recorded()
+            && o.body() != l.body()) {
+          callees.remove(k);
+          bodies.remove(k);
+          code = new Linked(null, l.code(), l.recorded());
+          break;
+        }
     // A callee already linked got here because the call is too deep for now.
     if (callees.contains(code)) return compiled;
     misses = 0;
@@ -947,10 +1016,34 @@ final class FramelessSite extends MutableCallSite {
     return true;
   }
 
+  // A linked callee in front of target. The test is the body of the callee and its owner. A
+  // switch point tells if the body still runs the linked code, which costs nothing in the test.
+  private MethodHandle linkedCall(Linked linked, MethodHandle target) {
+    OptimizedCode code = linked.code();
+    if (linked.body() == null) {
+      MethodHandle test =
+          linked.recorded()
+              ? MethodHandles.insertArguments(RECORDED_SHARED, 0, code, construct)
+              : (code.exact
+                      ? construct ? CONSTRUCTIBLE_EXACT : FRAMELESS_EXACT
+                      : construct ? CONSTRUCTIBLE : FRAMELESS)
+                  .bindTo(code);
+      MethodHandle call = call(code, linked.recorded());
+      return MethodHandles.guardWithTest(test, construct ? construction(call) : call, target);
+    }
+    SwitchPoint valid = linked.body().methods().level(code.exact).linked(code);
+    if (valid == null) return target;
+    MethodHandle test =
+        linked.recorded()
+            ? MethodHandles.insertArguments(RECORDED, 0, linked.body(), construct)
+            : (construct ? LEAN_CONSTRUCT : LEAN).bindTo(linked.body());
+    MethodHandle call = call(code, linked.recorded());
+    if (construct) call = construction(call);
+    return valid.guardWithTest(MethodHandles.guardWithTest(test, call, target), target);
+  }
+
   private static OptimizedCode optimized(Object callee) {
-    return callee instanceof Recorded r
-        ? r.code()
-        : callee instanceof OptimizedCode code ? code : null;
+    return callee instanceof Linked l ? l.code() : null;
   }
 
   // The linked callees, each with its test, in front of the given target.
@@ -958,23 +1051,7 @@ final class FramelessSite extends MutableCallSite {
     for (var callee : callees)
       target =
           switch (callee) {
-            case OptimizedCode optimized when construct ->
-                MethodHandles.guardWithTest(
-                    (optimized.exact ? CONSTRUCTIBLE_EXACT : CONSTRUCTIBLE).bindTo(optimized),
-                    construction(call(optimized, false)),
-                    target);
-            case OptimizedCode optimized ->
-                MethodHandles.guardWithTest(
-                    (optimized.exact ? FRAMELESS_EXACT : FRAMELESS).bindTo(optimized),
-                    call(optimized, false),
-                    target);
-            case Recorded recorded ->
-                MethodHandles.guardWithTest(
-                    MethodHandles.insertArguments(RECORDED, 0, recorded.code(), construct),
-                    construct
-                        ? construction(call(recorded.code(), true))
-                        : call(recorded.code(), true),
-                    target);
+            case Linked linked -> linkedCall(linked, target);
             case Through kind ->
                 MethodHandles.guardWithTest(
                     MethodHandles.insertArguments(THROUGH, 0, kind.kind()), through(kind), target);

@@ -4,6 +4,7 @@ import ie.gaus.rocksteady.internal.compiler.Instructions.Code;
 import ie.gaus.rocksteady.internal.compiler.Instructions.Instruction;
 import ie.gaus.rocksteady.internal.compiler.Instructions.Op;
 import ie.gaus.rocksteady.internal.runtime.HandoverStats;
+import java.lang.invoke.SwitchPoint;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -215,8 +216,28 @@ public final class CompiledBody {
   private void publish() {
     var code = speculative;
     if (code == null && settled) code = generic;
+    var before = frameless;
     frameless = code != null && code.frameless() ? code : null;
     host = frameless != null && frameless.hostable ? frameless : null;
+    if (frameless != before && linked != null) {
+      SwitchPoint.invalidateAll(new SwitchPoint[] {linked});
+      linked = null;
+    }
+  }
+
+  // Tells the call sites that linked the frameless code if the body still runs it. Made only
+  // when a site asks, so a body that no site links costs nothing when it changes its code.
+  private SwitchPoint linked;
+
+  /// The switch point of the frameless code that a call site links.
+  ///
+  /// @param code the frameless code that the site links
+  /// @return a switch point that stays valid while this body runs that code, or null if it does not
+  ///   run it now
+  public synchronized SwitchPoint linked(OptimizedCode code) {
+    if (frameless != code) return null;
+    if (linked == null) linked = new SwitchPoint();
+    return linked;
   }
 
   // The digest of what the optimizer's cache key says about this body, made once.

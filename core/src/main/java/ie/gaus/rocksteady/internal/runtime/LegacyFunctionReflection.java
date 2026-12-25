@@ -38,27 +38,46 @@ final class LegacyFunctionReflection {
         && !fn.properties.containsKey(key);
   }
 
+  /// The value when the walk comes to callers that are only on the JVM stack.
+  static final Object PARTIAL = new Object();
+
   static Object caller(Activation from, Closure fn) {
     Activation active = active(from, fn);
-    if (active == null) return null;
+    if (active == null || active == PARTIAL_CALL) return active == null ? null : PARTIAL;
+    if (partial(active)) return PARTIAL;
     Activation caller = up(active);
     while (caller != null
         && caller.callee == null
         && caller instanceof Frame f
-        && f.evalCaller != null) caller = up(caller);
+        && f.evalCaller != null) {
+      if (partial(caller)) return PARTIAL;
+      caller = up(caller);
+    }
     return caller != null && caller.callee != null && applies(caller.callee) ? caller.callee : null;
   }
 
   static Object arguments(RuntimeRealm realm, Activation from, Closure fn) {
     Activation active = active(from, fn);
     if (active == null) return null;
+    if (active == PARTIAL_CALL) return PARTIAL;
     return ArgumentsObject.copy(realm, fn, arguments(active));
   }
 
-  // The topmost call of fn.
+  private static final Activation PARTIAL_CALL = new Activation(null, null);
+
+  // The topmost call of fn, or PARTIAL_CALL if the walk comes to callers on the JVM stack first.
   private static Activation active(Activation from, Closure fn) {
-    for (Activation a = from; a != null; a = up(a)) if (a.callee == fn) return a;
+    for (Activation a = from; a != null; a = up(a)) {
+      if (a.callee == fn) return a;
+      if (partial(a)) return PARTIAL_CALL;
+    }
     return null;
+  }
+
+  // A frame that a frameless call made has no caller until its callers make their frames and
+  // adopt it. Only the first frame of a trampoline has no caller and a depth of 1.
+  private static boolean partial(Activation a) {
+    return a instanceof Frame f && f.caller == null && f.evalCaller == null && f.depth > 1;
   }
 
   // Eval code runs in a nested trampoline, so its frame links to its caller apart.

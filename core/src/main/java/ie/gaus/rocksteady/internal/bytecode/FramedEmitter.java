@@ -322,6 +322,9 @@ final class FramedEmitter extends OpEmitter {
 
   @Override
   void callContext(int pc) {
+    // The frame goes on after the call, also when the callee hands its frames over to it. A
+    // frameless callee does not store this position.
+    out.aload(1).loadConstant(pc + 1).putfield(FRAME, "pc", CD_int);
     out.aload(0)
         .aload(1)
         .loadConstant(pc)
@@ -445,9 +448,15 @@ final class FramedEmitter extends OpEmitter {
         FRAMED_GET.emit(out);
       }
       case THIS -> {
-        out.aload(0).aload(1).aload(1).getfield(FRAME, "receiver", CD_Object);
-        out.loadConstant(i.data() == Boolean.TRUE ? 1 : 0).loadConstant(pc);
-        FRAMELESS_THIS.emit(out);
+        if (plan.exact) {
+          out.aload(0).aload(1).aload(1).getfield(FRAME, "receiver", CD_Object);
+          out.loadConstant(i.data() == Boolean.TRUE ? 1 : 0).loadConstant(pc);
+          FRAMELESS_THIS.emit(out);
+        } else {
+          out.aload(0).aload(1).getfield(FRAME, "receiver", CD_Object);
+          out.loadConstant(i.data() == Boolean.TRUE ? 1 : 0);
+          FRAMELESS_THIS_COARSE.emit(out);
+        }
       }
       default -> throw new AssertionError(i.op());
     }
