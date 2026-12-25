@@ -440,6 +440,33 @@ final class OptimizedChecks {
         });
   }
 
+  // A function that deletes a property keeps its variables in registers, so a call that does not
+  // reach the delete needs no frame. A delete of a name still sees the bindings of the scope.
+  @Test
+  void framelessWithPropertyDelete() {
+    String source =
+        """
+        function clean(o, drop) { var n = o.n; if (drop) delete o.n; return n + ('n' in o ? 1 : 0); }
+        function run(k) { var t = 0; for (var i = 0; i < k; i++) t += clean({n: i}, false); return t; }
+        var g = 1;
+        function names() { var local = 2; return [delete local, delete g, local].join(); }
+        """;
+    each(
+        mode -> {
+          var realm = realm(mode);
+          realm.run(Engine.compile(source));
+          Object run = realm.run(Engine.compile("run"));
+          for (int i = 0; i < 100; i++) realm.call(run, 10);
+          long framed = Checks.framed(realm);
+          Object result = realm.call(run, 50);
+          if (mode != ExecutionMode.BASELINE) assertThat(Checks.framed(realm)).isEqualTo(framed);
+          assertThat(result).isEqualTo(1275.0);
+          assertThat(realm.run(Engine.compile("[clean({n: 3}, true), names()].join('|')")))
+              .isEqualTo("3|false,false,2");
+          return result;
+        });
+  }
+
   // Runs a script in each mode and checks it gives the expected value every time.
   private static void script(String expected, String... sources) {
     each(

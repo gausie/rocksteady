@@ -99,8 +99,13 @@ final class LocalLowering {
           hasFunction = true;
         }
         case TRY -> hasTry = true;
-        case COERCE, EVAL, CLASS, DELETE -> {
+        case COERCE, EVAL, CLASS -> {
           return;
+        }
+        // A delete of a name searches the scope, so it must find the bindings there. A delete of
+        // a property does not read the scope.
+        case DELETE -> {
+          if (ins.left() < 0) return;
         }
         default -> {}
       }
