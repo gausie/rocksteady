@@ -100,24 +100,24 @@ the table, its speed is near the speed of Rhino in compiled mode.
 
 | Program | Rocksteady | Rhino | Nashorn |
 | --- | ---: | ---: | ---: |
-| [Richards](https://github.com/chromium/octane/blob/570ad1ccfe86e3eecba0636c8f932ac08edec517/richards.js) | 2.29 ms | 2.09 ms | 0.29 ms |
-| [DeltaBlue](https://github.com/chromium/octane/blob/570ad1ccfe86e3eecba0636c8f932ac08edec517/deltablue.js) | 4.76 ms | 3.75 ms | 0.47 ms |
-| [RayTrace](https://github.com/chromium/octane/blob/570ad1ccfe86e3eecba0636c8f932ac08edec517/raytrace.js) | 32 ms | 33 ms | 2.73 ms |
-| [NavierStokes](https://github.com/chromium/octane/blob/570ad1ccfe86e3eecba0636c8f932ac08edec517/navier-stokes.js) | 57 ms | 62 ms | 22 ms |
-| [Crypto](https://github.com/chromium/octane/blob/570ad1ccfe86e3eecba0636c8f932ac08edec517/crypto.js) | 34 ms | 72 ms | 17 ms |
-| [Splay](https://github.com/chromium/octane/blob/570ad1ccfe86e3eecba0636c8f932ac08edec517/splay.js) | 0.92 ms | 0.98 ms | 0.35 ms |
-| [EarleyBoyer](https://github.com/chromium/octane/blob/570ad1ccfe86e3eecba0636c8f932ac08edec517/earley-boyer.js) | 78 ms | 57 ms | 71 ms |
-| [RegExp](https://github.com/chromium/octane/blob/570ad1ccfe86e3eecba0636c8f932ac08edec517/regexp.js) | 139 ms | 201 ms | 53 ms |
-| [Box2D](https://github.com/chromium/octane/blob/570ad1ccfe86e3eecba0636c8f932ac08edec517/box2d.js) | 379 ms | 639 ms | 120 ms |
-| [CodeLoad](https://github.com/chromium/octane/blob/570ad1ccfe86e3eecba0636c8f932ac08edec517/code-load.js) | 8.25 ms | 8.74 ms | 84 ms |
-| [Gameboy](https://github.com/chromium/octane/blob/570ad1ccfe86e3eecba0636c8f932ac08edec517/gbemu-part1.js) | 441 ms | 583 ms | 117 ms |
-| [PdfJS](https://github.com/chromium/octane/blob/570ad1ccfe86e3eecba0636c8f932ac08edec517/pdfjs.js) | 734 ms | 605 ms | 262 ms |
-| [Mandreel](https://github.com/chromium/octane/blob/570ad1ccfe86e3eecba0636c8f932ac08edec517/mandreel.js) | 3,595 ms | n/a | 981 ms |
-| [zlib](https://github.com/chromium/octane/blob/570ad1ccfe86e3eecba0636c8f932ac08edec517/zlib.js) | 35,201 ms | n/a | 12,706 ms |
-| [Typescript](https://github.com/chromium/octane/blob/570ad1ccfe86e3eecba0636c8f932ac08edec517/typescript.js) | 3,669 ms | 6,865 ms | 2,267 ms |
-| [Acorn](https://github.com/acornjs/acorn/tree/5.7.4) | 268 ms | 149 ms | 229 ms |
-| [Esprima](https://github.com/jquery/esprima/tree/4.0.1) | 445 ms | 193 ms | 48 ms |
-| [marked](https://github.com/markedjs/marked/tree/v0.8.2) | 150 ms | 192 ms | 390 ms |
+| [Richards](https://github.com/chromium/octane/blob/570ad1ccfe86e3eecba0636c8f932ac08edec517/richards.js) | 1.38 ms | 1.72 ms | 0.28 ms |
+| [DeltaBlue](https://github.com/chromium/octane/blob/570ad1ccfe86e3eecba0636c8f932ac08edec517/deltablue.js) | 2.60 ms | 3.02 ms | 0.48 ms |
+| [RayTrace](https://github.com/chromium/octane/blob/570ad1ccfe86e3eecba0636c8f932ac08edec517/raytrace.js) | 23 ms | 26 ms | 2.28 ms |
+| [NavierStokes](https://github.com/chromium/octane/blob/570ad1ccfe86e3eecba0636c8f932ac08edec517/navier-stokes.js) | 29 ms | 59 ms | 21 ms |
+| [Crypto](https://github.com/chromium/octane/blob/570ad1ccfe86e3eecba0636c8f932ac08edec517/crypto.js) | 25 ms | 38 ms | 13 ms |
+| [Splay](https://github.com/chromium/octane/blob/570ad1ccfe86e3eecba0636c8f932ac08edec517/splay.js) | 0.70 ms | 0.96 ms | 0.30 ms |
+| [EarleyBoyer](https://github.com/chromium/octane/blob/570ad1ccfe86e3eecba0636c8f932ac08edec517/earley-boyer.js) | 58 ms | 49 ms | 101 ms |
+| [RegExp](https://github.com/chromium/octane/blob/570ad1ccfe86e3eecba0636c8f932ac08edec517/regexp.js) | 120 ms | 170 ms | 45 ms |
+| [Box2D](https://github.com/chromium/octane/blob/570ad1ccfe86e3eecba0636c8f932ac08edec517/box2d.js) | 221 ms | 568 ms | 86 ms |
+| [CodeLoad](https://github.com/chromium/octane/blob/570ad1ccfe86e3eecba0636c8f932ac08edec517/code-load.js) | 7.31 ms | 7.44 ms | 73 ms |
+| [Gameboy](https://github.com/chromium/octane/blob/570ad1ccfe86e3eecba0636c8f932ac08edec517/gbemu-part1.js) | 291 ms | 480 ms | 98 ms |
+| [PdfJS](https://github.com/chromium/octane/blob/570ad1ccfe86e3eecba0636c8f932ac08edec517/pdfjs.js) | 252 ms | 522 ms | 203 ms |
+| [Mandreel](https://github.com/chromium/octane/blob/570ad1ccfe86e3eecba0636c8f932ac08edec517/mandreel.js) | 3,082 ms | n/a | 853 ms |
+| [zlib](https://github.com/chromium/octane/blob/570ad1ccfe86e3eecba0636c8f932ac08edec517/zlib.js) | 29,186 ms | n/a | 10,615 ms |
+| [Typescript](https://github.com/chromium/octane/blob/570ad1ccfe86e3eecba0636c8f932ac08edec517/typescript.js) | 2,768 ms | 5,716 ms | 1,977 ms |
+| [Acorn](https://github.com/acornjs/acorn/tree/5.7.4) | 127 ms | 130 ms | 60 ms |
+| [Esprima](https://github.com/jquery/esprima/tree/4.0.1) | 225 ms | 157 ms | 40 ms |
+| [marked](https://github.com/markedjs/marked/tree/v0.8.2) | 97 ms | 158 ms | 362 ms |
 
 The table shows the median time for one iteration of each program after warmup. The programs
 are the [Octane](https://github.com/chromium/octane) benchmarks,
