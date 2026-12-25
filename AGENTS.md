@@ -39,6 +39,8 @@ Each change must keep these properties:
 - The interrupt bound in the documentation stays true: within 8,192 steps at `COARSE`, and at the
   next call or loop iteration at `EXACT`.
 - Deep recursion gives a `RangeError` that the script can catch. It must not crash the JVM.
+  Recursion through callbacks of built-ins can stop at a different depth in each mode and stack
+  size, but always with a catchable `RangeError`.
 - Generated classes do not hold realm state, so all realms can share them and the disk cache can
   keep them. A site in a shared class can keep cache state that is the same for all realms:
   shapes, property names and references to `Code`. The site can change this state when it links

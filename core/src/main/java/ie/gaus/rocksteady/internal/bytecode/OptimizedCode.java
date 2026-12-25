@@ -141,9 +141,17 @@ public final class OptimizedCode {
   // Missing arguments are undefined and extra ones, of this type, are dropped. Null if a missing
   // one would have to be a number. Without a receiver parameter the receiver is undefined.
   private MethodHandle hostEntry(MethodHandle entry, int passed, Class<?> extra, boolean receiver) {
-    var h =
+    // The step gives the nesting, which is smaller in a callback. It takes the realm, so the
+    // nesting moves in front of the realm, where the step's result goes.
+    var h = MethodHandles.insertArguments(entry, 2, null, RuntimeRealm.HOST_PC, 1);
+    int[] order = new int[h.type().parameterCount()];
+    for (int k = 0; k < order.length; k++) order[k] = k;
+    order[1] = 2;
+    order[2] = 1;
+    var moved = h.type().dropParameterTypes(2, 3).insertParameterTypes(1, int.class);
+    h =
         MethodHandles.foldArguments(
-            MethodHandles.insertArguments(entry, 2, null, RuntimeRealm.HOST_PC, 1, 1),
+            MethodHandles.permuteArguments(h, moved, order),
             1,
             exact ? HOST_STEP_EXACT : HOST_STEP);
     h =
@@ -197,7 +205,7 @@ public final class OptimizedCode {
           lookup.findStatic(
               RuntimeRealm.class,
               "hostCallStep",
-              MethodType.methodType(void.class, RuntimeRealm.class));
+              MethodType.methodType(int.class, RuntimeRealm.class));
       HOST_STEP_EXACT =
           lookup.findStatic(RuntimeRealm.class, "hostCallStepExact", HOST_STEP.type());
     } catch (ReflectiveOperationException e) {

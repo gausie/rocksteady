@@ -1653,11 +1653,18 @@ public final class RuntimeRealm {
 
   // Guest code calling a closure through a built-in or an accessor is recursion, not the host
   // nesting calls, so it is limited like guest frames and fails with an error scripts can catch.
+  // Each level of callbacks also nests on the JVM stack, which can be small. The first levels fit
+  // in any supported stack. A deeper level starts only if a probe finds enough free stack, so that
+  // the RangeError comes from this check and not from the JVM.
   private void enterCallback() {
     if (nesting == 0) begin();
     else {
       check();
       if (callbacks >= Limits.GUEST_DEPTH) throw tooDeep();
+      if (callbacks >= roomy && callbacks >= Limits.CHECKED_CALLBACKS) {
+        if (!StackProbe.room()) throw tooDeep();
+        roomy = callbacks + 1;
+      }
       nesting++;
     }
     callbacks++;
@@ -1666,6 +1673,29 @@ public final class RuntimeRealm {
   private void leaveCallback() {
     callbacks--;
     nesting--;
+    // The probe of a level holds until the callback below it returns. Until then the stack below
+    // changes only inside one level, and the headroom holds more than that.
+    if (roomy > callbacks + 1) roomy = callbacks + 1;
+  }
+
+  // Levels of callbacks below which the last probe found enough free stack.
+  private int roomy;
+
+  // The JVM nesting that a callback starts at. It leaves Limits.CALLBACK_NESTING activations for
+  // each level, so that the stack that a level takes has a bound.
+  static final int CALLBACK_BASE = Limits.JVM_NESTING - Limits.CALLBACK_NESTING;
+
+  static {
+    // The path to the RangeError must not load or link a class while the stack is short, where
+    // the JVM can run out of stack in an initializer and break the class for all realms.
+    StackProbe.room();
+    tooDeep().getMessage();
+    try {
+      for (var c : new Class<?>[] {ErrorValue.class, ErrorBuiltins.class, JsException.Kind.class})
+        Class.forName(c.getName(), true, c.getClassLoader());
+    } catch (ClassNotFoundException e) {
+      throw new ExceptionInInitializerError(e);
+    }
   }
 
   static GuestException tooDeep() {
@@ -1673,8 +1703,7 @@ public final class RuntimeRealm {
   }
 
   // As boundary, for a call of a closure on behalf of guest code. Each one nests on the JVM
-  // stack, and a thread with a small stack can run out before the limit: that fails the same
-  // way, though not at the same depth in every mode.
+  // stack, so enterCallback limits the levels by the free stack as well as by their number.
   public <T> T callbackBoundary(Supplier<T> action) {
     enterCallback();
     try {
@@ -1683,8 +1712,6 @@ public final class RuntimeRealm {
       return v;
     } catch (HostAbort abort) {
       throw propagateAbort(abort);
-    } catch (StackOverflowError e) {
-      throw tooDeep();
     } finally {
       leaveCallback();
     }
@@ -2076,8 +2103,6 @@ public final class RuntimeRealm {
       return result;
     } catch (HostAbort abort) {
       throw propagateAbort(abort);
-    } catch (StackOverflowError e) {
-      throw tooDeep();
     } catch (RuntimeException | Error e) {
       throw e;
     } catch (Throwable e) {
@@ -2098,8 +2123,6 @@ public final class RuntimeRealm {
       return value;
     } catch (HostAbort abort) {
       throw propagateAbort(abort);
-    } catch (StackOverflowError e) {
-      throw tooDeep();
     } finally {
       leaveCallback();
     }
@@ -2761,16 +2784,19 @@ public final class RuntimeRealm {
   }
 
   // The step of a frameless call from the host, which takes a step at the coarse level.
-  public static void hostCallStep(RuntimeRealm realm) {
+  // It returns the nesting of the callee: a callback has only part of the JVM nesting.
+  public static int hostCallStep(RuntimeRealm realm) {
     if (--realm.remaining < 0) realm.refill();
     if (COUNTERS) realm.framelessCalls++;
+    return realm.callbacks == 0 ? 1 : CALLBACK_BASE + 1;
   }
 
   // At the exact level a call from the host takes no step, but it is a function call, where the
   // realm notices an interrupt.
-  public static void hostCallStepExact(RuntimeRealm realm) {
+  public static int hostCallStepExact(RuntimeRealm realm) {
     if (realm.retired || Thread.currentThread().isInterrupted()) realm.cancel();
     if (COUNTERS) realm.framelessCalls++;
+    return realm.callbacks == 0 ? 1 : CALLBACK_BASE + 1;
   }
 
   // The slow path of the coarse step of a frameless call, after the step is counted.
@@ -4838,7 +4864,7 @@ public final class RuntimeRealm {
         }
 
         f.depth = depth;
-        f.nesting = f.opt != null ? f.opt.extraNesting : 0;
+        f.nesting = (callbacks == 0 ? 0 : CALLBACK_BASE) + (f.opt != null ? f.opt.extraNesting : 0);
         if (f.program == null) f.program = CompiledBody.baseline(f.code);
         if (f.opt != null && f.opt.run(this, f)) {
           if (COUNTERS) optimizedRuns++;

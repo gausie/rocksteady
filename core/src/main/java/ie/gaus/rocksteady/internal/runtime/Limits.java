@@ -18,6 +18,27 @@ public final class Limits {
   // activation of a body with a split framed entry counts twice, as it takes two JVM frames.
   static final int JVM_NESTING = 96;
 
+  // The smallest thread stack that the engine supports is 512 KB. About 390 KB of it is free for
+  // guest code. An optimized activation takes about 0.9 KB of JVM stack. Each level of callbacks
+  // takes about 5 KB more for the built-in, the boundary and the method handles. These measured
+  // numbers set the three limits below.
+
+  // Optimized activations that one level of callbacks can nest on the JVM stack. Deeper calls go
+  // through the trampoline. This keeps a level at about 20 KB, and it is deep enough that the
+  // helper functions of a callback still run without a frame.
+  static final int CALLBACK_NESTING = 16;
+
+  // Levels of callbacks that the realm runs without a probe of the JVM stack. The top trampoline
+  // with JVM_NESTING activations and three levels take about 150 KB, which fits in the smallest
+  // stack. Normal code seldom goes deeper, so it pays only for one comparison.
+  static final int CHECKED_CALLBACKS = 4;
+
+  // Free JVM stack that a deeper level of callbacks must find before it starts. Without it, the
+  // next call throws a RangeError. The space holds a full level, a catch, a compilation and the
+  // first link of call sites. Thus the JVM does not run out of stack in a class initializer or a
+  // bootstrap method, where the error would break that class or call site for all realms.
+  static final int STACK_HEADROOM = 128 * 1024;
+
   // Host calls into the realm nested inside guest calls. Each one is a fresh trampoline on the
   // same JVM stack. Past this the realm is cancelled.
   static final int HOST_NESTING = 48;
@@ -35,6 +56,16 @@ public final class Limits {
   // slice costs nothing measurable. The documentation promises a stop within this number of
   // coarse steps.
   static final int STEP_SLICE = 8192;
+
+  // Levels of groups and classes in a regular expression. Compilation recurses once for each
+  // level, and a deeper pattern throws a RangeError. The large stack of a separate thread holds
+  // this many levels with much room.
+  public static final int REGEXP_NESTING = 4096;
+
+  // Levels of groups and classes that a regular expression can have and still compile on the
+  // thread of the realm, if that thread has Limits.STACK_HEADROOM free. A level takes up to about
+  // 4 KB of stack, so this many take half the headroom.
+  public static final int REGEXP_SHALLOW = 16;
 
   // Compiled regular expressions that a realm keeps for reuse. A literal in a loop or a function
   // makes a new RegExp object at each evaluation, and a cache of this size holds the patterns of

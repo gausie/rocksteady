@@ -13,7 +13,9 @@ import ie.gaus.rocksteady.internal.objects.Shape;
 import ie.gaus.rocksteady.internal.objects.ShapedMap;
 import ie.gaus.rocksteady.internal.runtime.Functions.Builtin;
 import ie.gaus.rocksteady.internal.runtime.GuestException;
+import ie.gaus.rocksteady.internal.runtime.Limits;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
+import ie.gaus.rocksteady.internal.runtime.StackProbe;
 import ie.gaus.rocksteady.internal.runtime.Values;
 import ie.gaus.rocksteady.internal.unicode.UnicodeProperties;
 import java.util.*;
@@ -103,13 +105,42 @@ public final class RegExp extends JsObject {
     var programs = owner.regexState.programs;
     Program program = programs.get(literal);
     if (program == null) {
-      program = compile();
+      program = build();
       programs.put(literal, program);
     }
     pattern = program.pattern;
     captures = program.captures;
     startOnly = program.startOnly;
     groupNames = program.groupNames;
+  }
+
+  // Compilation recurses once for each level of groups and classes. A pattern that is too deep
+  // for every stack fails here. One that this thread may not have the stack for compiles on a
+  // thread with a large stack, so the JVM does not run out of stack in a class initializer.
+  private Program build() {
+    int depth = nesting(literal.source(), flag('v'));
+    if (depth > Limits.REGEXP_NESTING) throw new GuestException("RangeError", "Pattern too deep");
+    return depth <= Limits.REGEXP_SHALLOW && StackProbe.room()
+        ? compile()
+        : DeepStack.call(this::compile);
+  }
+
+  // The deepest level of groups and classes in a pattern. Only the v flag lets classes nest.
+  static int nesting(String source, boolean sets) {
+    int depth = 0, deepest = 0, classes = 0;
+    for (int i = 0; i < source.length(); i++) {
+      char c = source.charAt(i);
+      if (c == '\\') i++;
+      else if (c == '[' && (classes == 0 || sets)) {
+        classes++;
+        deepest = Math.max(deepest, ++depth);
+      } else if (c == ']' && classes > 0) {
+        classes--;
+        depth--;
+      } else if (classes == 0 && c == '(') deepest = Math.max(deepest, ++depth);
+      else if (classes == 0 && c == ')' && depth > 0) depth--;
+    }
+    return deepest;
   }
 
   private Program compile() {
@@ -142,8 +173,6 @@ public final class RegExp extends JsObject {
       return new Program(compiled, engine, anchored, groupNames);
     } catch (IllegalArgumentException e) {
       throw syntax();
-    } catch (StackOverflowError e) {
-      throw new GuestException("RangeError", "Pattern too deep");
     }
   }
 
@@ -266,7 +295,10 @@ public final class RegExp extends JsObject {
       return match(text, start, sticky);
     } catch (StackOverflowError e) {
       // Both matchers recurse once per repetition, so a long input can need more stack than the
-      // thread has, which depends on the platform. Retry once where the stack is large.
+      // thread has, which depends on the platform. Retry once where the stack is large. The error
+      // cannot break a class or a call site: the recursion only calls the nodes that compile
+      // made, so their classes are initialized, it allocates only int arrays, and it has no
+      // invokedynamic.
       return DeepStack.call(() -> match(text, start, sticky));
     } catch (IndexOutOfBoundsException e) {
       throw matchingLimit();
