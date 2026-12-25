@@ -276,6 +276,118 @@ final class OptimizedChecks {
     }
   }
 
+  // An array element that holds null is an element, not a hole. Code without a frame reads and
+  // writes it as any other element. A hole still reads through the prototype chain, and the
+  // operations that look for own elements see no change.
+  @Test
+  void framelessNullElements() {
+    String source =
+        """
+        function fill(n) { var a = []; for (var i = 0; i < n; i++) a.push(i % 3 ? null : [i]); return a; }
+        function walk(a) {
+          var t = 0;
+          for (var i = 0; i < a.length; i++) {
+            var x = a[i];
+            if (x === null) { t++; a[i] = null; } else a[i] = x;
+          }
+          return t;
+        }
+        function at(a, i) { return a[i]; }
+        function run(k) { var a = fill(k), t = 0; for (var j = 0; j < 5; j++) t += walk(a); return t; }
+        """;
+    var answers =
+        each(
+            mode -> {
+              var realm = realm(mode);
+              realm.run(Engine.compile(source));
+              Object run = realm.run(Engine.compile("run"));
+              for (int i = 0; i < 100; i++) realm.call(run, 30);
+              long framed = Checks.framed(realm);
+              Object result = realm.call(run, 60);
+              if (mode != ExecutionMode.BASELINE)
+                assertThat(Checks.framed(realm)).isEqualTo(framed);
+              Object other =
+                  realm.run(
+                      Engine.compile(
+                          """
+                          var holes = [null, , null, , 5];
+                          holes.length = 7;
+                          for (var i = 0; i < 300; i++) for (var k = 0; k < 7; k++) at(holes, k);
+                          var out = [];
+                          for (var k = 0; k < 7; k++) out.push(String(at(holes, k)));
+                          Array.prototype[1] = 'p1';
+                          Object.prototype[3] = 'o3';
+                          Array.prototype[6] = 'p6';
+                          for (var k = 0; k < 7; k++) out.push(String(at(holes, k)));
+                          out.push(0 in holes, 1 in holes, 3 in holes, holes.hasOwnProperty(0),
+                            holes.hasOwnProperty(1), holes.hasOwnProperty(6));
+                          var keys = [];
+                          for (var key in holes) keys.push(key);
+                          out.push(keys.join(':'));
+                          out.push(holes.join('-'), holes.indexOf(null), holes.lastIndexOf(null),
+                            holes.includes(undefined), holes.map(function (v) { return v === null; }).join());
+                          delete Array.prototype[1]; delete Object.prototype[3]; delete Array.prototype[6];
+                          var nulls = [null, null];
+                          nulls[1] = 7; nulls[0] = null;
+                          out.push(walk(nulls), nulls.join(), nulls.pop(), nulls.pop(), nulls.length);
+                          out.join('|');
+                          """));
+              return result + "/" + other;
+            });
+    assertThat(answers.getFirst())
+        .isEqualTo(
+            "200.0/null|undefined|null|undefined|5|undefined|undefined"
+                + "|null|p1|null|o3|5|undefined|p6"
+                + "|true|true|true|true|false|false|0:2:4:1:6:3"
+                + "|-p1--o3-5--p6|0|2|true|true,false,true,false,false,,false|1|,7|7||0");
+    for (int budget = 3000; budget < 3040; budget++) {
+      int limit = budget;
+      each(
+          mode -> {
+            var marks = new ArrayList<Object>();
+            var realm = Realm.builder().stepCounting(level).budget(limit).execution(mode).build();
+            realm.function("mark", (context, args) -> marks.add(args.get(0)));
+            realm.run(Engine.compile(source));
+            fails(
+                "Cancelled",
+                () ->
+                    realm.run(
+                        Engine.compile(
+                            "var a = fill(9); for (let i = 0; ; i++) mark(walk(a) + at(a, i % 9))")));
+            return marks;
+          });
+    }
+  }
+
+  // typeof of a parameter or var needs no frame. A let in its temporal dead zone still throws.
+  @Test
+  void framelessTypeofLocal() {
+    String source =
+        """
+        function isNumber(n) { return typeof n === 'number'; }
+        function kinds(x) { var v = x; return typeof v + typeof x; }
+        function early() { var t = typeof later; let later = 1; return t; }
+        function run(k) {
+          var t = 0;
+          for (var i = 0; i < k; i++) t += isNumber(i) + isNumber('a') + kinds(i).length;
+          return t;
+        }
+        """;
+    each(
+        mode -> {
+          var realm = realm(mode);
+          realm.run(Engine.compile(source));
+          Object run = realm.run(Engine.compile("run"));
+          for (int i = 0; i < 100; i++) realm.call(run, 10);
+          long framed = Checks.framed(realm);
+          Object result = realm.call(run, 50);
+          if (mode != ExecutionMode.BASELINE) assertThat(Checks.framed(realm)).isEqualTo(framed);
+          assertThat(result).isEqualTo(650.0);
+          fails("ReferenceError", () -> realm.run(Engine.compile("early()")));
+          return result;
+        });
+  }
+
   // Runs a script in each mode and checks it gives the expected value every time.
   private static void script(String expected, String... sources) {
     each(

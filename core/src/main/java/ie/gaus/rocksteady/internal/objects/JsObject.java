@@ -321,7 +321,7 @@ public class JsObject {
     public boolean hasNext() {
       while (pending == null && next < count) {
         int index = next++;
-        if (obj.properties == elements && elements.at(index) != null) {
+        if (obj.properties == elements && elements.present(index)) {
           pending = Values.integerString(index);
         } else {
           String key = Values.integerString(index);

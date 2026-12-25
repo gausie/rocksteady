@@ -62,6 +62,14 @@ public final class ArrayMap extends AbstractMap<Object, Object> {
     return item == NULL ? null : item;
   }
 
+  /**
+   * Whether the dense part has an element at the index. When [#at] gives null, this tells a guest
+   * null from a hole, so that code which reads or writes a null element needs no general path.
+   */
+  public boolean present(int index) {
+    return index >= 0 && index < count && items[index] != null;
+  }
+
   /** Replaces an element already present in the dense part. */
   public void set(int index, Object value) {
     items[index] = store(value);

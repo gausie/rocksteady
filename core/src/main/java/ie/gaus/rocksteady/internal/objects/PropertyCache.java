@@ -755,13 +755,13 @@ public final class PropertyCache {
             f.regs[i.dest()] = typed.readIndex(index);
             return;
           }
-          if (receiver instanceof JsObject obj
-              && elementsOf(obj) instanceof ArrayMap elements
-              && elements.at(index) instanceof Object item
-              && plain(item)) {
-            realm.next(f);
-            f.regs[i.dest()] = item;
-            return;
+          if (receiver instanceof JsObject obj && elementsOf(obj) instanceof ArrayMap elements) {
+            Object item = elements.at(index);
+            if (item != null ? plain(item) : elements.present(index)) {
+              realm.next(f);
+              f.regs[i.dest()] = item;
+              return;
+            }
           }
           raw = Values.integerString(index);
         }

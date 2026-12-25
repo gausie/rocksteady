@@ -180,12 +180,11 @@ final class LocalLowering {
                     0,
                     id,
                     ins.offset());
-            case TYPE_NAME -> new Instruction(Op.TYPE_NAME, ins.dest(), slot, 1, id, ins.offset());
+            case TYPE_NAME -> typeOf(ins, slot, binding == null);
             // A register local is the nearest binding, so its reference needs no search.
             case GET_RESOLVED ->
                 switch (ins.right()) {
-                  case Instructions.RESOLVED_TYPE ->
-                      new Instruction(Op.TYPE_NAME, ins.dest(), slot, 1, id, ins.offset());
+                  case Instructions.RESOLVED_TYPE -> typeOf(ins, slot, binding == null);
                   case Instructions.RESOLVED_THIS ->
                       new Instruction(Op.VALUE, ins.dest(), 0, 0, Engine.UNDEFINED, ins.offset());
                   default ->
@@ -211,6 +210,14 @@ final class LocalLowering {
       code.set(i, replacement);
     }
     if (!nested && !hasTry) compactLocals(parser, params, bindings);
+  }
+
+  // typeof of a register local. Only a binding with a temporal dead zone can throw, so the others
+  // become the UNARY form, which optimized code does without a helper or a frame.
+  private static Instruction typeOf(Instruction ins, int slot, boolean initialized) {
+    return initialized
+        ? new Instruction(Op.UNARY, ins.dest(), slot, 0, "typeof", ins.offset())
+        : new Instruction(Op.TYPE_NAME, ins.dest(), slot, 1, ins.data(), ins.offset());
   }
 
   // These functions have one fixed lexical environment. Remap every branch

@@ -30,7 +30,9 @@ public final class ElementSites {
         && index == key) {
       // The item is null for a hole or for an index outside the dense part.
       Object item = elements.at(index);
-      if (item != null && !(item instanceof PropertyAccessor) && !(item instanceof BindingCell))
+      if (item != null
+          ? !(item instanceof PropertyAccessor) && !(item instanceof BindingCell)
+          : elements.present(index))
         return !realm.exact || realm.payAt(f, pc) ? item : RuntimeRealm.DECLINED;
     }
     return readOther(realm, f, receiver, key, pc);
@@ -55,11 +57,20 @@ public final class ElementSites {
     }
     if (!(receiver instanceof JsObject obj)) return RuntimeRealm.DECLINED;
     Object item = null;
-    if (PropertyCache.elementsOf(obj) instanceof ArrayMap elements) item = elements.at(index);
-    if (item == null
-        && (obj.array && obj.getClass() == JsObject.class || obj instanceof PropertyCache.Literal))
-      item = obj.properties.get(Values.integerString(index));
-    if (item == null || !PropertyCache.plain(item) || realm.exact && !realm.payAt(f, pc))
+    // Whether the own property exists, as a null item can be a guest null.
+    boolean own = false;
+    if (PropertyCache.elementsOf(obj) instanceof ArrayMap elements) {
+      item = elements.at(index);
+      own = item != null || elements.present(index);
+    }
+    if (!own
+        && (obj.array && obj.getClass() == JsObject.class
+            || obj instanceof PropertyCache.Literal)) {
+      String name = Values.integerString(index);
+      item = obj.properties.get(name);
+      own = item != null || obj.properties.containsKey(name);
+    }
+    if (!own || !PropertyCache.plain(item) || realm.exact && !realm.payAt(f, pc))
       return RuntimeRealm.DECLINED;
     return item;
   }
@@ -74,7 +85,9 @@ public final class ElementSites {
         && obj.properties instanceof ArrayMap elements
         && index == key) {
       Object item = elements.at(index);
-      if (item != null && !(item instanceof PropertyAccessor) && !(item instanceof BindingCell)) {
+      if (item != null
+          ? !(item instanceof PropertyAccessor) && !(item instanceof BindingCell)
+          : elements.present(index)) {
         if (realm.exact && !realm.payAt(f, pc)) return false;
         elements.set(index, value);
         return true;
@@ -117,6 +130,7 @@ public final class ElementSites {
         || !(obj.properties instanceof ArrayMap elements)) return null;
     if (elements.at(index) instanceof Object item)
       return PropertyCache.plain(item) ? elements : null;
+    if (elements.present(index)) return elements;
     // An element past the end, which opPUT adds when no prototype has the index.
     if (index != elements.count() || !elements.packed() || !obj.extensible) return null;
     String name = Values.integerString(index);
