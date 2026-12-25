@@ -13,6 +13,7 @@ import ie.gaus.rocksteady.internal.runtime.RuntimeRealm.ImportRef;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm.ModuleEdge;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm.Origin;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm.Promise;
+import ie.gaus.rocksteady.internal.runtime.Values;
 import java.util.*;
 
 /** Links source and native modules and coordinates asynchronous dependencies. */
@@ -50,10 +51,10 @@ public final class ModuleLoader {
     if (root.exports.isEmpty()) return Collections.emptyMap();
     if (root.exports.size() == 1) {
       var export = root.exports.entrySet().iterator().next();
-      return Collections.singletonMap(export.getKey(), export.getValue().get());
+      return Collections.singletonMap(export.getKey(), Values.flat(export.getValue().get()));
     }
     Map<String, Object> values = new LinkedHashMap<>();
-    root.exports.forEach((key, cell) -> values.put(key, cell.get()));
+    root.exports.forEach((key, cell) -> values.put(key, Values.flat(cell.get())));
     return Collections.unmodifiableMap(values);
   }
 

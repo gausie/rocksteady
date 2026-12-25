@@ -22,6 +22,7 @@ import ie.gaus.rocksteady.internal.runtime.GuestException;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm.Promise;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm.Shadow;
+import ie.gaus.rocksteady.internal.runtime.Values;
 import java.math.BigInteger;
 import java.util.Map;
 import java.util.function.*;
@@ -42,6 +43,7 @@ public final class ShadowRealmBuiltins {
   }
 
   static Object wrapShadowValue(RuntimeRealm realm, RuntimeRealm source, Object value) {
+    value = Values.flat(value);
     if (value == null
         || value == UNDEFINED
         || value instanceof Double
@@ -56,7 +58,7 @@ public final class ShadowRealmBuiltins {
     Builtin wrapper =
         new Builtin(
             realm,
-            name instanceof String s ? s : "",
+            Values.flat(name) instanceof String s ? s : "",
             0,
             (receiver, args) -> {
               Object self = wrapShadow(source, realm, receiver);

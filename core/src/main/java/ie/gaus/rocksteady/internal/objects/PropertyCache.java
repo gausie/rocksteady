@@ -11,6 +11,7 @@ import ie.gaus.rocksteady.internal.runtime.Frame;
 import ie.gaus.rocksteady.internal.runtime.Functions.Builtin;
 import ie.gaus.rocksteady.internal.runtime.Functions.Closure;
 import ie.gaus.rocksteady.internal.runtime.HandoverStats;
+import ie.gaus.rocksteady.internal.runtime.Rope;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
 import ie.gaus.rocksteady.internal.runtime.Values;
 import java.lang.invoke.*;
@@ -615,7 +616,7 @@ public final class PropertyCache {
       Shape shape;
       JsObject next;
       ShapedMap own = null;
-      if (receiver instanceof String) {
+      if (receiver instanceof String || receiver instanceof Rope) {
         shape = Shape.STRINGS;
         next = realm.stringPrototype;
       } else if (receiver instanceof JsObject obj
@@ -653,8 +654,9 @@ public final class PropertyCache {
         Object item = obj.properties.get(key);
         if (item != null && plain(item)) return item;
       }
-      if (receiver instanceof String text && "length".equals(key))
-        return Values.boxedNumber(text.length());
+      if (receiver instanceof CharSequence text
+          && (text instanceof String || text instanceof Rope)
+          && "length".equals(key)) return Values.boxedNumber(text.length());
       // The shape that proves the own keys of the receiver, for an entry. Null if none does.
       Shape shape = null;
       // The first object to search. For a receiver with a shape, the receiver lacks the key, so
@@ -675,7 +677,7 @@ public final class PropertyCache {
         }
         shape = map.shape;
         start = obj.prototype;
-      } else if (receiver instanceof String) {
+      } else if (receiver instanceof String || receiver instanceof Rope) {
         // A method of a string comes from String.prototype, as opPROPERTY finds it, after the
         // realm has installed the string built-ins. An index key needs opPROPERTY.
         if (!realm.stringsReady || JsObject.index(key) >= 0) return RuntimeRealm.DECLINED;

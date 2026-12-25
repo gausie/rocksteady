@@ -17,6 +17,7 @@ import ie.gaus.rocksteady.internal.runtime.Functions.Builtin;
 import ie.gaus.rocksteady.internal.runtime.Functions.TargetConstructor;
 import ie.gaus.rocksteady.internal.runtime.GuestException;
 import ie.gaus.rocksteady.internal.runtime.HostFunction;
+import ie.gaus.rocksteady.internal.runtime.Rope;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm.Cursor;
 import java.util.*;
@@ -46,6 +47,7 @@ public final class KeyedCollection extends JsObject {
   }
 
   private static Object normalize(Object k) {
+    if (k instanceof Rope rope) return rope.toString();
     return k instanceof Double d && d == 0 ? 0d : k;
   }
 

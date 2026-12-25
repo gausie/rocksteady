@@ -16,6 +16,7 @@ import ie.gaus.rocksteady.internal.runtime.Functions.Builtin;
 import ie.gaus.rocksteady.internal.runtime.GuestException;
 import ie.gaus.rocksteady.internal.runtime.Limits;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
+import ie.gaus.rocksteady.internal.runtime.Values;
 import java.util.*;
 
 public final class JsProxy extends JsObject {
@@ -85,7 +86,7 @@ public final class JsProxy extends JsObject {
     Object v = target.get(key);
     if (v instanceof PropertyAccessor ac) {
       if (set ? ac.write() == null : ac.read() == null && value != UNDEFINED) throw invalid();
-    } else if (!target.writable(key) && !Objects.equals(v, value)) throw invalid();
+    } else if (!target.writable(key) && !Values.sameValue(v, value)) throw invalid();
   }
 
   static Object read(RuntimeRealm r, JsObject o, Object key, Object receiver) {
@@ -282,8 +283,10 @@ public final class JsProxy extends JsObject {
       if (fn == null) return keys(p.target);
       Object[] values = args(p.owner, p.owner.invokeCallback(fn, p.handler, p.target));
       Set<Object> seen = new LinkedHashSet<>();
-      for (Object v : values)
+      for (Object raw : values) {
+        Object v = Values.flat(raw);
         if (!(v instanceof String || v instanceof Symbol) || !seen.add(v)) throw invalid();
+      }
       List<Object> actual = keys(p.target);
       for (Object k : actual) if (p.protectedKey(k) && !seen.contains(k)) throw invalid();
       if (!p.target.extensible && actual.size() != seen.size()) throw invalid();

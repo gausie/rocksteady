@@ -113,7 +113,7 @@ public final class JSON extends JsonReader<JsObject> {
           o.setAttributes(k, PropertyAttributes.DEFAULT);
         }
       }
-    } else if (src != null && Objects.equals(src.value, v)) ctx.write("source", src.text);
+    } else if (src != null && Values.sameValue(src.value, v)) ctx.write("source", src.text);
     return r.invokeCallback(fn, holder, key, v, ctx);
   }
 
@@ -194,7 +194,7 @@ public final class JSON extends JsonReader<JsObject> {
       Set<String> keys = new LinkedHashSet<>();
       for (int i = 0; i < count; i++) {
         r.tick();
-        Object key = r.read(a, Integer.toString(i));
+        Object key = Values.flat(r.read(a, Integer.toString(i)));
         Object primitive = key instanceof RuntimeRealm.Box box ? box.value : key;
         if (primitive instanceof String || primitive instanceof Double) keys.add(string(key));
       }
@@ -233,7 +233,7 @@ public final class JSON extends JsonReader<JsObject> {
       if (typeOf(fn).equals("function")) v = r.invokeCallback(fn, v, key);
     }
     if (replacer != null) v = r.invokeCallback(replacer, parent, key, v);
-    v = unbox(v);
+    v = Values.flat(unbox(v));
     if (v == null) {
       out.append("null");
       return true;

@@ -217,7 +217,7 @@ public final class NativeContext {
   /// @throws JsException of kind `TYPE_ERROR` if `function` is not callable, or any error that the
   ///   function throws
   public Object call(Object function, Object... args) {
-    return realm.call(function, args);
+    return Values.flat(realm.call(function, args));
   }
 
   /// Tells if a value is an object. Arrays and functions are also objects.
@@ -251,7 +251,8 @@ public final class NativeContext {
   ///   getter throws
   public Object get(Object value, String name) {
     Objects.requireNonNull(name);
-    return realm.boundary(() -> realm.read(realm.requireObject(realm.importValue(value)), name));
+    return realm.boundary(
+        () -> Values.flat(realm.read(realm.requireObject(realm.importValue(value)), name)));
   }
 
   /// Creates an array from a list. This method converts the elements in the same way as callback
@@ -362,7 +363,7 @@ public final class NativeContext {
           var result = new ArrayList<Object>((int) Math.min(length, 1024));
           for (int i = 0; i < length; i++) {
             realm.tick();
-            result.add(realm.read(array, Values.integerString(i)));
+            result.add(Values.flat(realm.read(array, Values.integerString(i))));
           }
           return result;
         });
@@ -381,7 +382,7 @@ public final class NativeContext {
           var result = new LinkedHashMap<String, Object>();
           for (var key : object.ownNames()) {
             realm.tick();
-            if (object.enumerable(key)) result.put(key, realm.read(object, key));
+            if (object.enumerable(key)) result.put(key, Values.flat(realm.read(object, key)));
           }
           return result;
         });

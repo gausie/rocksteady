@@ -23,6 +23,25 @@ public final class Values {
     return index < args.length ? args[index] : UNDEFINED;
   }
 
+  /// True for a string value: a [String] or a [Rope].
+  public static boolean isString(Object value) {
+    return value instanceof String || value instanceof Rope;
+  }
+
+  /// The value with a [Rope] as its flat [String]. Code that tests for [String] or gives the value
+  /// to the host uses it.
+  public static Object flat(Object value) {
+    return value instanceof Rope rope ? rope.toString() : value;
+  }
+
+  // Built-ins and host functions test their arguments for String. A rope and its flat string are
+  // the same value, so a change in the array is not visible to the script.
+  static Object[] flatArguments(Object[] args) {
+    for (int i = 0; i < args.length; i++)
+      if (args[i] instanceof Rope rope) args[i] = rope.toString();
+    return args;
+  }
+
   public static int integer(Object value) {
     double n = number(value);
     return Double.isNaN(n) ? 0 : (int) n;
@@ -74,7 +93,8 @@ public final class Values {
           || result instanceof HostFunction
           || result instanceof GuestException)
         throw new GuestException("TypeError", "Expected primitive");
-      return result;
+      // Callers test the primitive for String.
+      return flat(result);
     }
     return ordinaryPrimitive(obj, hint.equals("string"));
   }
@@ -87,7 +107,7 @@ public final class Values {
       Object result = obj.owner.invokeCallback(fn, obj);
       if (!(result instanceof JsObject
           || result instanceof HostFunction
-          || result instanceof GuestException)) return result;
+          || result instanceof GuestException)) return flat(result);
     }
     throw new GuestException("TypeError", "Cannot convert object to primitive");
   }
@@ -112,7 +132,7 @@ public final class Values {
     if (value == UNDEFINED) return "undefined";
     if (value instanceof Double) return "number";
     if (value instanceof BigInteger) return "bigint";
-    if (value instanceof String) return "string";
+    if (value instanceof String || value instanceof Rope) return "string";
     if (value instanceof Boolean) return "boolean";
     if (value instanceof Symbol) return "symbol";
     if (value instanceof JsProxy p && p.callable
@@ -187,6 +207,7 @@ public final class Values {
     if (v == null) return 0;
     if (v instanceof Double n) return n;
     if (v instanceof Boolean b) return b ? 1 : 0;
+    if (v instanceof Rope rope) v = rope.toString();
     if (v instanceof String s) {
       s = JsString.trim(s, true, true);
       if (s.isEmpty()) return 0;
@@ -219,9 +240,18 @@ public final class Values {
 
   public static boolean strictEqual(Object x, Object y) {
     if (x instanceof Double a) return y instanceof Double b && a.doubleValue() == b.doubleValue();
-    return x instanceof String || x instanceof Boolean || x instanceof BigInteger
-        ? x.equals(y)
-        : x == y;
+    if (x instanceof String s) return y instanceof Rope ? s.equals(y.toString()) : s.equals(y);
+    if (x instanceof Rope) return x.equals(y);
+    return x instanceof Boolean || x instanceof BigInteger ? x.equals(y) : x == y;
+  }
+
+  /// SameValue: as `===`, but NaN is the same as NaN and 0 is not the same as -0.
+  ///
+  /// @param x a value
+  /// @param y a value
+  /// @return true if the two are the same value
+  public static boolean sameValue(Object x, Object y) {
+    return Objects.equals(flat(x), flat(y));
   }
 
   // True if instanceof finds the default Symbol.hasInstance for the closure with no effect that

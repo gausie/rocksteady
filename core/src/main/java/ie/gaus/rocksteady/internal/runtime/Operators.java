@@ -63,9 +63,15 @@ public final class Operators {
     // Addition first obtains both primitives.
     if (x instanceof JsObject o) x = primitive(o, "default");
     if (y instanceof JsObject o) y = primitive(o, "default");
-    if (x instanceof String || y instanceof String) return Values.string(x) + Values.string(y);
+    if (x instanceof String || y instanceof String || x instanceof Rope || y instanceof Rope)
+      return Rope.concat(stringOperand(x), stringOperand(y));
     if (x instanceof BigInteger || y instanceof BigInteger) return BigInt.binary("+", x, y);
     return boxedNumber(number(x) + number(y));
+  }
+
+  // A rope stays a rope, so that a loop that appends to it does not copy it.
+  private static Object stringOperand(Object value) {
+    return value instanceof String || value instanceof Rope ? value : Values.string(value);
   }
 
   /// `x - y`.
@@ -244,8 +250,8 @@ public final class Operators {
     if (y instanceof JsObject o) y = primitive(o, "number");
     if (x instanceof BigInteger || y instanceof BigInteger) return BigInt.binary(op, x, y);
     double a, b;
-    if (x instanceof String s && y instanceof String t) {
-      a = s.compareTo(t);
+    if (Values.isString(x) && Values.isString(y)) {
+      a = x.toString().compareTo(y.toString());
       b = 0;
     } else {
       a = number(x);
@@ -292,8 +298,8 @@ public final class Operators {
     if (y instanceof BigInteger b) return Objects.equals(BigInt.compare(b, x), 0);
     if (x instanceof Boolean
         || y instanceof Boolean
-        || x instanceof String && y instanceof Double
-        || y instanceof String && x instanceof Double) return number(x) == number(y);
+        || Values.isString(x) && y instanceof Double
+        || Values.isString(y) && x instanceof Double) return number(x) == number(y);
     return Values.strictEqual(x, y);
   }
 

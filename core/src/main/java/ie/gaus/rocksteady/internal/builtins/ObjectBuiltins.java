@@ -256,7 +256,7 @@ public final class ObjectBuiltins {
               default -> typeOf(v).equals("function") ? "Function" : "Object";
             };
     Object tag = realm.read(target, tagKey);
-    if (tag instanceof String text) name = text;
+    if (Values.flat(tag) instanceof String text) name = text;
     return "[object " + name + "]";
   }
 
@@ -370,7 +370,8 @@ public final class ObjectBuiltins {
         "hasOwn",
         2,
         (s, a) -> realm.box(arg(a, 0)).owns(propertyKey(arg(a, 1))));
-    realm.method(realm.objectConstructor, "is", 2, (s, a) -> Objects.equals(arg(a, 0), arg(a, 1)));
+    realm.method(
+        realm.objectConstructor, "is", 2, (s, a) -> Values.sameValue(arg(a, 0), arg(a, 1)));
     realm.method(
         realm.objectConstructor,
         "getPrototypeOf",
@@ -516,7 +517,7 @@ public final class ObjectBuiltins {
             bound.prototype = JsProxy.proto(obj);
             if (obj.owns("length") && realm.read(obj, "length") instanceof Double n && !n.isNaN())
               length = Math.max(0d, Math.floor(n) - count);
-            if (realm.read(obj, "name") instanceof String text) name = text;
+            if (Values.flat(realm.read(obj, "name")) instanceof String text) name = text;
           }
           bound.properties.put("name", "bound " + name);
           bound.properties.put("length", length);

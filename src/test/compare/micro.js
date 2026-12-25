@@ -30,6 +30,29 @@ function bench_strother() {
   for (var k = 0; k < 20; k++) n += words.filter(function (x) { return x.length > 5; }).length;
   return n;
 }
+// Strings: appends in a loop, short keys, and medium strings that the loop reads once.
+function bench_strappend() {
+  var s = '';
+  for (var i = 0; i < 20000; i++) s += String.fromCharCode(97 + i % 26);
+  return s.length;
+}
+function bench_strshort() {
+  var o = {}, n = 0;
+  for (var i = 0; i < 20000; i++) {
+    var k = 'k' + (i % 100);
+    o[k] = i;
+    n += k.length;
+  }
+  return n;
+}
+function bench_strread() {
+  var n = 0;
+  for (var i = 0; i < 2000; i++) {
+    var s = words[i] + ' and ' + words[(i * 7) % 2000] + ' and then a tail of more than forty chars';
+    n += s.charCodeAt(s.length - 1) + s.length;
+  }
+  return n;
+}
 function bench_reduce() { return nums.reduce(function (a, b) { return a + b % 7; }, 0); }
 function bench_map() { return nums.map(function (x) { return x * 2; }).length; }
 function bench_foreach() {

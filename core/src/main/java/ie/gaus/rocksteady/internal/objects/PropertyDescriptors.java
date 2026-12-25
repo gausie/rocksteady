@@ -11,6 +11,7 @@ import ie.gaus.rocksteady.internal.modules.ModuleNamespace;
 import ie.gaus.rocksteady.internal.runtime.BindingCell;
 import ie.gaus.rocksteady.internal.runtime.GuestException;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
+import ie.gaus.rocksteady.internal.runtime.Values;
 import java.util.*;
 
 public final class PropertyDescriptors {
@@ -93,7 +94,7 @@ public final class PropertyDescriptors {
           || Boolean.TRUE.equals(desc.configurable())
           || Boolean.FALSE.equals(desc.enumerable())
           || Boolean.FALSE.equals(desc.writable())
-          || desc.value() != EMPTY && !Objects.equals(desc.value(), realm.read(ns, key)))
+          || desc.value() != EMPTY && !Values.sameValue(desc.value(), realm.read(ns, key)))
         throw new GuestException("TypeError", "Cannot redefine module export");
       return;
     }
@@ -105,7 +106,7 @@ public final class PropertyDescriptors {
             || Boolean.FALSE.equals(desc.enumerable())
             || Boolean.TRUE.equals(desc.configurable())
             || Boolean.TRUE.equals(desc.writable())
-            || desc.value() != EMPTY && !java.util.Objects.equals(desc.value(), t.get(key)))
+            || desc.value() != EMPTY && !Values.sameValue(desc.value(), t.get(key)))
           throw new GuestException("TypeError", "Invalid numeric property");
         return;
       }
@@ -160,7 +161,7 @@ public final class PropertyDescriptors {
         && (configurable
             || enumerable != old.enumerable()
             || (previous instanceof PropertyAccessor) != (value instanceof PropertyAccessor)
-            || !old.writable() && (writable || !Objects.equals(previous, value))))
+            || !old.writable() && (writable || !Values.sameValue(previous, value))))
       throw new GuestException("TypeError", "Cannot redefine property");
     if (target.array
         && JsObject.index(key) >= (double) target.properties.get("length")

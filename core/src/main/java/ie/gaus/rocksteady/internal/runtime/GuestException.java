@@ -62,7 +62,7 @@ public final class GuestException extends ie.gaus.rocksteady.JsException {
 
   @Override
   public Object thrownValue() {
-    return hasThrownValue() ? thrown : super.thrownValue();
+    return hasThrownValue() ? Values.flat(thrown) : super.thrownValue();
   }
 
   // Scripts must not learn Java class names or messages. The host can read the cause.

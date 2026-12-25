@@ -56,6 +56,11 @@ public final class Limits {
   // Twice this value must still fit in an int.
   public static final int MAX_BUFFER = 256 * 1024 * 1024;
 
+  // Shortest result of `+` that is a rope, in UTF-16 units. A shorter result is a String, because
+  // a copy of a short string costs less than a rope and its later flat copy. A loop that appends
+  // to a longer string then copies each character a small number of times, not at each step.
+  public static final int ROPE_LENGTH = 64;
+
   // Nesting JSON.parse and JSON.stringify accept, which recurse on the JVM stack.
   public static final int JSON_DEPTH = 256;
 

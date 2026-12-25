@@ -7,6 +7,7 @@ import ie.gaus.rocksteady.internal.modules.ModuleNamespace;
 import ie.gaus.rocksteady.internal.runtime.Activation;
 import ie.gaus.rocksteady.internal.runtime.BindingCell;
 import ie.gaus.rocksteady.internal.runtime.Functions.Builtin;
+import ie.gaus.rocksteady.internal.runtime.Rope;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
 import ie.gaus.rocksteady.internal.runtime.Values;
 
@@ -46,6 +47,7 @@ public final class ElementSites {
         return RuntimeRealm.DECLINED;
       return typed.readIndex(index);
     }
+    if (receiver instanceof Rope rope) receiver = rope.toString();
     if (receiver instanceof String text) {
       if (index >= text.length() || realm.exact && !realm.payAt(f, pc))
         return RuntimeRealm.DECLINED;

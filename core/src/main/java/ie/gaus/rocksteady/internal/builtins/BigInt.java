@@ -3,6 +3,7 @@ package ie.gaus.rocksteady.internal.builtins;
 import ie.gaus.rocksteady.Engine;
 import ie.gaus.rocksteady.JsException;
 import ie.gaus.rocksteady.internal.runtime.GuestException;
+import ie.gaus.rocksteady.internal.runtime.Rope;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 
@@ -47,6 +48,7 @@ public final class BigInt {
   public static BigInteger from(Object value, boolean allowNumber) {
     if (value instanceof BigInteger n) return n;
     if (value instanceof Boolean b) return b ? BigInteger.ONE : BigInteger.ZERO;
+    if (value instanceof Rope rope) value = rope.toString();
     if (value instanceof String s) return parse(s);
     if (allowNumber && value instanceof Double n) {
       if (!Double.isFinite(n) || n != Math.rint(n)) throw range();

@@ -32,7 +32,7 @@ final class GuestStack {
       String name = "";
       if (!entry) {
         Object value = frame.callee.properties.get("name");
-        name = value instanceof String text && !text.isEmpty() ? text : "<anonymous>";
+        name = Values.flat(value) instanceof String text && !text.isEmpty() ? text : "<anonymous>";
       }
       if (span == null) {
         result.add(new JsFrame(id, name, 0, 0));

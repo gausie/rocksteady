@@ -5,6 +5,7 @@ import static ie.gaus.rocksteady.Engine.display;
 import static ie.gaus.rocksteady.internal.runtime.Values.EMPTY;
 import static ie.gaus.rocksteady.internal.runtime.Values.NO_ARGUMENTS;
 import static ie.gaus.rocksteady.internal.runtime.Values.arg;
+import static ie.gaus.rocksteady.internal.runtime.Values.flat;
 import static ie.gaus.rocksteady.internal.runtime.Values.integer;
 import static ie.gaus.rocksteady.internal.runtime.Values.number;
 import static ie.gaus.rocksteady.internal.runtime.Values.numericPrimitive;
@@ -538,13 +539,15 @@ public final class RuntimeRealm {
     if (fn instanceof JsProxy proxy)
       return callbackBoundary(() -> proxy.invoke(this, receiver, args, false, proxy));
     if (fn instanceof Builtin nativeFn)
-      return callbackBoundary(() -> nativeFn.body.apply(receiver, args));
+      return callbackBoundary(
+          () -> nativeFn.body.apply(flat(receiver), Values.flatArguments(args)));
     if (fn instanceof HostFunction h) return invokeHost(h, args);
     return callbackBoundary(
         () -> {
           Frame called = frame(fn, args, Frame.DISCARD);
           if (!called.code.arrow()) called.receiver = receiver;
-          return start(called);
+          // The built-in that calls back can test the result for String.
+          return flat(start(called));
         });
   }
 
@@ -657,6 +660,7 @@ public final class RuntimeRealm {
       return constructReflect(
           target, bound.combine.apply(args), newTarget == bound ? target : newTarget);
     Object value;
+    if (!(fn instanceof Closure)) Values.flatArguments(args);
     if (fn instanceof ErrorConstructor error) {
       if (fn == newTarget) return error.invoke(args);
       Object proto = read(newTarget, "prototype");
@@ -865,6 +869,7 @@ public final class RuntimeRealm {
 
   public JsObject box(Object v) {
     if (v instanceof JsObject o) return o;
+    if (v instanceof Rope rope) v = rope.toString();
     if (v == null || v == UNDEFINED) throw new GuestException("TypeError", "Nullish value");
     if (v instanceof String) StringBuiltins.strings(this);
     else if (v instanceof Symbol) SymbolBuiltins.symbols(this);
@@ -1200,7 +1205,7 @@ public final class RuntimeRealm {
   }
 
   private Object evaluate(Object source, Frame caller, boolean callerStrict) {
-    if (!(source instanceof String text)) return source;
+    if (!(flat(source) instanceof String text)) return source;
     return callbackBoundary(
         () -> {
           ScriptCompiler parser =
@@ -1794,7 +1799,7 @@ public final class RuntimeRealm {
           options = new LinkedHashMap<>();
           for (String key : attrs.ownNames()) {
             if (!attrs.enumerable(key)) continue;
-            if (!(read(attrs, key) instanceof String attr))
+            if (!(flat(read(attrs, key)) instanceof String attr))
               throw new GuestException("TypeError", "Invalid import attribute");
             options.put(key, attr);
           }
@@ -2088,6 +2093,7 @@ public final class RuntimeRealm {
   }
 
   Object invokeHost(HostFunction h, Object... args) {
+    Values.flatArguments(args);
     if (h instanceof NumericUnary || h instanceof ErrorConstructor)
       return importValue(h.invoke(args));
     var previous = beforeCallback();
@@ -2111,6 +2117,7 @@ public final class RuntimeRealm {
         || v instanceof BigInteger
         || v instanceof Symbol
         || v instanceof JsObject o && o.owner == this) return v;
+    if (v instanceof Rope rope) return rope.toString();
     if (v instanceof Integer n && n >= 0 && n < 256) return SmallIntegers.values[n];
     if (v instanceof Number n) return n.doubleValue();
     if (exportedCallback(v)) return v;
@@ -2224,7 +2231,7 @@ public final class RuntimeRealm {
     instructionStep();
     f.pc = pc + 1;
     Object value = unaryBuiltin(builtin.body, arg);
-    return value != EMPTY ? value : builtin.body.apply(receiver, new Object[] {arg});
+    return value != EMPTY ? value : builtin.body.apply(flat(receiver), new Object[] {flat(arg)});
   }
 
   // hostCall with any other number of arguments.
@@ -2237,7 +2244,8 @@ public final class RuntimeRealm {
     f.pc = pc;
     instructionStep();
     f.pc = pc + 1;
-    return builtin.body.apply(receiver, args.length == 0 ? NO_ARGUMENTS : args);
+    return builtin.body.apply(
+        flat(receiver), args.length == 0 ? NO_ARGUMENTS : Values.flatArguments(args));
   }
 
   // A call with new from optimized code to a built-in that callBuiltin constructs without a frame,
@@ -2253,7 +2261,7 @@ public final class RuntimeRealm {
     f.pc = pc;
     instructionStep();
     f.pc = pc + 1;
-    if (args.length == 0) args = NO_ARGUMENTS;
+    args = args.length == 0 ? NO_ARGUMENTS : Values.flatArguments(args);
     return builtin.construct != null
         ? builtin.construct.apply(UNDEFINED, args)
         : builtin.body.apply(UNDEFINED, args);
@@ -2313,6 +2321,7 @@ public final class RuntimeRealm {
   // positions of hostCall, but without an argument array and with the number unboxed. For any
   // other receiver they call hostCall, which takes the step.
   public double charCodeAt(Activation f, Object fn, Object receiver, double x, int pc) {
+    if (receiver instanceof Rope rope) receiver = rope.toString();
     if (!(receiver instanceof String s)) return pass(hostCall(f, fn, receiver, (Object) x, pc));
     f.pc = pc;
     instructionStep();
@@ -2376,7 +2385,7 @@ public final class RuntimeRealm {
   private static Object unaryBuiltin(NativeBody body, Object arg) {
     if (body instanceof NumericUnary unary && arg instanceof Double x) return unary.apply(x);
     if (body instanceof NativeDefinition.ModuleFunction function && !(arg instanceof Spread))
-      return function.invokeOne(arg);
+      return function.invokeOne(flat(arg));
     return EMPTY;
   }
 
@@ -2850,12 +2859,13 @@ public final class RuntimeRealm {
     return read(object, key, object);
   }
 
+  // Built-ins read properties here and test the values for String, so a rope becomes flat.
   public Object read(JsObject object, Object key, Object receiver) {
     Object value = receiver == object ? object.get(key) : object.lookup(key, receiver);
-    if (value instanceof BindingCell cell) return cell.get();
+    if (value instanceof BindingCell cell) return flat(cell.get());
     if (value instanceof PropertyAccessor acc)
-      return acc.read() == null ? UNDEFINED : invokeCallback(acc.read(), receiver);
-    return value;
+      return acc.read() == null ? UNDEFINED : flat(invokeCallback(acc.read(), receiver));
+    return flat(value);
   }
 
   public final class Cursor {
@@ -2877,6 +2887,7 @@ public final class RuntimeRealm {
 
     public Cursor(Object source, boolean async) {
       this.async = asyncFromSync = async;
+      source = flat(source);
       this.source = source;
       if (source instanceof String) return;
       JsObject obj = box(source);
@@ -3588,6 +3599,7 @@ public final class RuntimeRealm {
       }
     } else {
       if (base instanceof Builtin b) {
+        Values.flatArguments(args);
         if (b.construct instanceof TargetConstructor) value = b.construct.apply(target, args);
         else if (b.construct != null) value = b.construct.apply(UNDEFINED, args);
         else if (b == arrayConstructor) value = b.body.apply(UNDEFINED, args);
@@ -3812,6 +3824,8 @@ public final class RuntimeRealm {
     var r = f.regs;
 
     if (r[a] == null || r[a] == UNDEFINED) throw new GuestException("TypeError", "Nullish base");
+    // The flat string replaces the rope in the register, so that later reads take the fast path.
+    if (r[a] instanceof Rope rope) r[a] = rope.toString();
     Object key = data instanceof Integer slot ? propertyKey(r[slot]) : data;
     if (key instanceof PrivateName p) {
       key = f.env.resolve(p.id()).value;
@@ -3970,7 +3984,9 @@ public final class RuntimeRealm {
     boolean construct = i.op() == Op.CONSTRUCT;
     int d = i.dest();
     Object fn = r[i.left()];
-    Object receiver = i.right() < 0 ? UNDEFINED : r[i.right()];
+    // Built-ins and host functions test their receiver and arguments for String.
+    Object receiver =
+        i.right() < 0 ? UNDEFINED : fn instanceof Closure ? r[i.right()] : flat(r[i.right()]);
     if (fn instanceof Builtin builtin && builtin.owner == this && indices.size() == 1) {
       Object value = oneArgument(builtin, i.op(), r[indices.getFirst()]);
       if (value != EMPTY) {
@@ -3979,6 +3995,7 @@ public final class RuntimeRealm {
       }
     }
     Object[] args = arguments(r, indices, fn);
+    if (!(fn instanceof Closure)) Values.flatArguments(args);
     // An if chain rather than a pattern switch, which would bootstrap a type switch call site.
     if (fn instanceof JsObject foreign && foreign.owner != this && !(foreign instanceof JsProxy))
       r[d] = callRelated(foreign, receiver, args, construct);
@@ -4044,7 +4061,8 @@ public final class RuntimeRealm {
     if (op == Op.CONSTRUCT
         && builtin.construct != null
         && builtin != promiseConstructor
-        && !(arg instanceof Spread)) return builtin.construct.apply(UNDEFINED, new Object[] {arg});
+        && !(arg instanceof Spread))
+      return builtin.construct.apply(UNDEFINED, new Object[] {flat(arg)});
     return EMPTY;
   }
 
@@ -4299,6 +4317,7 @@ public final class RuntimeRealm {
       r[d] = ok;
       return;
     }
+    if (r[a] instanceof Rope rope) r[a] = rope.toString();
     if (r[a] instanceof String text
         && (key.equals("length")
             || JsObject.index(key) >= 0 && JsObject.index(key) < text.length())) {

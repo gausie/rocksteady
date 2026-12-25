@@ -18,7 +18,7 @@ public final class Errors {
 
     // Diagnostics must work even if guest code has replaced every Error property with a getter.
     String message() {
-      return properties.get("message") instanceof String text ? text : "";
+      return Values.flat(properties.get("message")) instanceof String text ? text : "";
     }
 
     public String diagnostic() {
@@ -46,7 +46,7 @@ public final class Errors {
           frame = frame.caller, depth++) {
         Object name = frame.callee == null ? "<script>" : frame.callee.properties.get("name");
         text.append("\n    at ")
-            .append(name instanceof String id && !id.isEmpty() ? id : "<anonymous>");
+            .append(Values.flat(name) instanceof String id && !id.isEmpty() ? id : "<anonymous>");
         var span = frame.body().span();
         if (span != null) text.append(" (offset ").append(span.start()).append(')');
       }

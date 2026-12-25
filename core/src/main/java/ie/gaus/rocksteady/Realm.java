@@ -1,5 +1,7 @@
 package ie.gaus.rocksteady;
 
+import static ie.gaus.rocksteady.internal.runtime.Values.flat;
+
 import ie.gaus.rocksteady.internal.objects.JsObject;
 import ie.gaus.rocksteady.internal.runtime.Limits;
 import ie.gaus.rocksteady.internal.runtime.RealmAccess;
@@ -284,7 +286,9 @@ public final class Realm {
     runtime.forceStrict = builder.forceStrict;
     if (builder.moduleCache != null) runtime.scripts.shareModuleCode(builder.moduleCache.store);
     if (builder.commonJS) runtime.scripts.enableCommonJS();
-    runtime.jobQueue.unhandledRejection = builder.unhandledRejection;
+    Consumer<Object> rejection = builder.unhandledRejection;
+    runtime.jobQueue.unhandledRejection =
+        rejection == null ? null : reason -> rejection.accept(flat(reason));
     if (builder.captureStack) runtime.enableStack();
     runtime.interrupted = builder.interrupted;
   }
@@ -306,12 +310,13 @@ public final class Realm {
   /// @throws JsException if the script throws
   public Object run(CompiledScript script) {
     if (script.id == null && runtime.configuredModules == null)
-      return runtime.scripts.run(script.code);
-    return runtime.scripts.run(
-        script.code,
-        script.dynamicImport,
-        script.id == null ? "<script>" : script.id,
-        runtime.scripts.modules());
+      return flat(runtime.scripts.run(script.code));
+    return flat(
+        runtime.scripts.run(
+            script.code,
+            script.dynamicImport,
+            script.id == null ? "<script>" : script.id,
+            runtime.scripts.modules()));
   }
 
   /// Compiles and runs one command, as a REPL does.
@@ -326,8 +331,9 @@ public final class Realm {
   /// @return the completion value of the command
   /// @throws JsException if compilation or evaluation fails
   public Object runCommand(String source, String id) {
-    return runtime.scripts.evaluateCommand(
-        Objects.requireNonNull(source), Objects.requireNonNull(id));
+    return flat(
+        runtime.scripts.evaluateCommand(
+            Objects.requireNonNull(source), Objects.requireNonNull(id)));
   }
 
   /// Loads and evaluates an ES module with the resolver that [Builder#modules] sets.
@@ -464,7 +470,8 @@ public final class Realm {
     /// @throws JsException of kind `TYPE_ERROR` if the entry point is not a function, or any error
     ///   that the function throws
     public Object call(Object... args) {
-      return runtime.boundary(() -> runtime.hostBridge.invokeExport(target, receiver, name, args));
+      return flat(
+          runtime.boundary(() -> runtime.hostBridge.invokeExport(target, receiver, name, args)));
     }
   }
 
@@ -480,7 +487,7 @@ public final class Realm {
     Objects.requireNonNull(name);
     // A host-provided map can run Java code in get().
     runtime.check();
-    return runtime.call(exports.get(name), args);
+    return flat(runtime.call(exports.get(name), args));
   }
 
   /// Calls one function that a CommonJS module exports. `this` is `module.exports`.
@@ -494,7 +501,7 @@ public final class Realm {
   ///   error that the function throws
   public Object callExport(CommonJSModule module, String name, Object... args) {
     Objects.requireNonNull(name);
-    return runtime.hostBridge.callExport(module.exports(), name, args);
+    return flat(runtime.hostBridge.callExport(module.exports(), name, args));
   }
 
   /// Calls a function with one argument. This method is equivalent to [#call(Object, Object...)],
@@ -506,7 +513,7 @@ public final class Realm {
   /// @throws JsException of kind `TYPE_ERROR` if `function` is not callable, or any error that the
   ///   function throws
   public Object call(Object function, Object x) {
-    return runtime.call(function, x);
+    return flat(runtime.call(function, x));
   }
 
   /// Calls a function with two arguments. This method is equivalent to [#call(Object, Object...)],
@@ -519,7 +526,7 @@ public final class Realm {
   /// @throws JsException of kind `TYPE_ERROR` if `function` is not callable, or any error that the
   ///   function throws
   public Object call(Object function, Object x, Object y) {
-    return runtime.call(function, x, y);
+    return flat(runtime.call(function, x, y));
   }
 
   /// Calls a function. `this` is `undefined`.
@@ -531,7 +538,7 @@ public final class Realm {
   /// @throws JsException of kind `TYPE_ERROR` if `function` is not callable, or any error that the
   ///   function throws
   public Object call(Object function, Object... args) {
-    return runtime.call(function, args);
+    return flat(runtime.call(function, args));
   }
 
   /// Wraps a JavaScript function that has one argument as a Java [DoubleUnaryOperator]. The
@@ -585,7 +592,7 @@ public final class Realm {
   /// @throws IllegalStateException if the promise is pending after the queue is empty. You can call
   ///   this method for the same promise again later.
   public Object await(Object result) {
-    return runtime.jobQueue.await(result);
+    return flat(runtime.jobQueue.await(result));
   }
 
   /// Tells if [#await] can unwrap a value and not find it pending. This method runs no jobs.
