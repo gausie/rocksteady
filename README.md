@@ -93,9 +93,6 @@ warmup. The other engines are Rhino 1.9.3 and Nashorn 15.7. Each engine ran in t
 the same VM as the large programs below. A lower time is better. "n/a" means that the engine
 cannot run that workload. To run the comparison again, use `./gradlew compareEngines`.
 
-Rocksteady compiles each function to JVM bytecode. On the small workloads in the table, it is
-faster than Rhino in compiled mode, except on the arithmetic loop.
-
 ### Large programs
 
 | Program | Rocksteady | Rhino | Nashorn |
@@ -128,9 +125,7 @@ the table goes to the version that the comparison uses. Each engine ran in three
 Compute Engine `c4-standard-8` VM with Linux (four Intel Xeon Platinum 8581C cores, one thread for
 each core). A lower time is better.
 
-Rhino cannot compile the sources of PdfJS, Mandreel and Typescript to JVM classes, so it runs them
-in interpreted mode. "n/a" means that the engine cannot run that program: Rhino gives a wrong
-checksum for Mandreel, and zlib needs a little-endian typed array, which Rhino does not supply.
+"n/a" means that the engine cannot run that program.
 
 To run the comparison again, use `./gradlew compareScripts`, or `tools/bench-gcp` to run it on a
 new spot VM.
