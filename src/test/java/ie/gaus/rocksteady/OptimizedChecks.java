@@ -533,6 +533,59 @@ final class OptimizedChecks {
     }
   }
 
+  // A call site tests its linked callees in one dispatch method. The site must follow a callee
+  // whose body changes its code, take other callees after it closes, and give the same steps.
+  @Test
+  void dispatchedCallSites() {
+    String source =
+        """
+        function add(a, b) { return a + b; }
+        function one(a) { return a * 2; }
+        function rest() { return arguments.length; }
+        function f0(x) { return x + 1; } function f1(x) { return x + 2; } function f2(x) { return x + 3; }
+        function f3(x) { return x + 4; } function f4(x) { return x + 5; } function f5(x) { return x + 6; }
+        var fs = [f0, f1, f2, f3, f4, f5];
+        function deep(n) { return n == 0 ? 0 : 1 + deep(n - 1); }
+        function run(k, s) {
+          var t = 0;
+          for (var i = 0; i < k; i++) {
+            t += add(i, 1) + one(i, 9) + rest(i, i) + (add(i) | 0);
+            t += fs[i % (s ? 6 : 2)](i);
+            t += deep(5);
+          }
+          if (s) t += add('a', i).length;
+          return t;
+        }
+        """;
+    each(
+        mode -> {
+          var realm = realm(mode);
+          realm.run(Engine.compile(source));
+          Object run = realm.run(Engine.compile("run"));
+          for (int i = 0; i < 100; i++) realm.call(run, 10, false);
+          assertThat(realm.call(run, 10, false)).isEqualTo(275.0);
+          assertThat(realm.call(run, 50, true)).isEqualTo(5474.0);
+          for (int i = 0; i < 100; i++) realm.call(run, 10, false);
+          Object result = realm.call(run, 10, false);
+          assertThat(result).isEqualTo(275.0);
+          return result;
+        });
+    for (int budget = 4000; budget < 4040; budget++) {
+      int limit = budget;
+      each(
+          mode -> {
+            var marks = new ArrayList<Object>();
+            var realm = Realm.builder().stepCounting(level).budget(limit).execution(mode).build();
+            realm.function("mark", (context, args) -> marks.add(args.get(0)));
+            realm.run(Engine.compile(source));
+            fails(
+                "Cancelled",
+                () -> realm.run(Engine.compile("for (var j = 0; ; j++) mark(run(3, j > 20));")));
+            return marks;
+          });
+    }
+  }
+
   // The receiver of a call is the same for the whole call, so code without a frame finds the value
   // of this once. A primitive receiver of sloppy code, a missing receiver and this before super
   // give the same values in each mode, and the budget runs out at the same step.

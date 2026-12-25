@@ -308,18 +308,23 @@ public final class ScriptComparison {
       Map<String, Double> diag) {}
 
   static Fork fork(String engine, Program program, long timeout) throws Exception {
+    var command = new ArrayList<String>();
+    command.add(Path.of(System.getProperty("java.home"), "bin", "java").toString());
+    command.add("-Xmx2g");
+    // Options for each fork, for example a flight recording or compiler logs. The fork reports
+    // its results on standard output, so the options must write their output to files.
+    for (String option : System.getProperty("jvmArgs", "").trim().split("\\s+"))
+      if (!option.isEmpty()) command.add(option);
+    command.addAll(
+        List.of(
+            "-Dsteps=" + MicroBench.stepCounting(),
+            "-cp",
+            System.getProperty("java.class.path"),
+            ScriptComparison.class.getName(),
+            engine,
+            program.name()));
     var process =
-        new ProcessBuilder(
-                Path.of(System.getProperty("java.home"), "bin", "java").toString(),
-                "-Xmx2g",
-                "-Dsteps=" + MicroBench.stepCounting(),
-                "-cp",
-                System.getProperty("java.class.path"),
-                ScriptComparison.class.getName(),
-                engine,
-                program.name())
-            .redirectError(ProcessBuilder.Redirect.INHERIT)
-            .start();
+        new ProcessBuilder(command).redirectError(ProcessBuilder.Redirect.INHERIT).start();
     var output = new StringBuilder();
     var reader =
         Thread.ofVirtual()

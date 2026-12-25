@@ -18,6 +18,10 @@
 #   --rounds N        rounds of BASE NEW ... in turn (default 3)
 #   --max-hours N     the VM deletes itself after this time (default 4)
 #   --out DIR         where the logs go (default build/bench-gcp/<run>)
+#   --jvm-args ARGS   extra options for each engine fork, for example a flight recording.
+#                     @OUT@ in ARGS becomes a directory on the VM, and its files come back in
+#                     DIR/files/r<round>-b<build>/. Use %p in file names, as each fork is a
+#                     separate JVM. ARGS must not contain '|'.
 #
 # The VM uses one thread per core, so that a fork does not share a core with another thread.
 # The script deletes the VM when the results are in. A spot preemption or the time limit also
@@ -34,6 +38,7 @@ rounds=3
 timeout=300
 hours=4
 out=
+jvmargs=
 refs=()
 while (($#)); do
   case $1 in
@@ -47,13 +52,15 @@ while (($#)); do
     --timeout) timeout=$2; shift 2 ;;
     --max-hours) hours=$2; shift 2 ;;
     --out) out=$2; shift 2 ;;
-    -h | --help) sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --jvm-args) jvmargs=$2; shift 2 ;;
+    -h | --help) sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     -*) echo "unknown option $1" >&2; exit 2 ;;
     *) refs+=("$1"); shift ;;
   esac
 done
 ((${#refs[@]})) || { echo "give at least one REF" >&2; exit 2; }
 [[ -n $config ]] || { echo "set --config or ROCKSTEADY_BENCH_GCLOUD_CONFIG" >&2; exit 2; }
+[[ $jvmargs != *'|'* ]] || { echo "--jvm-args must not contain '|'" >&2; exit 2; }
 
 g() { gcloud --configuration "$config" --quiet "$@"; }
 project=$(g config get-value project 2>/dev/null)
@@ -105,7 +112,7 @@ meta() { curl -sf -H 'Metadata-Flavor: Google' \
   "http://metadata.google.internal/computeMetadata/v1/instance/attributes/$1"; }
 bucket=$(meta bucket); run=$(meta run); repo=$(meta repo)
 specs=$(meta specs); programs=$(meta programs); engines=$(meta engines)
-forks=$(meta forks); rounds=$(meta rounds); timeout=$(meta timeout)
+forks=$(meta forks); rounds=$(meta rounds); timeout=$(meta timeout); jvmargs=$(meta jvmargs)
 mkdir -p /bench/out && cd /bench
 exec > >(tee -a /bench/out/vm.log) 2>&1
 apt-get update -q && apt-get install -yq git curl
@@ -132,8 +139,16 @@ args=(-Pforks="$forks" -Pengines="$engines" -Ptimeout="$timeout")
 if ((n == 1)); then rounds=1; fi
 for r in $(seq 1 "$rounds"); do
   for i in $(seq 0 $((n - 1))); do
-    (cd "build-$i" && ./gradlew --no-daemon compareScripts "${args[@]}") > "/bench/out/r$r-b$i.log" 2>&1
+    files=/bench/out/files/r$r-b$i
+    mkdir -p "$files"
+    extra=()
+    [[ -n $jvmargs ]] && extra=(-PjvmArgs="${jvmargs//@OUT@/$files}")
+    (cd "build-$i" && ./gradlew --no-daemon compareScripts "${args[@]}" "${extra[@]}") \
+      > "/bench/out/r$r-b$i.log" 2>&1
     gcloud storage cp "/bench/out/r$r-b$i.log" "$bucket/$run/"
+    if [[ -n $(ls -A "$files") ]]; then
+      gcloud storage cp -r "$files" "$bucket/$run/files/"
+    fi
   done
 done
 { nproc; lscpu; java -version 2>&1; } > /bench/out/machine.txt
@@ -149,7 +164,7 @@ g compute instances create "$vm" --zone="$zone" --machine-type="$machine" \
   --boot-disk-size=50GB --boot-disk-type=hyperdisk-balanced \
   --scopes=storage-rw \
   --metadata-from-file=startup-script="$startup" \
-  --metadata="^|^bucket=$bucket|run=$run|repo=$repo|specs=${specs[*]}|programs=$programs|engines=$engines|forks=$forks|rounds=$rounds|timeout=$timeout" \
+  --metadata="^|^bucket=$bucket|run=$run|repo=$repo|specs=${specs[*]}|programs=$programs|engines=$engines|forks=$forks|rounds=$rounds|timeout=$timeout|jvmargs=$jvmargs" \
   >/dev/null
 
 cleanup() { g compute instances delete "$vm" --zone="$zone" >/dev/null 2>&1 || true; }
@@ -159,12 +174,12 @@ mkdir -p "$out"
 deadline=$(($(date +%s) + hours * 3600))
 until g storage ls "$bucket/$run/DONE" >/dev/null 2>&1; do
   if (($(date +%s) > deadline)) || ! g compute instances describe "$vm" --zone="$zone" >/dev/null 2>&1; then
-    g storage cp "$bucket/$run/*" "$out/" >/dev/null 2>&1 || true
+    g storage cp -r "$bucket/$run/*" "$out/" >/dev/null 2>&1 || true
     echo "The VM stopped before the run completed (preemption or time limit). Partial logs: $out" >&2
     exit 1
   fi
   sleep 60
 done
-g storage cp "$bucket/$run/*" "$out/" >/dev/null 2>&1
+g storage cp -r "$bucket/$run/*" "$out/" >/dev/null 2>&1
 if grep -q failed "$out/DONE"; then echo "The run failed on the VM. See $out/vm.log" >&2; exit 1; fi
 echo "Logs: $out"

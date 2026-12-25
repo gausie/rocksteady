@@ -155,6 +155,9 @@ public final class PropertyCache {
     // The shape after an add, or null for a write to an existing slot.
     final Shape next;
     final Entry rest;
+    // The shape of the first prototype if that object holds the key, else null. A method read
+    // tests it without a walk.
+    final Shape proto;
 
     Entry(Shape shape, String key, int slot, Shape[] chain, Shape next, Entry rest) {
       this.shape = shape;
@@ -163,6 +166,7 @@ public final class PropertyCache {
       this.chain = chain;
       this.next = next;
       this.rest = rest;
+      this.proto = chain != null && chain.length == 1 && slot >= 0 ? chain[0] : null;
     }
 
     // The object that holds the key, from the first object after the receiver. If no object has
@@ -619,27 +623,23 @@ public final class PropertyCache {
     }
 
     // A read whose value is the callee of a call on the same receiver. Such a read mostly finds
-    // a method on the first prototype, so this tests that case first. It is apart from named,
-    // because the larger test there made Box2D and RayTrace slower.
+    // a method on the first prototype, so this tests that case first. C2 copies this method into
+    // each site, so it stays small: other cases go to named. The test is apart from named,
+    // because a larger test there made Box2D and RayTrace slower.
     Object method(RuntimeRealm realm, Activation f, Object receiver, String key, int pc) {
       Entry e = entries;
-      if (e != null && e.key == key && e.slot >= 0 && e.chain != null && e.chain.length == 1) {
-        Object value = MISS;
-        if (receiver instanceof JsObject obj) {
-          JsObject next = obj.prototype;
-          if (obj.shape == e.shape) {
-            if (next != null && next.shape == e.chain[0]) value = next.slots[e.slot];
-          } else if (obj.array
-              && obj.getClass() == JsObject.class
-              && obj.properties instanceof ArrayMap elements
-              && elements.namedShape() == e.shape) value = e.read(next, null);
-        } else if (receiver instanceof String && e.shape == Shape.STRINGS) {
-          JsObject next = realm.stringPrototype;
-          if (next.shape == e.chain[0]) value = next.slots[e.slot];
-        }
-        if (value != MISS && !(value instanceof PropertyAccessor || value instanceof BindingCell)) {
-          realm.cacheHits++;
-          return !realm.exact || realm.payAt(f, pc) ? value : RuntimeRealm.DECLINED;
+      if (receiver instanceof JsObject obj
+          && e != null
+          && e.proto != null
+          && obj.shape == e.shape
+          && e.key == key) {
+        JsObject next = obj.prototype;
+        if (next != null && next.shape == e.proto) {
+          Object value = next.slots[e.slot];
+          if (!(value instanceof PropertyAccessor || value instanceof BindingCell)) {
+            realm.cacheHits++;
+            return !realm.exact || realm.payAt(f, pc) ? value : RuntimeRealm.DECLINED;
+          }
         }
       }
       return named(realm, f, receiver, key, pc);

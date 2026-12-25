@@ -4,7 +4,9 @@ import ie.gaus.rocksteady.internal.compiler.Instructions.Code;
 import ie.gaus.rocksteady.internal.compiler.Instructions.Instruction;
 import ie.gaus.rocksteady.internal.compiler.Instructions.Op;
 import ie.gaus.rocksteady.internal.runtime.HandoverStats;
-import java.lang.invoke.SwitchPoint;
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.MutableCallSite;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -220,23 +222,31 @@ public final class CompiledBody {
     frameless = code != null && code.frameless() ? code : null;
     host = frameless != null && frameless.hostable ? frameless : null;
     if (frameless != before && linked != null) {
-      SwitchPoint.invalidateAll(new SwitchPoint[] {linked});
+      linked.setTarget(UNLINKED);
+      MutableCallSite.syncAll(new MutableCallSite[] {linked});
       linked = null;
     }
   }
 
-  // Tells the call sites that linked the frameless code if the body still runs it. Made only
-  // when a site asks, so a body that no site links costs nothing when it changes its code.
-  private SwitchPoint linked;
+  // Tells the call sites that linked the frameless code if the body still runs it: its target is
+  // LINKED until the body changes its code. This is what a switch point does, but a site can test
+  // it in its own code, where the JIT folds the test because the call site is a constant. Made
+  // only when a site asks, so a body that no site links costs nothing when it changes its code.
+  private MutableCallSite linked;
 
-  /// The switch point of the frameless code that a call site links.
+  /** The target of {@link #linked} while the body runs the linked code. */
+  static final MethodHandle LINKED = MethodHandles.constant(boolean.class, true);
+
+  private static final MethodHandle UNLINKED = MethodHandles.constant(boolean.class, false);
+
+  /// The call site that tells if this body still runs the frameless code that a site links.
   ///
   /// @param code the frameless code that the site links
-  /// @return a switch point that stays valid while this body runs that code, or null if it does not
-  ///   run it now
-  public synchronized SwitchPoint linked(OptimizedCode code) {
+  /// @return a call site whose target stays {@link #LINKED} while this body runs that code, or null
+  ///   if it does not run it now
+  synchronized MutableCallSite linked(OptimizedCode code) {
     if (frameless != code) return null;
-    if (linked == null) linked = new SwitchPoint();
+    if (linked == null) linked = new MutableCallSite(LINKED);
     return linked;
   }
 

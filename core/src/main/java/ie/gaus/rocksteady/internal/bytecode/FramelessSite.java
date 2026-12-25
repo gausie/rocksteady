@@ -822,6 +822,12 @@ final class FramelessSite extends MutableCallSite {
   }
 
   private MethodHandle call(OptimizedCode code, boolean recorded) {
+    MethodHandle call = entry(code, recorded);
+    return tail ? call : step(call, code);
+  }
+
+  // The call of the code with the site's type, without the step of the call.
+  private MethodHandle entry(OptimizedCode code, boolean recorded) {
     MethodHandle call;
     if (typed(code)) call = adapt(own(code.typed, code, recorded));
     else {
@@ -829,8 +835,7 @@ final class FramelessSite extends MutableCallSite {
       var types = type().parameterList().subList(FRAMELESS_PREFIX, type().parameterCount());
       call = adapt(fit(own(code.direct, code, recorded), code, passed, spread, types));
     }
-    call = recorded ? record(call, tail) : call;
-    return tail ? call : step(call, code);
+    return recorded ? record(call, tail) : call;
   }
 
   // The target of a site with too many callees to test for each: it finds the entry of the
@@ -1023,7 +1028,7 @@ final class FramelessSite extends MutableCallSite {
   }
 
   // A linked callee in front of target. The test is the body of the callee and its owner. A
-  // switch point tells if the body still runs the linked code, which costs nothing in the test.
+  // call site of the body tells if it still runs the linked code. The JIT folds that test.
   private MethodHandle linkedCall(Linked linked, MethodHandle target) {
     OptimizedCode code = linked.code();
     if (linked.body() == null) {
@@ -1037,7 +1042,7 @@ final class FramelessSite extends MutableCallSite {
       MethodHandle call = call(code, linked.recorded());
       return MethodHandles.guardWithTest(test, construct ? construction(call) : call, target);
     }
-    SwitchPoint valid = linked.body().methods().level(code.exact).linked(code);
+    MutableCallSite valid = linked.body().methods().level(code.exact).linked(code);
     if (valid == null) return target;
     MethodHandle test =
         linked.recorded()
@@ -1045,7 +1050,25 @@ final class FramelessSite extends MutableCallSite {
             : (construct ? LEAN_CONSTRUCT : LEAN).bindTo(linked.body());
     MethodHandle call = call(code, linked.recorded());
     if (construct) call = construction(call);
-    return valid.guardWithTest(MethodHandles.guardWithTest(test, call, target), target);
+    MethodHandle linkedOnly =
+        MethodHandles.dropArguments(valid.dynamicInvoker(), 0, type().parameterList());
+    return MethodHandles.guardWithTest(
+        linkedOnly, MethodHandles.guardWithTest(test, call, target), target);
+  }
+
+  // The callee for the dispatch method, which calls the entry of the code itself when the site
+  // passes what the entry takes.
+  private SiteDispatch.Callee dispatched(Code body, MutableCallSite valid, OptimizedCode code) {
+    MethodHandle own = typed(code) ? code.typed : code.collects ? null : code.direct;
+    boolean direct = own != null && SiteDispatch.direct(type(), own.type(), FRAMELESS_PREFIX);
+    return new SiteDispatch.Callee(
+        body, valid, code, direct ? own : entry(code, false), direct, code.exact);
+  }
+
+  // Whether the site tests this callee in its dispatch method (see SiteDispatch): a plain call
+  // of one body in a realm that does not record stacks. Other callees keep their handles.
+  private boolean dispatched(Linked linked) {
+    return !tail && !construct && !linked.recorded() && linked.body() != null;
   }
 
   private static OptimizedCode optimized(Object callee) {
@@ -1054,7 +1077,15 @@ final class FramelessSite extends MutableCallSite {
 
   // The linked callees, each with its test, in front of the given target.
   private MethodHandle chain(MethodHandle target) {
-    for (var callee : callees)
+    var dispatched = new ArrayList<SiteDispatch.Callee>();
+    for (var callee : callees) {
+      if (callee instanceof Linked linked && dispatched(linked)) {
+        OptimizedCode code = linked.code();
+        MutableCallSite valid = linked.body().methods().level(code.exact).linked(code);
+        // The last callee goes first, as in the chain of handles.
+        if (valid != null) dispatched.addFirst(dispatched(linked.body(), valid, code));
+        continue;
+      }
       target =
           switch (callee) {
             case Linked linked -> linkedCall(linked, target);
@@ -1084,7 +1115,8 @@ final class FramelessSite extends MutableCallSite {
                             .bindTo(callee)),
                     target);
           };
-    return target;
+    }
+    return dispatched.isEmpty() ? target : SiteDispatch.of(type(), dispatched, target);
   }
 
   // Stops linking. A plain call with a callee that is not linked finds the entry of that callee

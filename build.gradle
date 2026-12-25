@@ -316,6 +316,7 @@ tasks.register('compareScripts', JavaExec) {
     systemProperty 'engines', providers.gradleProperty('engines').getOrElse('')
     systemProperty 'timeout', providers.gradleProperty('timeout').getOrElse('300')
     systemProperty 'steps', providers.gradleProperty('steps').getOrElse('coarse')
+    systemProperty 'jvmArgs', providers.gradleProperty('jvmArgs').getOrElse('')
 }
 
 // Rocksteady-only micro rows for call shapes and built-in shortcuts; see MicroBench.

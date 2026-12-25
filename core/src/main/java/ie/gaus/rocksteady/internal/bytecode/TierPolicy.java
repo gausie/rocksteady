@@ -151,4 +151,9 @@ public final class TierPolicy {
   static boolean optimizable(Code code) {
     return (long) code.registers() * code.instructions().size() <= MAX_ANALYSIS_COST;
   }
+
+  /// The most shapes of call site whose dispatch class the runtime keeps as bytes, to make the
+  /// class for the next site of that shape at less cost. A script has some tens of shapes, and this
+  /// limit keeps a script with many arities from growing the map without bound.
+  static final int DISPATCH_SHAPES = 256;
 }
