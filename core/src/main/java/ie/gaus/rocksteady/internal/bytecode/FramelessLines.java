@@ -23,6 +23,10 @@ public final class FramelessLines {
   /// takes, can stop there. Then the call is not on the guest stack yet.
   public static final int ENTRY = 3 * RANGE + 1;
 
+  /// The line of a call from one part of a frameless entry to a later part. The later part holds
+  /// the position of the activation, so a stack walk does not count the earlier part.
+  public static final int PART = ENTRY + 1;
+
   /// The prefix of the names of the generated optimized classes.
   public static final String CLASS_PREFIX = BytecodeLinkage.class.getPackageName() + ".Optimized/";
 
@@ -30,10 +34,12 @@ public final class FramelessLines {
   ///
   /// @param className the binary name of the class of the method
   /// @param method the name of the method
-  /// @return true for `call` and `callTyped` of an optimized class
+  /// @return true for `call` and `callTyped` of an optimized class, and for their parts
   public static boolean entry(String className, String method) {
     return (method.equals(FramelessEmitter.FRAMELESS_NAME)
-            || method.equals(FramelessEmitter.TYPED_NAME))
+            || method.equals(FramelessEmitter.TYPED_NAME)
+            || method.startsWith(FramelessEmitter.FRAMELESS_NAME + FramelessEmitter.PART_MARK)
+            || method.startsWith(FramelessEmitter.TYPED_NAME + FramelessEmitter.PART_MARK))
         && className.startsWith(CLASS_PREFIX);
   }
 

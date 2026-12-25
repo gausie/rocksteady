@@ -17,11 +17,14 @@ import java.util.*;
  * call from optimized code, with every register in a JVM local and no frame. It does the pure
  * instructions, cached name and property reads and calls to other frameless entries itself. At
  * anything else it builds the frame, stores the live registers and continues in the framed entry at
- * that instruction, so only the common path has two implementations.
+ * that instruction, so only the common path has two implementations. An entry that is too large for
+ * the JIT to compile quickly is a chain of methods (see {@link FramelessParts}).
  */
 final class FramelessEmitter extends OpEmitter {
   static final String FRAMELESS_NAME = "call";
   static final String TYPED_NAME = "callTyped";
+  // Each part of an entry after the first is a method with this after the name of the entry.
+  static final String PART_MARK = "$part";
   // The call site passes the depth and nesting this call has as its own. What the hot path uses
   // most comes first, where loading it takes one byte, and the caller's pc gives way to the
   // call's Activation once read.
@@ -47,11 +50,23 @@ final class FramelessEmitter extends OpEmitter {
   private boolean lines;
   // Returns whose block has already paid for leaving the call.
   private final BitSet paidReturns = new BitSet();
+  // The methods of the entry, or null if it is one method.
+  private final FramelessParts parts;
+  // The locals that each part takes as they are: the fixed parameters and those of the entry.
+  private int prefix;
+  // The local that holds the entry of a part that has more than one.
+  private int selector;
 
   FramelessEmitter(
-      Body body, TypeFlow flow, StoragePlan plan, FramelessPlan frameless, boolean typed) {
+      Body body,
+      TypeFlow flow,
+      StoragePlan plan,
+      FramelessPlan frameless,
+      boolean typed,
+      FramelessParts parts) {
     super(body, flow, plan, frameless);
     this.typed = typed;
+    this.parts = parts;
   }
 
   static MethodTypeDesc framelessType(int arity) {
@@ -450,13 +465,15 @@ final class FramelessEmitter extends OpEmitter {
         next += storage[r] == D ? 2 : 1;
       }
     }
+    prefix = argument(base + arity) + (body.collects ? 1 : 0);
     tempD = next;
     tempO = next + 2;
     tempF = next + 3;
     tempR = next + 4;
     stacked = next + 5;
     thisLocal = sameThis() ? stacked + 1 : -1;
-    slotTypes = new ClassDesc[stacked + 2];
+    selector = stacked + 2;
+    slotTypes = new ClassDesc[stacked + 3];
     var type =
         typed
             ? typedType(arity, frameless.typedDoubles, frameless.typedReturn)
@@ -477,10 +494,36 @@ final class FramelessEmitter extends OpEmitter {
     slotTypes[tempR] = CD_Object.arrayType();
     slotTypes[stacked] = CD_Object;
     slotTypes[stacked + 1] = CD_Object;
+    slotTypes[selector] = CD_int;
+    String name = typed ? TYPED_NAME : FRAMELESS_NAME;
+    if (parts == null) method(c, name, type, ClassFile.ACC_STATIC, -1);
+    else
+      for (int k = 0; k < parts.parts(); k++) {
+        // No earlier part continues in a part without entries.
+        if (k > 0 && parts.entries[k].length == 0) continue;
+        if (k == 0) method(c, name, type, ClassFile.ACC_STATIC, 0);
+        else
+          method(
+              c, partName(typed, k), partType(k), ClassFile.ACC_PRIVATE | ClassFile.ACC_STATIC, k);
+      }
+    for (var stub : stubs.values())
+      c.withMethodBody(
+          stub.name(),
+          stub.type(),
+          ClassFile.ACC_PRIVATE | ClassFile.ACC_STATIC,
+          b -> emitStub(b, stub));
+  }
+
+  static String partName(boolean typed, int k) {
+    return (typed ? TYPED_NAME : FRAMELESS_NAME) + PART_MARK + k;
+  }
+
+  // Adds one method of the entry: the whole entry for part -1.
+  private void method(ClassBuilder c, String name, MethodTypeDesc type, int flags, int part) {
     c.withMethodBody(
-        typed ? TYPED_NAME : FRAMELESS_NAME,
+        name,
         type,
-        ClassFile.ACC_STATIC,
+        flags,
         b ->
             // A line number takes effect only at the next instruction, so that each line covers
             // some code and the last one does not start at the end of the method.
@@ -501,15 +544,131 @@ final class FramelessEmitter extends OpEmitter {
                   }
                 },
                 inner -> {
-                  out = inner;
-                  body();
+                  if (part <= 0) {
+                    out = inner;
+                    body(part);
+                    return;
+                  }
+                  // A later part has the locals of the whole entry in other slots.
+                  int[] map = partSlots(part);
+                  inner.transforming(
+                      (t, e) -> {
+                        if (e instanceof LoadInstruction l)
+                          t.loadLocal(l.typeKind(), mapped(map, l.slot()));
+                        else if (e instanceof StoreInstruction st)
+                          t.storeLocal(st.typeKind(), mapped(map, st.slot()));
+                        else if (e instanceof IncrementInstruction i)
+                          t.iinc(mapped(map, i.slot()), i.constant());
+                        else t.with(e);
+                      },
+                      partBuilder -> {
+                        out = partBuilder;
+                        body(part);
+                      });
                 }));
-    for (var stub : stubs.values())
-      c.withMethodBody(
-          stub.name(),
-          stub.type(),
-          ClassFile.ACC_PRIVATE | ClassFile.ACC_STATIC,
-          b -> emitStub(b, stub));
+  }
+
+  // The registers that a later part takes, other than parameters of the entry.
+  private int[] partRegisters(int part) {
+    return parts.registers[part].stream()
+        .filter(r -> r < flow.width && slot[r] >= prefix)
+        .toArray();
+  }
+
+  // A later part takes the locals of the prefix, the registers live at its entries, the receiver
+  // that THIS gives, and which entry it starts at, if it has more than one.
+  private MethodTypeDesc partType(int part) {
+    var types = new ArrayList<ClassDesc>();
+    for (int s = 0; s < prefix; s++) if (slotTypes[s] != null) types.add(slotTypes[s]);
+    for (int r : partRegisters(part)) types.add(slotTypes[slot[r]]);
+    if (thisLocal >= 0) types.add(CD_Object);
+    if (parts.entries[part].length > 1) types.add(CD_int);
+    return MethodTypeDesc.of(entryResult(), types);
+  }
+
+  // The slot in a later part of each local of the whole entry.
+  private int[] partSlots(int part) {
+    int[] map = new int[slotTypes.length];
+    Arrays.fill(map, -1);
+    for (int s = 0; s < prefix; s++) map[s] = s;
+    int next = prefix;
+    for (int r : partRegisters(part)) {
+      map[slot[r]] = next;
+      next += TypeKind.from(slotTypes[slot[r]]).slotSize();
+    }
+    if (thisLocal >= 0) map[thisLocal] = next++;
+    if (parts.entries[part].length > 1) map[selector] = next++;
+    for (int s = prefix; s < slotTypes.length; s++)
+      if (slotTypes[s] != null && map[s] < 0) {
+        map[s] = next;
+        next += TypeKind.from(slotTypes[s]).slotSize();
+      }
+    return map;
+  }
+
+  // Continue in the later part that holds the instruction at pc. The call is in tail position, and
+  // its line tells a stack walk that this method is not an activation of its own.
+  private void continueAt(int pc) {
+    int part = parts.part(pc);
+    int[] st = flow.state(pc);
+    BitSet live = flow.live(pc);
+    line(FramelessLines.PART);
+    for (int s = 0; s < prefix; s++) {
+      if (slotTypes[s] == null) continue;
+      out.loadLocal(TypeKind.from(slotTypes[s]), s);
+      // The part takes one more JVM frame, which counts towards Limits.JVM_NESTING.
+      if (s == F_NESTING) out.iconst_1().iadd();
+    }
+    for (int r : partRegisters(part)) {
+      int s = st[r];
+      if (!live.get(r) || s == 0) {
+        if (storage[r] == D) out.dconst_0();
+        else if (storage[r] == B) out.iconst_0();
+        else out.aconst_null();
+      } else if (storage[r] == LOCAL) {
+        if (s == INIT && !body.given(r) || s == E) entryValue(r, s);
+        else out.aload(slot[r]);
+      } else if (storage[r] == D) {
+        if ((s & D) != 0) out.dload(slot[r]);
+        else out.dconst_0();
+      } else if ((s & B) != 0) out.iload(slot[r]);
+      else out.iconst_0();
+    }
+    if (thisLocal >= 0) out.aload(thisLocal);
+    if (parts.entries[part].length > 1) out.loadConstant(parts.entry(pc));
+    out.invokestatic(OPTIMIZED, partName(typed, part), partType(part));
+    if (entryResult() == CD_double) out.dreturn();
+    else out.areturn();
+  }
+
+  // The registers a later part sets at its start, as the first part does: those that some path
+  // reads before it writes them. The part takes the others that its entries need.
+  private void partStart(int part) {
+    line(FramelessLines.PART);
+    var initial = frameless.initial;
+    BitSet taken = new BitSet();
+    for (int r : partRegisters(part)) taken.set(r);
+    for (int r = initial.nextSetBit(0); r >= 0 && r < flow.width; r = initial.nextSetBit(r + 1)) {
+      if (slot[r] < prefix || taken.get(r)) continue;
+      initialize(r);
+    }
+    int[] entries = parts.entries[part];
+    if (entries.length == 1) {
+      if (entries[0] != parts.bounds[part]) out.goto_(labels[entries[0]]);
+      return;
+    }
+    var cases = new ArrayList<SwitchCase>();
+    for (int k = 0; k < entries.length; k++) cases.add(SwitchCase.of(k, labels[entries[k]]));
+    out.iload(selector).tableswitch(0, entries.length - 1, labels[entries[0]], cases);
+  }
+
+  // Give a register that the entry sets on entry its first value.
+  private void initialize(int r) {
+    if (storage[r] == D) out.dconst_0().dstore(slot[r]);
+    else if (storage[r] == B) out.iconst_0().istore(slot[r]);
+    else if (r >= body.base + body.arity && r < body.registers)
+      out.getstatic(SUPPORT, "EMPTY", CD_Object).astore(slot[r]);
+    else out.aconst_null().astore(slot[r]);
   }
 
   private boolean thisBoxes;
@@ -534,12 +693,21 @@ final class FramelessEmitter extends OpEmitter {
     return true;
   }
 
-  private void body() {
+  // The code of one method: the whole entry for part -1.
+  private void body(int part) {
     int n = body.n;
-    var initial = frameless.initial;
     labels = new Label[n + 1];
     Arrays.setAll(labels, k -> out.newLabel());
     lines = FramelessLines.fits(n);
+    paidReturns.clear();
+    if (part > 0) partStart(part);
+    else entryStart();
+    if (part < 0) instructions(0, n);
+    else instructions(parts.bounds[part], parts.bounds[part + 1]);
+  }
+
+  private void entryStart() {
+    var initial = frameless.initial;
     line(FramelessLines.ENTRY);
     // The call site took the step of the call. Nothing can ask where a call is until it needs a
     // frame, calls something or runs out of steps, so the Activation waits until then.
@@ -559,12 +727,8 @@ final class FramelessEmitter extends OpEmitter {
     }
     for (int r = initial.nextSetBit(0); r >= 0 && r < flow.width; r = initial.nextSetBit(r + 1)) {
       if (typedParameter(r)) continue;
-      if (storage[r] == D) out.dconst_0().dstore(slot[r]);
-      else if (storage[r] == B) out.iconst_0().istore(slot[r]);
-      else if (body.given(r)) continue;
-      else if (r >= body.base + body.arity && r < body.registers)
-        out.getstatic(SUPPORT, "EMPTY", CD_Object).astore(slot[r]);
-      else out.aconst_null().astore(slot[r]);
+      if (storage[r] != D && storage[r] != B && body.given(r)) continue;
+      initialize(r);
     }
     BitSet live = flow.live(0);
     for (int r = live.nextSetBit(0); r >= 0; r = live.nextSetBit(r + 1)) {
@@ -588,12 +752,16 @@ final class FramelessEmitter extends OpEmitter {
             .invokevirtual(CD_Boolean, "booleanValue", MethodTypeDesc.of(CD_boolean))
             .istore(slot[r]);
     }
-    paidReturns.clear();
+  }
+
+  // The instructions from lo to hi, and the code that continues after them.
+  private void instructions(int lo, int hi) {
+    int n = body.n;
     // Labels for results that need a cold path, and whether that result is a double.
     Map<Integer, Label> declined = new TreeMap<>(), unexpected = new TreeMap<>();
     Map<Integer, Label> tails = new TreeMap<>();
     BitSet passed = new BitSet();
-    for (int pc = 0; pc < n; pc++) {
+    for (int pc = lo; pc < hi; pc++) {
       out.labelBinding(labels[pc]);
       if (!flow.reached(pc)) continue;
       at(pc);
@@ -757,13 +925,10 @@ final class FramelessEmitter extends OpEmitter {
             .dstore(slot[d]);
       else storeObject(d);
     }
-    out.labelBinding(labels[n]);
-    if (frameless.falls) {
-      at(n);
-      leaveFrameless();
-      out.getstatic(SUPPORT, "UNDEFINED_VALUE", CD_Object);
-      framelessReturn();
-    }
+    if (parts == null) {
+      out.labelBinding(labels[n]);
+      if (frameless.falls) falls();
+    } else beyond(lo, hi);
     declined.forEach(
         (pc, label) -> {
           out.labelBinding(label);
@@ -788,6 +953,33 @@ final class FramelessEmitter extends OpEmitter {
           if (typedCall) out.pop2();
           callStub("result" + pc, !typedCall, unexpectedReads(pc), () -> unexpected(pc, typedCall));
         });
+  }
+
+  private void falls() {
+    at(body.n);
+    leaveFrameless();
+    out.getstatic(SUPPORT, "UNDEFINED_VALUE", CD_Object);
+    framelessReturn();
+  }
+
+  // Where the instructions of a part go after its last one: the end, a later part, or the framed
+  // entry. The first of these follows the last instruction, which can go on to it.
+  private void beyond(int lo, int hi) {
+    var own = frameless.frameless;
+    BitSet after = new BitSet();
+    for (int pc = own.nextSetBit(lo); pc >= 0 && pc < hi; pc = own.nextSetBit(pc + 1))
+      if (flow.reached(pc))
+        for (int to : FramelessParts.targets(body, flow, pc)) if (to >= hi) after.set(to);
+    for (int pc = after.nextSetBit(0); pc >= 0; pc = after.nextSetBit(pc + 1)) {
+      out.labelBinding(labels[pc]);
+      if (pc == body.n) falls();
+      else if (!flow.reached(pc)) out.aconst_null().athrow();
+      else if (own.get(pc)) continueAt(pc);
+      else {
+        at(pc);
+        handOverStub(pc);
+      }
+    }
   }
 
   // A call in tail position gave a marker, or a typed one PASSED. A built-in's value continues

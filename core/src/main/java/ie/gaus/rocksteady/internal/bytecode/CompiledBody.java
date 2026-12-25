@@ -91,6 +91,10 @@ public final class CompiledBody {
   // that no instruction owns. A respeculation plans its parts from them and does not measure.
   volatile int[] sizes;
   volatile int unowned;
+  // The size of each instruction's code in the frameless entry of the earlier build, then the
+  // size of the code that no instruction owns. A build plans the parts of its frameless entry
+  // from them and does not measure.
+  volatile int[] framelessSizes;
 
   // The coarse level charges a step for a jump to one of these instructions from the same pc or
   // after it. Thus each mode charges the same jumps.

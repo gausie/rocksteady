@@ -120,7 +120,23 @@ final class SplitChecks {
           + "return "
           + VALUES
           + ".join();\n"
-          + "}\n";
+          + "}\n"
+          + "function fail(n) { if (n > 0) throw new Error('fail ' + n); return n; }\n"
+          + "function late(n) {\n"
+          + LOCALS
+          + statements(0, 12)
+          + "for (var i = 0; i < n; i++) {\n"
+          + statements(12, 3)
+          + "}\n"
+          + statements(15, 12)
+          + "a1 = a1 + fail(n - 5);\n"
+          + statements(27, 3)
+          + "return "
+          + VALUES
+          + ".join();\n"
+          + "}\n"
+          + "function lateCall(n) { return late(n) + '.'; }\n"
+          + "function lateStack(n) { try { return lateCall(n); } catch (e) { return e.stack; } }\n";
 
   private static Realm realm(ExecutionMode mode, long budget, List<Object> marks) {
     var realm = Realm.builder().stepCounting(level).budget(budget).execution(mode).build();
@@ -193,6 +209,73 @@ final class SplitChecks {
                 });
           }
         });
+  }
+
+  // A function whose frameless code is too large for one method runs it in several methods, so
+  // a call that runs to the end without a frame makes no frame. Each mode gives the same results,
+  // and the same stop for each budget.
+  @Test
+  void lateReturnWithoutFrame() {
+    levels(
+        () ->
+            each(
+                mode -> {
+                  var marks = new ArrayList<Object>();
+                  var realm = realm(mode, 100_000_000, marks);
+                  Object late = realm.run(Engine.compile("late"));
+                  Object last = null;
+                  for (int k = 0; k < 300; k++) last = realm.call(late, k % 5);
+                  long before = Checks.framed(realm);
+                  for (int k = 0; k < 10; k++) last = realm.call(late, k % 5);
+                  assertThat(Checks.framed(realm) > before)
+                      .isEqualTo(mode == ExecutionMode.BASELINE);
+                  return List.of(last, marks);
+                }));
+    levels(
+        () -> {
+          for (long budget = 3000; budget < 3400; budget += 37) {
+            long limit = budget;
+            each(
+                mode -> {
+                  var marks = new ArrayList<Object>();
+                  var realm = realm(mode, limit, marks);
+                  Object late = realm.run(Engine.compile("late"));
+                  int k = 0;
+                  try {
+                    for (; k < 1000; k++) realm.call(late, k % 5);
+                  } catch (JsException e) {
+                    marks.add(e.kind());
+                  }
+                  marks.add(k);
+                  return marks;
+                });
+          }
+        });
+  }
+
+  // A call from a later method of a frameless entry takes its position from the JVM stack, so a
+  // realm that records stacks gives the same stack in each mode.
+  @Test
+  void lateStack() {
+    levels(
+        () ->
+            each(
+                mode -> {
+                  var realm =
+                      Realm.builder()
+                          .stepCounting(level)
+                          .budget(100_000_000)
+                          .execution(mode)
+                          .captureStack()
+                          .build();
+                  realm.function("mark", (context, args) -> null);
+                  realm.run(Engine.compile(SOURCE));
+                  Object stack = realm.run(Engine.compile("lateStack"));
+                  Object last = null;
+                  for (int k = 0; k < 300; k++) last = realm.call(stack, k % 5 + 3);
+                  assertThat((String) realm.call(stack, 6)).contains("fail 1", "at late ");
+                  return List.of(last, realm.call(stack, 7));
+                }));
   }
 
   // The functions run optimized, as no function in the script is small enough for one method.

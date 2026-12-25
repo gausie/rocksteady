@@ -176,8 +176,9 @@ final class GuestStack {
 
   /**
    * The pc of each activation without a frame on the JVM stack, from the top, up to limit of them.
-   * A frame in a cold path has its pc in its {@link Frame}, and a frame that a call in tail
-   * position replaced is not on the guest stack, so the walk does not count either.
+   * A frame in a cold path has its pc in its {@link Frame}, a frame that a call in tail position
+   * replaced is not on the guest stack, and an earlier part of an entry continues in a later part,
+   * so the walk does not count these.
    */
   static int[] framelessPcs(int limit) {
     return WALKER.walk(

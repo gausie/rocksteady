@@ -54,6 +54,10 @@ final class OptimizingCompiler {
   private int unowned;
   // Whether the sizes come from an earlier build with other types, so they are not exact.
   private boolean estimated;
+  // The methods of the frameless entries, or null if each is one method, and whether they come
+  // from the sizes of an earlier build.
+  private FramelessParts parts;
+  private boolean framelessEstimated;
 
   OptimizingCompiler(Code code, long params, BitSet sites, boolean exact) {
     this.code = code;
@@ -196,7 +200,7 @@ final class OptimizingCompiler {
   // so a hit cannot capture another script's globals. The body's part is a digest that its
   // CompiledBody keeps, so each build hashes only what it speculates on.
   private String key() {
-    return "optimized/37/"
+    return "optimized/38/"
         + TierPolicy.CODE_KEY
         + "/"
         + CACHES
@@ -323,9 +327,17 @@ final class OptimizingCompiler {
   // Makes the entries smaller if some of their methods are too large. All changes for one build
   // happen at once, so the parts are planned for the frameless plan that the next build uses.
   private boolean reduce(List<String> methods) {
+    // Sizes from an earlier build can give a part that is too large. Measure them again first.
+    if (parts != null
+        && framelessEstimated
+        && methods.stream().anyMatch(m -> m.contains(FramelessEmitter.PART_MARK))) {
+      code.methods().framelessSizes = null;
+      return true;
+    }
     boolean typed = false, framed = false, part = false, other = false;
     for (String method : methods) {
-      if (method.equals(FramelessEmitter.TYPED_NAME) || method.startsWith("typed$")) typed = true;
+      if (method.startsWith(FramelessEmitter.TYPED_NAME) || method.startsWith("typed$"))
+        typed = true;
       else if (method.equals(ENTRY_NAME)) framed = true;
       else if (method.startsWith(FramedEmitter.PART_NAME)) part = true;
       else other = true;
@@ -443,7 +455,94 @@ final class OptimizingCompiler {
     return true;
   }
 
+  // A frameless entry too large for the JIT to compile quickly is split into parts. The size of
+  // each instruction's code comes from the class with the entry as one method, and later builds
+  // of the body use the same sizes. If that class is too large for the JVM, a class with only the
+  // entry gives the sizes.
   private byte[] build() {
+    parts = null;
+    var methods = code.methods();
+    int[] known = methods.framelessSizes;
+    framelessEstimated = known != null && known.length == body.n + 1;
+    byte[] bytes;
+    if (framelessEstimated) {
+      parts = FramelessParts.of(body, flow, plan, frameless, known);
+      bytes = emit();
+    } else {
+      TooLarge failed = null;
+      bytes = null;
+      try {
+        bytes = emit();
+      } catch (TooLarge e) {
+        failed = e;
+      }
+      if (frameless.frameless != null) {
+        int[] sizes =
+            FramelessParts.sizes(framelessCode(bytes != null ? bytes : framelessAlone()), body.n);
+        methods.framelessSizes = sizes;
+        if (sizes != null) parts = FramelessParts.of(body, flow, plan, frameless, sizes);
+      }
+      if (parts != null) bytes = bytes != null ? withParts(bytes) : emit();
+      else if (failed != null) throw failed;
+    }
+    if (parts != null && HandoverStats.ON)
+      HandoverStats.count(
+          "frameless entry in " + parts.parts() + " parts: " + CompiledBody.describe(code));
+    // HotSpot does not JIT very large methods, which would be slower than baseline chunks.
+    var large = new ArrayList<String>();
+    for (var method : ClassFile.of().parse(bytes).methods())
+      if (((CodeAttribute) method.code().orElseThrow()).codeLength() > TierPolicy.MAX_METHOD_BYTES)
+        large.add(method.methodName().stringValue());
+    if (!large.isEmpty()) throw new TooLarge(large);
+    return bytes;
+  }
+
+  private static CodeAttribute framelessCode(byte[] bytes) {
+    if (bytes == null) return null;
+    for (var method : ClassFile.of().parse(bytes).methods())
+      if (method.methodName().equalsString(FramelessEmitter.FRAMELESS_NAME))
+        return (CodeAttribute) method.code().orElseThrow();
+    return null;
+  }
+
+  // The class with the frameless entries in parts. The framed methods stay as they are.
+  private byte[] withParts(byte[] whole) {
+    try {
+      return ClassFile.of()
+          .transformClass(
+              ClassFile.of().parse(whole),
+              ClassTransform.dropping(
+                      e ->
+                          e instanceof MethodModel m
+                              && (m.methodName()
+                                      .stringValue()
+                                      .startsWith(FramelessEmitter.FRAMELESS_NAME)
+                                  || m.methodName().stringValue().startsWith("typed$")))
+                  .andThen(ClassTransform.endHandler(this::framelessEntries)));
+    } catch (IllegalArgumentException e) {
+      throw new TooLarge(List.of(FramelessEmitter.FRAMELESS_NAME));
+    }
+  }
+
+  private void framelessEntries(ClassBuilder c) {
+    if (frameless.frameless != null)
+      new FramelessEmitter(body, flow, plan, frameless, false, parts).emit(c);
+    if (frameless.typedEntry)
+      new FramelessEmitter(body, flow, plan, frameless, true, parts).emit(c);
+  }
+
+  private byte[] framelessAlone() {
+    try {
+      return ClassFile.of()
+          .build(
+              OPTIMIZED,
+              c -> new FramelessEmitter(body, flow, plan, frameless, false, null).emit(c));
+    } catch (IllegalArgumentException e) {
+      return null;
+    }
+  }
+
+  private byte[] emit() {
     byte[] bytes;
     try {
       bytes =
@@ -478,26 +577,19 @@ final class OptimizingCompiler {
                             part::emit);
                       }
                     }
-                    if (frameless.frameless != null)
-                      new FramelessEmitter(body, flow, plan, frameless, false).emit(c);
-                    if (frameless.typedEntry)
-                      new FramelessEmitter(body, flow, plan, frameless, true).emit(c);
+                    framelessEntries(c);
                   });
     } catch (IllegalArgumentException e) {
       // The JVM's own 64 KiB method limit. The framed entry is the largest method, then the
       // frameless entry that runs the same code, which is then too large for the JIT as well.
       var methods = new ArrayList<String>();
-      if (frameless.reducible()) methods.add(FramelessEmitter.FRAMELESS_NAME);
+      // A frameless entry in parts is seldom the cause.
+      if (frameless.reducible() && (parts == null || split != null))
+        methods.add(FramelessEmitter.FRAMELESS_NAME);
       if (split == null) methods.add(ENTRY_NAME);
       else if (methods.isEmpty()) methods.add(FramedEmitter.PART_NAME);
       throw new TooLarge(methods);
     }
-    // HotSpot does not JIT very large methods, which would be slower than baseline chunks.
-    var methods = new ArrayList<String>();
-    for (var method : ClassFile.of().parse(bytes).methods())
-      if (((CodeAttribute) method.code().orElseThrow()).codeLength() > TierPolicy.MAX_METHOD_BYTES)
-        methods.add(method.methodName().stringValue());
-    if (!methods.isEmpty()) throw new TooLarge(methods);
     return bytes;
   }
 

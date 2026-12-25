@@ -75,6 +75,12 @@ public final class TierPolicy {
   // instruction is a large fraction of the part, and the compiler stops.
   static final int PART_BYTES = 6800, MIN_PART_BYTES = 2000;
 
+  // Bytes of code in each method of a frameless entry. The JIT time of a method grows faster than
+  // its size: on Esprima, eight entries of 5 to 6 KB took 3.1 s of C2 time and 48 entries under
+  // 1 KB took 0.4 s. One such entry kept a compiler thread busy for most of a second. A larger
+  // entry is split into methods of about this size, which call each other in tail position.
+  static final int FRAMELESS_PART_BYTES = 3000;
+
   // Instructions per baseline method, which keeps each chunk well under the JIT limit.
   static final int BASELINE_CHUNK = 128;
 
@@ -125,7 +131,9 @@ public final class TierPolicy {
           + ","
           + MIN_PART_BYTES
           + ","
-          + MIN_FRAMELESS_REGION;
+          + MIN_FRAMELESS_REGION
+          + ","
+          + FRAMELESS_PART_BYTES;
 
   static int smallerPart(int bytes) {
     return Math.max(MIN_PART_BYTES, bytes * 3 / 4);

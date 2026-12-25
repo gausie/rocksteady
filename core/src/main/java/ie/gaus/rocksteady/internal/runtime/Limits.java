@@ -15,7 +15,8 @@ public final class Limits {
 
   // Optimized activations calling each other on the JVM stack. Each takes far more native stack
   // than a guest frame on the trampoline, so deeper calls go through the trampoline instead. An
-  // activation of a body with a split framed entry counts twice, as it takes two JVM frames.
+  // activation of a body with a split framed entry counts twice, as it takes two JVM frames. Each
+  // part of a frameless entry that an activation goes on to counts once more.
   static final int JVM_NESTING = 96;
 
   // The smallest thread stack that the engine supports is 512 KB. About 390 KB of it is free for
