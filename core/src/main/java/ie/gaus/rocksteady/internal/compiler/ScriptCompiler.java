@@ -5,16 +5,12 @@ import static ie.gaus.rocksteady.internal.compiler.Lexer.identifier;
 import static ie.gaus.rocksteady.internal.compiler.Lexer.terminator;
 
 import ie.gaus.rocksteady.Engine;
-import ie.gaus.rocksteady.ModuleResolver.Kind;
 import ie.gaus.rocksteady.internal.builtins.BigInt;
 import ie.gaus.rocksteady.internal.bytecode.CompiledBody;
 import ie.gaus.rocksteady.internal.bytecode.TierPolicy;
 import ie.gaus.rocksteady.internal.ir.ClassBody;
-import ie.gaus.rocksteady.internal.ir.ClassMethod;
 import ie.gaus.rocksteady.internal.ir.CommonJSCode;
-import ie.gaus.rocksteady.internal.ir.Decorator;
 import ie.gaus.rocksteady.internal.ir.Dependency;
-import ie.gaus.rocksteady.internal.ir.InferredName;
 import ie.gaus.rocksteady.internal.ir.Instructions;
 import ie.gaus.rocksteady.internal.ir.Instructions.Binding;
 import ie.gaus.rocksteady.internal.ir.Instructions.Code;
@@ -42,7 +38,7 @@ public final class ScriptCompiler extends Lexer {
 
   // Everything from `class` to its closing brace is strict, including heritage, computed keys
   // and field initializers, which are parsed in the enclosing builder.
-  private int strictRegion;
+  int strictRegion;
 
   boolean strict() {
     return builder.strict || strictRegion > 0;
@@ -70,16 +66,16 @@ public final class ScriptCompiler extends Lexer {
   private final InstructionBuilder scriptBuilder = new InstructionBuilder();
   InstructionBuilder builder = scriptBuilder;
   public boolean directFunctionEval, allowSuperCall, allowSuperProperty;
-  private DynamicNames names = new DynamicNames(Set.of());
+  DynamicNames names = new DynamicNames(Set.of());
   // Eval code that runs in a function's variable scope: a later eval can add or delete its vars.
   private boolean functionEval;
-  private Map<String, Binding> scope;
+  Map<String, Binding> scope;
   // A monotonic count lets nested loops detect possible captures in their entire
   // header and body without rescanning the same instructions at every nesting level.
   private int captureSites;
 
   final boolean ts;
-  private final SourceText file;
+  final SourceText file;
   public boolean moduleSyntax, dynamicImport;
 
   public ScriptCompiler(String source) {
@@ -139,7 +135,7 @@ public final class ScriptCompiler extends Lexer {
         || token.equals("let") && (strict() || letDeclaration());
   }
 
-  private boolean reserved(String id) {
+  boolean reserved(String id) {
     if (id.length() < 2) return false;
     return switch (id) {
       case "yield" -> strict() || builder.generator || builder.yieldRestricted;
@@ -179,7 +175,7 @@ public final class ScriptCompiler extends Lexer {
 
   static final boolean SPECIALIZE = !TierPolicy.GENERIC;
 
-  private int emit(Op op, int dest, int left, int right, Object data) {
+  int emit(Op op, int dest, int left, int right, Object data) {
     return emitAt(pos, op, dest, left, right, data);
   }
 
@@ -206,11 +202,11 @@ public final class ScriptCompiler extends Lexer {
     return dest;
   }
 
-  private int value(Object v) {
+  int value(Object v) {
     return emit(Op.VALUE, builder.alloc(), 0, 0, v);
   }
 
-  private int mark() {
+  int mark() {
     return builder.instructions.size();
   }
 
@@ -220,29 +216,8 @@ public final class ScriptCompiler extends Lexer {
         i, new Instruction(x.op(), x.dest(), x.left(), x.right(), data, x.offset()));
   }
 
-  private Map<String, String> importAttributes() {
-    if (!take("with")) return Map.of();
-    need("{");
-    var attributes = new LinkedHashMap<String, String>();
-    while (!take("}")) {
-      if (decoded == null && !identifier(token)) throw early("Invalid import attribute key");
-      String key = decoded == null ? token : decoded;
-      advance();
-      if (attributes.containsKey(key)) throw early("Duplicate import attribute " + key);
-      need(":");
-      if (decoded == null) throw early("Import attribute requires a string");
-      attributes.put(key, decoded);
-      advance();
-      if (!take(",")) {
-        need("}");
-        break;
-      }
-    }
-    return attributes;
-  }
-
-  private List<Dependency> dependencies;
-  private Map<String, String> exports;
+  List<Dependency> dependencies;
+  Map<String, String> exports;
 
   public ModuleCode module() {
     if (leadingHtmlComment) throw early("HTML comment in module");
@@ -252,10 +227,6 @@ public final class ScriptCompiler extends Lexer {
     exports = new LinkedHashMap<>();
     Code code = compile();
     return new ModuleCode(code, dependencies, exports);
-  }
-
-  private void export(String external, String local) {
-    if (exports.putIfAbsent(external, local) != null) throw early("Duplicate export " + external);
   }
 
   void endItem() {
@@ -269,240 +240,7 @@ public final class ScriptCompiler extends Lexer {
     }
   }
 
-  private boolean importExpression() {
-    return token.equals("import")
-        && probe(
-            () -> {
-              advance();
-              return token.equals("(") || token.equals(".");
-            });
-  }
-
-  private boolean moduleWord(String word) {
-    if (!token.equals(word)) return false;
-    if (!source.startsWith(word, pos)) throw early("Escaped module keyword");
-    advance();
-    return true;
-  }
-
-  private String moduleName() {
-    if (decoded == null) {
-      if (!identifier(token)) throw syntax("Expected module name");
-      return advance();
-    }
-    String value = decoded;
-    if (value.codePoints().anyMatch(ch -> ch >= 0xd800 && ch <= 0xdfff))
-      throw early("Unpaired surrogate in module name");
-    advance();
-    return value;
-  }
-
-  private void importItem() {
-    boolean erased =
-        ts
-            && token.equals("type")
-            && probe(
-                () -> {
-                  advance();
-                  return !token.equals("from");
-                });
-    if (erased) advance();
-    boolean sourcePhase =
-        token.equals("source")
-            && probe(
-                () -> {
-                  advance();
-                  if (!identifier(token)) return false;
-                  advance();
-                  return token.equals("from");
-                });
-    if (sourcePhase) moduleWord("source");
-    boolean deferred =
-        token.equals("defer")
-            && probe(
-                () -> {
-                  advance();
-                  return token.equals("*");
-                });
-    if (deferred) {
-      if (!source.startsWith("defer", pos)) throw early("Escaped defer keyword");
-      advance();
-    }
-    String namespace = null;
-    Map<String, String> names = new LinkedHashMap<>();
-    if (decoded == null) {
-      boolean primary = !token.equals("*") && !token.equals("{");
-      if (primary) names.put(name(), "default");
-      if (primary && !take(",")) {
-        // The default binding is the entire import clause.
-      } else if (take("*")) {
-        if (!moduleWord("as")) throw early("Missing namespace alias");
-        namespace = name();
-        if (names.putIfAbsent(namespace, "*") != null) throw early("Duplicate import");
-      } else if (take("{")) {
-        while (!take("}")) {
-          if (ts
-              && token.equals("type")
-              && probe(
-                  () -> {
-                    advance();
-                    return !Set.of("as", ",", "}").contains(token);
-                  })) {
-            advance();
-            name();
-            if (moduleWord("as")) name();
-            if (!take(",")) {
-              need("}");
-              break;
-            }
-            continue;
-          }
-          boolean literal = decoded != null;
-          String external = moduleName();
-          boolean alias = moduleWord("as");
-          if (!alias && (literal || reserved(external)))
-            throw early("Import requires a local binding");
-          String local = alias ? name() : external;
-          if (names.putIfAbsent(local, external) != null) throw early("Duplicate import");
-          if (!take(",")) {
-            need("}");
-            break;
-          }
-        }
-      } else throw early("Invalid import clause");
-      if (!moduleWord("from")) throw syntax("Missing module source");
-    }
-    if (decoded == null) throw syntax("Expected module specifier");
-    String spec = decoded;
-    advance();
-    var attributes = importAttributes();
-    if (!erased) {
-      if (names.containsKey("eval") || names.containsKey("arguments"))
-        throw early("Restricted import binding");
-      Kind kind =
-          sourcePhase ? Kind.SOURCE_IMPORT : deferred ? Kind.DEFERRED_IMPORT : Kind.STATIC_IMPORT;
-      dependencies.add(new Dependency(spec, names, false, kind, attributes, namespace));
-    }
-    endItem();
-  }
-
-  private void exportItem() {
-    if (take("*")) {
-      String alias = moduleWord("as") ? moduleName() : null;
-      if (!moduleWord("from")) throw early("Missing module source");
-      if (decoded == null) throw syntax("Expected module specifier");
-      String spec = decoded;
-      advance();
-      var attributes = importAttributes();
-      if (alias == null)
-        dependencies.add(new Dependency(spec, Map.of(), true, Kind.RE_EXPORT, attributes, null));
-      else {
-        String local = "@namespace:" + alias;
-        export(alias, local);
-        dependencies.add(
-            new Dependency(spec, Map.of(local, "*"), false, Kind.RE_EXPORT, attributes, local));
-      }
-      endItem();
-      return;
-    }
-    if (decoded != null) throw early("Unexpected string after export");
-    if (TypeScriptSyntax.typeDeclaration(this)) return;
-    if (ts && take("type")) {
-      if (!token.equals("{")) throw syntax("Expected type export");
-      TypeScriptSyntax.group(this);
-      if (moduleWord("from")) {
-        if (decoded == null) throw syntax("Expected module specifier");
-        advance();
-      }
-      endItem();
-      return;
-    }
-    if (take("{")) {
-      Map<String, String> list = new LinkedHashMap<>();
-      boolean needsSource = false;
-      while (!take("}")) {
-        needsSource |= decoded != null;
-        String local = moduleName();
-        String external = moduleWord("as") ? moduleName() : local;
-        if (list.putIfAbsent(external, local) != null) throw early("Duplicate export");
-        if (!take(",")) {
-          need("}");
-          break;
-        }
-      }
-      if (moduleWord("from")) {
-        if (decoded == null) throw syntax("Expected module specifier");
-        Map<String, String> mapping = new LinkedHashMap<>();
-        list.forEach(
-            (external, local) -> {
-              String key = "@export:" + external;
-              mapping.put(key, local);
-              export(external, key);
-            });
-        String spec = decoded;
-        advance();
-        dependencies.add(
-            new Dependency(spec, mapping, false, Kind.RE_EXPORT, importAttributes(), null));
-      } else {
-        if (needsSource) throw early("String export requires a module source");
-        list.forEach(this::export);
-      }
-      endItem();
-      return;
-    }
-    if (token.equals("default") && !source.startsWith(token, pos))
-      throw early("Escaped default export");
-    if (take("default")) {
-      // Declaration exports retain their local live binding. An expression
-      // instead initializes a distinct cell when the module body executes.
-      boolean async = asyncFunction();
-      if (token.equals("function") || async) {
-        int start = pos;
-        if (async) advance();
-        need("function");
-        boolean generator = take("*");
-        String id = token.equals("(") ? "*default*" : name();
-        declare(id, new Binding(false, function(generator, async, start)));
-        export("default", id);
-        if (!lineBefore && token.equals("("))
-          throw early("Invocation after default function declaration");
-      } else if (take("class")) {
-        if (token.equals("{") || token.equals("extends")) {
-          declare("*default*", new Binding(true, null));
-          int cls = classBody(false);
-          inferClassName("default");
-          emit(Op.INIT, 0, cls, 0, "*default*");
-          export("default", "*default*");
-        } else {
-          String id = token;
-          classBody(true);
-          export("default", id);
-        }
-      } else {
-        declare("*default*", new Binding(true, null));
-        int value = named("default");
-        emit(Op.INIT, 0, value, 0, "*default*");
-        export("default", "*default*");
-        endItem();
-      }
-      return;
-    }
-    if (!Set.of("var", "const", "let", "function", "async", "class").contains(token))
-      throw syntax("Unsupported export");
-    if (token.equals("var")) {
-
-      builder.exportingVars = true;
-      statement(true);
-      builder.exportingVars = false;
-      return;
-    }
-    int count = scope.size();
-    statement(true);
-    if (scope.size() == count) throw syntax("Expected export declaration");
-    for (String id : scope.keySet()) if (count-- <= 0) export(id, id);
-  }
-
-  private Set<String> enclosingPrivateNames = Set.of();
+  Set<String> enclosingPrivateNames = Set.of();
 
   public void evalContext(Set<String> privateNames, boolean initializer) {
     enclosingPrivateNames = privateNames;
@@ -520,13 +258,8 @@ public final class ScriptCompiler extends Lexer {
   }
 
   // The vars of sloppy eval code in a function, which a nested eval can delete.
-  private boolean deletableVars() {
+  boolean deletableVars() {
     return functionEval && builder == scriptBuilder && !builder.strict;
-  }
-
-  private void usePrivate(String id) {
-    if (!privateUses.isEmpty()) privateUses.peek().add(id);
-    else if (!enclosingPrivateNames.contains(id)) throw early("Undeclared private name");
   }
 
   public Code compile() {
@@ -560,7 +293,7 @@ public final class ScriptCompiler extends Lexer {
   }
 
   @SuppressWarnings("unchecked")
-  private Code finish(List<String> params) {
+  Code finish(List<String> params) {
     // A parameter or top-level lexical binding named arguments replaces the arguments object.
     if (builder.usesArguments
         && !builder.arrow
@@ -624,7 +357,7 @@ public final class ScriptCompiler extends Lexer {
     }
   }
 
-  private void declare(String id, Binding binding) {
+  void declare(String id, Binding binding) {
     // Hoisted functions are created by ENTER and never emit FUNCTION.
     if (binding.function() != null) captureSites++;
     if (strict() && (id.equals("eval") || id.equals("arguments")))
@@ -653,74 +386,7 @@ public final class ScriptCompiler extends Lexer {
     return code != null && !code.generator() && !code.async();
   }
 
-  private record Cleanup(int index, int stack, boolean async) {}
-
-  private boolean resourceStart(boolean loop) {
-    if (!token.equals("using") && !token.equals("await")) return false;
-    return probe(
-        () -> {
-          boolean async = take("await");
-          if (async && lineBefore || !take("using") || lineBefore) return false;
-          if (token.equals("{")) return true;
-          if (token.equals("["))
-            return probe(
-                () -> {
-                  advance();
-                  return token.equals("]");
-                });
-          if (token.equals("in") || token.equals("instanceof")) return false;
-          if (loop && !async && take("of")) return token.equals("=");
-          return identifier(token);
-        });
-  }
-
-  private boolean resourcePrefix() {
-    boolean async = token.equals("await");
-    if (async) {
-      if (!builder.async || !source.startsWith("await", pos))
-        throw early("Invalid await using declaration");
-      advance();
-    }
-    if (!source.startsWith("using", pos)) throw early("Escaped using keyword");
-    need("using");
-    if (pattern()) throw early("Resource declaration requires a binding identifier");
-    return async;
-  }
-
-  private Cleanup protectResource(int value, boolean async) {
-    int stack = emit(Op.RESOURCE, builder.alloc(), value, 0, async);
-    Cleanup cleanup = new Cleanup(mark(), stack, async);
-    emit(Op.TRY, 0, 0, 1, null);
-    builder.tryDepth++;
-    return cleanup;
-  }
-
-  private void resourceList(boolean async, List<Cleanup> cleanups) {
-    do {
-      if (pattern()) throw early("Resource declaration requires a binding identifier");
-      String id = name();
-      declare(id, new Binding(true, null));
-      if (!take("=")) throw early("Missing resource initializer");
-      int v = named(id);
-      cleanups.add(protectResource(v, async));
-      emit(Op.INIT, 0, v, 0, id);
-    } while (take(","));
-  }
-
-  private void finishResources(List<Cleanup> cleanups) {
-    if (cleanups != null)
-      for (Cleanup c : cleanups.reversed()) {
-        emit(Op.COMPLETE, 0, 0, 0, null);
-        int cleanup = mark();
-        int v = emit(Op.DISPOSE, builder.alloc(), c.stack, 0, null);
-        if (c.async) emit(Op.YIELD, builder.alloc(), v, 0, "await");
-        emit(Op.RESUME, 0, 0, 0, null);
-        patch(c.index, new Handler(-1, null, cleanup, mark()));
-        builder.tryDepth--;
-      }
-  }
-
-  private void block(boolean script) {
+  void block(boolean script) {
     var parent = scope;
     builder.varScopes.push(new HashSet<>());
     scope = new LinkedHashMap<>();
@@ -734,32 +400,33 @@ public final class ScriptCompiler extends Lexer {
     boolean parameterBody = builder.nonSimple && builder.varScopes.size() == 1;
     emit(Op.ENTER, 0, parameterBody ? 1 : 0, 0, null);
 
-    List<Cleanup> cleanups = null;
+    List<ResourceSyntax.Cleanup> cleanups = null;
     boolean directives = start == 0 || parameterBody, legacyPrologue = false;
     while (!token.isEmpty() && !token.equals("}")) {
       if (TypeScriptSyntax.typeDeclaration(this)) continue;
       if (script
           && dependencies == null
-          && (token.equals("import") && !importExpression() || token.equals("export"))) {
+          && (token.equals("import") && !ModuleSyntax.importExpression(this)
+              || token.equals("export"))) {
         moduleSyntax = true;
         throw early("Module declaration in script");
       }
       if (script && dependencies != null) {
-        if (!importExpression() && take("import")) {
-          importItem();
+        if (!ModuleSyntax.importExpression(this) && take("import")) {
+          ModuleSyntax.importItem(this);
           continue;
         }
         if (take("export")) {
-          exportItem();
+          ModuleSyntax.exportItem(this);
           continue;
         }
       }
-      if (resourceStart(false)) {
+      if (ResourceSyntax.resourceStart(this, false)) {
         if (script && dependencies == null) throw early("Resource declaration at script top level");
         directives = false;
-        boolean async = resourcePrefix();
+        boolean async = ResourceSyntax.resourcePrefix(this);
         if (cleanups == null) cleanups = new ArrayList<>();
-        resourceList(async, cleanups);
+        ResourceSyntax.resourceList(this, async, cleanups);
         if (!take(";") && !lineBefore && !token.equals("}") && !token.isEmpty())
           throw syntax("Expected ;");
         continue;
@@ -792,7 +459,7 @@ public final class ScriptCompiler extends Lexer {
           if (!declared.contains(id)) throw early("Missing export binding " + id);
       }
     } else if (!take("}")) throw early("Unterminated block");
-    finishResources(cleanups);
+    ResourceSyntax.finishResources(this, cleanups);
     for (String id : builder.varScopes.pop()) {
       Binding b = scope.get(id);
       if (b != null
@@ -813,9 +480,9 @@ public final class ScriptCompiler extends Lexer {
     scope = parent;
   }
 
-  private final Deque<Set<String>> privateUses = new ArrayDeque<>();
+  final Deque<Set<String>> privateUses = new ArrayDeque<>();
 
-  private List<Integer> callArguments() {
+  List<Integer> callArguments() {
     var args = new ArrayList<Integer>();
     if (!take(")")) {
       do {
@@ -827,236 +494,8 @@ public final class ScriptCompiler extends Lexer {
     return List.copyOf(args);
   }
 
-  private List<Decorator> decorators() {
-    if (!token.equals("@")) return List.of();
-    var list = new ArrayList<Decorator>();
-    while (take("@")) {
-      int fn, receiver = -1;
-      if (take("(")) {
-        fn = expression(1);
-        need(")");
-      } else {
-        fn = emit(Op.GET, builder.alloc(), 0, 0, name());
-        while (take(".")) {
-          Object key;
-          if (token.startsWith("#")) {
-            usePrivate(token);
-            key = new PrivateName(advance());
-          } else {
-            if (!identifier(token)) throw early("Expected decorator property");
-            key = advance();
-          }
-          receiver = fn;
-          fn = emit(Op.PROPERTY, builder.alloc(), receiver, 0, key);
-        }
-        if (take("(")) {
-          var args = callArguments();
-          fn = emit(Op.CALL, builder.alloc(), fn, receiver, args);
-          receiver = -1;
-        }
-      }
-      list.add(new Decorator(fn, receiver));
-    }
-    return list.reversed().stream().toList();
-  }
-
-  private int decoratedClass(boolean declaration) {
-    var decorators = decorators();
-    if (!take("class")) throw early("Expected decorated class");
-    return classBody(declaration, decorators);
-  }
-
-  private void inferClassName(Object key) {
-    ClassBody body = (ClassBody) builder.instructions.getLast().data();
-    patch(
-        mark() - 1,
-        new ClassBody(
-            null,
-            key,
-            body.constructor(),
-            body.methods(),
-            body.base(),
-            body.implicit(),
-            body.decorators()));
-  }
-
-  private int classBody(boolean declaration) {
-    return classBody(declaration, List.of());
-  }
-
-  private int classBody(boolean declaration, List<Decorator> decorators) {
-    strictRegion++;
-    try {
-      return strictClassBody(declaration, decorators);
-    } finally {
-      strictRegion--;
-    }
-  }
-
-  private int strictClassBody(boolean declaration, List<Decorator> decorators) {
-    int classStart = lastEnd - 5;
-    if (declaration && (token.equals("{") || token.equals("extends")))
-      throw early("Missing class name");
-    String id = (token.equals("{") || token.equals("extends")) && !declaration ? null : name();
-    if (declaration) declare(id, new Binding(false, null));
-    // The class name is in the temporal dead zone during heritage and computed keys.
-    if (id != null) emit(Op.ENTER, 0, 0, 0, Map.of(id, new Binding(true, null)));
-    if (ts && token.equals("<")) TypeScriptSyntax.group(this);
-    int base = take("extends") ? expression(13) : -1;
-    if (ts && take("implements")) {
-      do {
-        TypeScriptSyntax.type(this);
-      } while (take(","));
-    }
-    if (!take("{")) throw early("Invalid class heritage or missing class body");
-    var methods = new ArrayList<ClassMethod>();
-    int privateScope = mark();
-    emit(Op.ENTER, 0, 0, 0, null);
-    privateUses.push(new HashSet<>());
-    Map<String, Boolean> privateStatic = new HashMap<>();
-    Map<String, Set<Op>> privateKeys = new HashMap<>();
-    Code constructor = null;
-    while (!take("}")) {
-      if (take(";")) continue;
-      var annotations = decorators();
-      boolean isStatic =
-          token.equals("static")
-              && source.startsWith(token, pos)
-              && probe(
-                  () -> {
-                    advance();
-                    return !Set.of("(", "=", ";", "}").contains(token);
-                  });
-      if (isStatic) advance();
-      if (isStatic && take("{")) {
-        if (!annotations.isEmpty()) throw early("Decorated static block");
-        InstructionBuilder parent = builder;
-        builder = new InstructionBuilder();
-        names.nested(parent, builder, pos);
-        builder.strict = true;
-        builder.classInitializer = true;
-        builder.awaitRestricted = true;
-        block(false);
-        methods.add(new ClassMethod(null, true, Op.ENTER, finish(List.of()), List.of(), false));
-        builder = parent;
-        continue;
-      }
-      boolean accessor =
-          token.equals("accessor")
-              && source.startsWith("accessor", pos)
-              && probe(
-                  () -> {
-                    advance();
-                    return !lineBefore && !Set.of("(", "=", ";", "}").contains(token);
-                  });
-      if (accessor) advance();
-      int methodStart = pos;
-      boolean async = !accessor && methodAsync(), gen = take("*");
-      Op kind = Op.DEFINE;
-      if (!async
-          && !accessor
-          && !gen
-          && source.startsWith(token, pos)
-          && (token.equals("get") || token.equals("set"))
-          && probe(
-              () -> {
-                advance();
-                return !(lineBefore && token.equals("*"))
-                    && !Set.of("(", "=", ";", "}").contains(token);
-              })) kind = advance().equals("get") ? Op.GETTER : Op.SETTER;
-      Object key;
-      if (take("[")) {
-        key = expression(1);
-        need("]");
-      } else if (token.startsWith("#")) {
-        String idKey = advance();
-        key = new PrivateName(idKey);
-        Set<Op> used = privateKeys.computeIfAbsent(idKey, n -> new HashSet<>());
-        Boolean previous = privateStatic.putIfAbsent(idKey, isStatic);
-        if (previous != null && previous != isStatic
-            || idKey.equals("#constructor")
-            || !used.add(kind)
-            || used.size() > 1 && used.contains(Op.DEFINE)) throw early("Duplicate private member");
-      } else key = key();
-      if (isStatic && key.equals("prototype")) throw early("Invalid static name");
-      if (!token.equals("(") && !(ts && token.equals("<"))) {
-        if (kind != Op.DEFINE || gen || async || key.equals("constructor"))
-          throw early("Invalid field");
-        TypeScriptSyntax.annotation(this);
-        Code init = null;
-        if (take("=")) {
-          InstructionBuilder parent = builder;
-          builder = new InstructionBuilder();
-          names.nested(parent, builder, pos);
-          builder.strict = true;
-          builder.classInitializer = true;
-          emit(Op.ENTER, 0, 0, 0, Map.of());
-          int val = named(InferredName.FIELD);
-          emit(Op.RETURN, 0, val, 0, null);
-          init = finish(List.of());
-          builder = parent;
-        }
-        if (!take(";") && !lineBefore && !token.equals("}"))
-          throw early("Missing class field separator");
-        methods.add(new ClassMethod(key, isStatic, Op.INIT, init, annotations, accessor));
-        continue;
-      }
-      if (accessor) throw early("Accessor requires a field");
-      boolean constructorKey = !isStatic && key.equals("constructor");
-      if (constructorKey && (gen || async || !annotations.isEmpty()))
-        throw early("Invalid class constructor");
-      Code code = function(gen, async, methodStart, true, constructorKey && base >= 0);
-      if (kind == Op.GETTER && !code.params().isEmpty()
-          || kind == Op.SETTER && (code.params().size() != 1 || code.shape().rest()))
-        throw early("Invalid accessor arity");
-      if (!isStatic && key.equals("constructor")) {
-        if (constructor != null || kind != Op.DEFINE) throw early("Invalid class constructor");
-        constructor = code;
-      } else {
-        if (isStatic && key.equals("prototype")) throw early("Invalid static property");
-        methods.add(new ClassMethod(key, isStatic, kind, code, annotations, false));
-      }
-    }
-    var privateBindings = new LinkedHashMap<String, Binding>();
-    for (String key : privateKeys.keySet()) privateBindings.put(key, new Binding(true, null));
-    patch(privateScope, Map.copyOf(privateBindings));
-    var uses = privateUses.pop();
-    uses.removeAll(privateKeys.keySet());
-    if (!privateUses.isEmpty()) privateUses.peek().addAll(uses);
-    else if (!enclosingPrivateNames.containsAll(uses)) throw early("Undeclared private name");
-    boolean implicit = constructor == null;
-    if (constructor == null)
-      constructor =
-          new Code(
-              List.of(),
-              ParameterShape.NONE,
-              false,
-              false,
-              false,
-              false,
-              false,
-              true,
-              Set.of(),
-              Set.of(),
-              0,
-              List.of(new Instruction(Op.ENTER, 0, 0, 0, Map.of(), pos)),
-              null,
-              new CompiledBody());
-    constructor = constructor.withSpan(new SourceSpan(file, Math.max(0, classStart), lastEnd));
-    int result =
-        emit(
-            Op.CLASS,
-            builder.alloc(),
-            privateKeys.isEmpty() ? 0 : 1,
-            0,
-            new ClassBody(id, null, constructor, List.copyOf(methods), base, implicit, decorators));
-    if (id != null) emit(Op.LEAVE, 0, 0, 0, null);
-    if (declaration) emit(Op.INIT, 0, result, 0, id);
-    return result;
-  }
-
   // Read the initializer first, then emit bindings in source order.
-  private void seek(int offset) {
+  void seek(int offset) {
     end = offset;
     advance();
   }
@@ -1169,11 +608,11 @@ public final class ScriptCompiler extends Lexer {
     depth--;
   }
 
-  private boolean pattern() {
+  boolean pattern() {
     return token.equals("[") || token.equals("{");
   }
 
-  private int named(Object key) {
+  int named(Object key) {
     boolean classExpression =
         token.equals("class")
             || token.equals("@")
@@ -1191,147 +630,13 @@ public final class ScriptCompiler extends Lexer {
         && (mark() == start + 1 || classExpression && last.op() == Op.CLASS)
         && (last.op() == Op.FUNCTION && last.data() instanceof Code
             || last.op() == Op.CLASS && ((ClassBody) last.data()).name() == null)) {
-      if (last.op() == Op.CLASS) inferClassName(key);
+      if (last.op() == Op.CLASS) ClassSyntax.inferClassName(this, key);
       else emit(Op.NAME, result, result, 0, key);
     }
     return result;
   }
 
-  private int fallback(int input, String id) {
-    if (!take("=")) return input;
-    int result = emit(Op.MOVE, builder.alloc(), input, 0, null);
-    int absent = emit(Op.BINARY, builder.alloc(), input, value(Engine.UNDEFINED), "===");
-    int skip = mark();
-    emit(Op.FALSE, 0, absent, 0, null);
-    emit(Op.MOVE, result, named(id), 0, null);
-    patch(skip, mark());
-    return result;
-  }
-
-  private void bindValue(String id, int input, String mode) {
-    bindValue(id, input, mode, -1);
-  }
-
-  // A reference is the register of a RESOLVE that ran before the value was fetched, or -1.
-  private void bindValue(String id, int input, String mode, int reference) {
-    switch (mode) {
-      case "var" -> {
-        if (strict() && (id.equals("eval") || id.equals("arguments")))
-          throw early("Restricted var binding");
-        if (builder.exportingVars) export(id, id);
-        builder.vars.add(id);
-        for (var names : builder.varScopes) names.add(id);
-        emit(Op.SET, 0, input, reference + 1, id);
-      }
-      case "assign" -> emit(Op.SET, 0, input, reference + 1, id);
-      default -> {
-        if ((mode.equals("let") || mode.equals("const")) && id.equals("let"))
-          throw early("Lexical binding named let");
-        declare(id, new Binding(mode.equals("const"), null));
-        emit(Op.INIT, 0, input, 0, id);
-      }
-    }
-  }
-
-  private void binding(int input, String mode, boolean defaults) {
-    boolean head = loopHead;
-    loopHead = false;
-    enter();
-    if (mode.equals("assign")
-        && probe(
-            () -> {
-              if (pattern()) bindingGroup();
-              else if (identifier(token)) advance();
-              else return token.equals("(");
-              return token.equals("[")
-                  || token.equals(".")
-                  || token.equals("?.")
-                  || token.equals("(");
-            })) {
-      // Destructuring evaluates a member reference before fetching its value.
-      // A loop head has already obtained its value before binding begins.
-      Instruction fetch = null;
-      var last = builder.instructions.getLast();
-      if (last.dest() == input
-          && (last.op() == Op.STEP
-              || last.op() == Op.REST
-              || last.op() == Op.COPY
-              || last.op() == Op.PROPERTY && defaults)) fetch = builder.instructions.removeLast();
-      int start = mark(), target = primary(2);
-      var ref = builder.instructions.getLast();
-      for (int i = start; i < mark(); i++) {
-        var op = builder.instructions.get(i);
-        if (op.op() == Op.OPTIONAL && op.dest() == target)
-          throw early("Optional chain in assignment pattern");
-      }
-      if (ref.op() == Op.IMPORT) throw early("Invalid import assignment target");
-      if (ref.dest() == target && ref.op() == Op.GET) {
-        builder.instructions.removeLast();
-        String id = (String) ref.data();
-        int reference = head ? -1 : targetReference(id, mode);
-        if (fetch != null) builder.instructions.add(fetch);
-        depth--;
-        bindValue(id, defaults ? fallback(input, id) : input, mode, reference);
-        return;
-      }
-      if (head && callTarget(target)) {
-        invalidTarget(ref);
-        depth--;
-        return;
-      }
-      if (ref.dest() != target || ref.op() != Op.PROPERTY)
-        throw early("Invalid assignment reference");
-      builder.instructions.removeLast();
-      if (fetch != null) builder.instructions.add(fetch);
-      int value = defaults ? fallback(input, null) : input;
-      emit(Op.PUT, ref.right(), ref.left(), value, ref.data());
-    } else if (!pattern()) {
-      String id = name();
-      if (mode.equals("param")) TypeScriptSyntax.parameterType(this);
-      int reference = head ? -1 : resolveBeforeFetch(id, mode, input, defaults);
-      bindValue(id, defaults ? fallback(input, id) : input, mode, reference);
-    } else {
-      int start = pos;
-      bindingGroup();
-      if (mode.equals("param")) TypeScriptSyntax.annotation(this);
-      int source = defaults ? fallback(input, null) : input;
-      int after = pos;
-      boolean newline = lineBefore;
-      seek(start);
-      unpack(source, mode);
-      seek(after);
-      lineBefore = newline;
-    }
-    depth--;
-  }
-
-  // A destructuring target is resolved before its value is fetched. Where the result can differ
-  // from a search at the end, this emits the RESOLVE and returns its register, or else -1.
-  private int targetReference(String id, String mode) {
-    boolean once =
-        switch (mode) {
-          case "var" -> builder.withDepth > 0 || deletableVars();
-          case "assign" -> !stable(id) && names.dynamic(builder);
-          default -> false;
-        };
-    return once ? emit(Op.RESOLVE, builder.alloc(), 0, 0, id) : -1;
-  }
-
-  // Likewise when the instruction that fetched the value is already emitted: it moves after.
-  private int resolveBeforeFetch(String id, String mode, int input, boolean defaults) {
-    Instruction fetch = null;
-    var last = builder.instructions.getLast();
-    if (last.dest() == input
-        && (last.op() == Op.STEP
-            || last.op() == Op.REST
-            || last.op() == Op.COPY
-            || last.op() == Op.PROPERTY && defaults)) fetch = builder.instructions.removeLast();
-    int reference = targetReference(id, mode);
-    if (fetch != null) builder.instructions.add(fetch);
-    return reference;
-  }
-
-  private boolean stable(String id) {
+  boolean stable(String id) {
     return DynamicNames.stable(builder, scope, id, deletableVars());
   }
 
@@ -1360,93 +665,20 @@ public final class ScriptCompiler extends Lexer {
         get.offset(), Op.GET_RESOLVED, builder.alloc(), reference, Instructions.RESOLVED_THIS, id);
   }
 
-  private void endRest(String end) {
-    if (token.equals("=")) throw early("Rest element cannot have a default");
-    if (token.equals(",")) throw early("Rest element must be last");
-    need(end);
-  }
-
-  private int protectIterator() {
+  int protectIterator() {
     int start = mark();
     emit(Op.TRY, 0, 0, 1, null);
     builder.tryDepth++;
     return start;
   }
 
-  private void finishIterator(int guard, int it) {
+  void finishIterator(int guard, int it) {
     emit(Op.COMPLETE, 0, 0, 0, null);
     int cleanup = mark();
     emit(Op.CLOSE, 0, it, 0, null);
     emit(Op.RESUME, 0, 0, 0, null);
     patch(guard, new Handler(-1, null, cleanup, mark()));
     builder.tryDepth--;
-  }
-
-  private void unpack(int source, String mode) {
-    if (take("[")) {
-      int it = emit(Op.ITER, builder.alloc(), source, 0, null);
-      int guard = protectIterator();
-      while (!take("]")) {
-        if (take("...")) {
-          binding(emit(Op.REST, builder.alloc(), it, 0, null), mode, false);
-          endRest("]");
-          break;
-        }
-        int item = emit(Op.STEP, builder.alloc(), it, token.equals(",") ? 1 : 0, null);
-        if (!token.equals(",")) binding(item, mode, true);
-        if (!take(",")) {
-          need("]");
-          break;
-        }
-      }
-      finishIterator(guard, it);
-      return;
-    }
-    need("{");
-    emit(Op.COERCE, 0, source, 0, null);
-    var excluded = new ArrayList<Object>();
-    while (!take("}")) {
-      if (take("...")) {
-        binding(emit(Op.COPY, builder.alloc(), source, 0, List.copyOf(excluded)), mode, false);
-        endRest("}");
-        break;
-      }
-      boolean shorthand = identifier(token);
-      Object key;
-      if (take("[")) {
-        key = expression(1);
-        need("]");
-      } else key = key();
-      if (token.equals("(") || (("get".equals(key) || "set".equals(key)) && identifier(token)))
-        throw early("Method in object binding pattern");
-      if (key instanceof Integer k) key = emit(Op.PROPERTY_KEY, builder.alloc(), k, source, null);
-      excluded.add(key);
-      int item = emit(Op.PROPERTY, builder.alloc(), source, 0, key);
-      if (take(":")) binding(item, mode, true);
-      else if (shorthand && key instanceof String id && id.matches(ID)) {
-        if (reserved(id)) throw early("Reserved shorthand binding " + id);
-        int reference = resolveBeforeFetch(id, mode, item, true);
-        bindValue(id, fallback(item, id), mode, reference);
-      } else throw syntax("Expected binding");
-      if (!take(",")) {
-        need("}");
-        break;
-      }
-    }
-  }
-
-  private void declarationPattern(String mode) {
-    int start = pos;
-    bindingGroup();
-    TypeScriptSyntax.annotation(this);
-    need("=");
-    int rhs = expression(1);
-    int after = pos;
-    boolean newline = lineBefore;
-    seek(start);
-    unpack(rhs, mode);
-    seek(after);
-    lineBefore = newline;
   }
 
   private List<String> parameters() {
@@ -1478,10 +710,10 @@ public final class ScriptCompiler extends Lexer {
           // No source identifier can have this name. The parameter scope copies the value from it.
           String id = (rest ? "..." : defaulted ? "@=" : "@") + params.size();
           params.add(id);
-          binding(emit(Op.GET, builder.alloc(), 0, 0, id), "param", !rest);
+          PatternSyntax.binding(this, emit(Op.GET, builder.alloc(), 0, 0, id), "param", !rest);
           builder.shape = new ParameterShape(false, length < 0 ? params.size() : length, rest);
           if (rest || !take(",")) {
-            if (rest) endRest(")");
+            if (rest) PatternSyntax.endRest(this, ")");
             else need(")");
             break;
           }
@@ -1556,12 +788,11 @@ public final class ScriptCompiler extends Lexer {
     return code.withSpan(new SourceSpan(new SourceText(full), 0, full.length()));
   }
 
-  private Code function(boolean generator, boolean async, int start) {
+  Code function(boolean generator, boolean async, int start) {
     return function(generator, async, start, false, false);
   }
 
-  private Code function(
-      boolean generator, boolean async, int start, boolean method, boolean derived) {
+  Code function(boolean generator, boolean async, int start, boolean method, boolean derived) {
     if (ts && token.equals("<")) TypeScriptSyntax.group(this);
     var parent = builder;
     builder = new InstructionBuilder();
@@ -1666,7 +897,7 @@ public final class ScriptCompiler extends Lexer {
     scope = parent;
   }
 
-  private void statement(boolean declarations) {
+  void statement(boolean declarations) {
     enter();
     statementBody(declarations, false);
     depth--;
@@ -1808,7 +1039,7 @@ public final class ScriptCompiler extends Lexer {
     }
     seek(lhs);
     loopHead = true;
-    binding(value, mode, false);
+    PatternSyntax.binding(this, value, mode, false);
     seek(body);
     Set<String> bound = Set.of();
     if (scope != outer) {
@@ -1821,9 +1052,10 @@ public final class ScriptCompiler extends Lexer {
       scope = outer;
     }
     Loop loop = new Loop(env, start, builder.tryDepth, new ArrayList<>());
-    Cleanup cleanup = resource ? protectResource(value, asyncResource) : null;
+    ResourceSyntax.Cleanup cleanup =
+        resource ? ResourceSyntax.protectResource(this, value, asyncResource) : null;
     iterationBody(loop, labels, bound);
-    if (resource) finishResources(List.of(cleanup));
+    if (resource) ResourceSyntax.finishResources(this, List.of(cleanup));
     emit(Op.EXIT_LOOP, 0, env, 0, start);
     for (int exit : loop.exits) patch(exit, mark());
     patch(finish, mark());
@@ -1874,7 +1106,8 @@ public final class ScriptCompiler extends Lexer {
     builder.pendingLabels = null;
     if (builder == scriptBuilder && CONTROL.contains(token))
       emit(Op.RESULT, 0, value(Engine.UNDEFINED), 0, null);
-    if (resourceStart(false)) throw early("Resource declaration outside a block or module");
+    if (ResourceSyntax.resourceStart(this, false))
+      throw early("Resource declaration outside a block or module");
     if (token.equals("with")) {
       if (strict()) throw early("Strict with statement");
       advance();
@@ -1925,8 +1158,8 @@ public final class ScriptCompiler extends Lexer {
     if (take("for")) {
       boolean await = builder.async && take("await");
       if (!take("(")) throw early("Missing opening parenthesis in statement");
-      boolean resource = resourceStart(true);
-      boolean asyncResource = resource && resourcePrefix();
+      boolean resource = ResourceSyntax.resourceStart(this, true);
+      boolean asyncResource = resource && ResourceSyntax.resourcePrefix(this);
       if (token.startsWith("#")) throw early("Private identifier in loop head");
       if (token.equals("let")
           && probe(
@@ -1956,7 +1189,7 @@ public final class ScriptCompiler extends Lexer {
         throw syntax("Expected for-await-of");
       }
       var outer = scope;
-      List<Cleanup> resources = resource ? new ArrayList<>() : null;
+      List<ResourceSyntax.Cleanup> resources = resource ? new ArrayList<>() : null;
       builder.noIn = true;
       boolean lexical =
           resource
@@ -1968,7 +1201,7 @@ public final class ScriptCompiler extends Lexer {
         int start = mark();
         emit(Op.ENTER, 0, 0, 0, null);
         if (resource) {
-          resourceList(asyncResource, resources);
+          ResourceSyntax.resourceList(this, asyncResource, resources);
           if (token.equals("of")) throw early("Resource initializer in for-of");
           need(";");
         } else statementBody(true, true);
@@ -2018,7 +1251,7 @@ public final class ScriptCompiler extends Lexer {
         skipRebind(firstRebind);
         skipRebind(step);
       }
-      finishResources(resources);
+      ResourceSyntax.finishResources(this, resources);
       if (lexical) {
         emit(Op.LEAVE, 0, 0, 0, null);
         scope = outer;
@@ -2143,7 +1376,7 @@ public final class ScriptCompiler extends Lexer {
           emit(Op.ENTER, 0, 0, 0, null);
           int input = emit(Op.GET, builder.alloc(), 0, 0, param);
           seek(patternStart);
-          unpack(input, "catch");
+          PatternSyntax.unpack(this, input, "catch");
           patch(catcher, Map.copyOf(scope));
           builder.blockFunctions.enter(scope::containsKey);
           seek(body);
@@ -2200,11 +1433,11 @@ public final class ScriptCompiler extends Lexer {
     if (!declarations && (token.equals("function") || asyncFunction()))
       throw early("Function declaration in single statement");
     if (declarations && token.equals("@")) {
-      decoratedClass(true);
+      ClassSyntax.decoratedClass(this, true);
       return;
     }
     if (declarations && take("class")) {
-      classBody(true);
+      ClassSyntax.classBody(this, true);
       return;
     }
     int fnStart = pos;
@@ -2233,7 +1466,7 @@ public final class ScriptCompiler extends Lexer {
       do {
         varDeclarators++;
         if (pattern()) {
-          declarationPattern("var");
+          PatternSyntax.declarationPattern(this, "var");
           continue;
         }
         if (token.equals("=") || token.equals("--") || token.equals("++"))
@@ -2242,11 +1475,11 @@ public final class ScriptCompiler extends Lexer {
         TypeScriptSyntax.annotation(this);
         if (strict() && (id.equals("eval") || id.equals("arguments")))
           throw early("Restricted var binding");
-        if (builder.exportingVars) export(id, id);
+        if (builder.exportingVars) ModuleSyntax.export(this, id, id);
         builder.vars.add(id);
         for (var names : builder.varScopes) names.add(id);
         if (take("=")) {
-          int reference = targetReference(id, "var");
+          int reference = PatternSyntax.targetReference(this, id, "var");
           int rhs = named(id);
           emit(Op.SET, 0, rhs, reference + 1, id);
         }
@@ -2257,7 +1490,7 @@ public final class ScriptCompiler extends Lexer {
       boolean constant = advance().equals("const");
       do {
         if (pattern()) {
-          declarationPattern(constant ? "const" : "let");
+          PatternSyntax.declarationPattern(this, constant ? "const" : "let");
           continue;
         }
         String id = name();
@@ -2300,7 +1533,7 @@ public final class ScriptCompiler extends Lexer {
 
   final InstructionBuilder root = builder;
 
-  private static final String ID = "[a-zA-Z_$][a-zA-Z_$0-9]*+";
+  static final String ID = "[a-zA-Z_$][a-zA-Z_$0-9]*+";
   private static final Pattern ARROW =
       Pattern.compile(
           "(?:async[ \\t]++)?(?:"
@@ -2386,7 +1619,7 @@ public final class ScriptCompiler extends Lexer {
     return result;
   }
 
-  private int expression(int min) {
+  int expression(int min) {
     enter();
     if (min == 1 && TypeScriptSyntax.arrowAhead(this)) {
       int fn = arrow();
@@ -2436,7 +1669,7 @@ public final class ScriptCompiler extends Lexer {
       if (min > 8) throw early("Invalid private identifier");
       String id = advance();
       if (!take("in")) throw early("Expected in after private identifier");
-      usePrivate(id);
+      ClassSyntax.usePrivate(this, id);
       if (ARROW.matcher(source).region(pos, source.length()).lookingAt())
         throw early("Invalid private membership operand");
       r = emit(Op.PRIVATE_IN, builder.alloc(), expression(9), 0, id);
@@ -2541,7 +1774,7 @@ public final class ScriptCompiler extends Lexer {
     return r;
   }
 
-  private boolean methodAsync() {
+  boolean methodAsync() {
     if (!token.equals("async")
         || !source.startsWith(token, pos)
         || !probe(
@@ -2553,7 +1786,7 @@ public final class ScriptCompiler extends Lexer {
     return true;
   }
 
-  private String key() {
+  String key() {
     if (!token.isEmpty()
         && (Character.isDigit(token.charAt(0))
             || token.startsWith(".") && token.length() > 1 && Character.isDigit(token.charAt(1)))) {
@@ -2572,7 +1805,7 @@ public final class ScriptCompiler extends Lexer {
     return advance();
   }
 
-  private boolean asyncFunction() {
+  boolean asyncFunction() {
     if (!token.equals("async")) return false;
     boolean found =
         probe(
@@ -2619,15 +1852,15 @@ public final class ScriptCompiler extends Lexer {
   // The last call with arguments, which sloppy code may assign to.
   private Instruction argumentsCall;
   // The next binding is the target of a for-in or for-of head.
-  private boolean loopHead;
+  boolean loopHead;
 
   // An assignment to a call in sloppy code fails only when it runs, after the call (Annex B).
-  private boolean callTarget(int r) {
+  boolean callTarget(int r) {
     var ref = builder.instructions.getLast();
     return !strict() && ref.dest() == r && ref == argumentsCall;
   }
 
-  private void invalidTarget(Instruction call) {
+  void invalidTarget(Instruction call) {
     emitAt(call.offset(), Op.THROW, 0, call.dest(), 0, "Invalid assignment target");
   }
 
@@ -2906,7 +2139,7 @@ public final class ScriptCompiler extends Lexer {
             : new java.math.BigInteger(literal.substring(2), radix).doubleValue());
   }
 
-  private int primary(int min) {
+  int primary(int min) {
     if (plainName(token)) return reference(min, false);
     if (token.equals(".")) throw early("Member access requires a base expression");
     if (token.equals("++") || token.equals("--")) {
@@ -2936,7 +2169,7 @@ public final class ScriptCompiler extends Lexer {
       int after = pos;
       boolean newline = lineBefore;
       seek(start);
-      unpack(r, "assign");
+      PatternSyntax.unpack(this, r, "assign");
       seek(after);
       lineBefore = newline;
       return r;
@@ -3058,8 +2291,8 @@ public final class ScriptCompiler extends Lexer {
               builder.strict || builder.arrow ? null : Boolean.TRUE);
     else if (take("[")) r = arrayLiteral();
     else if (take("{")) r = objectLiteral();
-    else if (token.equals("@")) r = decoratedClass(false);
-    else if (take("class")) r = classBody(false);
+    else if (token.equals("@")) r = ClassSyntax.decoratedClass(this, false);
+    else if (take("class")) r = ClassSyntax.classBody(this, false);
     else if (builder.async && token.equals("await")) {
       if (!source.startsWith("await", pos)) throw early("Escaped await keyword");
       advance();
@@ -3212,7 +2445,7 @@ public final class ScriptCompiler extends Lexer {
           site = pos;
           if (parent && token.startsWith("#")) throw early("Private access on super");
           if (token.startsWith("#")) {
-            usePrivate(token);
+            ClassSyntax.usePrivate(this, token);
             key = new PrivateName(advance());
           } else {
             if (!identifier(token)) throw early("Invalid property name after dot");

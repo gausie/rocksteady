@@ -19,6 +19,11 @@ One [CompiledScript](CompiledScript.java) can run in more than one realm.
    package holds the instructions and the data that they carry. The compiler makes them, and the
    bytecode tiers and the runtime read them.
    [TypeScriptSyntax](internal/compiler/TypeScriptSyntax.java) reads and discards erasable types.
+   [ModuleSyntax](internal/compiler/ModuleSyntax.java),
+   [ClassSyntax](internal/compiler/ClassSyntax.java),
+   [PatternSyntax](internal/compiler/PatternSyntax.java) and
+   [ResourceSyntax](internal/compiler/ResourceSyntax.java) parse imports and exports, classes,
+   destructuring patterns and `using` declarations in the same pass.
    [InstructionBuilder](internal/compiler/InstructionBuilder.java) collects the instructions of the
    current function. [LocalLowering](internal/compiler/LocalLowering.java) replaces applicable
    bindings with frame registers.
