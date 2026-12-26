@@ -54,24 +54,24 @@ public final class ElementSites {
     if (receiver instanceof String text) {
       if (index >= text.length() || realm.exact && !Steps.payAt(realm, f, pc))
         return RuntimeRealm.DECLINED;
-      return PropertyCache.character(text.charAt(index));
+      return PropertySites.character(text.charAt(index));
     }
     if (!(receiver instanceof JsObject obj)) return RuntimeRealm.DECLINED;
     Object item = null;
     // Whether the own property exists, as a null item can be a guest null.
     boolean own = false;
-    if (PropertyCache.elementsOf(obj) instanceof ArrayMap elements) {
+    if (PropertySites.elementsOf(obj) instanceof ArrayMap elements) {
       item = elements.at(index);
       own = item != null || elements.present(index);
     }
     if (!own
         && (obj.array && obj.getClass() == JsObject.class
-            || obj instanceof PropertyCache.Literal)) {
+            || obj instanceof ObjectLiterals.Literal)) {
       String name = Values.integerString(index);
       item = obj.properties.get(name);
       own = item != null || obj.properties.containsKey(name);
     }
-    if (!own || !PropertyCache.plain(item) || realm.exact && !Steps.payAt(realm, f, pc))
+    if (!own || !PropertySites.plain(item) || realm.exact && !Steps.payAt(realm, f, pc))
       return RuntimeRealm.DECLINED;
     return item;
   }
@@ -130,7 +130,7 @@ public final class ElementSites {
         || obj.getClass() != JsObject.class
         || !(obj.properties instanceof ArrayMap elements)) return null;
     if (elements.at(index) instanceof Object item)
-      return PropertyCache.plain(item) ? elements : null;
+      return PropertySites.plain(item) ? elements : null;
     if (elements.present(index)) return elements;
     // An element past the end, which opPUT adds when no prototype has the index.
     if (index != elements.count() || !elements.packed() || !obj.extensible) return null;

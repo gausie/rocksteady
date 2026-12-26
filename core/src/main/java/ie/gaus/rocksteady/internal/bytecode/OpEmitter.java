@@ -6,6 +6,7 @@ import static ie.gaus.rocksteady.internal.bytecode.BytecodeLinkage.Optimized.*;
 import static java.lang.constant.ConstantDescs.*;
 
 import ie.gaus.rocksteady.internal.compiler.Instructions.Op;
+import ie.gaus.rocksteady.internal.objects.SiteKind;
 import java.lang.classfile.*;
 import java.lang.constant.*;
 import java.util.*;
@@ -208,9 +209,9 @@ abstract sealed class OpEmitter permits FramedEmitter, FramelessEmitter {
             DynamicCallSiteDesc.of(
                 LINK,
                 (key == CD_String
-                        ? body.methodRead(pc) ? "framelessMethod" : "frameless"
-                        : key == CD_double ? "index" : "framelessAt")
-                    + pc,
+                        ? body.methodRead(pc) ? SiteKind.METHOD : SiteKind.NAMED
+                        : key == CD_double ? SiteKind.INDEX : SiteKind.COMPUTED)
+                    .site(pc),
                 MethodTypeDesc.of(CD_Object, REALM, ACTIVATION, CD_Object, key, CD_int)));
   }
 
@@ -227,9 +228,9 @@ abstract sealed class OpEmitter permits FramedEmitter, FramelessEmitter {
             DynamicCallSiteDesc.of(
                 LINK,
                 (key == CD_String
-                        ? "framelessPut"
-                        : key == CD_double ? "putIndex" : "framelessPutAt")
-                    + pc,
+                        ? SiteKind.ASSIGN
+                        : key == CD_double ? SiteKind.PUT_INDEX : SiteKind.ASSIGN_AT)
+                    .site(pc),
                 MethodTypeDesc.of(
                     CD_boolean, REALM, ACTIVATION, CD_Object, key, CD_Object, CD_int)));
   }

@@ -5,8 +5,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import ie.gaus.rocksteady.internal.compiler.Instructions.Code;
 import ie.gaus.rocksteady.internal.compiler.Instructions.Instruction;
 import ie.gaus.rocksteady.internal.compiler.Instructions.Op;
-import ie.gaus.rocksteady.internal.objects.PropertyCache.Elements;
-import ie.gaus.rocksteady.internal.objects.PropertyCache.Layout;
+import ie.gaus.rocksteady.internal.objects.ObjectLiterals.Elements;
+import ie.gaus.rocksteady.internal.objects.ObjectLiterals.Layout;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 

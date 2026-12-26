@@ -3,7 +3,7 @@ package ie.gaus.rocksteady.internal.bytecode;
 import static java.lang.constant.ConstantDescs.*;
 
 import ie.gaus.rocksteady.internal.compiler.Instructions.Op;
-import ie.gaus.rocksteady.internal.objects.PropertyCache;
+import ie.gaus.rocksteady.internal.objects.PropertySites;
 import ie.gaus.rocksteady.internal.runtime.Activation;
 import ie.gaus.rocksteady.internal.runtime.BindingCell;
 import ie.gaus.rocksteady.internal.runtime.Environment;
@@ -38,8 +38,8 @@ final class BytecodeLinkage {
   static final DirectMethodHandleDesc LINK =
       MethodHandleDesc.ofMethod(
           DirectMethodHandleDesc.Kind.STATIC,
-          descriptor(PropertyCache.class),
-          "linkRead",
+          descriptor(PropertySites.class),
+          "link",
           MethodTypeDesc.of(CD_CallSite, CD_MethodHandles_Lookup, CD_String, CD_MethodType));
 
   private static ClassDesc descriptor(Class<?> type) {

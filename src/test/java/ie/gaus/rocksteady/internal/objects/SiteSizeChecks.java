@@ -25,7 +25,7 @@ final class SiteSizeChecks {
   }
 
   private static Class<?> nested(String name) throws ClassNotFoundException {
-    return Class.forName(PropertyCache.class.getName() + "$" + name);
+    return Class.forName(PropertySites.class.getName() + "$" + name);
   }
 
   @Test

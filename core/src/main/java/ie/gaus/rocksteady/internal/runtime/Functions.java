@@ -8,8 +8,8 @@ import ie.gaus.rocksteady.internal.builtins.GeneratorBuiltins;
 import ie.gaus.rocksteady.internal.compiler.Instructions.Code;
 import ie.gaus.rocksteady.internal.compiler.Instructions.Op;
 import ie.gaus.rocksteady.internal.objects.JsObject;
+import ie.gaus.rocksteady.internal.objects.ObjectLiterals;
 import ie.gaus.rocksteady.internal.objects.PropertyAttributes;
-import ie.gaus.rocksteady.internal.objects.PropertyCache;
 import ie.gaus.rocksteady.internal.objects.ShapedMap;
 import java.util.*;
 import java.util.function.*;
@@ -88,7 +88,7 @@ public final class Functions {
       super(
           realm,
           realm.functionPrototype == null ? realm.objectPrototype : realm.functionPrototype,
-          PropertyCache.functionFields(length, name));
+          ObjectLiterals.functionFields(length, name));
       this.initialName = name;
       this.body = body;
     }
@@ -135,7 +135,7 @@ public final class Functions {
                   : owner.functionPrototype,
           code.generator()
               ? new LinkedHashMap<>()
-              : PropertyCache.functionFields(code.shape().length(), ""));
+              : ObjectLiterals.functionFields(code.shape().length(), ""));
       this.code = code;
       this.outer = outer;
       if (code.generator()) {

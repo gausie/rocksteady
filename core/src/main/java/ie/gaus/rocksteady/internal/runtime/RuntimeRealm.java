@@ -71,13 +71,13 @@ import ie.gaus.rocksteady.internal.objects.ArrayMap;
 import ie.gaus.rocksteady.internal.objects.CachePolicy;
 import ie.gaus.rocksteady.internal.objects.ElementSites;
 import ie.gaus.rocksteady.internal.objects.JsObject;
+import ie.gaus.rocksteady.internal.objects.ObjectLiterals.Elements;
+import ie.gaus.rocksteady.internal.objects.ObjectLiterals.Layout;
+import ie.gaus.rocksteady.internal.objects.ObjectLiterals.Literal;
 import ie.gaus.rocksteady.internal.objects.PropertyAccessor;
 import ie.gaus.rocksteady.internal.objects.PropertyAttributes;
-import ie.gaus.rocksteady.internal.objects.PropertyCache;
-import ie.gaus.rocksteady.internal.objects.PropertyCache.Elements;
-import ie.gaus.rocksteady.internal.objects.PropertyCache.Layout;
-import ie.gaus.rocksteady.internal.objects.PropertyCache.Literal;
 import ie.gaus.rocksteady.internal.objects.PropertyDescriptors;
+import ie.gaus.rocksteady.internal.objects.PropertySites;
 import ie.gaus.rocksteady.internal.objects.Shape;
 import ie.gaus.rocksteady.internal.objects.ShapedMap;
 import ie.gaus.rocksteady.internal.objects.Symbol;
@@ -3549,7 +3549,7 @@ public final class RuntimeRealm {
   private static boolean sameChain(JsObject first, Shape[] shapes) {
     JsObject p = first;
     for (Shape shape : shapes) {
-      if (p == null || PropertyCache.shapeOf(p) != shape) return false;
+      if (p == null || PropertySites.shapeOf(p) != shape) return false;
       if (p.properties instanceof ArrayMap elements && elements.indexed()) return false;
       p = p.prototype;
     }
@@ -3561,7 +3561,7 @@ public final class RuntimeRealm {
   private static Shape[] quietShapes(JsObject first) {
     List<Shape> shapes = new ArrayList<>();
     for (JsObject p = first; p != null; p = p.prototype) {
-      if (p.getClass() != JsObject.class || !(PropertyCache.shapeOf(p) instanceof Shape shape))
+      if (p.getClass() != JsObject.class || !(PropertySites.shapeOf(p) instanceof Shape shape))
         return null;
       if (p.properties instanceof ArrayMap elements && elements.indexed()) return null;
       for (String key : shape.keys())

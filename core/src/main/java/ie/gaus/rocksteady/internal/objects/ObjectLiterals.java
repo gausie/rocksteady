@@ -1,0 +1,157 @@
+package ie.gaus.rocksteady.internal.objects;
+
+import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
+import ie.gaus.rocksteady.internal.runtime.Values;
+import java.util.*;
+
+// Objects whose own properties start in shaped slots: literals, iterator results and functions.
+// A literal site keeps its layout in the compiled body, so all realms share the keys and values.
+public final class ObjectLiterals {
+  private ObjectLiterals() {}
+
+  public static final class Layout {
+    private final List<String> keys;
+    private final Object[] values;
+    private Shape shape;
+    private boolean unshaped;
+
+    public Layout(List<String> keys, Object[] values) {
+      this.keys = keys;
+      this.values = values;
+    }
+
+    public List<String> keys() {
+      return keys;
+    }
+
+    public Object[] values() {
+      return values;
+    }
+
+    // Racing threads compute the same shape.
+    Shape shape() {
+      Shape s = shape;
+      if (s != null || unshaped) return s;
+      s = Shape.of(keys);
+      if (s == null) unshaped = true;
+      return shape = s;
+    }
+
+    public Literal instantiate(RuntimeRealm realm) {
+      realm.charge(2 * keys.size());
+      return new Literal(realm, this);
+    }
+  }
+
+  public record Elements(Object[] items) {
+    public Map<Object, Object> instantiate(RuntimeRealm realm) {
+      Object[] values = new Object[items.length];
+      for (int i = 0; i < items.length; i++) {
+        realm.charge(2);
+        values[i] = items[i] instanceof Layout fields ? fields.instantiate(realm) : items[i];
+      }
+      return new ArrayMap(values, values.length);
+    }
+  }
+
+  // Functions start with only length and name, in shaped slots that the function copies before
+  // its first write. Their shapes come from their own root, so a property site can find a method
+  // of Function.prototype for a function receiver with shapes alone.
+  private static final Shape FUNCTION_KEYS = Shape.FUNCTIONS.with("length").with("name");
+
+  private static final class Anonymous {
+    static final Object[][] values = new Object[8][];
+
+    static {
+      for (int i = 0; i < values.length; i++) values[i] = new Object[] {Values.boxedNumber(i), ""};
+    }
+  }
+
+  public static Map<Object, Object> functionFields(int arity, String name) {
+    return new ShapedMap(
+        FUNCTION_KEYS,
+        "".equals(name) && arity >= 0 && arity < Anonymous.values.length
+            ? Anonymous.values[arity]
+            : new Object[] {Values.boxedNumber(arity), name});
+  }
+
+  // A simple literal starts with immutable values from its compiled body. The map
+  // gains its own storage before a mutation or before handing out live entries.
+  private static final class Fields extends AbstractMap<Object, Object> {
+    private Layout initial;
+    private Map<Object, Object> mutable;
+
+    Fields(Layout initial) {
+      this.initial = initial;
+    }
+
+    private Map<Object, Object> materialize() {
+      if (mutable == null) {
+        mutable = LinkedHashMap.newLinkedHashMap(initial.keys().size());
+        for (int i = 0; i < initial.keys().size(); i++)
+          mutable.put(initial.keys().get(i), initial.values()[i]);
+        initial = null;
+      }
+      return mutable;
+    }
+
+    @Override
+    public int size() {
+      return initial != null ? initial.keys().size() : mutable.size();
+    }
+
+    @Override
+    public Object get(Object key) {
+      if (initial == null) return mutable.get(key);
+      int slot = initial.keys().indexOf(key);
+      return slot < 0 ? null : initial.values()[slot];
+    }
+
+    @Override
+    public boolean containsKey(Object key) {
+      return initial != null ? initial.keys().indexOf(key) >= 0 : mutable.containsKey(key);
+    }
+
+    @Override
+    public Object put(Object key, Object value) {
+      return materialize().put(key, value);
+    }
+
+    @Override
+    public Object remove(Object key) {
+      return materialize().remove(key);
+    }
+
+    @Override
+    public Set<Entry<Object, Object>> entrySet() {
+      return materialize().entrySet();
+    }
+  }
+
+  /** An object from a literal. Its own properties are shaped from the start. */
+  public static final class Literal extends JsObject {
+    private static final Layout ITERATION = new Layout(List.of("value", "done"), new Object[0]);
+
+    // Iterator results have the same two own data properties until the guest mutates them.
+    public static Literal iteration(RuntimeRealm owner, Object value, boolean done) {
+      return new Literal(owner, ITERATION, new Object[] {value, done});
+    }
+
+    public Literal(RuntimeRealm owner) {
+      super(owner, owner.objectPrototype, new ShapedMap());
+    }
+
+    private Literal(RuntimeRealm owner, Layout initial) {
+      this(owner, initial, initial.values);
+    }
+
+    private Literal(RuntimeRealm owner, Layout initial, Object[] values) {
+      super(
+          owner,
+          owner.objectPrototype,
+          initial.shape() != null
+              ? new ShapedMap(initial.shape(), values)
+              : new Fields(new Layout(initial.keys, values)));
+    }
+  }
+}

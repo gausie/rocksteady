@@ -6,6 +6,7 @@ import static java.lang.constant.ConstantDescs.*;
 import ie.gaus.rocksteady.internal.compiler.Instructions;
 import ie.gaus.rocksteady.internal.compiler.Instructions.Code;
 import ie.gaus.rocksteady.internal.compiler.Instructions.Op;
+import ie.gaus.rocksteady.internal.objects.SiteKind;
 import ie.gaus.rocksteady.internal.runtime.Frame;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
 import java.lang.classfile.*;
@@ -148,9 +149,9 @@ public final class BaselineCompiler {
 
       out.labelBinding(cases.get(k).target()).aload(0).aload(1);
       if (TierPolicy.SPECIALIZED && op == Op.PROPERTY)
-        out.invokedynamic(DynamicCallSiteDesc.of(LINK, "read" + k, SITE));
+        out.invokedynamic(DynamicCallSiteDesc.of(LINK, SiteKind.READ.site(k), SITE));
       else if (TierPolicy.SPECIALIZED && op == Op.PUT)
-        out.invokedynamic(DynamicCallSiteDesc.of(LINK, "write" + k, SITE));
+        out.invokedynamic(DynamicCallSiteDesc.of(LINK, SiteKind.WRITE.site(k), SITE));
       else {
         var target = targets.get(op);
         if (target == null) {

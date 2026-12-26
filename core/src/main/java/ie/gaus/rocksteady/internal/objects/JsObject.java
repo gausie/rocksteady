@@ -211,7 +211,7 @@ public class JsObject {
     // An ordinary object or array whose own keys are all enumerable, below prototypes that have
     // no enumerable string key. The loop then needs neither lists nor attribute reads.
     if (flags == null
-        && (getClass() == JsObject.class || this instanceof PropertyCache.Literal)
+        && (getClass() == JsObject.class || this instanceof ObjectLiterals.Literal)
         && owner.quietPrototypes(prototype)) {
       if (properties instanceof ShapedMap map && map.shape != null)
         return new ShapeKeys(this, map, map.shape);
@@ -232,7 +232,7 @@ public class JsObject {
     for (JsObject o = prototype; o != null; o = o.prototype) {
       List<String> names = o.ownNames();
       // For these objects, the test of a name has no effect that the script can see.
-      boolean plain = o.getClass() == JsObject.class || o instanceof PropertyCache.Literal;
+      boolean plain = o.getClass() == JsObject.class || o instanceof ObjectLiterals.Literal;
       for (int k = 0; k < names.size(); k++) {
         String name = names.get(k);
         if (seen == null) {

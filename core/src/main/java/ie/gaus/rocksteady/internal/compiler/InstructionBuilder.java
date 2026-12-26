@@ -3,8 +3,8 @@ package ie.gaus.rocksteady.internal.compiler;
 import ie.gaus.rocksteady.internal.compiler.Instructions.Instruction;
 import ie.gaus.rocksteady.internal.compiler.Instructions.Op;
 import ie.gaus.rocksteady.internal.compiler.ScriptCompiler.Loop;
-import ie.gaus.rocksteady.internal.objects.PropertyCache.Elements;
-import ie.gaus.rocksteady.internal.objects.PropertyCache.Layout;
+import ie.gaus.rocksteady.internal.objects.ObjectLiterals.Elements;
+import ie.gaus.rocksteady.internal.objects.ObjectLiterals.Layout;
 import java.util.*;
 
 /** Mutable instruction and scope state for a single script or function under construction. */

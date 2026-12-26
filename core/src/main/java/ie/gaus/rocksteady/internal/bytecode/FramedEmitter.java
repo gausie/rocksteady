@@ -6,6 +6,7 @@ import static ie.gaus.rocksteady.internal.bytecode.BytecodeLinkage.Optimized.*;
 import static java.lang.constant.ConstantDescs.*;
 
 import ie.gaus.rocksteady.internal.compiler.Instructions.Op;
+import ie.gaus.rocksteady.internal.objects.SiteKind;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
 import java.lang.classfile.*;
 import java.lang.classfile.instruction.SwitchCase;
@@ -486,12 +487,14 @@ final class FramedEmitter extends OpEmitter {
       out.aload(0)
           .aload(1)
           .invokedynamic(
-              DynamicCallSiteDesc.of(LINK, "read" + pc, MethodTypeDesc.of(CD_void, REALM, FRAME)));
+              DynamicCallSiteDesc.of(
+                  LINK, SiteKind.READ.site(pc), MethodTypeDesc.of(CD_void, REALM, FRAME)));
     else if (TierPolicy.SPECIALIZED && i.op() == Op.PUT)
       out.aload(0)
           .aload(1)
           .invokedynamic(
-              DynamicCallSiteDesc.of(LINK, "write" + pc, MethodTypeDesc.of(CD_void, REALM, FRAME)));
+              DynamicCallSiteDesc.of(
+                  LINK, SiteKind.WRITE.site(pc), MethodTypeDesc.of(CD_void, REALM, FRAME)));
     else if (TierPolicy.SPECIALIZED && i.op() == Op.GET)
       CACHED_GET.emit(
           out.aload(0).aload(1).loadConstant(plan.nameSites[pc]).loadConstant(plan.names));

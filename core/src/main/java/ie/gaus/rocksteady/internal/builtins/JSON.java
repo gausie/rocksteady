@@ -9,8 +9,8 @@ import static ie.gaus.rocksteady.internal.runtime.Values.typeOf;
 
 import ie.gaus.rocksteady.internal.objects.ArrayMap;
 import ie.gaus.rocksteady.internal.objects.JsObject;
+import ie.gaus.rocksteady.internal.objects.ObjectLiterals;
 import ie.gaus.rocksteady.internal.objects.PropertyAttributes;
-import ie.gaus.rocksteady.internal.objects.PropertyCache;
 import ie.gaus.rocksteady.internal.objects.ShapedMap;
 import ie.gaus.rocksteady.internal.objects.Symbol;
 import ie.gaus.rocksteady.internal.runtime.GuestException;
@@ -47,7 +47,7 @@ public final class JSON extends JsonReader<JsObject> {
 
   @Override
   JsObject container(boolean array) {
-    return array ? r.array(0) : new PropertyCache.Literal(r);
+    return array ? r.array(0) : new ObjectLiterals.Literal(r);
   }
 
   @Override
@@ -212,7 +212,7 @@ public final class JSON extends JsonReader<JsObject> {
   // Keys in the order stringify visits them, which for a shaped literal with default
   // attributes is its shape, since shapes hold no index keys.
   private static List<String> keys(JsObject o) {
-    if (o instanceof PropertyCache.Literal
+    if (o instanceof ObjectLiterals.Literal
         && o.flags == null
         && o.properties instanceof ShapedMap map
         && map.shapedKeys() instanceof List<String> keys) return keys;

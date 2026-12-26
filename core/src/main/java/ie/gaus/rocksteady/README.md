@@ -33,7 +33,7 @@ One [CompiledScript](CompiledScript.java) can run in more than one realm.
    caches.
 
 To follow the `.price` in `order.price`, start with `Op.PROPERTY` in the compiler. The baseline
-compiler can link the read to `ReadSite.read` in [PropertyCache](internal/objects/PropertyCache.java).
+compiler can link the read to `ReadSite.read` in [PropertySites](internal/objects/PropertySites.java).
 If a read needs the full JavaScript property semantics, it uses `RuntimeRealm.opPROPERTY` instead.
 
 ## What belongs to a realm
