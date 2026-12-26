@@ -2660,7 +2660,7 @@ public final class RuntimeRealm {
   // A name that cachedGet already caches for this scope, as the framed entry reads it first:
   // the step at pc, or DECLINED without a step for cachedGet to do the whole thing.
   public Object framedGet(Frame f, int site, int pc) {
-    Object[] cache = f.callee == null ? null : f.callee.names;
+    Object[] cache = names(f);
     if (cache != null
         && cache[site] instanceof NameHit hit
         && hit.env == f.env
@@ -2676,12 +2676,20 @@ public final class RuntimeRealm {
     return DECLINED;
   }
 
+  // The name cache for the scope of the frame. The closure keeps the hits from its own outer
+  // scope, which it keeps alive anyway. The frame keeps the hits from a scope of the call, so
+  // that the scope and its data become free when the call returns.
+  private static Object[] names(Frame f) {
+    Closure c = f.callee;
+    return c == null ? null : f.env == c.outer ? c.names : f.names;
+  }
+
   // GET from optimized code. A closure caches the binding each site found, so later calls
-  // from the same scope skip the search. The cache lives on the closure, so it never keeps
-  // another realm alive through shared code.
+  // from the same scope skip the search. The cache lives on the closure or the frame, so it never
+  // keeps another realm alive through shared code.
   public void cachedGet(Frame f, int site, int sites) {
     Closure c = f.callee;
-    Object[] cache = c == null ? null : c.names;
+    Object[] cache = names(f);
     if (cache != null && cache[site] instanceof NameHit hit) {
       if (hit.env == f.env && hit.epoch == bindingEpoch) {
         Object value = hit.cell.value;
@@ -2707,12 +2715,16 @@ public final class RuntimeRealm {
       BindingCell cell = e.cells.get(name);
       if (cell == null) continue;
       if (cell.getClass() != BindingCell.class) return;
-      if (c.names == null) c.names = new Object[sites];
-      NameHit hit = c.names[site] instanceof NameHit old ? old : new NameHit();
+      if (cache == null) {
+        cache = new Object[sites];
+        if (f.env == c.outer) c.names = cache;
+        else f.names = cache;
+      }
+      NameHit hit = cache[site] instanceof NameHit old ? old : new NameHit();
       hit.env = f.env;
       hit.cell = cell;
       hit.epoch = bindingEpoch;
-      c.names[site] = hit;
+      cache[site] = hit;
       return;
     }
   }

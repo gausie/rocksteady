@@ -129,12 +129,10 @@ final class LocalLowering {
     private boolean planned;
     private Lowered done;
 
-    Pending(InstructionBuilder builder, List<String> params, boolean strict) {
-      this.builder = builder;
+    Pending(InstructionBuilder builder, Set<String> vars, List<String> params, boolean strict) {
+      this.builder = new InstructionBuilder(builder, vars);
       this.params = params;
       this.strict = strict;
-      // The lowering does not read the parent, so the parent does not stay in memory with it.
-      builder.parent = null;
     }
 
     Lowered lowered() {

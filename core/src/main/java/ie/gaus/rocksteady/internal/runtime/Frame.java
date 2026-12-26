@@ -17,6 +17,8 @@ public final class Frame extends Activation {
   // Nested JVM calls between optimized activations since the last trampoline frame.
   public int nesting;
   int loops;
+  // Name lookups from optimized code in a scope of this call, by site. See RuntimeRealm.cachedGet.
+  Object[] names;
 
   // A frame that is its own child stops to run its instruction at pc again (see rerun in
   // RuntimeRealm). The code that runs the frame removes the mark when the frame stops.

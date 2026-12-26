@@ -612,12 +612,13 @@ public final class ScriptCompiler extends Lexer {
     List<Instruction> body;
     // For a pending body, the count before the lowering. Code.registers() gives the count after it.
     int registers = builder.registers;
+    Set<String> vars = Set.copyOf(builder.vars);
     if (builder == root) {
       // Script code has no register locals, and it runs at once.
       markStrict(builder, strict());
       body = List.copyOf(builder.instructions);
       builder.instructions = List.of();
-    } else body = new LocalLowering.Pending(builder, parameters, strict());
+    } else body = new LocalLowering.Pending(builder, vars, parameters, strict());
     return new Code(
         parameters,
         builder.nonSimple ? builder.shape : new ParameterShape(true, params.size(), false),
@@ -627,7 +628,7 @@ public final class ScriptCompiler extends Lexer {
         builder.arrow,
         builder.classInitializer,
         strict(),
-        Set.copyOf(builder.vars),
+        vars,
         builder == root ? Set.copyOf(blockFunctions) : Set.of(),
         registers,
         body,

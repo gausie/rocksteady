@@ -1,0 +1,86 @@
+package ie.gaus.rocksteady;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.lang.management.ManagementFactory;
+import java.lang.ref.WeakReference;
+import java.util.ArrayList;
+import java.util.List;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+
+/** The engine keeps only the data that the script can still reach. */
+final class MemoryChecks {
+
+  // Collects until each reference is clear, or gives up after some attempts.
+  private static boolean collected(List<WeakReference<Object>> refs) throws InterruptedException {
+    for (int attempt = 0; attempt < 20; attempt++) {
+      if (refs.stream().allMatch(ref -> ref.get() == null)) return true;
+      System.gc();
+      Thread.sleep(10);
+    }
+    return false;
+  }
+
+  // A function that keeps its bindings reads them through a name cache. The cache must not keep
+  // the scope of a call that has returned, because the function lives on and the scope can hold
+  // all the data of its last call.
+  @ParameterizedTest
+  @EnumSource(ExecutionMode.class)
+  void returnedScopeIsFree(ExecutionMode mode) throws InterruptedException {
+    var kept = new ArrayList<WeakReference<Object>>();
+    var realm = Realm.builder().execution(mode).build();
+    realm.function(
+        "keep",
+        (context, args) -> {
+          kept.add(new WeakReference<>(args.get(0)));
+          return args.get(0);
+        });
+    realm.run(
+        Engine.compile(
+            """
+            function work() {
+              var data = keep({ items: [1, 2, 3] });
+              var read = function () { return data; };
+              var n = 0;
+              for (var i = 0; i < 20; i++) if (data === read()) n++;
+              return n;
+            }
+            """));
+    Object work = realm.run(Engine.compile("work"));
+    for (int i = 0; i < 300; i++) assertThat(realm.call(work)).isEqualTo(20.0);
+    assertThat(collected(kept)).isTrue();
+  }
+
+  private static long live() throws InterruptedException {
+    for (int i = 0; i < 3; i++) {
+      System.gc();
+      Thread.sleep(10);
+    }
+    return ManagementFactory.getMemoryMXBean().getHeapMemoryUsage().getUsed();
+  }
+
+  // Most functions of a large script never run, but the script can keep them all. A function that
+  // has not run keeps its instructions and not the state of the parser or of the optimizer.
+  @ParameterizedTest
+  @EnumSource(ExecutionMode.class)
+  void functionsThatNeverRunAreSmall(ExecutionMode mode) throws InterruptedException {
+    int count = 4000;
+    var source = new StringBuilder("var kept = [];\n");
+    for (int i = 0; i < count; i++)
+      source
+          .append("kept.push(function f")
+          .append(i)
+          .append("(a) { var b = a + ")
+          .append(i)
+          .append("; if (b > 2) { let c = b * 2; return c; } return b; });\n");
+    var realm = Realm.builder().execution(mode).build();
+    long before = live();
+    realm.run(Engine.compile(source.toString()));
+    long perFunction = (live() - before) / count;
+    assertThat(realm.run(Engine.compile("kept.length"))).isEqualTo((double) count);
+    // Each function keeps about 2,000 bytes: its closure, code, instructions and source. With the
+    // parser state and the optimizer state, it kept about 2,700 bytes.
+    assertThat(perFunction).isLessThan(2_400);
+  }
+}

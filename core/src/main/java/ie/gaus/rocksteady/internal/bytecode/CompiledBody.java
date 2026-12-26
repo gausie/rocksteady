@@ -77,9 +77,11 @@ public final class CompiledBody {
   private volatile OptimizedCode generic, speculative;
   private volatile boolean unoptimizable, settled;
   private int heat, attempts;
-  private final BitSet failed = new BitSet();
+  // Null until a guard fails or a speculation starts. Most bodies never speculate, and a program
+  // can keep many of them.
+  private BitSet failed;
   // The guards that the speculative code can have, in the same form as failed.
-  private final BitSet guarded = new BitSet();
+  private BitSet guarded;
   // What the earlier builds of this body found about the layout of its entries. Builds for the
   // two levels can change it at the same time, and then one change can get lost. That only costs
   // a build or a measurement more.
@@ -305,7 +307,8 @@ public final class CompiledBody {
     if (base >= 0 && !code.mapsParameters())
       for (int k = 0; k < Math.min(64, code.params().size()); k++) {
         int r = base + k;
-        if (wanted.get(r) && !failed.get(k) && regs[r] instanceof Double) params |= 1L << k;
+        if (wanted.get(r) && !(failed != null && failed.get(k)) && regs[r] instanceof Double)
+          params |= 1L << k;
       }
     if (!TierPolicy.worthSpeculating(params, sites)) {
       settled = true;
@@ -314,14 +317,14 @@ public final class CompiledBody {
     attempts++;
     speculative = build(code, params, sites);
     if (speculative == null) settled = true;
-    guarded.clear();
-    guarded.or(BitSet.valueOf(new long[] {params}));
-    sites.stream().forEach(pc -> guarded.set(pc + 64));
+    var guards = BitSet.valueOf(new long[] {params});
+    sites.stream().forEach(pc -> guards.set(pc + 64));
+    guarded = guards;
   }
 
   private BitSet shifted() {
     var sites = new BitSet();
-    failed.stream().filter(k -> k >= 64).forEach(k -> sites.set(k - 64));
+    if (failed != null) failed.stream().filter(k -> k >= 64).forEach(k -> sites.set(k - 64));
     return sites;
   }
 
@@ -377,8 +380,9 @@ public final class CompiledBody {
   public synchronized void deoptimized(int site) {
     if (site == Integer.MIN_VALUE) return;
     int k = site < 0 ? -1 - site : site + 64;
+    if (failed == null) failed = new BitSet();
     failed.set(k);
-    if (!guarded.get(k)) return;
+    if (guarded == null || !guarded.get(k)) return;
     speculative = null;
     publish();
   }

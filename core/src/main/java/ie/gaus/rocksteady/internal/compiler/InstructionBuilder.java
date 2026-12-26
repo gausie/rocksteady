@@ -25,10 +25,10 @@ class InstructionBuilder {
   Loop loop;
   int tryDepth;
   boolean generator, async, usesArguments, arrow, topArrow, awaitRestricted;
-  final Deque<Set<String>> varScopes = new ArrayDeque<>();
-  final Set<String> vars = new HashSet<>();
+  final Deque<Set<String>> varScopes;
+  final Set<String> vars;
   boolean exportingVars;
-  final BlockFunctionHoisting blockFunctions = new BlockFunctionHoisting();
+  final BlockFunctionHoisting blockFunctions;
   // Name resolution that a with statement or a sloppy direct eval can change (DynamicNames).
   int start, withDepth;
   boolean inWith, hasWith, evalNames, directEval, staticReferences;
@@ -36,6 +36,27 @@ class InstructionBuilder {
   InstructionBuilder parent;
 
   private List<String> lastKeys = List.of();
+
+  InstructionBuilder() {
+    varScopes = new ArrayDeque<>();
+    vars = new HashSet<>();
+    blockFunctions = new BlockFunctionHoisting();
+  }
+
+  // A copy with only the state that the register lowering of a finished function reads (see
+  // LocalLowering.Pending). Most functions never run, and their bodies wait for the lowering for as
+  // long as the program keeps them. Thus the copy does not keep the parser state.
+  InstructionBuilder(InstructionBuilder finished, Set<String> vars) {
+    varScopes = null;
+    blockFunctions = null;
+    this.vars = vars;
+    instructions = new ArrayList<>(finished.instructions);
+    registers = finished.registers;
+    strictPcs = finished.strictPcs;
+    nonSimple = finished.nonSimple;
+    usesArguments = finished.usesArguments;
+    arrow = finished.arrow;
+  }
 
   // The parser has already ruled out spreads. Holes and non-literal expressions
   // keep their normal instructions, including any side effects between elements.
