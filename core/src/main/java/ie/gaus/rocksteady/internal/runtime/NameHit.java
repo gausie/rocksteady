@@ -10,7 +10,7 @@ public final class NameHit {
   /// The cell that the search found.
   public BindingCell cell;
 
-  // The environment that holds the cell, as resolve gives it. Only sites without a frame set it.
+  // The environment that holds the cell, as resolve gives it. Only sites without a frame read it.
   Environment holder;
 
   /// The binding epoch of the realm at the search.

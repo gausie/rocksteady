@@ -71,7 +71,7 @@ final class BlockFunctionVars {
       cell = new BindingCell(false, value);
       cell.variable = true;
       variables.cells.put(name, cell);
-      realm.bindingsChanged();
+      Scopes.bindingsChanged(realm);
     }
   }
 

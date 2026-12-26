@@ -482,7 +482,7 @@ final class FramelessEmitter extends OpEmitter {
     return (typed ? CallProtocol.TYPED_STUB : CallProtocol.FRAMELESS_NAME + "$") + "name";
   }
 
-  // RuntimeRealm.framelessGetCoarse, with the test of a hit in the generated class. A shared
+  // Scopes.framelessGetCoarse, with the test of a hit in the generated class. A shared
   // method has one branch profile for all scripts. When a closure of a different script misses
   // often, the JIT keeps the call of the miss path in each inlined copy, and the register spills
   // around it. Here only the reads of this body make the profile. The method takes the realm,

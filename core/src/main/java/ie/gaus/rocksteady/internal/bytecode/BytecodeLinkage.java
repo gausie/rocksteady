@@ -13,6 +13,7 @@ import ie.gaus.rocksteady.internal.runtime.LazyBinding;
 import ie.gaus.rocksteady.internal.runtime.NameHit;
 import ie.gaus.rocksteady.internal.runtime.Operators;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
+import ie.gaus.rocksteady.internal.runtime.Scopes;
 import ie.gaus.rocksteady.internal.runtime.Steps;
 import ie.gaus.rocksteady.internal.runtime.TierSupport;
 import java.lang.classfile.CodeBuilder;
@@ -73,6 +74,7 @@ final class BytecodeLinkage {
     static final ClassDesc ACTIVATION = descriptor(Activation.class);
     static final ClassDesc CLOSURE = descriptor(Functions.Closure.class);
     static final ClassDesc STEPS = descriptor(Steps.class);
+    static final ClassDesc SCOPES = descriptor(Scopes.class);
     static final Target CHARGE_BLOCK = steps("chargeBlock", CD_void, ACTIVATION, CD_int, CD_int);
     static final Target PASS = realm("pass", CD_double, CD_Object);
     static final Target TAKEN = realm("taken", CD_Object);
@@ -91,8 +93,8 @@ final class BytecodeLinkage {
     static final Target LOOP_HOT = realm("loopHot", CD_boolean, FRAME);
     static final ClassDesc JS_EXCEPTION = descriptor(ie.gaus.rocksteady.JsException.class);
     static final Target CAUGHT = realm("caught", CD_void, FRAME, JS_EXCEPTION);
-    static final Target CACHED_GET = realm("cachedGet", CD_void, FRAME, CD_int, CD_int);
-    static final Target FRAMED_GET = realm("framedGet", CD_Object, FRAME, CD_int, CD_int);
+    static final Target CACHED_GET = scopes("cachedGet", CD_void, FRAME, CD_int, CD_int);
+    static final Target FRAMED_GET = scopes("framedGet", CD_Object, FRAME, CD_int, CD_int);
     static final ClassDesc CODE = descriptor(OptimizedCode.class);
     static final Target LEAVE_FRAMELESS =
         steps("leaveFrameless", CD_void, ACTIVATION, CLOSURE, ACTIVATION, CD_int);
@@ -103,13 +105,13 @@ final class BytecodeLinkage {
             "activation",
             MethodTypeDesc.of(ACTIVATION, ACTIVATION, CLOSURE, ACTIVATION));
     static final Target FRAMELESS_GET =
-        realm("framelessGet", CD_Object, ACTIVATION, CLOSURE, CD_int, CD_int, CD_int);
+        scopes("framelessGet", CD_Object, ACTIVATION, CLOSURE, CD_int, CD_int, CD_int);
     static final Target FRAMELESS_RESOLVE =
-        realm("framelessResolve", CD_Object, ACTIVATION, CLOSURE, CD_int, CD_int, CD_int);
+        scopes("framelessResolve", CD_Object, ACTIVATION, CLOSURE, CD_int, CD_int, CD_int);
     static final Target FRAMELESS_RESOLVE_COARSE =
-        realm("framelessResolveCoarse", CD_Object, CLOSURE, CD_int, CD_int, CD_int);
+        scopes("framelessResolveCoarse", CD_Object, CLOSURE, CD_int, CD_int, CD_int);
     static final Target FRAMELESS_SET_COARSE =
-        realm(
+        scopes(
             "framelessSetCoarse",
             CD_boolean,
             CLOSURE,
@@ -119,7 +121,7 @@ final class BytecodeLinkage {
             CD_int,
             CD_int);
     static final Target FRAMELESS_SET =
-        realm(
+        scopes(
             "framelessSet",
             CD_boolean,
             ACTIVATION,
@@ -130,7 +132,7 @@ final class BytecodeLinkage {
             CD_int,
             CD_int);
     static final Target FRAMELESS_GET_COARSE =
-        realm("framelessGetCoarse", CD_Object, CLOSURE, CD_int, CD_int, CD_int);
+        scopes("framelessGetCoarse", CD_Object, CLOSURE, CD_int, CD_int, CD_int);
     // The name read of a frameless entry at the coarse level. Each class has its own copy.
     static final MethodTypeDesc NAME_GET =
         MethodTypeDesc.of(CD_Object, REALM, CLOSURE, CD_int, CD_int, CD_int);
@@ -138,7 +140,7 @@ final class BytecodeLinkage {
     static final ClassDesc ENVIRONMENT_CLASS = descriptor(Environment.class);
     static final ClassDesc BINDING_CELL = descriptor(BindingCell.class);
     static final ClassDesc LAZY_BINDING = descriptor(LazyBinding.class);
-    static final Target BINDING_EPOCH = realm("bindingEpoch", CD_long);
+    static final Target BINDING_EPOCH = scopes("bindingEpoch", CD_long);
     static final Target FRAMELESS_THIS =
         realm("framelessThis", CD_Object, ACTIVATION, CD_Object, CD_boolean, CD_int);
     static final Target FRAMELESS_THIS_COARSE =
@@ -229,12 +231,21 @@ final class BytecodeLinkage {
       return new Target(Opcode.INVOKEVIRTUAL, REALM, name, MethodTypeDesc.of(result, params));
     }
 
-    // A method of Steps, which takes the realm first, as a realm method takes it as receiver.
     private static Target steps(String name, ClassDesc result, ClassDesc... params) {
-      var withRealm = new ClassDesc[params.length + 1];
-      withRealm[0] = REALM;
-      System.arraycopy(params, 0, withRealm, 1, params.length);
-      return new Target(Opcode.INVOKESTATIC, STEPS, name, MethodTypeDesc.of(result, withRealm));
+      return withRealm(STEPS, name, result, params);
+    }
+
+    private static Target scopes(String name, ClassDesc result, ClassDesc... params) {
+      return withRealm(SCOPES, name, result, params);
+    }
+
+    // A static method that takes the realm first, as a realm method takes it as receiver.
+    private static Target withRealm(
+        ClassDesc owner, String name, ClassDesc result, ClassDesc... params) {
+      var types = new ClassDesc[params.length + 1];
+      types[0] = REALM;
+      System.arraycopy(params, 0, types, 1, params.length);
+      return new Target(Opcode.INVOKESTATIC, owner, name, MethodTypeDesc.of(result, types));
     }
 
     private static Target support(String name, ClassDesc result, ClassDesc... params) {

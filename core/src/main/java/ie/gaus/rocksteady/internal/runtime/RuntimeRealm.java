@@ -51,8 +51,6 @@ import ie.gaus.rocksteady.internal.bytecode.CompiledBody;
 import ie.gaus.rocksteady.internal.bytecode.HostNumbers;
 import ie.gaus.rocksteady.internal.bytecode.OptimizedCode;
 import ie.gaus.rocksteady.internal.bytecode.TierPolicy;
-import ie.gaus.rocksteady.internal.compiler.Instructions;
-import ie.gaus.rocksteady.internal.compiler.Instructions.Binding;
 import ie.gaus.rocksteady.internal.compiler.Instructions.Code;
 import ie.gaus.rocksteady.internal.compiler.Instructions.Handler;
 import ie.gaus.rocksteady.internal.compiler.Instructions.Instruction;
@@ -934,7 +932,7 @@ public final class RuntimeRealm {
     BindingCell evalCell = new BindingCell(false, evalFunction);
     evalCell.intrinsic = evalCell.variable = true;
     globals.cells.put("eval", evalCell);
-    bindingsChanged();
+    Scopes.bindingsChanged(this);
     globalObject.properties.put("eval", evalCell);
     globalObject.setAttributes("eval", PropertyAttributes.METHOD);
     bind("globalThis", globalObject);
@@ -1143,7 +1141,7 @@ public final class RuntimeRealm {
     cell.intrinsic = cell.variable = intrinsic;
     if (intrinsic) globalObject.setAttributes(name, PropertyAttributes.METHOD);
     if (globals.cells.putIfAbsent(name, cell) != null) throw new IllegalArgumentException(name);
-    bindingsChanged();
+    Scopes.bindingsChanged(this);
     globalObject.properties.put(name, globals.cells.get(name));
   }
 
@@ -1250,89 +1248,6 @@ public final class RuntimeRealm {
   public void cancel() {
     retire();
     throw new GuestException("Cancelled", "Execution limit exceeded");
-  }
-
-  // Declarations of a script, function, block or strict eval. Sloppy eval code uses EvalScope.
-  @SuppressWarnings("unchecked")
-  public void enter(Frame f, Instruction instruction) {
-    var bindings = (Map<String, Binding>) instruction.data();
-    boolean parameterBody = instruction.left() != 0;
-    boolean body = f.pc == 1 && instruction.right() == 0;
-    boolean instantiateVars = (parameterBody || body) && !f.code.vars().isEmpty();
-    boolean blockFunctions = body && !f.code.blockFunctions().isEmpty();
-    // A parameter body always gets its scope: sloppy eval code in it declares vars there.
-    if (bindings.isEmpty() && !instantiateVars && !parameterBody && !blockFunctions) return;
-    // Bindings added to an environment that already exists can shadow cached lookups.
-    if (f.pc != 1) f.env = new Environment(f.env);
-    else bindingsChanged();
-    boolean global = f.env.cells == globals.cells;
-    for (var entry : bindings.entrySet()) {
-      String name = entry.getKey();
-      var existing = f.env.cells.get(name);
-      if (global) {
-        boolean function = entry.getValue().function() != null;
-        if (function && !globalObject.extensible && !globalObject.properties.containsKey(name))
-          throw new GuestException(
-              "TypeError", "Nonextensible global object", GuestException.Origin.GLOBAL_DECLARATION);
-        if (globalObject.properties.containsKey(name)) {
-          PropertyAttributes flags = globalObject.attributes(name);
-          if (!flags.configurable() && (!function || !flags.writable() || !flags.enumerable()))
-            throw new GuestException(
-                function ? "TypeError" : "SyntaxError",
-                "Restricted global " + name,
-                GuestException.Origin.GLOBAL_DECLARATION);
-        }
-        if (existing != null && existing.intrinsic) {
-          existing.get();
-          continue;
-        }
-      }
-      if (existing != null && !(entry.getValue().function() != null && existing.variable))
-        throw new GuestException("SyntaxError", "Duplicate " + entry.getKey());
-    }
-    if (instantiateVars) {
-      for (String id : f.code.vars()) {
-        var prior = f.env.cells.get(id);
-        if (global && !globalObject.extensible && !globalObject.properties.containsKey(id))
-          throw new GuestException(
-              "TypeError", "Nonextensible global object", GuestException.Origin.GLOBAL_DECLARATION);
-        if (global && prior != null && !prior.variable)
-          throw new GuestException("SyntaxError", "Duplicate " + id);
-      }
-      for (String id : f.code.vars()) {
-        BindingCell variable =
-            f.env.cells.computeIfAbsent(id, k -> new BindingCell(false, UNDEFINED));
-        if (parameterBody) {
-          BindingCell parameter = f.env.parent.cells.get(id);
-          if (parameter != null) variable.value = parameter.value;
-        }
-        variable.variable = true;
-        if (global) {
-          if (!globalObject.properties.containsKey(id)) {
-            globalObject.properties.put(id, variable);
-            globalObject.setAttributes(id, new PropertyAttributes(true, true, false));
-          }
-        }
-      }
-    }
-    for (var entry : bindings.entrySet()) {
-      Binding binding = entry.getValue();
-      if (entry.getKey().startsWith("#")) {
-        f.env.cells.put(entry.getKey(), new BindingCell(true, new Brand()));
-        continue;
-      }
-      Object v = binding.function() == null ? EMPTY : new Closure(this, binding.function(), f.env);
-      if (v instanceof Closure fn)
-        fn.properties.put("name", entry.getKey().equals("*default*") ? "default" : entry.getKey());
-      var cell = new BindingCell(binding.constant(), v);
-      cell.variable = binding.function() != null;
-      f.env.cells.put(entry.getKey(), cell);
-      if (global && cell.variable) {
-        globalObject.properties.put(entry.getKey(), cell);
-        globalObject.setAttributes(entry.getKey(), new PropertyAttributes(true, true, false));
-      }
-    }
-    if (blockFunctions) BlockFunctionVars.declareScript(this, f.env, f.code.blockFunctions());
   }
 
   public void opHOIST(Frame f) {
@@ -1966,109 +1881,6 @@ public final class RuntimeRealm {
   // The caller's pc for a frameless entry from the host, which has no caller.
   public static final int HOST_PC = -2;
 
-  // A cached name lookup, or DECLINED without a step for cachedGet to do the whole thing.
-  public Object framelessGet(Activation f, Closure c, int site, int sites, int pc) {
-    Object value = framelessGetCoarse(c, site, sites, pc);
-    return value == DECLINED || Steps.payAt(this, f, pc) ? value : DECLINED;
-  }
-
-  // framelessGet at the coarse level, which takes no step for a name. Frameless code first does
-  // the test of a hit itself (see FramelessEmitter.emitNameGet) and calls this on a miss.
-  public Object framelessGetCoarse(Closure c, int site, int sites, int pc) {
-    Object[] cache = c.names;
-    NameHit hit =
-        cache != null
-                && cache[site] instanceof NameHit cached
-                && cached.env == c.outer
-                && cached.epoch == bindingEpoch
-            ? cached
-            : framelessHit(c, site, sites, (String) c.code.instructions().get(pc).data(), false);
-    if (hit == null) return DECLINED;
-    Object value = hit.cell.value;
-    if (value == EMPTY || value instanceof LazyBinding) return DECLINED;
-    hit.misses = 0;
-    return value;
-  }
-
-  // What cachedGet would cache for a call without a frame, which reads its closure's scope. A
-  // fresh closure then needs no frame to fill its cache. A site that writes caches only a cell
-  // that opSET can change with no other effect: not a constant and not an import.
-  private NameHit framelessHit(Closure c, int site, int sites, String name, boolean writes) {
-    for (Environment e = c.outer; e != null; e = e.parent) {
-      if (e.with != null) return null;
-      BindingCell cell = e.cells.get(name);
-      if (cell == null) continue;
-      if (cell.getClass() != BindingCell.class) return null;
-      if (writes && (cell.constant || !e.imports.isEmpty() && e.imports.contains(name)))
-        return null;
-      if (c.names == null) c.names = new Object[sites];
-      NameHit hit = c.names[site] instanceof NameHit old ? old : new NameHit();
-      hit.env = c.outer;
-      hit.cell = cell;
-      hit.epoch = bindingEpoch;
-      // The reference that resolve gives for this binding.
-      hit.holder = e.cells == globals.cells ? globals : e;
-      c.names[site] = hit;
-      return hit;
-    }
-    return null;
-  }
-
-  // The cached binding of a name site of a call without a frame, or null.
-  private NameHit framelessHit(Closure c, int site, int sites, int pc, boolean writes) {
-    Object[] cache = c.names;
-    if (cache != null
-        && cache[site] instanceof NameHit cached
-        && cached.env == c.outer
-        && cached.epoch == bindingEpoch) return cached;
-    return framelessHit(c, site, sites, (String) c.code.instructions().get(pc).data(), writes);
-  }
-
-  // RESOLVE of a name that an environment holds, as opRESOLVE finds it. A with object, the
-  // global object and a missing name can change without a new epoch, so these give DECLINED
-  // without a step.
-  public Object framelessResolve(Activation f, Closure c, int site, int sites, int pc) {
-    Object holder = framelessResolveCoarse(c, site, sites, pc);
-    return holder == DECLINED || Steps.payAt(this, f, pc) ? holder : DECLINED;
-  }
-
-  // framelessResolve at the coarse level, which takes no step for a name.
-  public Object framelessResolveCoarse(Closure c, int site, int sites, int pc) {
-    NameHit hit = framelessHit(c, site, sites, pc, false);
-    if (hit == null) return DECLINED;
-    hit.misses = 0;
-    return hit.holder;
-  }
-
-  // SET of a cached binding, with the reference that RESOLVE gave or null if the SET resolves
-  // the name itself. It is the same cell that opSET finds. A binding in its temporal dead zone,
-  // or a reference to a different binding, gives false before any effect, and opSET does the
-  // step with a frame.
-  public boolean framelessSet(
-      Activation f, Closure c, Object ref, Object value, int site, int sites, int pc) {
-    BindingCell cell = framelessCell(c, ref, site, sites, pc);
-    if (cell == null || !Steps.payAt(this, f, pc)) return false;
-    cell.value = value;
-    return true;
-  }
-
-  // framelessSet at the coarse level, which takes no step for a name.
-  public boolean framelessSetCoarse(
-      Closure c, Object ref, Object value, int site, int sites, int pc) {
-    BindingCell cell = framelessCell(c, ref, site, sites, pc);
-    if (cell == null) return false;
-    cell.value = value;
-    return true;
-  }
-
-  // The cell that framelessSet writes, or null if opSET must do the step with a frame.
-  private BindingCell framelessCell(Closure c, Object ref, int site, int sites, int pc) {
-    NameHit hit = framelessHit(c, site, sites, pc, true);
-    if (hit == null || ref != null && ref != hit.holder || hit.cell.value == EMPTY) return null;
-    hit.misses = 0;
-    return hit.cell;
-  }
-
   // The receiver as opTHIS gives it, unless that would box a primitive: the box must be the
   // same object for the whole call. The global object for a missing one is always the same.
   public Object framelessThis(Activation f, Object receiver, boolean boxes, int pc) {
@@ -2492,7 +2304,7 @@ public final class RuntimeRealm {
     Instruction i = next(f);
     if (i.left() < 0) {
       f.env = new Environment(f.env, new WithScope(this, box(f.regs[i.right()])));
-    } else enter(f, i);
+    } else Scopes.enter(this, f, i);
   }
 
   public void opREGEXP(Frame f) {
@@ -2630,241 +2442,23 @@ public final class RuntimeRealm {
   }
 
   public void opGET(Frame f) {
-    var i = next(f);
-    var d = i.dest();
-    var data = i.data();
-    var r = f.regs;
-    BindingCell cell = f.env.find((String) data);
-    if (cell != null) r[d] = cell.get();
-    else if (globalObject.has(data)) r[d] = read(globalObject, data);
-    else
-      throw new GuestException(
-          "ReferenceError",
-          "Unknown " + data + " at offset " + i.offset(),
-          GuestException.Origin.UNBOUND_READ);
+    Scopes.get(this, f);
   }
 
   // Bumped whenever an environment that code may already have searched gains or loses a
-  // binding. A cached lookup is valid while the epoch and the starting environment match.
-  private long bindingEpoch;
-
-  public void bindingsChanged() {
-    bindingEpoch++;
-  }
-
-  /// The binding epoch, which frameless code compares with a cached [NameHit].
-  ///
-  /// @return the epoch
-  public long bindingEpoch() {
-    return bindingEpoch;
-  }
-
-  // A name that cachedGet already caches for this scope, as the framed entry reads it first:
-  // the step at pc, or DECLINED without a step for cachedGet to do the whole thing.
-  public Object framedGet(Frame f, int site, int pc) {
-    Object[] cache = names(f);
-    if (cache != null
-        && cache[site] instanceof NameHit hit
-        && hit.env == f.env
-        && hit.epoch == bindingEpoch) {
-      Object value = hit.cell.value;
-      if (value != EMPTY && !(value instanceof LazyBinding)) {
-        hit.misses = 0;
-        f.pc = pc;
-        if (exact) Steps.pay(this);
-        return value;
-      }
-    }
-    return DECLINED;
-  }
-
-  // The name cache for the scope of the frame. The closure keeps the hits from its own outer
-  // scope, which it keeps alive anyway. The frame keeps the hits from a scope of the call, so
-  // that the scope and its data become free when the call returns.
-  private static Object[] names(Frame f) {
-    Closure c = f.callee;
-    return c == null ? null : f.env == c.outer ? c.names : f.names;
-  }
-
-  // GET from optimized code. A closure caches the binding each site found, so later calls
-  // from the same scope skip the search. The cache lives on the closure or the frame, so it never
-  // keeps another realm alive through shared code.
-  public void cachedGet(Frame f, int site, int sites) {
-    Closure c = f.callee;
-    Object[] cache = names(f);
-    if (cache != null && cache[site] instanceof NameHit hit) {
-      if (hit.env == f.env && hit.epoch == bindingEpoch) {
-        Object value = hit.cell.value;
-        if (value != EMPTY && !(value instanceof LazyBinding)) {
-          hit.misses = 0;
-          Steps.instructionStep(this);
-          f.regs[f.code.instructions().get(f.pc++).dest()] = value;
-          return;
-        }
-      } else if (++hit.misses > CachePolicy.NAME_MISSES) {
-        opGET(f);
-        return;
-      }
-    }
-    var i = f.code.instructions().get(f.pc);
-    opGET(f);
-    if (c == null) return;
-    // Only bindings found in ordinary environments; global object properties and object
-    // scopes can change without an environment changing.
-    String name = (String) i.data();
-    for (Environment e = f.env; e != null; e = e.parent) {
-      if (e.with != null) return;
-      BindingCell cell = e.cells.get(name);
-      if (cell == null) continue;
-      if (cell.getClass() != BindingCell.class) return;
-      if (cache == null) {
-        cache = new Object[sites];
-        if (f.env == c.outer) c.names = cache;
-        else f.names = cache;
-      }
-      NameHit hit = cache[site] instanceof NameHit old ? old : new NameHit();
-      hit.env = f.env;
-      hit.cell = cell;
-      hit.epoch = bindingEpoch;
-      cache[site] = hit;
-      return;
-    }
-  }
+  // binding. See Scopes.
+  long bindingEpoch;
 
   public void opRESOLVE(Frame f) {
-    var i = next(f);
-    f.regs[i.dest()] = resolve(f.env, (String) i.data());
-  }
-
-  // A reference: the environment that holds the name, the global environment for a property of
-  // the global object, or FALSE when nothing does. SET and GET_RESOLVED use it later without
-  // searching again, as the spec does when code runs between resolution and use.
-  private Object resolve(Environment env, String name) {
-    for (Environment e = env; e != null; e = e.parent)
-      if (e.with == null ? e.cells.containsKey(name) : e.with.has(name))
-        return e.cells == globals.cells ? globals : e;
-    return globalObject.has(name) ? globals : Boolean.FALSE;
+    Scopes.resolve(this, f);
   }
 
   public void opGET_RESOLVED(Frame f) {
-    var i = next(f);
-    String name = (String) i.data();
-    Object ref = i.left() < 0 ? resolve(f.env, name) : f.regs[i.left()];
-    f.regs[i.dest()] =
-        switch (i.right()) {
-          case Instructions.RESOLVED_THIS ->
-              ref instanceof Environment e && e.with != null ? e.with.object : UNDEFINED;
-          case Instructions.RESOLVED_TYPE ->
-              ref == Boolean.FALSE ? "undefined" : typeOf(resolved(f, ref, i));
-          default -> resolved(f, ref, i);
-        };
-  }
-
-  // GetValue of a reference.
-  private Object resolved(Frame f, Object ref, Instruction i) {
-    String name = (String) i.data();
-    if (ref instanceof Environment env) {
-      if (env.with != null) return env.with.value(name, i.strict());
-      BindingCell cell = env.cells.get(name);
-      if (cell != null) {
-        if (cell.value == EMPTY)
-          throw new GuestException(
-              "ReferenceError", "Uninitialized " + name, GuestException.Origin.UNINITIALIZED);
-        return cell.get();
-      }
-      if (env == globals && (globalObject.has(name) || !i.strict()))
-        return read(globalObject, name);
-    }
-    throw new GuestException(
-        "ReferenceError",
-        "Unknown " + name + " at offset " + i.offset(),
-        GuestException.Origin.UNBOUND_READ);
+    Scopes.getResolved(this, f);
   }
 
   public void opSET(Frame f) {
-    var i = next(f);
-    var a = i.left();
-    var data = i.data();
-    var r = f.regs;
-
-    Environment from = f.env;
-    if (i.right() != 0) {
-      Object ref = r[i.right() - 1];
-      if (Boolean.FALSE.equals(ref)) {
-        if (!i.strict()) {
-          implicitGlobal((String) data, r[a]);
-          return;
-        }
-        throw new GuestException(
-            "ReferenceError",
-            "Unresolvable assignment " + data,
-            GuestException.Origin.UNBOUND_WRITE);
-      }
-      if (ref instanceof Environment env) {
-        if (env != globals) {
-          assign(env, (String) data, r[a], i.strict());
-          return;
-        }
-        from = globals;
-      }
-    }
-    var cell = from.writable((String) data);
-    if (cell == null) {
-      if (!globalObject.has(data) && i.strict())
-        throw new GuestException("ReferenceError", "Unknown " + data);
-      if (!JsProxy.put(this, globalObject, data, r[a], globalObject) && i.strict())
-        throw new GuestException("TypeError", "Global assignment rejected");
-      return;
-    }
-    if (cell.constant) {
-      if (cell.silent && !i.strict()) return;
-      throw new GuestException("TypeError", "Assignment to constant " + data);
-    }
-    cell.set(r[a], i.strict());
-  }
-
-  // PutValue to a reference that RESOLVE made in an environment other than the global one.
-  private void assign(Environment env, String name, Object value, boolean strict) {
-    if (env.with != null) {
-      env.with.set(name, value, strict);
-      return;
-    }
-    BindingCell cell = env.cells.get(name);
-    if (cell == null) {
-      // Code deleted a binding that sloppy eval made after the reference found it.
-      if (strict) throw new GuestException("ReferenceError", "Unknown " + name);
-      cell = new BindingCell(false, value);
-      cell.variable = cell.deletable = true;
-      env.cells.put(name, cell);
-      bindingsChanged();
-      return;
-    }
-    if (!env.imports.isEmpty() && env.imports.contains(name))
-      throw new GuestException("TypeError", "Cannot assign import");
-    if (cell.value == EMPTY)
-      throw new GuestException(
-          "ReferenceError", "Uninitialized " + name, GuestException.Origin.UNINITIALIZED);
-    if (cell.constant) {
-      if (cell.silent && !strict) return;
-      throw new GuestException("TypeError", "Assignment to constant " + name);
-    }
-    cell.set(value, strict);
-  }
-
-  // A sloppy assignment to an unresolvable name. The binding is a deletable global property,
-  // kept in a cell like a var so that later reads hit the name caches.
-  private void implicitGlobal(String name, Object value) {
-    if (!globalObject.extensible) return;
-    BindingCell cell = new BindingCell(false, value);
-    cell.intrinsic = cell.variable = true;
-    globals.cells.put(name, cell);
-    globalObject.properties.put(name, cell);
-    bindingsChanged();
-  }
-
-  // Forgets a deleted global property's binding, so the name no longer resolves.
-  public void globalRemoved(Object key, BindingCell cell) {
-    if (key instanceof String name && globals.cells.remove(name, cell)) bindingsChanged();
+    Scopes.set(this, f);
   }
 
   public void opARRAY(Frame f) {
@@ -3609,32 +3203,7 @@ public final class RuntimeRealm {
 
     // Identifier deletion is emitted only for non-strict code.
     if (a < 0) {
-      for (Environment env = f.env; env != null && env.cells != globals.cells; env = env.parent) {
-        if (env.with != null) {
-          if (!env.with.has(data)) continue;
-          r[d] = env.with.delete((String) data);
-          return;
-        }
-        BindingCell cell = env.cells.get(data);
-        if (cell == null) continue;
-        r[d] = cell.deletable;
-        if (cell.deletable) {
-          env.cells.remove(data);
-          bindingsChanged();
-        }
-        return;
-      }
-      BindingCell global = globals.cells.get(data);
-      // A lexical declaration is not a global object property and cannot be deleted.
-      if (global != null && globalObject.properties.get(data) != global
-          || !globalObject.attributes(data).configurable()) {
-        r[d] = false;
-        return;
-      }
-      globals.cells.remove(data);
-      bindingsChanged();
-      globalObject.remove(data);
-      r[d] = true;
+      r[d] = Scopes.delete(this, f.env, (String) data);
       return;
     }
     if (i.right() > 0) throw new GuestException("ReferenceError", "Cannot delete super property");
@@ -3679,7 +3248,7 @@ public final class RuntimeRealm {
             && !c.intrinsic) return false;
     if (target == globalObject) {
       globals.cells.remove(key);
-      bindingsChanged();
+      Scopes.bindingsChanged(this);
     }
     target.remove(key);
     return true;

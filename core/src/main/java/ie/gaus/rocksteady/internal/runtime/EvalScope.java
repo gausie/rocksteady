@@ -32,7 +32,7 @@ public final class EvalScope {
     frame.pc = 1;
     Instruction first = code.instructions().getFirst();
     if (code.strict()) {
-      realm.enter(frame, first);
+      Scopes.enter(realm, frame, first);
       return frame;
     }
     var bindings = (Map<String, Binding>) first.data();
@@ -67,7 +67,7 @@ public final class EvalScope {
           || !BlockFunctionVars.evalHoistable(realm, lexical.parent, variables, name)) continue;
       added |= global ? globalVar(realm, variables, name) : declare(variables, name, UNDEFINED);
     }
-    if (added) realm.bindingsChanged();
+    if (added) Scopes.bindingsChanged(realm);
     return frame;
   }
 

@@ -12,6 +12,7 @@ import ie.gaus.rocksteady.internal.runtime.Functions.Builtin;
 import ie.gaus.rocksteady.internal.runtime.Functions.Closure;
 import ie.gaus.rocksteady.internal.runtime.GuestException;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
+import ie.gaus.rocksteady.internal.runtime.Scopes;
 import ie.gaus.rocksteady.internal.runtime.Values;
 import java.util.*;
 
@@ -64,7 +65,7 @@ public class JsObject {
   public void remove(Object key) {
     // A global binding goes with its property, however the property was deleted.
     if (properties.remove(key) instanceof BindingCell cell && this == owner.globalObject)
-      owner.globalRemoved(key, cell);
+      Scopes.globalRemoved(owner, key, cell);
     if (flags != null && flags.remove(key) != null) attributesChanged();
     // A function's name and length have implicit attributes, which a new property must not get.
     if (attributes(key) != PropertyAttributes.DEFAULT)

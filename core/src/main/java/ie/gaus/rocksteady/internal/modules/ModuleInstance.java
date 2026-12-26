@@ -16,6 +16,7 @@ import ie.gaus.rocksteady.internal.runtime.Environment;
 import ie.gaus.rocksteady.internal.runtime.Frame;
 import ie.gaus.rocksteady.internal.runtime.GuestException;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
+import ie.gaus.rocksteady.internal.runtime.Scopes;
 import java.util.*;
 
 /** Live bindings, execution frame and evaluation state of one module in a graph. */
@@ -70,7 +71,7 @@ public final class ModuleInstance {
                 (cell == null ? "Unresolved" : "Ambiguous") + " export " + ref.name(),
                 GuestException.Origin.LINKAGE);
           env.cells.put(local, cell);
-          realm.bindingsChanged();
+          Scopes.bindingsChanged(realm);
         });
     Set<String> names = new HashSet<>(source.exports().keySet());
     if (!stars.isEmpty()) collectNames(names, new HashSet<>());
@@ -270,6 +271,6 @@ public final class ModuleInstance {
     topLevelAwait = source.topLevelAwait();
     frame = new Frame(source.code(), env, Frame.DISCARD);
     frame.pc = 1;
-    realm.enter(frame, source.code().instructions().getFirst());
+    Scopes.enter(realm, frame, source.code().instructions().getFirst());
   }
 }

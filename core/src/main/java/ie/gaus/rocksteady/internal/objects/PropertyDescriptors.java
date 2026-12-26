@@ -11,6 +11,7 @@ import ie.gaus.rocksteady.internal.modules.ModuleNamespace;
 import ie.gaus.rocksteady.internal.runtime.BindingCell;
 import ie.gaus.rocksteady.internal.runtime.GuestException;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
+import ie.gaus.rocksteady.internal.runtime.Scopes;
 import ie.gaus.rocksteady.internal.runtime.Values;
 import java.util.*;
 
@@ -175,7 +176,7 @@ public final class PropertyDescriptors {
         cell.value = next;
         value = cell;
       } else {
-        target.owner.globalRemoved(key, cell);
+        Scopes.globalRemoved(target.owner, key, cell);
         value = next;
       }
     }
