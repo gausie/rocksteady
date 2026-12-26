@@ -45,6 +45,16 @@ public final class TypedArrayBuiltins {
   static TypedArray copy(BinaryData binary, ElementType kind, JsObject src) {
     long n = src instanceof TypedArray typed ? typed.count() : binary.r.lengthOf(src);
     TypedArray out = allocate(binary, kind, n);
+    // Elements of a typed array are plain numbers, so a copy of them runs no guest code and needs
+    // no keys. Each element still takes its step.
+    if (src instanceof TypedArray typed && typed.numeric() && out.numeric()) {
+      for (int i = 0; i < n; i++) {
+        binary.r.tick();
+        out.storeIndex(
+            i, typed.kind.element(typed.buffer.data(), typed.offset + i * typed.kind.bytes));
+      }
+      return out;
+    }
     for (int i = 0; i < n; i++) {
       binary.r.tick();
       String k = Integer.toString(i);

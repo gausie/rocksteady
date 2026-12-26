@@ -3583,7 +3583,10 @@ public final class RuntimeRealm {
     var i = next(f);
     Object base = f.regs[i.right()];
     if (base == null || base == UNDEFINED) throw new GuestException("TypeError", "Nullish base");
-    f.regs[i.dest()] = propertyKey(f.regs[i.left()]);
+    // A number stays a number, so the read and the write that follow use the elements. Its
+    // conversion to a key has no effects, so they can do it.
+    Object key = f.regs[i.left()];
+    f.regs[i.dest()] = key instanceof Double ? key : propertyKey(key);
   }
 
   public Object primitiveRead(Object property, Object receiver) {

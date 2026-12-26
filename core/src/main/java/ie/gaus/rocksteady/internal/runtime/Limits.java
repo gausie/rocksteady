@@ -99,4 +99,8 @@ public final class Limits {
   // Arguments that apply and Reflect.apply take from an array-like. A longer list gives a
   // RangeError, so that a large length cannot make an array that fills the memory.
   public static final int MAX_APPLY_ARGUMENTS = 65536;
+
+  // Elements that a built-in keeps in the dense part of an array when it moves them at once. A
+  // JVM array cannot be much longer than this, and an ArrayMap keeps its dense part below it too.
+  public static final int MAX_DENSE_ELEMENTS = Integer.MAX_VALUE - 8;
 }

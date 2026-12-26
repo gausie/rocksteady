@@ -21,6 +21,7 @@ import ie.gaus.rocksteady.internal.objects.JsObject;
 import ie.gaus.rocksteady.internal.objects.PropertyAccessor;
 import ie.gaus.rocksteady.internal.objects.PropertyAttributes;
 import ie.gaus.rocksteady.internal.objects.Symbol;
+import ie.gaus.rocksteady.internal.runtime.BindingCell;
 import ie.gaus.rocksteady.internal.runtime.Functions.Builtin;
 import ie.gaus.rocksteady.internal.runtime.GuestException;
 import ie.gaus.rocksteady.internal.runtime.HostFunction;
@@ -258,6 +259,11 @@ public final class ArrayBuiltins {
             if (shift || source.has(key)) realm.createIndex(out, i, realm.read(source, key));
           }
           ObjectBuiltins.assign(realm, out, "length", (double) removed);
+          if (denseSplice(realm, source, length, start, removed, args, offset, added)) {
+            if (shift) return out.get("0");
+            if (unshift) return (double) newSize;
+            return out;
+          }
           if (added < removed) {
             for (long k = start + removed; k < length; k++)
               realm.copyIndex(source, k, source, k - removed + added, true);
@@ -279,6 +285,33 @@ public final class ArrayBuiltins {
         return out;
       }
     }
+  }
+
+  // The rest of splice, shift or unshift when the source is a plain array without holes,
+  // accessors or attributes, so that each move and write is an ordinary assignment. The reads of
+  // the removed elements and the creation of the result can run guest code, so the test comes
+  // after them. The general path takes a step for each element it moves. This path takes all
+  // those steps before it changes the array: if the budget runs out, the array is as it was,
+  // which is also the state the general path leaves when it runs out at its first move.
+  private static boolean denseSplice(
+      RuntimeRealm realm,
+      JsObject source,
+      long length,
+      long start,
+      long removed,
+      Object[] args,
+      int offset,
+      int added) {
+    if (!(realm.plainArray(source) instanceof ArrayMap elements)
+        || !elements.packed()
+        || elements.count() != length
+        || length - removed + added > Limits.MAX_DENSE_ELEMENTS) return false;
+    for (int i = (int) start; i < length; i++)
+      if (elements.at(i) instanceof PropertyAccessor || elements.at(i) instanceof BindingCell)
+        return false;
+    if (added != removed) realm.charge((int) (length - start - removed));
+    elements.splice((int) start, (int) removed, args, offset, added);
+    return true;
   }
 
   static long flatten(

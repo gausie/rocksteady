@@ -121,6 +121,20 @@ public final class ArrayMap extends AbstractMap<Object, Object> {
     return true;
   }
 
+  /**
+   * Replaces removed elements of a packed array at start with values from offset, and moves the
+   * elements after them. Length stays equal to the element count.
+   */
+  public void splice(int start, int removed, Object[] values, int offset, int added) {
+    int size = count - removed + added;
+    grow(size);
+    System.arraycopy(items, start + removed, items, start + added, count - start - removed);
+    for (int i = 0; i < added; i++) items[start + i] = store(values[offset + i]);
+    Arrays.fill(items, size, Math.max(size, count), null);
+    count = present = size;
+    counted = true;
+  }
+
   private void grow(int size) {
     if (size > items.length)
       items = Arrays.copyOf(items, Math.max(size, Math.max(8, items.length + (items.length >> 1))));

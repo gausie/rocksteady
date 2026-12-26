@@ -927,6 +927,72 @@ final class OptimizedChecks {
         });
   }
 
+  // A compound assignment or an update to an element keeps a number key as a number, so the read
+  // and the write use the elements. Other keys convert once, in order, and a nullish base throws
+  // before the key converts.
+  @Test
+  void numberKeyUpdates() {
+    String source =
+        """
+        function bump(a, i, v) { a[i] += v; a[i]++; ++a[i + 1]; a[i] *= 2; return a[i]; }
+        function keys(base, key) {
+          var log = [];
+          try { base[key] += 1; } catch (e) { log.push(e.name); }
+          try { base[key]++; } catch (e) { log.push(e.name); }
+          return log.join();
+        }
+        function run() {
+          var out = [], seen = [];
+          var a = [1, 2, 3, 4];
+          for (var i = 0; i < 50; i++) bump(a, i % 3, 1);
+          out.push(a.join());
+          var counted = { toString() { seen.push('s'); return 'k'; },
+                          valueOf() { seen.push('v'); return 0; } };
+          var o = { k: 1 };
+          out.push(keys(o, counted), o.k);
+          var sym = Symbol('s');
+          var withSym = { [sym]: 1 };
+          out.push(keys(withSym, sym), withSym[sym]);
+          var bad = { toString() { seen.push('bad'); throw new SyntaxError('key'); } };
+          out.push(keys(o, bad), keys(null, bad), keys(undefined, 1));
+          var t = {};
+          t[-0] = 1; t[-0] += 1; t[1.5] = 1; t[1.5]++; t[NaN] = 1; t[NaN] += 1; t[1e21] = 1; t[1e21]++;
+          out.push(JSON.stringify(t));
+          var order = [];
+          var target = new Proxy({}, { get(o, k) { order.push('get ' + String(k)); return 1; },
+                                       set(o, k, v) { order.push('set ' + String(k)); return true; } });
+          target[2] += 1; target[2.5]++;
+          out.push(order.join(), seen.join());
+          var s = 'abc';
+          out.push(keys(s, 1), s);
+          return out.join('|');
+        }
+        """;
+    each(
+        mode -> {
+          var realm = realm(mode);
+          realm.run(Engine.compile(source));
+          Object run = realm.run(Engine.compile("run"));
+          for (int i = 0; i < 100; i++) realm.call(run);
+          return realm.call(run);
+        });
+    // A nullish base throws the same error with the same stack in each mode.
+    each(
+        mode -> {
+          var realm = Realm.builder().stepCounting(level).execution(mode).captureStack().build();
+          realm.run(
+              Engine.compile(
+                  """
+                  function touch(o, i) { o[i] += 1; return o[i]; }
+                  function run(o) { try { return touch(o, 0); } catch (e) { return e.stack; } }
+                  """));
+          Object run = realm.run(Engine.compile("run"));
+          Object a = realm.run(Engine.compile("[1]"));
+          for (int i = 0; i < 200; i++) realm.call(run, a);
+          return realm.call(run, (Object) null);
+        });
+  }
+
   // Exhaustion stops at the same instruction in every mode, whatever the budget.
   @Test
   void budgetParity() {

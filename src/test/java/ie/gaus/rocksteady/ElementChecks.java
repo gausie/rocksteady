@@ -403,4 +403,120 @@ final class ElementChecks {
           return result;
         });
   }
+
+  // splice, shift and unshift move the elements of a plain array without holes at once. The
+  // results are those of the general path, also for holes, accessors, read-only or sealed
+  // arrays, species, subclasses and conversions that change the array.
+  @Test
+  void denseSplice() {
+    script(
+        "1 | [2,3,4,5]:4 | 6 | [0,0.5,2,3,4,5]:6 | [0.5,2]:2 | [0,3,4,5]:4 | []:0 | ["
+            + "0,\"x\",\"y\",\"z\",3,4,5]:7 | [4,5]:2 | [0,\"x\",\"y\",\"z\",3]:5 | [0]:1 | [\"only\",\"x\""
+            + ",\"y\",\"z\",3]:5 |  | [1,null]:2 | 3 | [null,1,null]:3 | 1 | [null,3]:2 | true "
+            + "| false | get | set 3 | get | 1 | [9,9]:2 | TypeError | [2,3,null]:3 | TypeE"
+            + "rror | [0,2,3]:3 | TypeError | [2,3,3]:3 | TypeError | [1,2,3]:3 | [2]:1 | ["
+            + "1,3]:2 | 3 | [0,1,3]:3 | true | [2,3]:2 | [1,4]:2 | {\"length\":2} | [null,nul"
+            + "l]:2 | [2]:1 | [1,3]:2 | [50,51,52,\"b\",\"c\",53,54,55,56,57,58,59,\"a\",90,91,92"
+            + ",93,94,95,96,97,98,99,0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,2"
+            + "1,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46"
+            + ",47,48,49]:73 |  | []:0 | []:0 | 0 | []:0 | 1 | [2,3]:2 | TypeError | [2,3]:"
+            + "2 | 1 | [2,3]:2 | e",
+        """
+        var out = [];
+        function show(a) { return JSON.stringify(a) + ':' + a.length; }
+        var a = [1, 2, 3, 4, 5];
+        out.push(a.shift(), show(a), a.unshift(0, 0.5), show(a));
+        out.push(show(a.splice(1, 2)), show(a), show(a.splice(1, 0, 'x', 'y', 'z')), show(a));
+        out.push(show(a.splice(-2)), show(a), show(a.splice(0, 1, 'only')), show(a));
+        var n = [null, 1, null];
+        out.push(n.shift(), show(n), n.unshift(null), show(n));
+        var holes = [1, , 3];
+        out.push(holes.shift(), show(holes), 1 in holes, 0 in holes);
+        var acc = [1, 2, 3];
+        Object.defineProperty(acc, 1, { get() { out.push('get'); return 9; }, set(v) { out.push('set ' + v); }, enumerable: true, configurable: true });
+        out.push(acc.shift(), show(acc));
+        var fixedLength = [1, 2, 3];
+        Object.defineProperty(fixedLength, 'length', { writable: false });
+        try { fixedLength.shift(); } catch (e) { out.push(e.name, show(fixedLength)); }
+        try { fixedLength.unshift(0); } catch (e) { out.push(e.name, show(fixedLength)); }
+        var sealed = Object.seal([1, 2, 3]);
+        try { sealed.shift(); } catch (e) { out.push(e.name, show(sealed)); }
+        var frozen = Object.freeze([1, 2, 3]);
+        try { frozen.splice(0, 1); } catch (e) { out.push(e.name, show(frozen)); }
+        var proto = [1, 2, 3];
+        Array.prototype[5] = 'p';
+        out.push(show(proto.splice(1, 1)), show(proto), proto.unshift(0), show(proto));
+        delete Array.prototype[5];
+        class Sub extends Array {}
+        var sub = Sub.from([1, 2, 3, 4]);
+        var removed = sub.splice(1, 2);
+        out.push(removed instanceof Sub, show(removed), show(sub));
+        var species = [1, 2, 3, 4];
+        species.constructor = { [Symbol.species]: function (n) { species.length = 0; return {}; } };
+        try { out.push(JSON.stringify(species.splice(1, 2)), show(species)); } catch (e) { out.push(e.name); }
+        var grow = [1, 2, 3];
+        out.push(show(grow.splice({ valueOf() { grow.push(4, 5); return 1; } }, 1)), show(grow));
+        var big = [];
+        for (var i = 0; i < 100; i++) big.push(i);
+        for (var i = 0; i < 50; i++) big.push(big.shift());
+        big.splice(10, 30, 'a');
+        big.splice(3, 0, 'b', 'c');
+        out.push(show(big));
+        var empty = [];
+        out.push(empty.shift(), show(empty), show(empty.splice(0, 0)), empty.unshift(), show(empty));
+        var nonExt = Object.preventExtensions([1, 2, 3]);
+        try { out.push(nonExt.shift(), show(nonExt)); } catch (e) { out.push(e.name, show(nonExt)); }
+        try { nonExt.unshift(9); } catch (e) { out.push(e.name, show(nonExt)); }
+        var named = [1, 2, 3]; named.extra = 'e';
+        out.push(named.shift(), show(named), named.extra);
+        out.join(' | ');
+        """);
+  }
+
+  // A budget that runs out in splice, shift or unshift of a plain array without holes leaves
+  // the array as it was before the call or as the call makes it, never part way. A finally block
+  // looks at the array with the steps kept for cleanup.
+  @Test
+  void denseSpliceExhaustion() {
+    for (String step :
+        List.of(
+            "a.push(a.shift())",
+            "a.unshift(a.pop())",
+            "a.splice(5, 0, ...a.splice(-3))",
+            "a.push(...a.splice(2, 3, a.pop()))")) {
+      for (long budget = 60_000; budget < 66_000; budget += 1_234) {
+        long limit = budget;
+        each(
+            mode -> {
+              var seen = new ArrayList<Object>();
+              var realm =
+                  Realm.builder()
+                      .stepCounting(level)
+                      .budget(limit + 1_000_000, 1_000_000)
+                      .execution(mode)
+                      .build();
+              realm.function("report", (context, args) -> seen.add(args.get(0)));
+              String source =
+                  """
+                  try {
+                    for (;;) STEP;
+                  } finally {
+                    // Between calls, the elements are distinct and some can be out of the array.
+                    var found = [], whole = a.length >= n - 3;
+                    for (var i = 0; i < a.length && whole; i++)
+                      if (found[a[i]] || !(a[i] >= 0 && a[i] < n)) whole = false;
+                      else found[a[i]] = true;
+                    report(whole ? a.length + ':' + a.slice(0, 12).join() : 'part way');
+                  }
+                  """;
+              realm.run(
+                  Engine.compile("var n = 3000, a = []; for (var i = 0; i < n; i++) a[i] = i;"));
+              fails("Cancelled", () -> realm.run(Engine.compile(source.replace("STEP", step))));
+              assertThat(seen).hasSize(1);
+              assertThat(seen.getFirst().toString()).doesNotStartWith("part way");
+              return seen;
+            });
+      }
+    }
+  }
 }
