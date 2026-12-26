@@ -1,9 +1,9 @@
 package ie.gaus.rocksteady.internal.bytecode;
 
+import static ie.gaus.rocksteady.internal.bytecode.CallProtocol.*;
+
 import ie.gaus.rocksteady.internal.compiler.Instructions.Code;
-import ie.gaus.rocksteady.internal.runtime.Activation;
 import ie.gaus.rocksteady.internal.runtime.CallGuards;
-import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
 import java.lang.classfile.ClassFile;
 import java.lang.classfile.CodeBuilder;
 import java.lang.classfile.TypeKind;
@@ -53,12 +53,12 @@ final class SiteDispatch {
 
   private static final int DATA = 4;
 
-  private static final ClassDesc REALM = desc(RuntimeRealm.class),
+  private static final ClassDesc REALM = BytecodeLinkage.REALM,
       GUARDS = desc(CallGuards.class),
-      ACTIVATION = desc(Activation.class),
+      ACTIVATION = BytecodeLinkage.Optimized.ACTIVATION,
       CODE = desc(Code.class),
       SITE = desc(MutableCallSite.class),
-      OPTIMIZED = desc(OptimizedCode.class),
+      OPTIMIZED = BytecodeLinkage.Optimized.CODE,
       DISPATCH = desc(SiteDispatch.class);
   private static final DirectMethodHandleDesc CONSTANT =
       MethodHandleDesc.ofMethod(
@@ -194,21 +194,21 @@ final class SiteDispatch {
       data(m, DATA * n, ConstantDescs.CD_MethodHandle).if_acmpne(next);
       // The callee is the linked body, its owner is the realm and the call nests.
       data(m, DATA * k, CODE);
-      for (int p = 0; p < 6; p++) load(m, type, p);
+      for (int p = 0; p < F_RECEIVER; p++) load(m, type, p);
       m.invokestatic(GUARDS, "lean", LEAN).ifeq(next);
-      m.aload(1).aload(2).iload(3);
+      m.aload(F_REALM).aload(F_CALLER).iload(F_PC);
       m.invokestatic(REALM, callee.exact() ? "callStepExact" : "callStep", STEP);
       MethodTypeDesc entry = callee.entry().type().describeConstable().orElseThrow();
       if (callee.direct()) {
         // The callee runs one level deeper, as FramelessSite.next tells.
         load(m, type, 0);
         m.checkcast(entry.parameterType(0));
-        for (int p = 1; p < 4; p++) load(m, type, p);
-        load(m, type, 4).iconst_1().iadd();
-        load(m, type, 5).iconst_1().iadd();
-        load(m, type, 6);
+        for (int p = 1; p < F_DEPTH; p++) load(m, type, p);
+        load(m, type, F_DEPTH).iconst_1().iadd();
+        load(m, type, F_NESTING).iconst_1().iadd();
+        load(m, type, F_RECEIVER);
         data(m, DATA * k + 2, OPTIMIZED);
-        for (int p = 7; p < type.parameterCount(); p++) load(m, type, p);
+        for (int p = PREFIX; p < type.parameterCount(); p++) load(m, type, p);
       } else for (int p = 0; p < type.parameterCount(); p++) load(m, type, p);
       m.invokedynamic(
           DynamicCallSiteDesc.of(CONSTANT, ConstantDescs.DEFAULT_NAME, entry, DATA * k + 3));

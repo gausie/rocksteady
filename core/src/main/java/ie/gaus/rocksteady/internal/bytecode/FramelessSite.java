@@ -25,10 +25,6 @@ import java.util.function.DoubleUnaryOperator;
  * OptimizedCode#linkFrameless}.
  */
 final class FramelessSite extends MutableCallSite {
-  // Parameters of a frameless call site before the arguments: the function, the realm, the
-  // caller, its pc, depth and nesting, and the receiver.
-  private static final int FRAMELESS_PREFIX = 7;
-
   private static final MethodHandle FRAMELESS,
       FRAMELESS_EXACT,
       CONSTRUCTIBLE_EXACT,
@@ -444,7 +440,7 @@ final class FramelessSite extends MutableCallSite {
   }
 
   private int passed() {
-    return type().parameterCount() - FRAMELESS_PREFIX;
+    return type().parameterCount() - CallProtocol.PREFIX;
   }
 
   private int accepts() {
@@ -487,7 +483,7 @@ final class FramelessSite extends MutableCallSite {
   // The entry of the code for a call that is not in tail position, with every value boxed: the
   // site's prefix, then the arguments, or one array of them if spread is set.
   static MethodHandle generic(OptimizedCode code, int passed, boolean spread, boolean recorded) {
-    MethodHandle entry = MethodHandles.insertArguments(code.direct, FRAMELESS_PREFIX, code);
+    MethodHandle entry = MethodHandles.insertArguments(code.direct, CallProtocol.PREFIX, code);
     entry = MethodHandles.filterArguments(entry, 4, NEXT, NEXT);
     var types = Collections.<Class<?>>nCopies(passed, Object.class);
     MethodHandle fitted = fit(entry, code, passed, spread, types);
@@ -505,21 +501,21 @@ final class FramelessSite extends MutableCallSite {
   // were evaluated and are not passed. A callee that collects its arguments gets them all.
   private static MethodHandle fit(
       MethodHandle target, OptimizedCode code, int passed, boolean spread, List<Class<?>> types) {
-    int declared = target.type().parameterCount() - FRAMELESS_PREFIX;
+    int declared = target.type().parameterCount() - CallProtocol.PREFIX;
     if (code.collects) return spread ? target : target.asCollector(Object[].class, passed);
     if (spread)
       return MethodHandles.filterArguments(
-          target.asSpreader(FRAMELESS_PREFIX, Object[].class, declared),
-          FRAMELESS_PREFIX,
+          target.asSpreader(CallProtocol.PREFIX, Object[].class, declared),
+          CallProtocol.PREFIX,
           MethodHandles.insertArguments(FIT, 1, declared));
     if (passed < declared) {
       Object[] missing = new Object[declared - passed];
       Arrays.fill(missing, Engine.UNDEFINED);
-      return MethodHandles.insertArguments(target, FRAMELESS_PREFIX + passed, missing);
+      return MethodHandles.insertArguments(target, CallProtocol.PREFIX + passed, missing);
     }
     if (passed > declared)
       return MethodHandles.dropArguments(
-          target, FRAMELESS_PREFIX + declared, types.subList(declared, passed));
+          target, CallProtocol.PREFIX + declared, types.subList(declared, passed));
     return target;
   }
 
@@ -740,7 +736,7 @@ final class FramelessSite extends MutableCallSite {
     this.construct = construct;
     this.spread = spread;
     // Doing the built-in here keeps that path out of the caller's code.
-    int passed = type.parameterCount() - FRAMELESS_PREFIX;
+    int passed = type.parameterCount() - CallProtocol.PREFIX;
     decline =
         adapt(
             construct
@@ -773,7 +769,7 @@ final class FramelessSite extends MutableCallSite {
   // Boxes the numbers the site passes where the target takes objects, and turns the result
   // into what the site expects. The target takes the realm second, as the site does.
   private MethodHandle adapt(MethodHandle target) {
-    for (int k = FRAMELESS_PREFIX; k < type().parameterCount(); k++)
+    for (int k = CallProtocol.PREFIX; k < type().parameterCount(); k++)
       if (type().parameterType(k) == double.class && target.type().parameterType(k) != double.class)
         target = MethodHandles.filterArguments(target, k, OptimizedCode.BOX);
     Class<?> wanted = type().returnType();
@@ -794,7 +790,7 @@ final class FramelessSite extends MutableCallSite {
 
   // An entry of the code, taking the caller's depth and nesting and adding the call.
   private MethodHandle own(MethodHandle entry, OptimizedCode code, boolean recorded) {
-    entry = MethodHandles.insertArguments(entry, FRAMELESS_PREFIX, code);
+    entry = MethodHandles.insertArguments(entry, CallProtocol.PREFIX, code);
     if (!tail) return MethodHandles.filterArguments(entry, 4, NEXT, NEXT);
     // The callee takes the caller's place: the same depth and the caller's caller, with the
     // call's step taken here. Only the JVM stack grows.
@@ -815,7 +811,7 @@ final class FramelessSite extends MutableCallSite {
         || spread
         || code.typed == null
         || code.typed.type().parameterCount() - 1 != type().parameterCount()) return false;
-    for (int k = FRAMELESS_PREFIX; k < type().parameterCount(); k++)
+    for (int k = CallProtocol.PREFIX; k < type().parameterCount(); k++)
       if (code.typed.type().parameterType(k + 1) == double.class
           && type().parameterType(k) != double.class) return false;
     return true;
@@ -831,8 +827,8 @@ final class FramelessSite extends MutableCallSite {
     MethodHandle call;
     if (typed(code)) call = adapt(own(code.typed, code, recorded));
     else {
-      int passed = type().parameterCount() - FRAMELESS_PREFIX;
-      var types = type().parameterList().subList(FRAMELESS_PREFIX, type().parameterCount());
+      int passed = type().parameterCount() - CallProtocol.PREFIX;
+      var types = type().parameterList().subList(CallProtocol.PREFIX, type().parameterCount());
       call = adapt(fit(own(code.direct, code, recorded), code, passed, spread, types));
     }
     return recorded ? record(call, tail) : call;
@@ -841,12 +837,12 @@ final class FramelessSite extends MutableCallSite {
   // The target of a site with too many callees to test for each: it finds the entry of the
   // callee at each call. The JIT cannot inline that entry, but the call needs no frame.
   private MethodHandle megamorphic() {
-    int passed = type().parameterCount() - FRAMELESS_PREFIX;
+    int passed = type().parameterCount() - CallProtocol.PREFIX;
     MethodType generic =
         spread
             ? type()
             : HOST.type()
-                .dropParameterTypes(FRAMELESS_PREFIX, FRAMELESS_PREFIX + 1)
+                .dropParameterTypes(CallProtocol.PREFIX, CallProtocol.PREFIX + 1)
                 .appendParameterTypes(Collections.nCopies(passed, Object.class));
     MethodHandle declined =
         spread
@@ -868,9 +864,9 @@ final class FramelessSite extends MutableCallSite {
   // A call of Function.prototype.call or apply, as a call of the function it calls. The function
   // takes the place of the built-in, and the first argument takes the place of the receiver.
   private MethodHandle through(Through kind) {
-    int passed = type().parameterCount() - FRAMELESS_PREFIX;
+    int passed = type().parameterCount() - CallProtocol.PREFIX;
     MethodType outer = type().changeReturnType(Object.class);
-    var prefix = type().parameterList().subList(1, FRAMELESS_PREFIX);
+    var prefix = type().parameterList().subList(1, CallProtocol.PREFIX);
     MethodHandle target;
     if (kind == APPLY) {
       if (applied == null)
@@ -888,19 +884,19 @@ final class FramelessSite extends MutableCallSite {
         target =
             MethodHandles.insertArguments(
                 target,
-                FRAMELESS_PREFIX + passed,
+                CallProtocol.PREFIX + passed,
                 Collections.nCopies(2 - passed, Engine.UNDEFINED).toArray());
       else
         target =
             MethodHandles.dropArguments(
                 target,
-                FRAMELESS_PREFIX + 2,
-                type().parameterList().subList(FRAMELESS_PREFIX + 2, type().parameterCount()));
+                CallProtocol.PREFIX + 2,
+                type().parameterList().subList(CallProtocol.PREFIX + 2, type().parameterCount()));
       return adapt(target);
     }
     var rest =
         passed > 1
-            ? type().parameterList().subList(FRAMELESS_PREFIX + 1, type().parameterCount())
+            ? type().parameterList().subList(CallProtocol.PREFIX + 1, type().parameterCount())
             : List.<Class<?>>of();
     if (called == null)
       called =
@@ -913,12 +909,12 @@ final class FramelessSite extends MutableCallSite {
     target = called.dynamicInvoker();
     // The receiver of the callee is the first argument, or undefined.
     if (passed == 0)
-      target = MethodHandles.insertArguments(target, FRAMELESS_PREFIX - 1, Engine.UNDEFINED);
-    else if (type().parameterType(FRAMELESS_PREFIX) == double.class)
-      target = MethodHandles.filterArguments(target, FRAMELESS_PREFIX - 1, OptimizedCode.BOX);
+      target = MethodHandles.insertArguments(target, CallProtocol.PREFIX - 1, Engine.UNDEFINED);
+    else if (type().parameterType(CallProtocol.PREFIX) == double.class)
+      target = MethodHandles.filterArguments(target, CallProtocol.PREFIX - 1, OptimizedCode.BOX);
     int[] order = new int[target.type().parameterCount()];
-    order[0] = FRAMELESS_PREFIX - 1;
-    for (int k = 1; k < order.length; k++) order[k] = k < FRAMELESS_PREFIX - 1 ? k : k + 1;
+    order[0] = CallProtocol.PREFIX - 1;
+    for (int k = 1; k < order.length; k++) order[k] = k < CallProtocol.PREFIX - 1 ? k : k + 1;
     return adapt(MethodHandles.permuteArguments(target, outer, order));
   }
 
@@ -930,16 +926,16 @@ final class FramelessSite extends MutableCallSite {
     MethodHandle finished = MethodHandles.collectArguments(FINISH, 0, call);
     int[] order = new int[count + 1];
     for (int k = 0; k < count; k++) order[k] = k;
-    order[count] = FRAMELESS_PREFIX - 1;
+    order[count] = CallProtocol.PREFIX - 1;
     finished = MethodHandles.permuteArguments(finished, call.type(), order);
     // The receiver from begin(fn, realm), in place of the one passed.
-    MethodHandle begun = MethodHandles.collectArguments(finished, FRAMELESS_PREFIX - 1, BEGIN);
+    MethodHandle begun = MethodHandles.collectArguments(finished, CallProtocol.PREFIX - 1, BEGIN);
     order = new int[count + 1];
     for (int k = 0; k <= count; k++)
       order[k] =
-          k < FRAMELESS_PREFIX - 1
+          k < CallProtocol.PREFIX - 1
               ? k
-              : k == FRAMELESS_PREFIX - 1 ? 0 : k == FRAMELESS_PREFIX ? 1 : k - 1;
+              : k == CallProtocol.PREFIX - 1 ? 0 : k == CallProtocol.PREFIX ? 1 : k - 1;
     return MethodHandles.permuteArguments(begun, call.type(), order);
   }
 
@@ -958,15 +954,15 @@ final class FramelessSite extends MutableCallSite {
             && (!construct || realm.constructs(fn))
             && (code =
                     spread
-                        ? realm.eagerTarget(fn, (Object[]) site[FRAMELESS_PREFIX], 0)
-                        : realm.eagerTarget(fn, site, FRAMELESS_PREFIX))
+                        ? realm.eagerTarget(fn, (Object[]) site[CallProtocol.PREFIX], 0)
+                        : realm.eagerTarget(fn, site, CallProtocol.PREFIX))
                 != null;
     // A tail call cannot return a built-in's result for the caller, which still has to return.
     if (code == null
         && !tail
         && !construct
         && !spread
-        && type().parameterCount() == FRAMELESS_PREFIX + 1) code = realm.unaryTarget(fn);
+        && type().parameterCount() == CallProtocol.PREFIX + 1) code = realm.unaryTarget(fn);
     if (code == null && fn instanceof Builtin b && (accepts() & SHORTCUTS << b.shortcut) != 0)
       code = CallGuards.shortcut(b.shortcut, fn, realm) ? shortcut(b.shortcut, passed()) : null;
     if (code == null && !construct && !spread)
@@ -1060,7 +1056,7 @@ final class FramelessSite extends MutableCallSite {
   // passes what the entry takes.
   private SiteDispatch.Callee dispatched(Code body, MutableCallSite valid, OptimizedCode code) {
     MethodHandle own = typed(code) ? code.typed : code.collects ? null : code.direct;
-    boolean direct = own != null && SiteDispatch.direct(type(), own.type(), FRAMELESS_PREFIX);
+    boolean direct = own != null && SiteDispatch.direct(type(), own.type(), CallProtocol.PREFIX);
     return new SiteDispatch.Callee(
         body, valid, code, direct ? own : entry(code, false), direct, code.exact);
   }
@@ -1098,7 +1094,7 @@ final class FramelessSite extends MutableCallSite {
                     adapt(
                         switch (shortcut.kind()) {
                           case Builtin.CHAR_CODE_AT ->
-                              type().parameterType(FRAMELESS_PREFIX) == double.class
+                              type().parameterType(CallProtocol.PREFIX) == double.class
                                   ? CHAR_CODE
                                   : CHAR_CODE_BOXED;
                           case Builtin.PUSH -> PUSH;
@@ -1109,7 +1105,7 @@ final class FramelessSite extends MutableCallSite {
                 MethodHandles.guardWithTest(
                     UNARY.bindTo(callee),
                     adapt(
-                        (type().parameterType(FRAMELESS_PREFIX) == double.class
+                        (type().parameterType(CallProtocol.PREFIX) == double.class
                                 ? UNARY_CALL
                                 : UNARY_BOXED)
                             .bindTo(callee)),
@@ -1137,7 +1133,7 @@ final class FramelessSite extends MutableCallSite {
                             "declined after giving up on "
                                 + (found ? "links" : "misses")
                                 + ", arity "
-                                + (type().parameterCount() - FRAMELESS_PREFIX)
+                                + (type().parameterCount() - CallProtocol.PREFIX)
                                 + ": "))
                     : decline));
   }

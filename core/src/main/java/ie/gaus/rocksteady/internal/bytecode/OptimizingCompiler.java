@@ -5,6 +5,7 @@ import static ie.gaus.rocksteady.internal.bytecode.BytecodeLinkage.*;
 import static ie.gaus.rocksteady.internal.bytecode.BytecodeLinkage.Optimized.*;
 
 import ie.gaus.rocksteady.Engine;
+import ie.gaus.rocksteady.internal.bytecode.CallProtocol.ClassHeader;
 import ie.gaus.rocksteady.internal.compiler.Instructions.Code;
 import ie.gaus.rocksteady.internal.compiler.Instructions.Handler;
 import ie.gaus.rocksteady.internal.compiler.Instructions.Op;
@@ -178,10 +179,8 @@ final class OptimizingCompiler {
     }
     // The cached form carries what the analysis found, so a hit skips the analysis too.
     byte[] payload = DiskCodeCache.load(() -> key, this::payload);
-    var data = java.nio.ByteBuffer.wrap(payload);
-    int end = HEADER + data.getInt(3);
-    BitSet resumes = BitSet.valueOf(Arrays.copyOfRange(payload, HEADER, end));
-    byte[] bytes = Arrays.copyOfRange(payload, end, payload.length);
+    var header = ClassHeader.decode(payload);
+    byte[] bytes = ClassHeader.classBytes(payload);
     MethodHandle entry, direct = null, typed = null;
     try {
       var lookup = MethodHandles.lookup().defineHiddenClass(bytes, true);
@@ -190,25 +189,21 @@ final class OptimizingCompiler {
               lookup.lookupClass(),
               ENTRY_NAME,
               MethodType.methodType(boolean.class, RuntimeRealm.class, Frame.class));
-      if (payload[0] != 0)
+      if (header.arity() >= 0)
         direct =
             lookup.findStatic(
                 lookup.lookupClass(),
-                FramelessEmitter.FRAMELESS_NAME,
+                CallProtocol.FRAMELESS_NAME,
                 MethodType.fromMethodDescriptorString(
-                    (payload[11] != 0
-                            ? FramelessEmitter.collectingType()
-                            : FramelessEmitter.framelessType(payload[0] - 1))
-                        .descriptorString(),
+                    header.framelessType().descriptorString(),
                     OptimizingCompiler.class.getClassLoader()));
-      if (payload[1] != 0)
+      if (header.typed() != 0)
         typed =
             lookup.findStatic(
                 lookup.lookupClass(),
-                FramelessEmitter.TYPED_NAME,
+                CallProtocol.TYPED_NAME,
                 MethodType.fromMethodDescriptorString(
-                    FramelessEmitter.typedType(payload[0] - 1, data.getInt(7), payload[1] == 2)
-                        .descriptorString(),
+                    header.typedType().descriptorString(),
                     OptimizingCompiler.class.getClassLoader()));
     } catch (ReflectiveOperationException e) {
       throw new AssertionError(e);
@@ -218,11 +213,11 @@ final class OptimizingCompiler {
             entry,
             direct,
             typed,
-            resumes,
+            header.resumes(),
             params != 0 || !spec.isEmpty(),
-            (payload[2] & 1) != 0,
-            payload[11] != 0,
-            (payload[2] & 2) != 0);
+            header.returnsFrameless(),
+            header.collects(),
+            header.split());
     synchronized (compiled) {
       compiled.putIfAbsent(key, result);
       if (compiled.size() > TierPolicy.OPTIMIZED_CACHE) compiled.pollFirstEntry();
@@ -230,26 +225,18 @@ final class OptimizingCompiler {
     return result;
   }
 
-  // One more than the parameters of the frameless entry (or 0), whether there is a typed entry
-  // (2 if it returns a double), flags (1 if the entry can return without a frame, 2 if the framed
-  // entry is split), the length of the entries, which parameters of the typed entry are doubles,
-  // whether the frameless entry collects its arguments, the entries, then the class.
-  private static final int HEADER = 12;
-
   private byte[] payload() {
     analyze();
     byte[] bytes = generate();
-    byte[] resumes = plan.entries.toByteArray();
-    return java.nio.ByteBuffer.allocate(HEADER + resumes.length + bytes.length)
-        .put((byte) (frameless.frameless == null ? 0 : body.arity + 1))
-        .put((byte) (!frameless.typedEntry ? 0 : frameless.typedReturn ? 2 : 1))
-        .put((byte) ((frameless.returnsFrameless ? 1 : 0) | (split != null ? 2 : 0)))
-        .putInt(resumes.length)
-        .putInt(frameless.typedDoubles)
-        .put((byte) (body.collects ? 1 : 0))
-        .put(resumes)
-        .put(bytes)
-        .array();
+    return new ClassHeader(
+            frameless.frameless == null ? -1 : body.arity,
+            !frameless.typedEntry ? 0 : frameless.typedReturn ? 2 : 1,
+            frameless.returnsFrameless,
+            split != null,
+            frameless.typedDoubles,
+            body.collects,
+            plan.entries)
+        .encode(bytes);
   }
 
   // Everything that shapes the emitted bytes. Realm values and binding identities never appear,
@@ -386,14 +373,13 @@ final class OptimizingCompiler {
     // Sizes from an earlier build can give a part that is too large. Measure them again first.
     if (parts != null
         && framelessEstimated
-        && methods.stream().anyMatch(m -> m.contains(FramelessEmitter.PART_MARK))) {
+        && methods.stream().anyMatch(m -> m.contains(CallProtocol.PART_MARK))) {
       code.methods().framelessSizes = null;
       return true;
     }
     boolean typed = false, framed = false, part = false, other = false;
     for (String method : methods) {
-      if (method.startsWith(FramelessEmitter.TYPED_NAME) || method.startsWith("typed$"))
-        typed = true;
+      if (method.startsWith(CallProtocol.TYPED_NAME) || method.startsWith("typed$")) typed = true;
       else if (method.equals(ENTRY_NAME)) framed = true;
       else if (method.startsWith(FramedEmitter.PART_NAME)) part = true;
       else other = true;
@@ -556,7 +542,7 @@ final class OptimizingCompiler {
   private static CodeAttribute framelessCode(byte[] bytes) {
     if (bytes == null) return null;
     for (var method : ClassFile.of().parse(bytes).methods())
-      if (method.methodName().equalsString(FramelessEmitter.FRAMELESS_NAME))
+      if (method.methodName().equalsString(CallProtocol.FRAMELESS_NAME))
         return (CodeAttribute) method.code().orElseThrow();
     return null;
   }
@@ -572,11 +558,11 @@ final class OptimizingCompiler {
                           e instanceof MethodModel m
                               && (m.methodName()
                                       .stringValue()
-                                      .startsWith(FramelessEmitter.FRAMELESS_NAME)
+                                      .startsWith(CallProtocol.FRAMELESS_NAME)
                                   || m.methodName().stringValue().startsWith("typed$")))
                   .andThen(ClassTransform.endHandler(this::framelessEntries)));
     } catch (IllegalArgumentException e) {
-      throw new TooLarge(List.of(FramelessEmitter.FRAMELESS_NAME));
+      throw new TooLarge(List.of(CallProtocol.FRAMELESS_NAME));
     }
   }
 
@@ -641,7 +627,7 @@ final class OptimizingCompiler {
       var methods = new ArrayList<String>();
       // A frameless entry in parts is seldom the cause.
       if (frameless.reducible() && (parts == null || split != null))
-        methods.add(FramelessEmitter.FRAMELESS_NAME);
+        methods.add(CallProtocol.FRAMELESS_NAME);
       if (split == null) methods.add(ENTRY_NAME);
       else if (methods.isEmpty()) methods.add(FramedEmitter.PART_NAME);
       throw new TooLarge(methods);

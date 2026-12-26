@@ -143,7 +143,8 @@ public final class OptimizedCode {
   private MethodHandle hostEntry(MethodHandle entry, int passed, Class<?> extra, boolean receiver) {
     // The step gives the nesting, which is smaller in a callback. It takes the realm, so the
     // nesting moves in front of the realm, where the step's result goes.
-    var h = MethodHandles.insertArguments(entry, 2, null, RuntimeRealm.HOST_PC, 1);
+    var h =
+        MethodHandles.insertArguments(entry, CallProtocol.F_CALLER, null, RuntimeRealm.HOST_PC, 1);
     int[] order = new int[h.type().parameterCount()];
     for (int k = 0; k < order.length; k++) order[k] = k;
     order[1] = 2;

@@ -3,6 +3,7 @@ package ie.gaus.rocksteady.internal.bytecode;
 import static ie.gaus.rocksteady.internal.bytecode.Body.*;
 import static ie.gaus.rocksteady.internal.bytecode.BytecodeLinkage.*;
 import static ie.gaus.rocksteady.internal.bytecode.BytecodeLinkage.Optimized.*;
+import static ie.gaus.rocksteady.internal.bytecode.CallProtocol.*;
 import static java.lang.constant.ConstantDescs.*;
 
 import ie.gaus.rocksteady.internal.compiler.Instructions.Op;
@@ -21,23 +22,6 @@ import java.util.*;
  * the JIT to compile quickly is a chain of methods (see {@link FramelessParts}).
  */
 final class FramelessEmitter extends OpEmitter {
-  static final String FRAMELESS_NAME = "call";
-  static final String TYPED_NAME = "callTyped";
-  // Each part of an entry after the first is a method with this after the name of the entry.
-  static final String PART_MARK = "$part";
-  // The call site passes the depth and nesting this call has as its own. What the hot path uses
-  // most comes first, where loading it takes one byte, and the caller's pc gives way to the
-  // call's Activation once read.
-  private static final int F_CALLEE = 0,
-      F_REALM = 1,
-      F_CALLER = 2,
-      F_PC = 3,
-      F_DEPTH = 4,
-      F_NESTING = 5,
-      F_RECEIVER = 6,
-      F_CODE = 7,
-      F_ARGS = 8;
-
   // The typed entry takes the parameters in typedDoubles as doubles, and returns a double if
   // typedReturn is set.
   private final boolean typed;
@@ -67,37 +51,6 @@ final class FramelessEmitter extends OpEmitter {
     super(body, flow, plan, frameless);
     this.typed = typed;
     this.parts = parts;
-  }
-
-  static MethodTypeDesc framelessType(int arity) {
-    var types =
-        new ArrayList<>(
-            List.of(CLOSURE, REALM, ACTIVATION, CD_int, CD_int, CD_int, CD_Object, CODE));
-    types.addAll(Collections.nCopies(arity, CD_Object));
-    return MethodTypeDesc.of(CD_Object, types);
-  }
-
-  // The frameless entry of a body that collects its arguments takes them in one array.
-  static MethodTypeDesc collectingType() {
-    return MethodTypeDesc.of(
-        CD_Object,
-        CLOSURE,
-        REALM,
-        ACTIVATION,
-        CD_int,
-        CD_int,
-        CD_int,
-        CD_Object,
-        CODE,
-        CD_Object.arrayType());
-  }
-
-  static MethodTypeDesc typedType(int arity, int doubles, boolean number) {
-    var types =
-        new ArrayList<>(
-            List.of(CLOSURE, REALM, ACTIVATION, CD_int, CD_int, CD_int, CD_Object, CODE));
-    for (int k = 0; k < arity; k++) types.add((doubles & 1 << k) != 0 ? CD_double : CD_Object);
-    return MethodTypeDesc.of(number ? CD_double : CD_Object, types);
   }
 
   // The JVM slot of a parameter of the entry being emitted. A body that collects its arguments
@@ -512,10 +465,6 @@ final class FramelessEmitter extends OpEmitter {
           stub.type(),
           ClassFile.ACC_PRIVATE | ClassFile.ACC_STATIC,
           b -> emitStub(b, stub));
-  }
-
-  static String partName(boolean typed, int k) {
-    return (typed ? TYPED_NAME : FRAMELESS_NAME) + PART_MARK + k;
   }
 
   // Adds one method of the entry: the whole entry for part -1.

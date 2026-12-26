@@ -36,10 +36,10 @@ public final class FramelessLines {
   /// @param method the name of the method
   /// @return true for `call` and `callTyped` of an optimized class, and for their parts
   public static boolean entry(String className, String method) {
-    return (method.equals(FramelessEmitter.FRAMELESS_NAME)
-            || method.equals(FramelessEmitter.TYPED_NAME)
-            || method.startsWith(FramelessEmitter.FRAMELESS_NAME + FramelessEmitter.PART_MARK)
-            || method.startsWith(FramelessEmitter.TYPED_NAME + FramelessEmitter.PART_MARK))
+    return (method.equals(CallProtocol.FRAMELESS_NAME)
+            || method.equals(CallProtocol.TYPED_NAME)
+            || method.startsWith(CallProtocol.FRAMELESS_NAME + CallProtocol.PART_MARK)
+            || method.startsWith(CallProtocol.TYPED_NAME + CallProtocol.PART_MARK))
         && className.startsWith(CLASS_PREFIX);
   }
 
