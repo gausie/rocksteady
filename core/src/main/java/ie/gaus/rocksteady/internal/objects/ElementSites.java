@@ -9,6 +9,7 @@ import ie.gaus.rocksteady.internal.runtime.BindingCell;
 import ie.gaus.rocksteady.internal.runtime.Functions.Builtin;
 import ie.gaus.rocksteady.internal.runtime.Rope;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
+import ie.gaus.rocksteady.internal.runtime.Steps;
 import ie.gaus.rocksteady.internal.runtime.Values;
 
 /// Element reads and writes at a number key. Optimized code links its sites here when the key is a
@@ -33,7 +34,7 @@ public final class ElementSites {
       if (item != null
           ? !(item instanceof PropertyAccessor) && !(item instanceof BindingCell)
           : elements.present(index))
-        return !realm.exact || realm.payAt(f, pc) ? item : RuntimeRealm.DECLINED;
+        return !realm.exact || Steps.payAt(realm, f, pc) ? item : RuntimeRealm.DECLINED;
     }
     return readOther(realm, f, receiver, key, pc);
   }
@@ -45,13 +46,13 @@ public final class ElementSites {
     int index = (int) key;
     if (index != key || index < 0) return RuntimeRealm.DECLINED;
     if (receiver instanceof TypedArray typed) {
-      if (index >= typed.count() || realm.exact && !realm.payAt(f, pc))
+      if (index >= typed.count() || realm.exact && !Steps.payAt(realm, f, pc))
         return RuntimeRealm.DECLINED;
       return typed.readIndex(index);
     }
     if (receiver instanceof Rope rope) receiver = rope.toString();
     if (receiver instanceof String text) {
-      if (index >= text.length() || realm.exact && !realm.payAt(f, pc))
+      if (index >= text.length() || realm.exact && !Steps.payAt(realm, f, pc))
         return RuntimeRealm.DECLINED;
       return PropertyCache.character(text.charAt(index));
     }
@@ -70,7 +71,7 @@ public final class ElementSites {
       item = obj.properties.get(name);
       own = item != null || obj.properties.containsKey(name);
     }
-    if (!own || !PropertyCache.plain(item) || realm.exact && !realm.payAt(f, pc))
+    if (!own || !PropertyCache.plain(item) || realm.exact && !Steps.payAt(realm, f, pc))
       return RuntimeRealm.DECLINED;
     return item;
   }
@@ -88,7 +89,7 @@ public final class ElementSites {
       if (item != null
           ? !(item instanceof PropertyAccessor) && !(item instanceof BindingCell)
           : elements.present(index)) {
-        if (realm.exact && !realm.payAt(f, pc)) return false;
+        if (realm.exact && !Steps.payAt(realm, f, pc)) return false;
         elements.set(index, value);
         return true;
       }
@@ -99,7 +100,7 @@ public final class ElementSites {
   static boolean writeOther(
       RuntimeRealm realm, Activation f, Object receiver, double key, Object value, int pc) {
     Object target = target(receiver, key, value);
-    if (target == null || realm.exact && !realm.payAt(f, pc)) return false;
+    if (target == null || realm.exact && !Steps.payAt(realm, f, pc)) return false;
     store(target, (int) key, value);
     return true;
   }

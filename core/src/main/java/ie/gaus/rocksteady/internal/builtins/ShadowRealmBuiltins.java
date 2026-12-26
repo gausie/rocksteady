@@ -21,6 +21,7 @@ import ie.gaus.rocksteady.internal.runtime.Frame;
 import ie.gaus.rocksteady.internal.runtime.Functions.Builtin;
 import ie.gaus.rocksteady.internal.runtime.GuestException;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
+import ie.gaus.rocksteady.internal.runtime.Steps;
 import ie.gaus.rocksteady.internal.runtime.Values;
 import java.math.BigInteger;
 import java.util.Map;
@@ -84,7 +85,7 @@ public final class ShadowRealmBuiltins {
   static Object shadowCall(RuntimeRealm realm, RuntimeRealm other, Supplier<Object> action) {
     int suspended = other.nesting;
     other.nesting = realm.nesting;
-    other.inheritSteps(realm);
+    Steps.inheritSteps(other, realm);
     try {
       return other.boundary(() -> wrapShadow(realm, other, action.get()));
     } catch (GuestException e) {
@@ -92,7 +93,7 @@ public final class ShadowRealmBuiltins {
 
       throw shadowType();
     } finally {
-      realm.inheritSteps(other);
+      Steps.inheritSteps(realm, other);
       other.nesting = suspended;
     }
   }

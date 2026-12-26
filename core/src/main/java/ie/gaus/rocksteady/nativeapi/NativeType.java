@@ -9,6 +9,7 @@ import ie.gaus.rocksteady.internal.objects.PropertyAccessor;
 import ie.gaus.rocksteady.internal.objects.PropertyAttributes;
 import ie.gaus.rocksteady.internal.runtime.Functions.Builtin;
 import ie.gaus.rocksteady.internal.runtime.Functions.TargetConstructor;
+import ie.gaus.rocksteady.internal.runtime.Steps;
 import ie.gaus.rocksteady.nativeapi.NativeModule.Function;
 import ie.gaus.rocksteady.nativeapi.NativeModule.Member;
 import ie.gaus.rocksteady.nativeapi.NativeModule.Overloads;
@@ -358,13 +359,13 @@ public final class NativeType<T> {
                           "get " + name,
                           0,
                           (receiver, args) -> {
-                            var previous = ctx.realm.beforeCallback();
+                            var previous = Steps.beforeCallback(ctx.realm);
                             try {
                               return ctx.realm.importValue(getter.get(ctx, type));
                             } catch (Exception e) {
                               throw NativeModule.translate(e);
                             } finally {
-                              ctx.realm.afterCallback(previous);
+                              Steps.afterCallback(ctx.realm, previous);
                             }
                           }),
                       null)));
@@ -403,17 +404,17 @@ public final class NativeType<T> {
     }
 
     private T construct(NativeContext ctx, Object[] args) throws Exception {
-      var previous = ctx.realm.beforeCallback();
+      var previous = Steps.beforeCallback(ctx.realm);
       try {
         return type.factory.create(ctx, ctx.arguments(args));
       } finally {
-        ctx.realm.afterCallback(previous);
+        Steps.afterCallback(ctx.realm, previous);
       }
     }
 
     private Object call(NativeContext ctx, Object self, Object[] args, Method<T> body) {
       T host = type.unwrap(ctx, self);
-      var previous = ctx.realm.beforeCallback();
+      var previous = Steps.beforeCallback(ctx.realm);
       try {
         return ctx.realm.importValue(body.call(host, ctx, ctx.arguments(args)));
       } catch (Exception ex) {
@@ -422,7 +423,7 @@ public final class NativeType<T> {
         // The callback may re-enter JS and rewrap the receiver after unwrapping it.
         Reference.reachabilityFence(self);
         Reference.reachabilityFence(args);
-        ctx.realm.afterCallback(previous);
+        Steps.afterCallback(ctx.realm, previous);
       }
     }
 

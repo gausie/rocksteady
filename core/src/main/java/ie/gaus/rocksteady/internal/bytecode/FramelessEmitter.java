@@ -97,7 +97,7 @@ final class FramelessEmitter extends OpEmitter {
   // A call that returns without calling anything or needing its position never has an
   // Activation. Anything that takes one makes it first.
   private CodeBuilder activation(CodeBuilder b) {
-    b.aload(F_REALM).aload(act).aload(F_CALLEE).aload(F_CALLER);
+    b.aload(act).aload(F_CALLEE).aload(F_CALLER);
     ACTIVATION_OF.emit(b);
     return b.dup().astore(act);
   }

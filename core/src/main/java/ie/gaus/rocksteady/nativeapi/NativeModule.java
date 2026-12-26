@@ -8,6 +8,7 @@ import ie.gaus.rocksteady.internal.runtime.GuestException;
 import ie.gaus.rocksteady.internal.runtime.HostAbort;
 import ie.gaus.rocksteady.internal.runtime.NativeDefinition;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
+import ie.gaus.rocksteady.internal.runtime.Steps;
 import java.lang.ref.Reference;
 import java.util.*;
 
@@ -295,7 +296,7 @@ public abstract sealed class NativeModule {
       Function fn = calls.select(args.size());
       if (fn == null)
         throw ctx.typeError("No overload for " + name + " with " + args.size() + " arguments");
-      var previous = ctx.realm.beforeCallback();
+      var previous = Steps.beforeCallback(ctx.realm);
       try {
         return ctx.realm.importValue(fn.call(ctx, args));
       } catch (Exception ex) {
@@ -303,7 +304,7 @@ public abstract sealed class NativeModule {
       } finally {
         // Keep input wrappers alive if the callback unwraps them and later re-exports a payload.
         Reference.reachabilityFence(args);
-        ctx.realm.afterCallback(previous);
+        Steps.afterCallback(ctx.realm, previous);
       }
     }
   }

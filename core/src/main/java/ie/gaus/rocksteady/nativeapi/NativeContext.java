@@ -7,6 +7,7 @@ import ie.gaus.rocksteady.internal.objects.JsObject;
 import ie.gaus.rocksteady.internal.runtime.GuestException;
 import ie.gaus.rocksteady.internal.runtime.HostAbort;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
+import ie.gaus.rocksteady.internal.runtime.Steps;
 import ie.gaus.rocksteady.internal.runtime.Values;
 import java.util.*;
 
@@ -359,7 +360,7 @@ public final class NativeContext {
           long length = realm.lengthOf(array);
           if (length > Integer.MAX_VALUE)
             throw new GuestException("RangeError", "Array exceeds Java list size");
-          realm.requireSteps((int) length);
+          Steps.requireSteps(realm, (int) length);
           var result = new ArrayList<Object>((int) Math.min(length, 1024));
           for (int i = 0; i < length; i++) {
             realm.tick();

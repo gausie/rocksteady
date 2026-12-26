@@ -4,6 +4,7 @@ import ie.gaus.rocksteady.Engine;
 import ie.gaus.rocksteady.internal.compiler.Instructions.Code;
 import ie.gaus.rocksteady.internal.runtime.Frame;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
+import ie.gaus.rocksteady.internal.runtime.Steps;
 import ie.gaus.rocksteady.internal.runtime.TierSupport;
 import java.lang.invoke.*;
 import java.util.Arrays;
@@ -204,11 +205,8 @@ public final class OptimizedCode {
               RuntimeRealm.class, "pass", MethodType.methodType(double.class, Object.class));
       HOST_STEP =
           lookup.findStatic(
-              RuntimeRealm.class,
-              "hostCallStep",
-              MethodType.methodType(int.class, RuntimeRealm.class));
-      HOST_STEP_EXACT =
-          lookup.findStatic(RuntimeRealm.class, "hostCallStepExact", HOST_STEP.type());
+              Steps.class, "hostCallStep", MethodType.methodType(int.class, RuntimeRealm.class));
+      HOST_STEP_EXACT = lookup.findStatic(Steps.class, "hostCallStepExact", HOST_STEP.type());
     } catch (ReflectiveOperationException e) {
       throw new ExceptionInInitializerError(e);
     }

@@ -11,6 +11,7 @@ import ie.gaus.rocksteady.internal.runtime.Functions.Closure;
 import ie.gaus.rocksteady.internal.runtime.Functions.NumericUnary;
 import ie.gaus.rocksteady.internal.runtime.HandoverStats;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
+import ie.gaus.rocksteady.internal.runtime.Steps;
 import java.lang.invoke.*;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -165,7 +166,7 @@ final class FramelessSite extends MutableCallSite {
       HOST_CONSTRUCT = lookup.findStatic(FramelessSite.class, "hostConstruct", HOSTS.type());
       TAIL_CALLER =
           lookup.findStatic(
-              RuntimeRealm.class,
+              Steps.class,
               "tailCaller",
               MethodType.methodType(
                   Activation.class, RuntimeRealm.class, Activation.class, int.class));
@@ -226,7 +227,7 @@ final class FramelessSite extends MutableCallSite {
                   .type()
                   .changeParameterType(0, Code.class)
                   .insertParameterTypes(1, boolean.class));
-      TAIL_TAKEN = lookup.findStatic(RuntimeRealm.class, "tailCallerTaken", TAIL_CALLER.type());
+      TAIL_TAKEN = lookup.findStatic(Steps.class, "tailCallerTaken", TAIL_CALLER.type());
       RECORDED_SHARED =
           lookup.findStatic(
               CallGuards.class,
@@ -234,12 +235,11 @@ final class FramelessSite extends MutableCallSite {
               FRAMELESS.type().insertParameterTypes(1, boolean.class));
       CALL_STEP =
           lookup.findStatic(
-              RuntimeRealm.class,
+              Steps.class,
               "callStep",
               MethodType.methodType(void.class, RuntimeRealm.class, Activation.class, int.class));
-      CALL_STEP_EXACT = lookup.findStatic(RuntimeRealm.class, "callStepExact", CALL_STEP.type());
-      TAIL_CALLER_EXACT =
-          lookup.findStatic(RuntimeRealm.class, "tailCallerExact", TAIL_CALLER.type());
+      CALL_STEP_EXACT = lookup.findStatic(Steps.class, "callStepExact", CALL_STEP.type());
+      TAIL_CALLER_EXACT = lookup.findStatic(Steps.class, "tailCallerExact", TAIL_CALLER.type());
       LEAN =
           lookup.findStatic(
               CallGuards.class, "lean", FRAMELESS.type().changeParameterType(0, Code.class));
@@ -594,11 +594,11 @@ final class FramelessSite extends MutableCallSite {
       Object self,
       Object list)
       throws Throwable {
-    Object[] args = realm.appliedQuickly(list);
+    Object[] args = Steps.appliedQuickly(realm, list);
     if (args == null) return RuntimeRealm.DECLINED;
     Object value =
         (Object) site.invokeExact(receiver, realm, caller, pc, depth, nesting, self, args);
-    if (value == RuntimeRealm.DECLINED) realm.refund(args.length);
+    if (value == RuntimeRealm.DECLINED) Steps.refund(realm, args.length);
     return value;
   }
 

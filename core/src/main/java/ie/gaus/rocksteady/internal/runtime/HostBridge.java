@@ -56,11 +56,11 @@ public final class HostBridge {
     if (realm.interrupted != null)
       target =
           x -> {
-            var previous = realm.beforeCallback();
+            var previous = Steps.beforeCallback(realm);
             try {
               return callback.applyAsDouble(x);
             } finally {
-              realm.afterCallback(previous);
+              Steps.afterCallback(realm, previous);
             }
           };
     realm.check();

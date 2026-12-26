@@ -59,6 +59,7 @@ final class SiteDispatch {
       CODE = desc(Code.class),
       SITE = desc(MutableCallSite.class),
       OPTIMIZED = BytecodeLinkage.Optimized.CODE,
+      STEPS = BytecodeLinkage.Optimized.STEPS,
       DISPATCH = desc(SiteDispatch.class);
   private static final DirectMethodHandleDesc CONSTANT =
       MethodHandleDesc.ofMethod(
@@ -197,7 +198,7 @@ final class SiteDispatch {
       for (int p = 0; p < F_RECEIVER; p++) load(m, type, p);
       m.invokestatic(GUARDS, "lean", LEAN).ifeq(next);
       m.aload(F_REALM).aload(F_CALLER).iload(F_PC);
-      m.invokestatic(REALM, callee.exact() ? "callStepExact" : "callStep", STEP);
+      m.invokestatic(STEPS, callee.exact() ? "callStepExact" : "callStep", STEP);
       MethodTypeDesc entry = callee.entry().type().describeConstable().orElseThrow();
       if (callee.direct()) {
         // The callee runs one level deeper, as FramelessSite.next tells.

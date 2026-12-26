@@ -9,6 +9,7 @@ import ie.gaus.rocksteady.internal.runtime.Frame;
 import ie.gaus.rocksteady.internal.runtime.Functions;
 import ie.gaus.rocksteady.internal.runtime.Operators;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
+import ie.gaus.rocksteady.internal.runtime.Steps;
 import ie.gaus.rocksteady.internal.runtime.TierSupport;
 import java.lang.classfile.CodeBuilder;
 import java.lang.classfile.Opcode;
@@ -67,26 +68,22 @@ final class BytecodeLinkage {
     static final MethodTypeDesc ENTRY = MethodTypeDesc.of(CD_boolean, REALM, FRAME);
     static final ClassDesc ACTIVATION = descriptor(Activation.class);
     static final ClassDesc CLOSURE = descriptor(Functions.Closure.class);
-    static final Target CHARGE_BLOCK =
-        new Target(
-            Opcode.INVOKEVIRTUAL,
-            REALM,
-            "chargeBlock",
-            MethodTypeDesc.of(CD_void, ACTIVATION, CD_int, CD_int));
+    static final ClassDesc STEPS = descriptor(Steps.class);
+    static final Target CHARGE_BLOCK = steps("chargeBlock", CD_void, ACTIVATION, CD_int, CD_int);
     static final Target PASS = realm("pass", CD_double, CD_Object);
     static final Target TAKEN = realm("taken", CD_Object);
     static final Target HOSTED = realm("hosted", CD_Object);
     static final Target NUMBER = support("number", CD_double, CD_double);
     static final Target PAY_BLOCK =
-        realm("payBlock", ACTIVATION, ACTIVATION, CLOSURE, ACTIVATION, CD_int, CD_int);
+        steps("payBlock", ACTIVATION, ACTIVATION, CLOSURE, ACTIVATION, CD_int, CD_int);
     static final Target PAY_RETURN =
-        realm("payReturn", CD_void, ACTIVATION, CLOSURE, ACTIVATION, CD_int, CD_int);
-    static final Target PAY_AT = realm("payAt", CD_boolean, ACTIVATION, CD_int);
-    static final Target POLL_STOP = realm("pollStop", CD_void);
-    static final Target LOOP_STEP = realm("loopStep", CD_void, ACTIVATION, CD_int);
+        steps("payReturn", CD_void, ACTIVATION, CLOSURE, ACTIVATION, CD_int, CD_int);
+    static final Target PAY_AT = steps("payAt", CD_boolean, ACTIVATION, CD_int);
+    static final Target POLL_STOP = steps("pollStop", CD_void);
+    static final Target LOOP_STEP = steps("loopStep", CD_void, ACTIVATION, CD_int);
     static final Target FRAMELESS_LOOP_STEP =
-        realm("loopStep", ACTIVATION, ACTIVATION, CLOSURE, ACTIVATION, CD_int);
-    static final Target CHARGE_WHOLE = realm("chargeWhole", CD_boolean, CD_int);
+        steps("loopStep", ACTIVATION, ACTIVATION, CLOSURE, ACTIVATION, CD_int);
+    static final Target CHARGE_WHOLE = steps("chargeWhole", CD_boolean, CD_int);
     static final Target LOOP_HOT = realm("loopHot", CD_boolean, FRAME);
     static final ClassDesc JS_EXCEPTION = descriptor(ie.gaus.rocksteady.JsException.class);
     static final Target CAUGHT = realm("caught", CD_void, FRAME, JS_EXCEPTION);
@@ -94,9 +91,13 @@ final class BytecodeLinkage {
     static final Target FRAMED_GET = realm("framedGet", CD_Object, FRAME, CD_int, CD_int);
     static final ClassDesc CODE = descriptor(OptimizedCode.class);
     static final Target LEAVE_FRAMELESS =
-        realm("leaveFrameless", CD_void, ACTIVATION, CLOSURE, ACTIVATION, CD_int);
+        steps("leaveFrameless", CD_void, ACTIVATION, CLOSURE, ACTIVATION, CD_int);
     static final Target ACTIVATION_OF =
-        realm("activation", ACTIVATION, ACTIVATION, CLOSURE, ACTIVATION);
+        new Target(
+            Opcode.INVOKESTATIC,
+            STEPS,
+            "activation",
+            MethodTypeDesc.of(ACTIVATION, ACTIVATION, CLOSURE, ACTIVATION));
     static final Target FRAMELESS_GET =
         realm("framelessGet", CD_Object, ACTIVATION, CLOSURE, CD_int, CD_int, CD_int);
     static final Target FRAMELESS_RESOLVE =
@@ -213,6 +214,14 @@ final class BytecodeLinkage {
 
     private static Target realm(String name, ClassDesc result, ClassDesc... params) {
       return new Target(Opcode.INVOKEVIRTUAL, REALM, name, MethodTypeDesc.of(result, params));
+    }
+
+    // A method of Steps, which takes the realm first, as a realm method takes it as receiver.
+    private static Target steps(String name, ClassDesc result, ClassDesc... params) {
+      var withRealm = new ClassDesc[params.length + 1];
+      withRealm[0] = REALM;
+      System.arraycopy(params, 0, withRealm, 1, params.length);
+      return new Target(Opcode.INVOKESTATIC, STEPS, name, MethodTypeDesc.of(result, withRealm));
     }
 
     private static Target support(String name, ClassDesc result, ClassDesc... params) {

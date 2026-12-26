@@ -13,6 +13,7 @@ import ie.gaus.rocksteady.internal.runtime.Functions.Closure;
 import ie.gaus.rocksteady.internal.runtime.HandoverStats;
 import ie.gaus.rocksteady.internal.runtime.Rope;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
+import ie.gaus.rocksteady.internal.runtime.Steps;
 import ie.gaus.rocksteady.internal.runtime.Values;
 import java.lang.invoke.*;
 import java.util.*;
@@ -384,7 +385,7 @@ public final class PropertyCache {
           && !(obj.slots[e.slot] instanceof BindingCell)) realm.cacheHits++;
       else if ((e = entry(realm, receiver, key)) == null)
         return assignOther(realm, f, receiver, key, value, pc);
-      if (realm.exact && !realm.payAt(f, pc)) return false;
+      if (realm.exact && !Steps.payAt(realm, f, pc)) return false;
       e.apply((ShapedMap) ((JsObject) receiver).properties, value);
       return true;
     }
@@ -465,7 +466,7 @@ public final class PropertyCache {
       if (!key.equals("lastIndex")
           || !(rx.properties.get(key) instanceof Object old && plain(old))
           || !rx.attributes(key).writable()
-          || realm.exact && !realm.payAt(f, pc)) return false;
+          || realm.exact && !Steps.payAt(realm, f, pc)) return false;
       rx.properties.put(key, value);
       return true;
     }
@@ -483,7 +484,7 @@ public final class PropertyCache {
       int slot = map.shape.index(key);
       if (slot < 0) return add(realm, f, obj, map, key, value, pc, false);
       if (!plain(map.slots[slot])) return false;
-      if (realm.exact && !realm.payAt(f, pc)) return false;
+      if (realm.exact && !Steps.payAt(realm, f, pc)) return false;
       map.setSlot(slot, value);
       return true;
     }
@@ -511,7 +512,7 @@ public final class PropertyCache {
         break;
       }
       if (known) realm.cacheHits++;
-      if (realm.exact && !realm.payAt(f, pc)) return false;
+      if (realm.exact && !Steps.payAt(realm, f, pc)) return false;
       map.put(key, value);
       return true;
     }
@@ -559,7 +560,7 @@ public final class PropertyCache {
           && (obj.getClass() == JsObject.class || obj instanceof Literal)) {
         Object item = obj.properties.get(key);
         if (item != null && plain(item)) {
-          if (realm.exact && !realm.payAt(f, pc)) return RuntimeRealm.DECLINED;
+          if (realm.exact && !Steps.payAt(realm, f, pc)) return RuntimeRealm.DECLINED;
           return item;
         }
       }
@@ -617,7 +618,7 @@ public final class PropertyCache {
         else realm.cacheHits++;
       }
       if (value == MISS) value = find(realm, receiver, key);
-      return value != RuntimeRealm.DECLINED && (!realm.exact || realm.payAt(f, pc))
+      return value != RuntimeRealm.DECLINED && (!realm.exact || Steps.payAt(realm, f, pc))
           ? value
           : RuntimeRealm.DECLINED;
     }
@@ -638,7 +639,7 @@ public final class PropertyCache {
           Object value = next.slots[e.slot];
           if (!(value instanceof PropertyAccessor || value instanceof BindingCell)) {
             realm.cacheHits++;
-            return !realm.exact || realm.payAt(f, pc) ? value : RuntimeRealm.DECLINED;
+            return !realm.exact || Steps.payAt(realm, f, pc) ? value : RuntimeRealm.DECLINED;
           }
         }
       }

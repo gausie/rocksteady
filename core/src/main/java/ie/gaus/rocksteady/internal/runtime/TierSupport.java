@@ -108,7 +108,7 @@ public final class TierSupport {
   // At the exact level the trampoline takes a step when this frame completes, which baseline
   // does not, so the frame gives it back.
   public static void tailReturned(RuntimeRealm realm, Frame f, Object value) {
-    if (realm.exact) realm.refund(1);
+    if (realm.exact) Steps.refund(realm, 1);
     complete(f, value);
   }
 
