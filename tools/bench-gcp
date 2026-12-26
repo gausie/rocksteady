@@ -13,7 +13,7 @@
 #   --zone ZONE       default europe-west1-b
 #   --machine TYPE    default c4-standard-8
 #   --programs LIST   comma-separated programs (default: all)
-#   --engines LIST    default Rocksteady,Rhino,Nashorn for one REF
+#   --engines LIST    default Rocksteady,Rhino,Nashorn for one REF, Rocksteady for more
 #   --forks N         default 3
 #   --timeout S       seconds for each fork (default 300)
 #   --rounds N        rounds of BASE NEW ... in turn (default 3)
@@ -107,7 +107,7 @@ for ref in "${refs[@]}"; do
   fi
 done
 
-if ((${#specs[@]} == 1)); then engines=${engines:-Rocksteady,Rhino,Nashorn}; else engines=Rocksteady; fi
+if ((${#specs[@]} == 1)); then engines=${engines:-Rocksteady,Rhino,Nashorn}; else engines=${engines:-Rocksteady}; fi
 
 startup=$(mktemp)
 trap 'rm -f "$startup"' EXIT
