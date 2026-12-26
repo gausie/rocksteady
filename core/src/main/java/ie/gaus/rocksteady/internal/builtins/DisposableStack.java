@@ -13,7 +13,6 @@ import ie.gaus.rocksteady.internal.objects.Symbol;
 import ie.gaus.rocksteady.internal.runtime.Functions.Builtin;
 import ie.gaus.rocksteady.internal.runtime.GuestException;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
-import ie.gaus.rocksteady.internal.runtime.RuntimeRealm.Promise;
 import java.util.*;
 
 public final class DisposableStack extends JsObject {
@@ -52,7 +51,7 @@ public final class DisposableStack extends JsObject {
     return previous == OK ? e : owner.suppress(e, previous);
   }
 
-  private void drain(RuntimeRealm.Promise result, Object previous) {
+  private void drain(JsPromise result, Object previous) {
     while (!tasks.isEmpty()) {
       owner.tick();
       Task t = tasks.pop();
@@ -82,7 +81,7 @@ public final class DisposableStack extends JsObject {
   }
 
   public Object dispose(GuestException previous) {
-    RuntimeRealm.Promise promise = async ? owner.new Promise() : null;
+    JsPromise promise = async ? new JsPromise(owner) : null;
     drain(promise, previous == null ? OK : previous.thrown);
     return promise;
   }
@@ -133,7 +132,7 @@ public final class DisposableStack extends JsObject {
           dispose,
           0,
           (s, a) -> {
-            RuntimeRealm.Promise promise = async ? r.new Promise() : null;
+            JsPromise promise = async ? new JsPromise(r) : null;
             try {
               DisposableStack stack = check(s, async);
               if (!stack.disposed) {

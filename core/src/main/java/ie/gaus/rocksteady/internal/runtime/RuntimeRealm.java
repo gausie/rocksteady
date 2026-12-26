@@ -18,33 +18,35 @@ import ie.gaus.rocksteady.ExecutionMode;
 import ie.gaus.rocksteady.JsException;
 import ie.gaus.rocksteady.JsFrame;
 import ie.gaus.rocksteady.ModuleResolver;
-import ie.gaus.rocksteady.ModuleResolver.Kind;
-import ie.gaus.rocksteady.ModuleResolver.Request;
 import ie.gaus.rocksteady.internal.binary.BinaryData;
 import ie.gaus.rocksteady.internal.binary.DataView;
 import ie.gaus.rocksteady.internal.binary.TypedArray;
 import ie.gaus.rocksteady.internal.binary.TypedArrayBuiltins;
 import ie.gaus.rocksteady.internal.builtins.ArrayBuiltins;
+import ie.gaus.rocksteady.internal.builtins.Box;
 import ie.gaus.rocksteady.internal.builtins.DisposableStack;
 import ie.gaus.rocksteady.internal.builtins.ErrorBuiltins;
 import ie.gaus.rocksteady.internal.builtins.FinalizationRegistry;
 import ie.gaus.rocksteady.internal.builtins.GeneratorBuiltins;
 import ie.gaus.rocksteady.internal.builtins.GlobalFunctions;
+import ie.gaus.rocksteady.internal.builtins.IntrinsicIterators;
 import ie.gaus.rocksteady.internal.builtins.IteratorBuiltins;
 import ie.gaus.rocksteady.internal.builtins.JSON;
 import ie.gaus.rocksteady.internal.builtins.JsDate;
 import ie.gaus.rocksteady.internal.builtins.JsMath;
+import ie.gaus.rocksteady.internal.builtins.JsPromise;
 import ie.gaus.rocksteady.internal.builtins.JsProxy;
 import ie.gaus.rocksteady.internal.builtins.KeyedCollection;
 import ie.gaus.rocksteady.internal.builtins.NumberBuiltins;
 import ie.gaus.rocksteady.internal.builtins.ObjectBuiltins;
 import ie.gaus.rocksteady.internal.builtins.PromiseBuiltins;
-import ie.gaus.rocksteady.internal.builtins.PromiseBuiltins.Capability;
 import ie.gaus.rocksteady.internal.builtins.ShadowRealmBuiltins;
+import ie.gaus.rocksteady.internal.builtins.ShadowRealmBuiltins.Shadow;
 import ie.gaus.rocksteady.internal.builtins.StringBuiltins;
 import ie.gaus.rocksteady.internal.builtins.StringPadding;
 import ie.gaus.rocksteady.internal.builtins.SymbolBuiltins;
 import ie.gaus.rocksteady.internal.builtins.WeakRefBuiltins;
+import ie.gaus.rocksteady.internal.builtins.WeakRefBuiltins.WeakTarget;
 import ie.gaus.rocksteady.internal.bytecode.CompiledBody;
 import ie.gaus.rocksteady.internal.bytecode.HostNumbers;
 import ie.gaus.rocksteady.internal.bytecode.OptimizedCode;
@@ -60,9 +62,10 @@ import ie.gaus.rocksteady.internal.compiler.ScriptCompiler.ClassBody;
 import ie.gaus.rocksteady.internal.compiler.ScriptCompiler.NamedFunction;
 import ie.gaus.rocksteady.internal.compiler.ScriptCompiler.PrivateName;
 import ie.gaus.rocksteady.internal.compiler.ScriptCompiler.Template;
-import ie.gaus.rocksteady.internal.modules.ModuleGraph;
-import ie.gaus.rocksteady.internal.modules.ModuleInstance;
+import ie.gaus.rocksteady.internal.modules.DynamicImport;
 import ie.gaus.rocksteady.internal.modules.ModuleNamespace;
+import ie.gaus.rocksteady.internal.modules.ModuleSourceObject;
+import ie.gaus.rocksteady.internal.modules.Origin;
 import ie.gaus.rocksteady.internal.objects.ArgumentsObject;
 import ie.gaus.rocksteady.internal.objects.ArrayMap;
 import ie.gaus.rocksteady.internal.objects.CachePolicy;
@@ -450,122 +453,6 @@ public final class RuntimeRealm {
   public final JsObject promisePrototype = new JsObject(this, objectPrototype);
   public Builtin promiseConstructor;
 
-  public final class Promise extends JsObject {
-    final List<Runnable> reactions = new ArrayList<>();
-    public boolean settled, rejected, locked;
-    public Object result;
-
-    public Promise() {
-      super(RuntimeRealm.this, promisePrototype);
-      if (promiseConstructor == null) PromiseBuiltins.promises(RuntimeRealm.this);
-    }
-
-    public void observe(Runnable action) {
-      if (rejected && jobQueue.unhandled != null) jobQueue.unhandled.remove(this);
-      if (settled) jobs.addLast(action);
-      else reactions.add(action);
-    }
-
-    public void settle(Object value, boolean failed) {
-      if (settled) return;
-      settled = true;
-      result = value;
-      rejected = failed;
-      if (failed && jobQueue.unhandledRejection != null && reactions.isEmpty()) {
-        if (jobQueue.unhandled == null) jobQueue.unhandled = new LinkedHashSet<>();
-        jobQueue.unhandled.add(this);
-      }
-      jobs.addAll(reactions);
-      reactions.clear();
-    }
-
-    public void resolve(Object value, boolean failed) {
-      if (locked) return;
-      locked = true;
-      adopt(value, failed);
-    }
-
-    void adopt(Object value, boolean failed) {
-      if (!failed && value == this) {
-        settle(reason(new GuestException("TypeError", "Promise cycle")), true);
-        return;
-      }
-      if (!failed && value instanceof JsObject obj) {
-        Object then;
-        try {
-          then = read(obj, "then");
-        } catch (GuestException e) {
-          if (e.kind() == JsException.Kind.CANCELLED) throw e;
-          settle(reason(e), true);
-          return;
-        }
-        if (typeOf(then).equals("function")) {
-          jobs.addLast(
-              () -> {
-                boolean[] used = {false};
-                Builtin yes =
-                    new Builtin(
-                        RuntimeRealm.this,
-                        "",
-                        1,
-                        (s, a) -> {
-                          if (!used[0]) {
-                            used[0] = true;
-                            adopt(arg(a, 0), false);
-                          }
-                          return UNDEFINED;
-                        });
-                Builtin no =
-                    new Builtin(
-                        RuntimeRealm.this,
-                        "",
-                        1,
-                        (s, a) -> {
-                          if (!used[0]) {
-                            used[0] = true;
-                            settle(arg(a, 0), true);
-                          }
-                          return UNDEFINED;
-                        });
-                try {
-                  invokeCallback(then, obj, yes, no);
-                } catch (GuestException e) {
-                  if (e.kind() == JsException.Kind.CANCELLED) throw e;
-                  if (!used[0]) settle(reason(e), true);
-                }
-              });
-          return;
-        }
-      }
-      settle(value, failed);
-    }
-
-    public Object chain(Object yes, Object no) {
-      JsObject ctor = PromiseBuiltins.promiseSpecies(RuntimeRealm.this, this);
-      Promise direct = ctor == promiseConstructor ? new Promise() : null;
-      Capability custom =
-          direct == null ? PromiseBuiltins.capability(RuntimeRealm.this, ctor) : null;
-      observe(
-          () -> {
-            Object action = rejected ? no : yes;
-            Object value = result;
-            boolean failure = rejected;
-            if (typeOf(action).equals("function")) {
-              try {
-                value = callback(action, result);
-                failure = false;
-              } catch (GuestException e) {
-                value = reason(e);
-                failure = true;
-              }
-            }
-            if (direct != null) direct.resolve(value, failure);
-            else callback(failure ? custom.reject() : custom.resolve(), value);
-          });
-      return direct != null ? direct : custom.result();
-    }
-  }
-
   public Object reason(GuestException error) {
     if (error.kind() == JsException.Kind.CANCELLED) throw error;
     if (error.thrown != error) return error.thrown;
@@ -579,7 +466,7 @@ public final class RuntimeRealm {
     return value;
   }
 
-  public void reject(Promise pending, GuestException e) {
+  public void reject(JsPromise pending, GuestException e) {
     pending.resolve(reason(e), true);
   }
 
@@ -658,9 +545,9 @@ public final class RuntimeRealm {
     return result;
   }
 
-  public Promise resolved(Object value) {
-    if (value instanceof Promise p && read(p, "constructor") == promiseConstructor) return p;
-    Promise promise = new Promise();
+  public JsPromise resolved(Object value) {
+    if (value instanceof JsPromise p && read(p, "constructor") == promiseConstructor) return p;
+    JsPromise promise = new JsPromise(this);
     promise.resolve(value, false);
     return promise;
   }
@@ -792,7 +679,7 @@ public final class RuntimeRealm {
                 : wrapper.value instanceof Boolean
                     ? fallback.booleanPrototype
                     : fallback.numberPrototype;
-      } else if (value instanceof Promise promise) {
+      } else if (value instanceof JsPromise promise) {
         PromiseBuiltins.promises(fallback);
         promise.prototype = fallback.promisePrototype;
       } else if (value instanceof OptionalLibraries.Localized formatted) {
@@ -834,12 +721,12 @@ public final class RuntimeRealm {
   private Object start(Frame f) {
     if (f.code.generator()) return GeneratorBuiltins.generator(this, f);
     if (!f.code.async()) return execute(f);
-    Promise result = new Promise();
+    JsPromise result = new JsPromise(this);
     runAsync(f, result);
     return result;
   }
 
-  public void runAsync(Frame f, Promise result) {
+  public void runAsync(Frame f, JsPromise result) {
     try {
       Object value = execute(f);
       if (f.yieldSlot < 0) {
@@ -848,7 +735,7 @@ public final class RuntimeRealm {
       }
       int dest = f.yieldSlot;
       f.yieldSlot = -1;
-      Promise awaited = resolved(value);
+      JsPromise awaited = resolved(value);
       awaited.observe(
           () -> {
             if (awaited.rejected) {
@@ -894,25 +781,6 @@ public final class RuntimeRealm {
     return JsProxy.keys(o);
   }
 
-  public final class Box extends JsObject {
-    public final Object value;
-
-    Box(JsObject proto, Object value) {
-      super(RuntimeRealm.this, proto);
-      this.value = value;
-      if (value instanceof String text) {
-        properties.put("length", (double) text.length());
-        setAttributes("length", PropertyAttributes.FIXED);
-        for (int i = 0; i < text.length(); i++) {
-          tick();
-          String key = Values.integerString(i);
-          properties.put(key, String.valueOf(text.charAt(i)));
-          setAttributes(key, new PropertyAttributes(false, true, false));
-        }
-      }
-    }
-  }
-
   public final JsObject numberPrototype = new JsObject(this, objectPrototype),
       booleanPrototype = new JsObject(this, objectPrototype),
       symbolPrototype = new JsObject(this, objectPrototype);
@@ -925,6 +793,7 @@ public final class RuntimeRealm {
     else if (v instanceof Symbol) SymbolBuiltins.symbols(this);
     else NumberBuiltins.numbers(this);
     return new Box(
+        this,
         v instanceof String
             ? stringPrototype
             : v instanceof Boolean
@@ -1132,46 +1001,9 @@ public final class RuntimeRealm {
     else ObjectBuiltins.assign(this, target, Values.integerString(to), read(source, key));
   }
 
-  private JsObject stringIteratorPrototype, regexpIteratorPrototype;
-
-  private static final class TextIterator extends JsObject {
-    final boolean matches;
-    final java.util.function.Supplier<JsObject> advance;
-
-    TextIterator(
-        RuntimeRealm r,
-        JsObject proto,
-        boolean matches,
-        java.util.function.Supplier<JsObject> advance) {
-      super(r, proto);
-      this.matches = matches;
-      this.advance = advance;
-    }
-  }
-
-  public JsObject textIterator(boolean matches, java.util.function.Supplier<JsObject> advance) {
-    JsObject proto = matches ? regexpIteratorPrototype : stringIteratorPrototype;
-    if (proto == null) {
-      proto = new JsObject(this, iterators());
-      proto.properties.put(tagKey, matches ? "RegExp String Iterator" : "String Iterator");
-      proto.setAttributes(tagKey, PropertyAttributes.INFO);
-      method(
-          proto,
-          "next",
-          0,
-          (self, a) -> {
-            if (!(self instanceof TextIterator it) || it.matches != matches)
-              throw new GuestException("TypeError", "Invalid iterator receiver");
-            return it.advance.get();
-          });
-      if (matches) regexpIteratorPrototype = proto;
-      else stringIteratorPrototype = proto;
-    }
-    return new TextIterator(this, proto, matches, advance);
-  }
-
-  private JsObject arrayIteratorPrototype;
-  private Object arrayIteratorNext;
+  // The prototypes of the iterators that IntrinsicIterators makes, made at first use.
+  public JsObject stringIteratorPrototype, regexpIteratorPrototype, arrayIteratorPrototype;
+  public Object arrayIteratorNext;
 
   public boolean intrinsicArrayIteration(JsObject source, Object method) {
     return source.array
@@ -1180,49 +1012,8 @@ public final class RuntimeRealm {
             || arrayIteratorPrototype.properties.get("next") == arrayIteratorNext);
   }
 
-  private final class ArrayIterator extends JsObject {
-    final JsObject source;
-    final String kind;
-    long index;
-
-    ArrayIterator(JsObject source, String kind) {
-      super(RuntimeRealm.this, arrayIteratorPrototype);
-      this.source = source;
-      this.kind = kind;
-    }
-
-    JsObject advance() {
-      if (index >= 0 && source instanceof TypedArray typed) typed.check();
-      long i = index;
-      if (i < 0 || i >= (source instanceof TypedArray t ? t.count() : lengthOf(source))) {
-        index = -1;
-        return iteration(UNDEFINED, true);
-      }
-      index = i + 1;
-      if (kind.equals("keys")) return iteration((double) i, false);
-      Object value = read(source, Values.integerString(i));
-      return iteration(
-          kind.equals("entries") ? elements(new Object[] {(double) i, value}) : value, false);
-    }
-  }
-
   public JsObject arrayIterator(Object self, String kind) {
-    if (arrayIteratorPrototype == null) {
-      arrayIteratorPrototype = new JsObject(this, iterators());
-      arrayIteratorPrototype.properties.put(tagKey, "Array Iterator");
-      arrayIteratorPrototype.setAttributes(tagKey, PropertyAttributes.INFO);
-      method(
-          arrayIteratorPrototype,
-          "next",
-          0,
-          (receiver, args) -> {
-            if (!(receiver instanceof ArrayIterator it))
-              throw new GuestException("TypeError", "Expected array iterator");
-            return it.advance();
-          });
-      arrayIteratorNext = arrayIteratorPrototype.properties.get("next");
-    }
-    return new ArrayIterator(box(self), kind);
+    return IntrinsicIterators.arrayIterator(this, self, kind);
   }
 
   public Builtin arrayValues;
@@ -1335,15 +1126,6 @@ public final class RuntimeRealm {
   }
 
   public Set<Object> keptTargets;
-
-  public static final class WeakTarget extends JsObject {
-    public final java.lang.ref.WeakReference<Object> ref;
-
-    public WeakTarget(RuntimeRealm realm, JsObject prototype, Object value) {
-      super(realm, prototype);
-      ref = new java.lang.ref.WeakReference<>(value);
-    }
-  }
 
   public JsObject weakRefPrototype;
 
@@ -1477,33 +1259,23 @@ public final class RuntimeRealm {
   }
 
   public String scriptId;
-  ModuleResolver scriptResolver;
+  public ModuleResolver scriptResolver;
   public JsObject shadowPrototype;
   private Frame shadowCaller;
 
-  public static final class Shadow extends JsObject {
-    public final RuntimeRealm child;
-    public final ModuleGraph graph;
-
-    public Shadow(RuntimeRealm parent, JsObject proto) {
-      super(parent, proto);
-      child =
-          new RuntimeRealm(
-              parent.budget,
-              parent.cleanupSteps,
-              parent.execution,
-              parent.exact,
-              parent.configuredModules,
-              false);
-      child.interrupted = parent.interrupted;
-      child.forceStrict = parent.forceStrict;
-      child.symbolRegistry = parent.symbolRegistry();
-      var site = parent.shadowCaller == null ? null : parent.shadowCaller.env.find("@origin");
-      var origin = site == null ? null : (Origin) site.value;
-      child.scriptResolver = origin == null ? parent.scriptResolver : origin.graph.resolver();
-      child.scriptId = origin == null ? parent.scriptId : origin.id;
-      graph = child.scriptResolver == null ? null : new ModuleGraph(child, child.scriptResolver);
-    }
+  // The realm of a new ShadowRealm. It has the limits of this realm, and it resolves modules as
+  // the script that calls the constructor does.
+  public RuntimeRealm shadowChild() {
+    RuntimeRealm child =
+        new RuntimeRealm(budget, cleanupSteps, execution, exact, configuredModules, false);
+    child.interrupted = interrupted;
+    child.forceStrict = forceStrict;
+    child.symbolRegistry = symbolRegistry();
+    var site = shadowCaller == null ? null : shadowCaller.env.find("@origin");
+    var origin = site == null ? null : (Origin) site.value;
+    child.scriptResolver = origin == null ? scriptResolver : origin.graph.resolver();
+    child.scriptId = origin == null ? scriptId : origin.id;
+    return child;
   }
 
   private RuntimeRealm family = this;
@@ -1574,13 +1346,7 @@ public final class RuntimeRealm {
   }
 
   public Builtin sourceConstructor;
-  private JsObject moduleSourcePrototype;
-
-  public final class ModuleSourceObject extends JsObject {
-    public ModuleSourceObject() {
-      super(RuntimeRealm.this, moduleSourcePrototype);
-    }
-  }
+  public JsObject moduleSourcePrototype;
 
   public Builtin sourceConstructor() {
     if (sourceConstructor == null) {
@@ -1824,100 +1590,12 @@ public final class RuntimeRealm {
     BlockFunctionVars.copy(this, f, (String) next(f).data());
   }
 
-  public record ModuleEdge(ModuleInstance target, boolean deferred) {}
-
-  public record ImportRef(ModuleInstance module, String name) {}
-
   public static final BindingCell AMBIGUOUS = new BindingCell(true, EMPTY);
-
-  public record DataModule(String id, String type) {}
-
-  // The host entry point alone pumps jobs. An import job must never drain
-  // unrelated jobs recursively while its own dependency is suspended.
-  public final class Origin {
-    final ModuleGraph graph;
-    final String id;
-    private Map<Template, JsObject> sites;
-    final JsObject meta = new JsObject(RuntimeRealm.this, null);
-
-    final boolean commonJS;
-
-    public Origin(ModuleGraph graph, String id) {
-      this(graph, id, false);
-    }
-
-    public Origin(ModuleGraph graph, String id, boolean commonJS) {
-      this.commonJS = commonJS;
-      this.graph = graph;
-      this.id = id;
-      meta.write("url", id);
-    }
-  }
 
   public void opIMPORT(Frame f) {
     var i = next(f);
     BindingCell cell = f.env.find("@origin");
-    Origin origin = cell == null ? null : (Origin) cell.value;
-    if (i.data().equals("meta")) {
-      if (origin == null) throw new GuestException("SyntaxError", "Missing module context");
-      f.regs[i.dest()] = origin.meta;
-      return;
-    }
-    Promise p = new Promise();
-    f.regs[i.dest()] = p;
-    try {
-      String spec = string(f.regs[i.left()]);
-      Map<String, String> options = Map.of();
-      if (i.right() >= 0 && f.regs[i.right()] != UNDEFINED) {
-        JsObject opts = requireObject(f.regs[i.right()]);
-        Object attributes = read(opts, "with");
-        if (attributes != UNDEFINED) {
-          JsObject attrs = requireObject(attributes);
-          options = new LinkedHashMap<>();
-          for (String key : attrs.ownNames()) {
-            if (!attrs.enumerable(key)) continue;
-            if (!(flat(read(attrs, key)) instanceof String attr))
-              throw new GuestException("TypeError", "Invalid import attribute");
-            options.put(key, attr);
-          }
-        }
-      }
-      Kind kind =
-          switch ((String) i.data()) {
-            case "source" -> Kind.DYNAMIC_SOURCE_IMPORT;
-            case "defer" -> Kind.DYNAMIC_DEFERRED_IMPORT;
-            default -> Kind.DYNAMIC_IMPORT;
-          };
-      var request = new Request(origin == null ? null : origin.id, spec, kind, options);
-      jobs.addLast(
-          () -> {
-            try {
-              if (origin == null) throw new GuestException("TypeError", "No module resolver");
-              var input = origin.graph.resolve(request);
-              if (kind == Kind.DYNAMIC_SOURCE_IMPORT) {
-                p.resolve(origin.graph.sourceBinding(input).get(), false);
-                return;
-              }
-              boolean deferred = kind == Kind.DYNAMIC_DEFERRED_IMPORT;
-              if (request.type() == null) {
-                origin.graph.importNamespace(input, p, deferred);
-                return;
-              }
-              ModuleInstance module = origin.graph.dataModule(input, request.type());
-              p.resolve(deferred ? module.deferredNamespace() : module.namespace(), false);
-            } catch (GuestException e) {
-              reject(
-                  p,
-                  e.kind() == JsException.Kind.RESOLUTION
-                      ? new GuestException("TypeError", e.getMessage())
-                      : e);
-            } catch (java.nio.file.InvalidPathException e) {
-              reject(p, new GuestException("TypeError", "Invalid module path"));
-            }
-          });
-    } catch (GuestException e) {
-      reject(p, e);
-    }
+    DynamicImport.evaluate(this, f.regs, i, cell == null ? null : (Origin) cell.value);
   }
 
   // One and two arguments go without a varargs array.
@@ -3081,7 +2759,7 @@ public final class RuntimeRealm {
     if (returning) {
       Object fn = it.iterator == null ? UNDEFINED : read(it.iterator, "return");
       if (it.async && !it.asyncFromSync && (fn == null || fn == UNDEFINED)) {
-        Promise input = resolved(it.input), completion = new Promise();
+        JsPromise input = resolved(it.input), completion = new JsPromise(this);
         input.observe(
             () ->
                 completion.resolve(
@@ -3109,7 +2787,7 @@ public final class RuntimeRealm {
                   : invokeCallback(it.advance, it.iterator, it.input));
     if (it.asyncFromSync) {
       boolean done = truth(read(item, "done"));
-      Promise value, wrapped = new Promise();
+      JsPromise value, wrapped = new JsPromise(this);
       Object raw = read(item, "value");
       try {
         value = resolved(raw);

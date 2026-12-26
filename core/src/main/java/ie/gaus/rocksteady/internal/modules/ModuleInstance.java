@@ -5,6 +5,7 @@ import static ie.gaus.rocksteady.internal.runtime.RuntimeRealm.AMBIGUOUS;
 import static ie.gaus.rocksteady.internal.runtime.RuntimeRealm.tagKey;
 
 import ie.gaus.rocksteady.ModuleResolver.Request;
+import ie.gaus.rocksteady.internal.builtins.JsPromise;
 import ie.gaus.rocksteady.internal.compiler.Instructions.Code;
 import ie.gaus.rocksteady.internal.compiler.ScriptCompiler;
 import ie.gaus.rocksteady.internal.compiler.ScriptCompiler.ModuleCode;
@@ -15,13 +16,14 @@ import ie.gaus.rocksteady.internal.runtime.Environment;
 import ie.gaus.rocksteady.internal.runtime.Frame;
 import ie.gaus.rocksteady.internal.runtime.GuestException;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
-import ie.gaus.rocksteady.internal.runtime.RuntimeRealm.ImportRef;
-import ie.gaus.rocksteady.internal.runtime.RuntimeRealm.ModuleEdge;
-import ie.gaus.rocksteady.internal.runtime.RuntimeRealm.Promise;
 import java.util.*;
 
 /** Live bindings, execution frame and evaluation state of one module in a graph. */
 public final class ModuleInstance {
+  record ModuleEdge(ModuleInstance target, boolean deferred) {}
+
+  record ImportRef(ModuleInstance module, String name) {}
+
   private final RuntimeRealm realm;
   final Map<String, ImportRef> imports = new LinkedHashMap<>();
   final List<ModuleInstance> stars = new ArrayList<>();
@@ -109,10 +111,10 @@ public final class ModuleInstance {
 
   // Deferred edges start only the async dependencies. Walk through completed
   // synchronous members too, since their cycle root may still be suspended.
-  void collectAsync(Set<ModuleInstance> seen, Set<Promise> waits) {
+  void collectAsync(Set<ModuleInstance> seen, Set<JsPromise> waits) {
     if (!seen.add(this)) return;
     if (topLevelAwait || completion != null) {
-      Promise wait = evaluateModule();
+      JsPromise wait = evaluateModule();
       if (wait != null) waits.add(wait);
     } else for (var edge : edges) edge.target().collectAsync(seen, waits);
   }
@@ -162,12 +164,12 @@ public final class ModuleInstance {
     return namespace;
   }
 
-  Promise completion;
+  JsPromise completion;
   ModuleInstance cycleRoot;
   int discovery, ancestor;
   boolean onStack;
 
-  Promise evaluateModule() {
+  JsPromise evaluateModule() {
     if (evaluated && failed == null && (cycleRoot == null || cycleRoot == this)) return null;
     return evaluateModule(new ArrayDeque<>());
   }
@@ -186,7 +188,7 @@ public final class ModuleInstance {
 
   // A back edge during the synchronous DFS sees no completion. Once a module
   // suspends, subsequent importers subscribe to the same completion in order.
-  Promise evaluateModule(ArrayDeque<ModuleInstance> stack) {
+  JsPromise evaluateModule(ArrayDeque<ModuleInstance> stack) {
     if (cycleRoot != null && cycleRoot != this) return cycleRoot.evaluateModule(stack);
     if (failed != null) throw failed;
     if (evaluated) return null;
@@ -196,11 +198,11 @@ public final class ModuleInstance {
     stack.push(this);
     onStack = true;
     try {
-      Set<Promise> waits = new LinkedHashSet<>();
+      Set<JsPromise> waits = new LinkedHashSet<>();
       for (var edge : edges) {
         if (edge.deferred()) edge.target().collectAsync(new HashSet<>(), waits);
         else {
-          Promise wait = edge.target().evaluateModule(stack);
+          JsPromise wait = edge.target().evaluateModule(stack);
           if (edge.target().onStack) ancestor = Math.min(ancestor, edge.target().ancestor);
           if (wait != null) waits.add(wait);
         }
@@ -212,7 +214,7 @@ public final class ModuleInstance {
         evaluating = false;
         return null;
       }
-      completion = realm.new Promise();
+      completion = new JsPromise(realm);
       finishVisit(stack);
       completion.observe(
           () -> {

@@ -9,10 +9,19 @@ import ie.gaus.rocksteady.internal.objects.PropertyAttributes;
 import ie.gaus.rocksteady.internal.runtime.Functions.Builtin;
 import ie.gaus.rocksteady.internal.runtime.GuestException;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
-import ie.gaus.rocksteady.internal.runtime.RuntimeRealm.WeakTarget;
 import java.util.*;
 
 public final class WeakRefBuiltins {
+  /// The object that WeakRef makes. It does not keep its target alive.
+  public static final class WeakTarget extends JsObject {
+    public final java.lang.ref.WeakReference<Object> ref;
+
+    public WeakTarget(RuntimeRealm realm, JsObject prototype, Object value) {
+      super(realm, prototype);
+      ref = new java.lang.ref.WeakReference<>(value);
+    }
+  }
+
   public static JsObject weakRefs(RuntimeRealm realm) {
     if (realm.weakRefPrototype != null) return realm.weakRefPrototype;
     JsObject proto = realm.weakRefPrototype = new JsObject(realm, realm.objectPrototype);

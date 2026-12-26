@@ -16,7 +16,6 @@ import ie.gaus.rocksteady.internal.runtime.Functions.Builtin;
 import ie.gaus.rocksteady.internal.runtime.GuestException;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm.Cursor;
-import ie.gaus.rocksteady.internal.runtime.RuntimeRealm.Promise;
 import java.util.*;
 
 public final class PromiseBuiltins {
@@ -34,9 +33,9 @@ public final class PromiseBuiltins {
       RuntimeRealm realm, Object receiver, Object value, boolean failure) {
     if (!(receiver instanceof JsObject ctor))
       throw new GuestException("TypeError", "Expected promise constructor");
-    if (!failure && value instanceof Promise p && realm.read(p, "constructor") == ctor) return p;
+    if (!failure && value instanceof JsPromise p && realm.read(p, "constructor") == ctor) return p;
     if (ctor == realm.promiseConstructor) {
-      Promise result = realm.new Promise();
+      JsPromise result = new JsPromise(realm);
       result.resolve(value, failure);
       return result;
     }
@@ -277,7 +276,7 @@ public final class PromiseBuiltins {
         "then",
         2,
         (self, args) -> {
-          if (!(self instanceof Promise p))
+          if (!(self instanceof JsPromise p))
             throw new GuestException("TypeError", "Expected promise");
           return p.chain(arg(args, 0), arg(args, 1));
         });
@@ -291,10 +290,10 @@ public final class PromiseBuiltins {
         });
   }
 
-  public static Promise constructPromise(RuntimeRealm realm, Object executor) {
+  public static JsPromise constructPromise(RuntimeRealm realm, Object executor) {
     if (!typeOf(executor).equals("function"))
       throw new GuestException("TypeError", "Expected executor");
-    Promise p = realm.new Promise();
+    JsPromise p = new JsPromise(realm);
     Builtin resolve =
         new Builtin(
             realm,

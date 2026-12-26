@@ -109,7 +109,7 @@ public final class CommonJS {
     boolean done = false;
     try {
       realm.scripts.executeCommonJS(
-          wrapper.code(), realm.new Origin(graph, id, true), exports, local, module, dir);
+          wrapper.code(), new Origin(realm, graph, id, true), exports, local, module, dir);
       Object result = realm.read(module, "exports");
       done = true;
       return result;

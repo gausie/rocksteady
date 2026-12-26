@@ -2,8 +2,8 @@ package ie.gaus.rocksteady.internal.runtime;
 
 import ie.gaus.rocksteady.JsFrame;
 import ie.gaus.rocksteady.internal.bytecode.FramelessLines;
+import ie.gaus.rocksteady.internal.modules.Origin;
 import ie.gaus.rocksteady.internal.runtime.Functions.Closure;
-import ie.gaus.rocksteady.internal.runtime.RuntimeRealm.Origin;
 import java.util.*;
 
 /**

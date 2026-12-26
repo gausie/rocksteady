@@ -6,17 +6,17 @@ import ie.gaus.rocksteady.ModuleResolver.Kind;
 import ie.gaus.rocksteady.ModuleResolver.Request;
 import ie.gaus.rocksteady.ModuleResolver.Resolution;
 import ie.gaus.rocksteady.internal.builtins.JSON;
+import ie.gaus.rocksteady.internal.builtins.JsPromise;
 import ie.gaus.rocksteady.internal.compiler.ScriptCompiler.ModuleCode;
 import ie.gaus.rocksteady.internal.runtime.BindingCell;
 import ie.gaus.rocksteady.internal.runtime.GuestException;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
-import ie.gaus.rocksteady.internal.runtime.RuntimeRealm.DataModule;
-import ie.gaus.rocksteady.internal.runtime.RuntimeRealm.ModuleSourceObject;
-import ie.gaus.rocksteady.internal.runtime.RuntimeRealm.Promise;
 import java.util.*;
 
 /** Realm-local instances, cycles and evaluation order for a fresh or explicitly shared graph. */
 public final class ModuleGraph {
+  private record DataModule(String id, String type) {}
+
   private final RuntimeRealm realm;
   private final SequencedMap<String, BindingCell> sources = new LinkedHashMap<>();
   private final boolean reusable;
@@ -34,7 +34,7 @@ public final class ModuleGraph {
                 "Module has no source representation",
                 GuestException.Origin.LINKAGE);
           realm.sourceConstructor();
-          return new BindingCell(true, realm.new ModuleSourceObject());
+          return new BindingCell(true, new ModuleSourceObject(realm));
         });
   }
 
@@ -120,12 +120,12 @@ public final class ModuleGraph {
     return resolver;
   }
 
-  public void importNamespace(Resolution input, Promise promise, boolean deferred) {
+  public void importNamespace(Resolution input, JsPromise promise, boolean deferred) {
     ModuleInstance root = linked(input, null);
-    Set<Promise> waits = new LinkedHashSet<>();
+    Set<JsPromise> waits = new LinkedHashSet<>();
     if (deferred) root.collectAsync(new HashSet<>(), waits);
     else {
-      Promise wait = root.evaluateModule();
+      JsPromise wait = root.evaluateModule();
       if (wait != null) waits.add(wait);
     }
     ModuleLoader.afterDependencies(
@@ -173,7 +173,7 @@ public final class ModuleGraph {
   private ModuleInstance evaluate(ModuleInstance root) {
     if (root.evaluating && root.completion == null)
       throw new GuestException("ResolutionError", "Module evaluation in progress");
-    Promise wait = root.evaluateModule();
+    JsPromise wait = root.evaluateModule();
     if (wait != null) {
       while (!wait.settled && !realm.jobs.isEmpty()) {
         realm.tick();

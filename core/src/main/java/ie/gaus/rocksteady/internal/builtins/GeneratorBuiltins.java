@@ -15,7 +15,6 @@ import ie.gaus.rocksteady.internal.runtime.Generator;
 import ie.gaus.rocksteady.internal.runtime.GuestException;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm.Cursor;
-import ie.gaus.rocksteady.internal.runtime.RuntimeRealm.Promise;
 import java.util.*;
 
 public final class GeneratorBuiltins {
@@ -74,12 +73,12 @@ public final class GeneratorBuiltins {
               "[Symbol.asyncDispose]",
               0,
               (self, args) -> {
-                Promise response = realm.new Promise();
+                JsPromise response = new JsPromise(realm);
                 try {
                   Object fn = realm.read(realm.box(self), "return");
                   if (fn == null || fn == UNDEFINED) response.resolve(UNDEFINED, false);
                   else {
-                    Promise result = realm.resolved(realm.invokeCallback(fn, self));
+                    JsPromise result = realm.resolved(realm.invokeCallback(fn, self));
                     result.observe(
                         () ->
                             response.resolve(
@@ -98,7 +97,7 @@ public final class GeneratorBuiltins {
             operation,
             1,
             (receiver, args) -> {
-              Promise response = realm.new Promise();
+              JsPromise response = new JsPromise(realm);
               if (!(receiver instanceof Generator g) || !g.async || g.owner != realm) {
                 realm.reject(response, new GuestException("TypeError", "Invalid async generator"));
                 return response;
@@ -109,7 +108,7 @@ public final class GeneratorBuiltins {
                     Object input = arg(args, 0);
                     if (operation.equals("return")) {
                       try {
-                        Promise awaited = realm.resolved(input);
+                        JsPromise awaited = realm.resolved(input);
                         awaited.observe(
                             () ->
                                 resumeAsync(
@@ -170,13 +169,13 @@ public final class GeneratorBuiltins {
   }
 
   static void resumeAsync(
-      RuntimeRealm realm, Generator g, String operation, Object input, Promise response) {
+      RuntimeRealm realm, Generator g, String operation, Object input, JsPromise response) {
     try {
       JsObject item = (JsObject) realm.callbackBoundary(() -> resume(realm, g, operation, input));
       Frame frame = g.suspended;
       Object value = item.get("value");
       if (frame != null && "await".equals(frame.suspension().data())) {
-        Promise awaited = realm.resolved(value);
+        JsPromise awaited = realm.resolved(value);
         awaited.observe(
             () ->
                 resumeAsync(

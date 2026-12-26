@@ -15,7 +15,6 @@ import ie.gaus.rocksteady.internal.runtime.Functions.Builtin;
 import ie.gaus.rocksteady.internal.runtime.GuestException;
 import ie.gaus.rocksteady.internal.runtime.OptionalLibraries;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
-import ie.gaus.rocksteady.internal.runtime.RuntimeRealm.Box;
 import ie.gaus.rocksteady.internal.runtime.Values;
 import java.math.BigInteger;
 import java.util.*;

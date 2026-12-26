@@ -4,28 +4,27 @@ import static ie.gaus.rocksteady.internal.runtime.ScriptRunner.isTypeScript;
 
 import ie.gaus.rocksteady.ModuleResolver.Request;
 import ie.gaus.rocksteady.ModuleResolver.Resolution;
+import ie.gaus.rocksteady.internal.builtins.JsPromise;
 import ie.gaus.rocksteady.internal.compiler.ScriptCompiler.Dependency;
 import ie.gaus.rocksteady.internal.compiler.ScriptCompiler.ModuleCode;
+import ie.gaus.rocksteady.internal.modules.ModuleInstance.ImportRef;
+import ie.gaus.rocksteady.internal.modules.ModuleInstance.ModuleEdge;
 import ie.gaus.rocksteady.internal.runtime.BindingCell;
 import ie.gaus.rocksteady.internal.runtime.GuestException;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
-import ie.gaus.rocksteady.internal.runtime.RuntimeRealm.ImportRef;
-import ie.gaus.rocksteady.internal.runtime.RuntimeRealm.ModuleEdge;
-import ie.gaus.rocksteady.internal.runtime.RuntimeRealm.Origin;
-import ie.gaus.rocksteady.internal.runtime.RuntimeRealm.Promise;
 import ie.gaus.rocksteady.internal.runtime.Values;
 import java.util.*;
 
 /** Links source and native modules and coordinates asynchronous dependencies. */
 public final class ModuleLoader {
   static void afterDependencies(
-      RuntimeRealm realm, Set<Promise> waits, Promise result, Runnable start) {
+      RuntimeRealm realm, Set<JsPromise> waits, JsPromise result, Runnable start) {
     if (waits.isEmpty()) {
       start.run();
       return;
     }
     int[] remaining = {waits.size()};
-    for (Promise dependency : waits)
+    for (JsPromise dependency : waits)
       dependency.observe(
           () -> {
             if (result.settled) return;
@@ -104,7 +103,8 @@ public final class ModuleLoader {
     }
     ModuleInstance instance = new ModuleInstance(realm, parsed);
     graph.put(input.id(), instance);
-    instance.env.cells.put("@origin", new BindingCell(true, realm.new Origin(context, input.id())));
+    instance.env.cells.put(
+        "@origin", new BindingCell(true, new Origin(realm, context, input.id())));
     for (Dependency dep : instance.source.dependencies()) {
       var request = new Request(input.id(), dep.source(), dep.kind(), dep.attributes());
       var resolved = context.resolve(request);

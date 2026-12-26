@@ -10,13 +10,12 @@ import ie.gaus.rocksteady.internal.objects.JsObject;
 import ie.gaus.rocksteady.internal.objects.PropertyDescriptors;
 import ie.gaus.rocksteady.internal.runtime.GuestException;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
-import ie.gaus.rocksteady.internal.runtime.RuntimeRealm.Promise;
 import java.util.function.Consumer;
 
 /** One pending Array.fromAsync conversion. Each resume consumes at most one element. */
 final class ArrayFromAsync {
   private final RuntimeRealm realm;
-  private final RuntimeRealm.Promise result;
+  private final JsPromise result;
   private final Object map, receiver;
   private JsObject source, output, iterator;
   private Object next;
@@ -25,7 +24,7 @@ final class ArrayFromAsync {
 
   ArrayFromAsync(RuntimeRealm realm, Object[] args) {
     this.realm = realm;
-    result = realm.new Promise();
+    result = new JsPromise(realm);
     map = arg(args, 1);
     receiver = arg(args, 2);
   }
@@ -61,7 +60,7 @@ final class ArrayFromAsync {
   }
 
   private void await(Object input, Consumer<Object> continuation) {
-    RuntimeRealm.Promise promise = realm.resolved(input);
+    JsPromise promise = realm.resolved(input);
     promise.observe(
         () -> {
           try {
@@ -134,7 +133,7 @@ final class ArrayFromAsync {
         Object close = realm.read(iterator, "return");
         if (close != UNDEFINED && close != null) {
           Object item = realm.invokeCallback(close, iterator);
-          RuntimeRealm.Promise done =
+          JsPromise done =
               realm.resolved(async ? item : realm.read(realm.requireObject(item), "value"));
           done.observe(() -> result.resolve(error.thrown, true));
           return;

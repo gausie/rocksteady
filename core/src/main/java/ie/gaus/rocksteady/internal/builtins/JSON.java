@@ -177,7 +177,7 @@ public final class JSON extends JsonReader<JsObject> {
   private final Set<JsObject> stack = Collections.newSetFromMap(new IdentityHashMap<>());
 
   private Object unbox(Object v) {
-    if (v instanceof RuntimeRealm.Box box) {
+    if (v instanceof Box box) {
       if (box.value instanceof String) return string(v);
       if (box.value instanceof Double) return number(v);
       if (!(box.value instanceof Symbol)) return box.value;
@@ -195,7 +195,7 @@ public final class JSON extends JsonReader<JsObject> {
       for (int i = 0; i < count; i++) {
         r.tick();
         Object key = Values.flat(r.read(a, Integer.toString(i)));
-        Object primitive = key instanceof RuntimeRealm.Box box ? box.value : key;
+        Object primitive = key instanceof Box box ? box.value : key;
         if (primitive instanceof String || primitive instanceof Double) keys.add(string(key));
       }
       list = new ArrayList<>(keys);

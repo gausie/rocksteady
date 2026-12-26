@@ -14,6 +14,7 @@ import static ie.gaus.rocksteady.internal.runtime.Values.string;
 import static ie.gaus.rocksteady.internal.runtime.Values.truth;
 import static ie.gaus.rocksteady.internal.runtime.Values.typeOf;
 
+import ie.gaus.rocksteady.internal.builtins.IntrinsicIterators;
 import ie.gaus.rocksteady.internal.builtins.ObjectBuiltins;
 import ie.gaus.rocksteady.internal.objects.JsObject;
 import ie.gaus.rocksteady.internal.objects.PropertyAccessor;
@@ -374,7 +375,8 @@ public final class RegExpBuiltins {
     ObjectBuiltins.assign(r, matcher, "lastIndex", (double) lastIndex(r, source));
     boolean global = flags.contains("g"), unicode = flags.contains("u") || flags.contains("v");
     boolean[] done = {false};
-    return r.textIterator(
+    return IntrinsicIterators.textIterator(
+        r,
         true,
         () -> {
           if (done[0]) return r.iteration(UNDEFINED, true);

@@ -13,10 +13,10 @@ import ie.gaus.rocksteady.internal.modules.ModuleCodeCache;
 import ie.gaus.rocksteady.internal.modules.ModuleGraph;
 import ie.gaus.rocksteady.internal.modules.ModuleLoader;
 import ie.gaus.rocksteady.internal.modules.ModulePaths;
+import ie.gaus.rocksteady.internal.modules.Origin;
 import ie.gaus.rocksteady.internal.objects.JsObject;
 import ie.gaus.rocksteady.internal.runtime.Functions.Builtin;
 import ie.gaus.rocksteady.internal.runtime.Functions.Closure;
-import ie.gaus.rocksteady.internal.runtime.RuntimeRealm.Origin;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.Map;
@@ -188,7 +188,7 @@ public final class ScriptRunner {
             // remain visible to other scripts and indirect eval in this realm.
             Environment origin = new Environment(null);
             origin.cells.put(
-                "@origin", new BindingCell(true, realm.new Origin(graph(resolver), id)));
+                "@origin", new BindingCell(true, new Origin(realm, graph(resolver), id)));
             Environment env = new Environment(origin, realm.globals.cells);
             Frame f = new Frame(script, env, Frame.SCRIPT);
             f.receiver = realm.globalObject;
@@ -210,7 +210,7 @@ public final class ScriptRunner {
     return realm.boundary(
         () -> {
           var env = new Environment(realm.globals);
-          env.cells.put("@origin", new BindingCell(true, realm.new Origin(graph(resolver), id)));
+          env.cells.put("@origin", new BindingCell(true, new Origin(realm, graph(resolver), id)));
           var frame = new Frame(script, env, Frame.SCRIPT);
           frame.receiver = realm.globalObject;
           return realm.execute(frame);

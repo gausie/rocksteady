@@ -2,7 +2,7 @@ package ie.gaus.rocksteady.internal.runtime;
 
 import static ie.gaus.rocksteady.Engine.UNDEFINED;
 
-import ie.gaus.rocksteady.internal.runtime.RuntimeRealm.Promise;
+import ie.gaus.rocksteady.internal.builtins.JsPromise;
 import java.util.Set;
 import java.util.function.Consumer;
 
@@ -20,12 +20,12 @@ public final class JobQueue {
 
   public Consumer<Object> unhandledRejection;
 
-  Set<Promise> unhandled;
+  public Set<JsPromise> unhandled;
 
   public Object await(Object result) {
     realm.check();
     var value = realm.importValue(result);
-    var promise = value instanceof Promise p ? p : null;
+    var promise = value instanceof JsPromise p ? p : null;
     checkpoint(promise);
     if (promise == null) return value;
     if (!promise.settled) throw new IllegalStateException("Promise is still pending");
@@ -36,7 +36,7 @@ public final class JobQueue {
 
   public boolean isSettled(Object value) {
     realm.check();
-    return !(realm.importValue(value) instanceof Promise promise) || promise.settled;
+    return !(realm.importValue(value) instanceof JsPromise promise) || promise.settled;
   }
 
   /** Runs a complete FIFO microtask checkpoint on the owning thread. */
@@ -44,7 +44,7 @@ public final class JobQueue {
     checkpoint(null);
   }
 
-  private void checkpoint(Promise awaited) {
+  private void checkpoint(JsPromise awaited) {
     realm.check();
     if (realm.nesting != 0) throw new IllegalStateException("Checkpoint during evaluation");
     var jobs = realm.jobs;
@@ -64,7 +64,7 @@ public final class JobQueue {
             // Detach before calling the host. Any new rejections belong to the next checkpoint.
             var pending = unhandled;
             unhandled = null;
-            for (Promise p : pending) {
+            for (JsPromise p : pending) {
               if (p != awaited) unhandledRejection.accept(p.result);
             }
           }

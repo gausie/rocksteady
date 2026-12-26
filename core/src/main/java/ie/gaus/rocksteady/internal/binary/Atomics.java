@@ -11,10 +11,10 @@ import static ie.gaus.rocksteady.internal.runtime.Values.numericPrimitive;
 
 import ie.gaus.rocksteady.internal.binary.BinaryData.Waiter;
 import ie.gaus.rocksteady.internal.builtins.BigInt;
+import ie.gaus.rocksteady.internal.builtins.JsPromise;
 import ie.gaus.rocksteady.internal.objects.JsObject;
 import ie.gaus.rocksteady.internal.objects.PropertyAttributes;
 import ie.gaus.rocksteady.internal.runtime.GuestException;
-import ie.gaus.rocksteady.internal.runtime.RuntimeRealm.Promise;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.*;
@@ -127,7 +127,7 @@ final class Atomics {
                 result.write("async", state == null);
                 if (state == null) {
                   if (binary.pending == null) binary.pending = new LinkedHashMap<>();
-                  var promise = binary.r.new Promise();
+                  var promise = new JsPromise(binary.r);
                   binary.pending.put(new Waiter(t.buffer.memory, location, timeout), promise);
                   result.write("value", promise);
                 } else result.write("value", state);

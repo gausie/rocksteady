@@ -10,6 +10,7 @@ import ie.gaus.rocksteady.JsException;
 import ie.gaus.rocksteady.ModuleResolver.Kind;
 import ie.gaus.rocksteady.ModuleResolver.Request;
 import ie.gaus.rocksteady.internal.compiler.Instructions.Code;
+import ie.gaus.rocksteady.internal.modules.ModuleGraph;
 import ie.gaus.rocksteady.internal.modules.ModuleInstance;
 import ie.gaus.rocksteady.internal.objects.JsObject;
 import ie.gaus.rocksteady.internal.objects.PropertyAttributes;
@@ -20,14 +21,24 @@ import ie.gaus.rocksteady.internal.runtime.Frame;
 import ie.gaus.rocksteady.internal.runtime.Functions.Builtin;
 import ie.gaus.rocksteady.internal.runtime.GuestException;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
-import ie.gaus.rocksteady.internal.runtime.RuntimeRealm.Promise;
-import ie.gaus.rocksteady.internal.runtime.RuntimeRealm.Shadow;
 import ie.gaus.rocksteady.internal.runtime.Values;
 import java.math.BigInteger;
 import java.util.Map;
 import java.util.function.*;
 
 public final class ShadowRealmBuiltins {
+  /// A ShadowRealm object. It holds a separate realm and the module graph of that realm.
+  public static final class Shadow extends JsObject {
+    public final RuntimeRealm child;
+    public final ModuleGraph graph;
+
+    public Shadow(RuntimeRealm parent, JsObject proto) {
+      super(parent, proto);
+      child = parent.shadowChild();
+      graph = child.scriptResolver == null ? null : new ModuleGraph(child, child.scriptResolver);
+    }
+  }
+
   private static GuestException shadowType() {
     return new GuestException("TypeError", "Invalid ShadowRealm operation");
   }
@@ -130,7 +141,7 @@ public final class ShadowRealmBuiltins {
           String spec = string(arg(a, 0));
           if (!(arg(a, 1) instanceof String name)) throw shadowType();
           PromiseBuiltins.promises(realm);
-          Promise result = realm.new Promise();
+          JsPromise result = new JsPromise(realm);
           realm.jobs.addLast(
               () -> {
                 try {

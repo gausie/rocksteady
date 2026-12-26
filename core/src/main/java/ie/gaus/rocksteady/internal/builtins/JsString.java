@@ -337,7 +337,8 @@ public final class JsString {
               if (s == null || s == UNDEFINED)
                 throw new GuestException("TypeError", "Missing string receiver");
               var cursor = r.new Cursor(string(s), false);
-              return r.textIterator(false, () -> r.iteration(cursor.step(false), cursor.done));
+              return IntrinsicIterators.textIterator(
+                  r, false, () -> r.iteration(cursor.step(false), cursor.done));
             }));
     p.setAttributes(r.iteratorKey, PropertyAttributes.METHOD);
   }

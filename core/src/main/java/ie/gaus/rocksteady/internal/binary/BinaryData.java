@@ -4,6 +4,7 @@ import static ie.gaus.rocksteady.Engine.UNDEFINED;
 import static ie.gaus.rocksteady.internal.runtime.Values.number;
 
 import ie.gaus.rocksteady.internal.builtins.ArrayBuiltins;
+import ie.gaus.rocksteady.internal.builtins.JsPromise;
 import ie.gaus.rocksteady.internal.objects.JsObject;
 import ie.gaus.rocksteady.internal.objects.PropertyAccessor;
 import ie.gaus.rocksteady.internal.objects.PropertyAttributes;
@@ -98,7 +99,7 @@ public final class BinaryData {
     }
   }
 
-  Map<Waiter, RuntimeRealm.Promise> pending;
+  Map<Waiter, JsPromise> pending;
 
   public boolean pollWaiters() {
     if (pending == null || pending.isEmpty()) return false;
