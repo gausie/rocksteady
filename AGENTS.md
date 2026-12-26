@@ -94,8 +94,9 @@ tools/verify-distributions
   `src/test/test262-baseline/`. `unresolved.tsv` must stay empty.
 - `verifyExact` runs Test262 at the `EXACT` step counting level. The other tasks use the default
   `COARSE` level.
-- When you move or split code, make sure that the number of tests in the test report does not
-  change.
+- When you move or split code, do not remove or weaken a test case. Each check must still run
+  and assert the same thing. The number of tests can increase, for example when you split a
+  large test into smaller tests, but it must not decrease.
 - CI runs on Linux. There the default thread stack is 1 MB, and on macOS it is 2 MB. Deep
   recursion can pass on macOS and fail in CI. Test deep cases on a thread with a small stack.
 - `:rocksteady-bindings:javadoc` alone gives "reference not found" errors. This is a known
