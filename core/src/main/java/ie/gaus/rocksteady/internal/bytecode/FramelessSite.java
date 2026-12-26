@@ -1,17 +1,18 @@
 package ie.gaus.rocksteady.internal.bytecode;
 
+import static ie.gaus.rocksteady.internal.bytecode.BuiltinTargets.builtinsOnly;
+import static ie.gaus.rocksteady.internal.bytecode.SiteHandles.*;
+
 import ie.gaus.rocksteady.Engine;
 import ie.gaus.rocksteady.ExecutionMode;
 import ie.gaus.rocksteady.internal.compiler.Instructions.Code;
 import ie.gaus.rocksteady.internal.runtime.Activation;
 import ie.gaus.rocksteady.internal.runtime.CallGuards;
-import ie.gaus.rocksteady.internal.runtime.Construction;
 import ie.gaus.rocksteady.internal.runtime.Functions.Builtin;
 import ie.gaus.rocksteady.internal.runtime.Functions.Closure;
 import ie.gaus.rocksteady.internal.runtime.Functions.NumericUnary;
 import ie.gaus.rocksteady.internal.runtime.HandoverStats;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
-import ie.gaus.rocksteady.internal.runtime.Steps;
 import java.lang.invoke.*;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -26,332 +27,35 @@ import java.util.function.DoubleUnaryOperator;
  * OptimizedCode#linkFrameless}.
  */
 final class FramelessSite extends MutableCallSite {
-  private static final MethodHandle FRAMELESS,
-      FRAMELESS_EXACT,
-      CONSTRUCTIBLE_EXACT,
-      MISS,
-      LINKABLE,
-      BUILTIN,
-      SHORTCUT,
-      CHAR_CODE,
-      CHAR_CODE_BOXED,
-      PUSH,
-      POP,
-      HOST,
-      UNARY,
-      UNARY_CALL,
-      UNARY_BOXED,
-      TAIL_HOST,
-      HOSTS,
-      TAIL_HOSTS,
-      HOST_CONSTRUCT,
-      TAIL_CALLER,
-      TAIL_CALLER_EXACT,
-      CALL_STEP,
-      CALL_STEP_EXACT,
-      RECORDED_SHARED,
-      LEAN,
-      LEAN_CONSTRUCT,
-      NEXT,
-      BOXED,
-      CONSTRUCTIBLE,
-      BEGIN,
-      FINISH,
-      COUNT,
-      THROUGH,
-      APPLY_THROUGH,
-      FIT,
-      SELECT,
-      RECORDED,
-      ENTER_TAIL,
-      TAIL_TAKEN,
-      END_TAIL,
-      END_TAIL_NUMBER,
-      ENTER_RECORDED,
-      END_RECORDED,
-      END_RECORDED_NUMBER;
-
-  static {
-    try {
-      var lookup = MethodHandles.lookup();
-      FRAMELESS =
-          lookup.findStatic(
-              CallGuards.class,
-              "frameless",
-              MethodType.methodType(
-                  boolean.class,
-                  OptimizedCode.class,
-                  Object.class,
-                  RuntimeRealm.class,
-                  Activation.class,
-                  int.class,
-                  int.class,
-                  int.class));
-      MISS =
-          lookup.findVirtual(
-              FramelessSite.class, "miss", MethodType.methodType(boolean.class, Object[].class));
-      LINKABLE =
-          lookup.findStatic(
-              FramelessSite.class,
-              "linkable",
-              MethodType.methodType(boolean.class, int.class, Object.class, RuntimeRealm.class));
-      BUILTIN =
-          lookup.findStatic(
-              FramelessSite.class, "builtin", MethodType.methodType(boolean.class, Object.class));
-      SHORTCUT =
-          lookup.findStatic(
-              CallGuards.class,
-              "shortcut",
-              MethodType.methodType(boolean.class, byte.class, Object.class, RuntimeRealm.class));
-      HOST =
-          lookup.findStatic(
-              FramelessSite.class,
-              "host",
-              MethodType.methodType(
-                  Object.class,
-                  Object.class,
-                  RuntimeRealm.class,
-                  Activation.class,
-                  int.class,
-                  int.class,
-                  int.class,
-                  Object.class,
-                  Object.class));
-      UNARY =
-          lookup.findStatic(
-              CallGuards.class,
-              "unary",
-              MethodType.methodType(
-                  boolean.class,
-                  DoubleUnaryOperator.class,
-                  Object.class,
-                  RuntimeRealm.class,
-                  Activation.class,
-                  int.class,
-                  int.class,
-                  int.class));
-      UNARY_CALL =
-          lookup.findStatic(
-              FramelessSite.class,
-              "unary",
-              MethodType.methodType(
-                  double.class,
-                  DoubleUnaryOperator.class,
-                  Object.class,
-                  RuntimeRealm.class,
-                  Activation.class,
-                  int.class,
-                  int.class,
-                  int.class,
-                  Object.class,
-                  double.class));
-      UNARY_BOXED =
-          lookup.findStatic(
-              FramelessSite.class, "unary", UNARY_CALL.type().changeParameterType(8, Object.class));
-      TAIL_HOST = lookup.findStatic(FramelessSite.class, "tailHost", HOST.type());
-      CHAR_CODE =
-          lookup.findStatic(
-              FramelessSite.class,
-              "charCodeAt",
-              HOST.type().changeReturnType(double.class).changeParameterType(7, double.class));
-      CHAR_CODE_BOXED =
-          lookup.findStatic(
-              FramelessSite.class, "charCodeAt", HOST.type().changeReturnType(double.class));
-      PUSH = lookup.findStatic(FramelessSite.class, "push", CHAR_CODE_BOXED.type());
-      POP = lookup.findStatic(FramelessSite.class, "pop", HOST.type().dropParameterTypes(7, 8));
-      HOSTS =
-          lookup.findStatic(
-              FramelessSite.class, "hosts", HOST.type().changeParameterType(7, Object[].class));
-      TAIL_HOSTS = lookup.findStatic(FramelessSite.class, "tailHosts", HOSTS.type());
-      HOST_CONSTRUCT = lookup.findStatic(FramelessSite.class, "hostConstruct", HOSTS.type());
-      TAIL_CALLER =
-          lookup.findStatic(
-              Steps.class,
-              "tailCaller",
-              MethodType.methodType(
-                  Activation.class, RuntimeRealm.class, Activation.class, int.class));
-      NEXT =
-          lookup.findStatic(
-              FramelessSite.class, "next", MethodType.methodType(int.class, int.class));
-      BOXED =
-          lookup.findVirtual(
-              RuntimeRealm.class, "boxed", MethodType.methodType(Object.class, double.class));
-      CONSTRUCTIBLE = lookup.findStatic(CallGuards.class, "constructible", FRAMELESS.type());
-      FRAMELESS_EXACT = lookup.findStatic(CallGuards.class, "framelessExact", FRAMELESS.type());
-      CONSTRUCTIBLE_EXACT =
-          lookup.findStatic(CallGuards.class, "constructibleExact", FRAMELESS.type());
-      BEGIN =
-          lookup.findStatic(
-              Construction.class,
-              "begin",
-              MethodType.methodType(Object.class, Object.class, RuntimeRealm.class));
-      FINISH =
-          lookup.findStatic(
-              Construction.class,
-              "finish",
-              MethodType.methodType(Object.class, Object.class, Object.class));
-      COUNT =
-          lookup.findStatic(
-              FramelessSite.class,
-              "count",
-              MethodType.methodType(void.class, String.class, Object.class, RuntimeRealm.class));
-      THROUGH =
-          lookup.findStatic(
-              CallGuards.class,
-              "callsThrough",
-              FRAMELESS.type().changeParameterType(0, byte.class));
-      APPLY_THROUGH =
-          lookup.findStatic(
-              FramelessSite.class,
-              "applyThrough",
-              HOST.type()
-                  .insertParameterTypes(0, MethodHandle.class)
-                  .appendParameterTypes(Object.class));
-      FIT =
-          lookup.findStatic(
-              FramelessSite.class,
-              "fit",
-              MethodType.methodType(Object[].class, Object[].class, int.class));
-      SELECT =
-          lookup.findStatic(
-              FramelessSite.class,
-              "select",
-              MethodType.methodType(
-                      MethodHandle.class, MethodHandle.class, int.class, boolean.class)
-                  .appendParameterTypes(FRAMELESS.type().dropParameterTypes(0, 1).parameterList()));
-      RECORDED =
-          lookup.findStatic(
-              CallGuards.class,
-              "recorded",
-              FRAMELESS
-                  .type()
-                  .changeParameterType(0, Code.class)
-                  .insertParameterTypes(1, boolean.class));
-      TAIL_TAKEN = lookup.findStatic(Steps.class, "tailCallerTaken", TAIL_CALLER.type());
-      RECORDED_SHARED =
-          lookup.findStatic(
-              CallGuards.class,
-              "recordedShared",
-              FRAMELESS.type().insertParameterTypes(1, boolean.class));
-      CALL_STEP =
-          lookup.findStatic(
-              Steps.class,
-              "callStep",
-              MethodType.methodType(void.class, RuntimeRealm.class, Activation.class, int.class));
-      CALL_STEP_EXACT = lookup.findStatic(Steps.class, "callStepExact", CALL_STEP.type());
-      TAIL_CALLER_EXACT = lookup.findStatic(Steps.class, "tailCallerExact", TAIL_CALLER.type());
-      LEAN =
-          lookup.findStatic(
-              CallGuards.class, "lean", FRAMELESS.type().changeParameterType(0, Code.class));
-      LEAN_CONSTRUCT =
-          lookup.findStatic(
-              CallGuards.class,
-              "leanConstructible",
-              FRAMELESS.type().changeParameterType(0, Code.class));
-      ENTER_TAIL =
-          lookup.findStatic(
-              FramelessSite.class,
-              "enterTail",
-              MethodType.methodType(
-                  int.class,
-                  Object.class,
-                  RuntimeRealm.class,
-                  Activation.class,
-                  int.class,
-                  int.class));
-      END_TAIL =
-          lookup.findStatic(
-              FramelessSite.class,
-              "endTail",
-              MethodType.methodType(
-                  Object.class,
-                  Throwable.class,
-                  Object.class,
-                  int.class,
-                  Object.class,
-                  RuntimeRealm.class,
-                  Activation.class));
-      END_TAIL_NUMBER =
-          lookup.findStatic(
-              FramelessSite.class,
-              "endTail",
-              MethodType.methodType(
-                  double.class,
-                  Throwable.class,
-                  double.class,
-                  int.class,
-                  Object.class,
-                  RuntimeRealm.class,
-                  Activation.class));
-      ENTER_RECORDED =
-          lookup.findStatic(
-              FramelessSite.class,
-              "enterRecorded",
-              MethodType.methodType(
-                  int.class,
-                  Object.class,
-                  RuntimeRealm.class,
-                  Activation.class,
-                  int.class,
-                  int.class));
-      END_RECORDED =
-          lookup.findStatic(
-              FramelessSite.class,
-              "endRecorded",
-              MethodType.methodType(
-                  Object.class,
-                  Throwable.class,
-                  Object.class,
-                  int.class,
-                  Object.class,
-                  RuntimeRealm.class));
-      END_RECORDED_NUMBER =
-          lookup.findStatic(
-              FramelessSite.class,
-              "endRecorded",
-              MethodType.methodType(
-                  double.class,
-                  Throwable.class,
-                  double.class,
-                  int.class,
-                  Object.class,
-                  RuntimeRealm.class));
-    } catch (ReflectiveOperationException e) {
-      throw new ExceptionInInitializerError(e);
-    }
-  }
-
   // A realm that records stacks keeps the callee of each call without a frame in its guest
   // stack while the call runs.
-  private static int enterRecorded(
-      Object fn, RuntimeRealm realm, Activation caller, int pc, int depth) {
+  static int enterRecorded(Object fn, RuntimeRealm realm, Activation caller, int pc, int depth) {
     return realm.enterRecorded(fn, depth);
   }
 
-  private static Object endRecorded(
+  static Object endRecorded(
       Throwable thrown, Object result, int at, Object fn, RuntimeRealm realm) {
     realm.endRecorded(at);
     return result;
   }
 
-  private static double endRecorded(
+  static double endRecorded(
       Throwable thrown, double result, int at, Object fn, RuntimeRealm realm) {
     realm.endRecorded(at);
     return result;
   }
 
-  private static int enterTail(
-      Object fn, RuntimeRealm realm, Activation caller, int pc, int depth) {
+  static int enterTail(Object fn, RuntimeRealm realm, Activation caller, int pc, int depth) {
     return realm.enterTail(fn, caller, pc, depth);
   }
 
-  private static Object endTail(
+  static Object endTail(
       Throwable thrown, Object result, int at, Object fn, RuntimeRealm realm, Activation caller) {
     realm.endTail(at, caller);
     return result;
   }
 
-  private static double endTail(
+  static double endTail(
       Throwable thrown, double result, int at, Object fn, RuntimeRealm realm, Activation caller) {
     realm.endTail(at, caller);
     return result;
@@ -368,13 +72,74 @@ final class FramelessSite extends MutableCallSite {
     return MethodHandles.foldArguments(body, 0, tail ? ENTER_TAIL : ENTER_RECORDED);
   }
 
-  // The code that a site links for a callee: the body of the callee and its entry, which records
-  // the callee in a realm that records stacks. The guard tests the body by identity, so two
-  // bodies with the same content are two callees.
-  private record Linked(Code body, OptimizedCode code, boolean recorded) {
+  // A callee that the site links: the test in front of it and the call behind the test.
+  private sealed interface Callee permits LinkedCallee, ThroughCallee, ShortcutCallee, UnaryCallee {
+    MethodHandle guard(FramelessSite site);
+
+    MethodHandle target(FramelessSite site);
+
+    // The callee in front of next, which runs if the test fails.
+    default MethodHandle link(FramelessSite site, MethodHandle next) {
+      return MethodHandles.guardWithTest(guard(site), target(site), next);
+    }
+  }
+
+  // A function with frameless code: the body of the callee and its entry, which records the
+  // callee in a realm that records stacks. The guard tests the body by identity, so two bodies
+  // with the same content are two callees. A null body stands for all bodies that share the
+  // code, and the guard then tests the code. Compiled is the body as the realm runs it, which
+  // tells if it still runs this code. It is not part of the identity of the callee.
+  private record LinkedCallee(
+      Code body, OptimizedCode code, boolean recorded, CompiledBody compiled) implements Callee {
+    @Override
+    public MethodHandle guard(FramelessSite site) {
+      if (body == null)
+        return recorded
+            ? MethodHandles.insertArguments(RECORDED_SHARED, 0, code, site.construct)
+            : (code.exact
+                    ? site.construct ? CONSTRUCTIBLE_EXACT : FRAMELESS_EXACT
+                    : site.construct ? CONSTRUCTIBLE : FRAMELESS)
+                .bindTo(code);
+      return recorded
+          ? MethodHandles.insertArguments(RECORDED, 0, body, site.construct)
+          : (site.construct ? LEAN_CONSTRUCT : LEAN).bindTo(body);
+    }
+
+    @Override
+    public MethodHandle target(FramelessSite site) {
+      MethodHandle call = site.call(code, recorded);
+      return site.construct ? site.construction(call) : call;
+    }
+
+    // A call site of the body tells if it still runs the linked code. The JIT folds that test.
+    @Override
+    public MethodHandle link(FramelessSite site, MethodHandle next) {
+      if (body == null) return Callee.super.link(site, next);
+      MutableCallSite valid = valid();
+      if (valid == null) return next;
+      MethodHandle linkedOnly =
+          MethodHandles.dropArguments(valid.dynamicInvoker(), 0, site.type().parameterList());
+      return MethodHandles.guardWithTest(linkedOnly, Callee.super.link(site, next), next);
+    }
+
+    private MutableCallSite valid() {
+      return body.methods().level(code.exact).linked(code);
+    }
+
+    // Whether the site tests this callee in its dispatch method (see SiteDispatch): a plain call
+    // of one body in a realm that does not record stacks. Other callees keep their handles.
+    boolean dispatched(FramelessSite site) {
+      return !site.tail && !site.construct && !recorded && body != null;
+    }
+
+    // Code that its body no longer runs only costs a test.
+    boolean stale() {
+      return compiled.frameless() != code;
+    }
+
     @Override
     public boolean equals(Object other) {
-      return other instanceof Linked l
+      return other instanceof LinkedCallee l
           && l.body == body
           && l.code == code
           && l.recorded == recorded;
@@ -399,7 +164,7 @@ final class FramelessSite extends MutableCallSite {
   // True if a miss can possibly link this callee: a function with code that runs without a frame,
   // or a built-in that the site can call itself. The test lets every other call decline at once,
   // so that it does not pay for the miss and the site does not have to give up on it.
-  private static boolean linkable(int accepts, Object fn, RuntimeRealm realm) {
+  static boolean linkable(int accepts, Object fn, RuntimeRealm realm) {
     if (fn instanceof Closure c) {
       CompiledBody body = realm.methods(c.code);
       return (body.frameless() != null || realm.execution() == ExecutionMode.EAGER && body.cold())
@@ -413,24 +178,8 @@ final class FramelessSite extends MutableCallSite {
             || b.shortcut != 0 && (accepts & SHORTCUTS << b.shortcut) != 0);
   }
 
-  private static boolean builtin(Object fn) {
-    return fn instanceof Builtin;
-  }
-
-  // The call of a built-in that the site makes itself, behind a test. Any other callee declines
-  // before the site collects the arguments.
-  private static MethodHandle builtinsOnly(MethodHandle host) {
-    return MethodHandles.guardWithTest(
-        BUILTIN,
-        host,
-        MethodHandles.dropArguments(
-            MethodHandles.constant(Object.class, RuntimeRealm.DECLINED),
-            0,
-            host.type().parameterList()));
-  }
-
   // The shortcut of a built-in that a site with this many arguments can link, or null.
-  private static Shortcut shortcut(byte kind, int passed) {
+  private static ShortcutCallee shortcut(byte kind, int passed) {
     return switch (kind) {
       case Builtin.CHAR_CODE_AT -> passed == 1 ? CHAR_CODE_AT : null;
       case Builtin.PUSH -> passed == 1 ? PUSH_ONE : null;
@@ -457,7 +206,7 @@ final class FramelessSite extends MutableCallSite {
 
   // The entry of the code that a site with too many callees calls, if the callee is one that can
   // run without a frame now, or the site's way to decline.
-  private static MethodHandle select(
+  static MethodHandle select(
       MethodHandle declined,
       int passed,
       boolean spread,
@@ -499,7 +248,7 @@ final class FramelessSite extends MutableCallSite {
 
   // The entry with the arguments that the site passes: missing ones are undefined, and extra ones
   // were evaluated and are not passed. A callee that collects its arguments gets them all.
-  private static MethodHandle fit(
+  static MethodHandle fit(
       MethodHandle target, OptimizedCode code, int passed, boolean spread, List<Class<?>> types) {
     int declared = target.type().parameterCount() - CallProtocol.PREFIX;
     if (code.collects) return spread ? target : target.asCollector(Object[].class, passed);
@@ -521,202 +270,81 @@ final class FramelessSite extends MutableCallSite {
 
   // A callee of the site that is Function.prototype.call or apply: the site calls the function
   // that the built-in would call, through a site of its own.
-  private record Through(byte kind) {}
+  private record ThroughCallee(byte kind) implements Callee {
+    @Override
+    public MethodHandle guard(FramelessSite site) {
+      return MethodHandles.insertArguments(THROUGH, 0, kind);
+    }
 
-  private static final Through CALL_THROUGH = new Through(Builtin.CALL),
-      APPLY = new Through(Builtin.APPLY);
+    @Override
+    public MethodHandle target(FramelessSite site) {
+      return site.through(this);
+    }
+  }
+
+  private static final ThroughCallee CALL_THROUGH = new ThroughCallee(Builtin.CALL),
+      APPLY = new ThroughCallee(Builtin.APPLY);
 
   // A callee of the site that is a built-in with a shortcut: the site runs it itself.
-  private record Shortcut(byte kind) {}
+  private record ShortcutCallee(byte kind) implements Callee {
+    @Override
+    public MethodHandle guard(FramelessSite site) {
+      return MethodHandles.insertArguments(SHORTCUT, 0, kind);
+    }
 
-  private static final Shortcut CHAR_CODE_AT = new Shortcut(Builtin.CHAR_CODE_AT),
-      PUSH_ONE = new Shortcut(Builtin.PUSH),
-      POP_LAST = new Shortcut(Builtin.POP);
-
-  private static double charCodeAt(
-      Object fn,
-      RuntimeRealm realm,
-      Activation caller,
-      int pc,
-      int depth,
-      int nesting,
-      Object receiver,
-      double x) {
-    return realm.charCodeAt(caller, fn, receiver, x, pc);
+    @Override
+    public MethodHandle target(FramelessSite site) {
+      return site.adapt(
+          switch (kind) {
+            case Builtin.CHAR_CODE_AT ->
+                site.type().parameterType(CallProtocol.PREFIX) == double.class
+                    ? CHAR_CODE
+                    : CHAR_CODE_BOXED;
+            case Builtin.PUSH -> PUSH;
+            default -> POP;
+          });
+    }
   }
 
-  private static double charCodeAt(
-      Object fn,
-      RuntimeRealm realm,
-      Activation caller,
-      int pc,
-      int depth,
-      int nesting,
-      Object receiver,
-      Object arg) {
-    return realm.charCodeAt(caller, fn, receiver, arg, pc);
-  }
+  private static final ShortcutCallee CHAR_CODE_AT = new ShortcutCallee(Builtin.CHAR_CODE_AT),
+      PUSH_ONE = new ShortcutCallee(Builtin.PUSH),
+      POP_LAST = new ShortcutCallee(Builtin.POP);
 
-  private static double push(
-      Object fn,
-      RuntimeRealm realm,
-      Activation caller,
-      int pc,
-      int depth,
-      int nesting,
-      Object receiver,
-      Object arg) {
-    return realm.push(caller, fn, receiver, arg, pc);
-  }
+  // A built-in of one number: the site calls its operation with the number unboxed.
+  private record UnaryCallee(DoubleUnaryOperator operation) implements Callee {
+    @Override
+    public MethodHandle guard(FramelessSite site) {
+      return UNARY.bindTo(operation);
+    }
 
-  private static Object pop(
-      Object fn,
-      RuntimeRealm realm,
-      Activation caller,
-      int pc,
-      int depth,
-      int nesting,
-      Object receiver) {
-    return realm.pop(caller, fn, receiver, pc);
-  }
-
-  // f.apply(self, list) as a call of f through a site that takes the arguments in an array. The
-  // steps that apply takes for the list come first, and come back if f declines.
-  private static Object applyThrough(
-      MethodHandle site,
-      Object fn,
-      RuntimeRealm realm,
-      Activation caller,
-      int pc,
-      int depth,
-      int nesting,
-      Object receiver,
-      Object self,
-      Object list)
-      throws Throwable {
-    Object[] args = Steps.appliedQuickly(realm, list);
-    if (args == null) return RuntimeRealm.DECLINED;
-    Object value =
-        (Object) site.invokeExact(receiver, realm, caller, pc, depth, nesting, self, args);
-    if (value == RuntimeRealm.DECLINED) Steps.refund(realm, args.length);
-    return value;
+    @Override
+    public MethodHandle target(FramelessSite site) {
+      return site.adapt(
+          (site.type().parameterType(CallProtocol.PREFIX) == double.class
+                  ? UNARY_CALL
+                  : UNARY_BOXED)
+              .bindTo(operation));
+    }
   }
 
   // The arguments for a callee that declares this many parameters. A missing one is undefined,
   // and the callee cannot see an extra one.
-  private static Object[] fit(Object[] args, int declared) {
+  static Object[] fit(Object[] args, int declared) {
     if (args.length == declared) return args;
     Object[] fitted = Arrays.copyOf(args, declared);
     for (int k = args.length; k < declared; k++) fitted[k] = Engine.UNDEFINED;
     return fitted;
   }
 
-  private static void count(String key, Object fn, RuntimeRealm realm) {
+  static void count(String key, Object fn, RuntimeRealm realm) {
     HandoverStats.count(key + HandoverStats.callee(fn, realm));
   }
 
-  private static int next(int level) {
+  static int next(int level) {
     return level + 1;
   }
 
-  // A built-in taking one argument, called as the caller would call it with a frame.
-  private static Object host(
-      Object fn,
-      RuntimeRealm realm,
-      Activation caller,
-      int pc,
-      int depth,
-      int nesting,
-      Object receiver,
-      Object arg) {
-    return realm.hostCall(caller, fn, receiver, arg, pc);
-  }
-
-  // A built-in of one number, called with one.
-  private static double unary(
-      DoubleUnaryOperator operation,
-      Object fn,
-      RuntimeRealm realm,
-      Activation caller,
-      int pc,
-      int depth,
-      int nesting,
-      Object receiver,
-      double x) {
-    return realm.callUnary(operation, caller, pc, x);
-  }
-
-  // The same with the argument boxed, which is a number unless something else is going on.
-  private static double unary(
-      DoubleUnaryOperator operation,
-      Object fn,
-      RuntimeRealm realm,
-      Activation caller,
-      int pc,
-      int depth,
-      int nesting,
-      Object receiver,
-      Object arg) {
-    return arg instanceof Double x
-        ? realm.callUnary(operation, caller, pc, x)
-        : realm.pass(realm.hostCall(caller, fn, receiver, arg, pc));
-  }
-
-  // The same in tail position. A built-in has no frame to take the caller's place, so the caller
-  // goes on to its return with the value.
-  private static Object tailHost(
-      Object fn,
-      RuntimeRealm realm,
-      Activation caller,
-      int pc,
-      int depth,
-      int nesting,
-      Object receiver,
-      Object arg) {
-    return realm.tailHostCall(caller, fn, receiver, arg, pc);
-  }
-
-  // A built-in with a different number of arguments, which the site collects into an array.
-  private static Object hosts(
-      Object fn,
-      RuntimeRealm realm,
-      Activation caller,
-      int pc,
-      int depth,
-      int nesting,
-      Object receiver,
-      Object[] args) {
-    return realm.hostCall(caller, fn, receiver, args, pc);
-  }
-
-  private static Object hostConstruct(
-      Object fn,
-      RuntimeRealm realm,
-      Activation caller,
-      int pc,
-      int depth,
-      int nesting,
-      Object receiver,
-      Object[] args) {
-    return realm.hostConstruct(caller, fn, args, pc);
-  }
-
-  private static Object tailHosts(
-      Object fn,
-      RuntimeRealm realm,
-      Activation caller,
-      int pc,
-      int depth,
-      int nesting,
-      Object receiver,
-      Object[] args) {
-    return realm.tailHostCall(caller, fn, receiver, args, pc);
-  }
-
-  // OptimizedCode, or the operation of a built-in of one number.
-  private final List<Object> callees = new ArrayList<>();
-  // The body each OptimizedCode came from, or null for a built-in.
-  private final List<CompiledBody> bodies = new ArrayList<>();
+  private final List<Callee> callees = new ArrayList<>();
   private final MethodHandle miss, decline;
   // Whether the site passes all the arguments in one array, as apply does.
   private final boolean tail, construct, spread;
@@ -863,7 +491,7 @@ final class FramelessSite extends MutableCallSite {
 
   // A call of Function.prototype.call or apply, as a call of the function it calls. The function
   // takes the place of the built-in, and the first argument takes the place of the receiver.
-  private MethodHandle through(Through kind) {
+  private MethodHandle through(ThroughCallee kind) {
     int passed = type().parameterCount() - CallProtocol.PREFIX;
     MethodType outer = type().changeReturnType(Object.class);
     var prefix = type().parameterList().subList(1, CallProtocol.PREFIX);
@@ -942,11 +570,11 @@ final class FramelessSite extends MutableCallSite {
   // Generated classes are shared between realms on different threads.
   // Whether the site now has a callee it has not tried for this call. The site's arguments,
   // boxed.
-  private synchronized boolean miss(Object[] site) {
+  synchronized boolean miss(Object[] site) {
     Object fn = site[0];
     var realm = (RuntimeRealm) site[1];
     // A function that new cannot take as a plain function gets the general path.
-    Object code = construct && !realm.constructs(fn) ? null : realm.framelessTarget(fn);
+    OptimizedCode code = construct && !realm.constructs(fn) ? null : realm.framelessTarget(fn);
     boolean records = realm.records();
     // Generated code is shared, so a body compiled just now can already be linked.
     boolean compiled =
@@ -957,16 +585,23 @@ final class FramelessSite extends MutableCallSite {
                         ? realm.eagerTarget(fn, (Object[]) site[CallProtocol.PREFIX], 0)
                         : realm.eagerTarget(fn, site, CallProtocol.PREFIX))
                 != null;
+    Callee callee =
+        code != null && fn instanceof Closure c
+            ? new LinkedCallee(c.code, code, records, realm.methods(c.code))
+            : null;
     // A tail call cannot return a built-in's result for the caller, which still has to return.
-    if (code == null
+    if (callee == null
         && !tail
         && !construct
         && !spread
-        && type().parameterCount() == CallProtocol.PREFIX + 1) code = realm.unaryTarget(fn);
-    if (code == null && fn instanceof Builtin b && (accepts() & SHORTCUTS << b.shortcut) != 0)
-      code = CallGuards.shortcut(b.shortcut, fn, realm) ? shortcut(b.shortcut, passed()) : null;
-    if (code == null && !construct && !spread)
-      code =
+        && type().parameterCount() == CallProtocol.PREFIX + 1) {
+      DoubleUnaryOperator operation = realm.unaryTarget(fn);
+      if (operation != null) callee = new UnaryCallee(operation);
+    }
+    if (callee == null && fn instanceof Builtin b && (accepts() & SHORTCUTS << b.shortcut) != 0)
+      callee = CallGuards.shortcut(b.shortcut, fn, realm) ? shortcut(b.shortcut, passed()) : null;
+    if (callee == null && !construct && !spread)
+      callee =
           switch (realm.callsThrough(fn)) {
             case Builtin.CALL -> CALL_THROUGH;
             case Builtin.APPLY -> tail ? null : APPLY;
@@ -975,14 +610,12 @@ final class FramelessSite extends MutableCallSite {
     if (HandoverStats.ON)
       HandoverStats.count(
           "site miss: "
-              + (code == null
+              + (callee == null
                   ? HandoverStats.callee(fn, realm)
-                  : callees.contains(code) ? "linked callee declined (depth)" : "link"));
-    if (code instanceof OptimizedCode optimized && fn instanceof Closure c)
-      code = new Linked(c.code, optimized, records);
+                  : callees.contains(callee) ? "linked callee declined (depth)" : "link"));
     // A call can get here after another thread closed the site.
     if (closed) return compiled;
-    if (code == null) {
+    if (callee == null) {
       // Only an unusual callee passes the test in front of the miss and still has nothing to
       // link, for example a function of a different realm. Each such call pays for the miss.
       if (++misses > TierPolicy.SITE_MISSES) close(false);
@@ -990,26 +623,21 @@ final class FramelessSite extends MutableCallSite {
     }
     // Two bodies with the same content share their code. One link with the test of the code
     // serves both, so that a site that sees many such bodies does not run out of links.
-    if (code instanceof Linked l && l.body() != null)
+    if (callee instanceof LinkedCallee l && l.body() != null)
       for (int k = 0; k < callees.size(); k++)
-        if (callees.get(k) instanceof Linked o
+        if (callees.get(k) instanceof LinkedCallee o
             && o.code() == l.code()
             && o.recorded() == l.recorded()
             && o.body() != l.body()) {
           callees.remove(k);
-          bodies.remove(k);
-          code = new Linked(null, l.code(), l.recorded());
+          callee = new LinkedCallee(null, l.code(), l.recorded(), l.compiled());
           break;
         }
     // A callee already linked got here because the call is too deep for now.
-    if (callees.contains(code)) return compiled;
+    if (callees.contains(callee)) return compiled;
     misses = 0;
     // Code that its body no longer runs only costs a test, so it goes first.
-    for (int k = callees.size() - 1; k >= 0; k--)
-      if (bodies.get(k) != null && bodies.get(k).frameless() != optimized(callees.get(k))) {
-        callees.remove(k);
-        bodies.remove(k);
-      }
+    callees.removeIf(k -> k instanceof LinkedCallee l && l.stale());
     // Each new target makes the JIT discard the compiled code of each caller that holds the
     // site, and the JIT can need 1 s to compile a large caller again. Thus the site stops
     // linking at the callee after SITE_TARGETS, or after SITE_LINKS links, and keeps its callees.
@@ -1017,39 +645,9 @@ final class FramelessSite extends MutableCallSite {
       close(true);
       return !tail && !construct || compiled;
     }
-    callees.add(code);
-    bodies.add(optimized(code) != null && fn instanceof Closure c ? realm.methods(c.code) : null);
+    callees.add(callee);
     setTarget(chain(miss));
     return true;
-  }
-
-  // A linked callee in front of target. The test is the body of the callee and its owner. A
-  // call site of the body tells if it still runs the linked code. The JIT folds that test.
-  private MethodHandle linkedCall(Linked linked, MethodHandle target) {
-    OptimizedCode code = linked.code();
-    if (linked.body() == null) {
-      MethodHandle test =
-          linked.recorded()
-              ? MethodHandles.insertArguments(RECORDED_SHARED, 0, code, construct)
-              : (code.exact
-                      ? construct ? CONSTRUCTIBLE_EXACT : FRAMELESS_EXACT
-                      : construct ? CONSTRUCTIBLE : FRAMELESS)
-                  .bindTo(code);
-      MethodHandle call = call(code, linked.recorded());
-      return MethodHandles.guardWithTest(test, construct ? construction(call) : call, target);
-    }
-    MutableCallSite valid = linked.body().methods().level(code.exact).linked(code);
-    if (valid == null) return target;
-    MethodHandle test =
-        linked.recorded()
-            ? MethodHandles.insertArguments(RECORDED, 0, linked.body(), construct)
-            : (construct ? LEAN_CONSTRUCT : LEAN).bindTo(linked.body());
-    MethodHandle call = call(code, linked.recorded());
-    if (construct) call = construction(call);
-    MethodHandle linkedOnly =
-        MethodHandles.dropArguments(valid.dynamicInvoker(), 0, type().parameterList());
-    return MethodHandles.guardWithTest(
-        linkedOnly, MethodHandles.guardWithTest(test, call, target), target);
   }
 
   // The callee for the dispatch method, which calls the entry of the code itself when the site
@@ -1061,56 +659,17 @@ final class FramelessSite extends MutableCallSite {
         body, valid, code, direct ? own : entry(code, false), direct, code.exact);
   }
 
-  // Whether the site tests this callee in its dispatch method (see SiteDispatch): a plain call
-  // of one body in a realm that does not record stacks. Other callees keep their handles.
-  private boolean dispatched(Linked linked) {
-    return !tail && !construct && !linked.recorded() && linked.body() != null;
-  }
-
-  private static OptimizedCode optimized(Object callee) {
-    return callee instanceof Linked l ? l.code() : null;
-  }
-
   // The linked callees, each with its test, in front of the given target.
   private MethodHandle chain(MethodHandle target) {
     var dispatched = new ArrayList<SiteDispatch.Callee>();
-    for (var callee : callees) {
-      if (callee instanceof Linked linked && dispatched(linked)) {
-        OptimizedCode code = linked.code();
-        MutableCallSite valid = linked.body().methods().level(code.exact).linked(code);
+    for (Callee callee : callees) {
+      if (callee instanceof LinkedCallee linked && linked.dispatched(this)) {
+        MutableCallSite valid = linked.valid();
         // The last callee goes first, as in the chain of handles.
-        if (valid != null) dispatched.addFirst(dispatched(linked.body(), valid, code));
+        if (valid != null) dispatched.addFirst(dispatched(linked.body(), valid, linked.code()));
         continue;
       }
-      target =
-          switch (callee) {
-            case Linked linked -> linkedCall(linked, target);
-            case Through kind ->
-                MethodHandles.guardWithTest(
-                    MethodHandles.insertArguments(THROUGH, 0, kind.kind()), through(kind), target);
-            case Shortcut shortcut ->
-                MethodHandles.guardWithTest(
-                    MethodHandles.insertArguments(SHORTCUT, 0, shortcut.kind()),
-                    adapt(
-                        switch (shortcut.kind()) {
-                          case Builtin.CHAR_CODE_AT ->
-                              type().parameterType(CallProtocol.PREFIX) == double.class
-                                  ? CHAR_CODE
-                                  : CHAR_CODE_BOXED;
-                          case Builtin.PUSH -> PUSH;
-                          default -> POP;
-                        }),
-                    target);
-            default ->
-                MethodHandles.guardWithTest(
-                    UNARY.bindTo(callee),
-                    adapt(
-                        (type().parameterType(CallProtocol.PREFIX) == double.class
-                                ? UNARY_CALL
-                                : UNARY_BOXED)
-                            .bindTo(callee)),
-                    target);
-          };
+      target = callee.link(this, target);
     }
     return dispatched.isEmpty() ? target : SiteDispatch.of(type(), dispatched, target);
   }
