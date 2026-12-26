@@ -110,8 +110,9 @@ public final class Operators {
   /// @param y the right operand
   /// @return the result
   public static Object remainder(Object x, Object y) {
-    if (x instanceof Double a && y instanceof Double b) return boxedNumber(a % b);
-    return numeric("%", x, y, (a, b) -> a % b);
+    if (x instanceof Double a && y instanceof Double b)
+      return boxedNumber(TierSupport.remainder(a, b));
+    return numeric("%", x, y, TierSupport::remainder);
   }
 
   /// `x ** y`.

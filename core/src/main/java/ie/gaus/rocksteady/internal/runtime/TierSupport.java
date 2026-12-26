@@ -67,6 +67,23 @@ public final class TierSupport {
     return Integer.toUnsignedLong(RuntimeRealm.int32(x) >>> RuntimeRealm.int32(y));
   }
 
+  /// `x % y` for numbers. The JVM remainder is a slow general operation. Most operands in scripts
+  /// are integers that are not negative, so this method tries two fast cases first.
+  ///
+  /// @param x the left operand
+  /// @param y the right operand
+  /// @return the remainder, the same as `x % y` in Java
+  public static double remainder(double x, double y) {
+    // A dividend from 0 up to the divisor is the result. This also keeps a negative zero.
+    if (x >= 0 && x < y) return x;
+    long a = (long) x, b = (long) y;
+    // Both operands are exact integers above zero. The limit of 2^62 rejects a value that the
+    // conversion clamps to the largest long. The exact remainder is then the integer remainder.
+    if (a == x && b == y && a > 0 && b > 0 && ((a | b) >>> 62) == 0)
+      return ((a | b) >>> 31) == 0 ? (int) a % (int) b : a % b;
+    return x % y;
+  }
+
   public static double pow(double x, double y) {
     return Math.pow(x, y);
   }

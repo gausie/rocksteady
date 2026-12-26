@@ -173,6 +173,7 @@ final class BytecodeLinkage {
     static final Target STRICT_EQUALS = support("strictEquals", CD_boolean, CD_Object, CD_Object);
     static final ClassDesc OPERATORS = descriptor(Operators.class);
     static final Target POW = support("pow", CD_double, CD_double, CD_double);
+    static final Target REMAINDER = support("remainder", CD_double, CD_double, CD_double);
     static final Target AND = support("and", CD_double, CD_double, CD_double);
     static final Target OR = support("or", CD_double, CD_double, CD_double);
     static final Target XOR = support("xor", CD_double, CD_double, CD_double);

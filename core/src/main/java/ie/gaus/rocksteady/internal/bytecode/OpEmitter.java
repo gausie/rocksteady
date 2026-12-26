@@ -432,7 +432,7 @@ abstract sealed class OpEmitter permits FramedEmitter, FramelessEmitter {
         case "-" -> out.dsub();
         case "*" -> out.dmul();
         case "/" -> out.ddiv();
-        case "%" -> out.drem();
+        case "%" -> REMAINDER.emit(out);
         default -> {
           Target target =
               switch (op) {

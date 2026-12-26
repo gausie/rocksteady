@@ -5,10 +5,12 @@ import static ie.gaus.rocksteady.Checks.framed;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.math.BigInteger;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.stream.Stream;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
 /** A type annotation or a previous numeric call never changes the next JavaScript operation. */
@@ -235,5 +237,71 @@ final class SpecializationChecks {
     realm.run(Engine.compile("target = original;"));
     assertThat(call.applyAsDouble(4)).isEqualTo(9d);
     assertThat(effects[0]).isEqualTo(2);
+  }
+
+  // The remainder has a faster path for small integers. Each mode gives the result of the JVM
+  // remainder for each pair, also a negative zero, once the code is warm.
+  @ParameterizedTest
+  @EnumSource(ExecutionMode.class)
+  void remainder(ExecutionMode mode) {
+    double[] values = {
+      0,
+      -0.0,
+      1,
+      -1,
+      2,
+      3,
+      -3,
+      7.5,
+      -7.5,
+      0.1,
+      1e-300,
+      1000003,
+      2147483647,
+      2147483648.0,
+      -2147483648.0,
+      4294967296.0,
+      1e12 + 7,
+      0x1p53,
+      0x1p53 + 2,
+      0x1p62,
+      0x1p63,
+      -0x1p63,
+      0x1p64,
+      1e300,
+      -1e300,
+      Double.MIN_VALUE,
+      Double.MAX_VALUE,
+      Double.POSITIVE_INFINITY,
+      Double.NEGATIVE_INFINITY,
+      Double.NaN
+    };
+    double[] divisors = {1000003, 3, -7, 0.5, 2147483648.0, 0};
+    var realm = Realm.builder().execution(mode).build();
+    Object rem = realm.run(Engine.compile("(function (a, b) { return a % b; })"));
+    Object loop =
+        realm.run(
+            Engine.compile(
+                "(function (a, b) { var r; for (var k = 0; k < 3; k++) r = a % b; return r; })"));
+    var constants = new ArrayList<Object>();
+    for (double d : divisors)
+      constants.add(realm.run(Engine.compile("(function (a) { return a % (" + d + "); })")));
+    for (int round = 0; round < 40; round++) {
+      for (double x : values) {
+        for (double y : values) {
+          assertThat(realm.call(rem, x, y)).as("%s %% %s", x, y).isEqualTo(x % y);
+          assertThat(realm.call(loop, x, y)).as("%s %% %s", x, y).isEqualTo(x % y);
+        }
+        for (int k = 0; k < divisors.length; k++)
+          assertThat(realm.call(constants.get(k), x))
+              .as("%s %% %s", x, divisors[k])
+              .isEqualTo(x % divisors[k]);
+      }
+    }
+    // Values that are not numbers convert first.
+    assertThat(realm.call(rem, "17", 5.0)).isEqualTo(2.0);
+    assertThat(realm.call(rem, true, 2.0)).isEqualTo(1.0);
+    assertThat(realm.call(rem, -17.0, "5")).isEqualTo(-2.0);
+    assertThat(realm.call(rem, "x", 5.0)).isEqualTo(Double.NaN);
   }
 }
