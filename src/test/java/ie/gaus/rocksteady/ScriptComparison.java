@@ -2,6 +2,7 @@ package ie.gaus.rocksteady;
 
 import ie.gaus.rocksteady.internal.runtime.HandoverStats;
 import java.io.IOException;
+import java.lang.management.ManagementFactory;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -252,6 +253,26 @@ public final class ScriptComparison {
 
   // ---------------------------------------------------------------- child
 
+  /**
+   * Reports the memory that a loaded, warm program uses: the bytes it allocates in one iteration,
+   * the heap that stays live after a full collection, and the metaspace and code cache, where
+   * engines that compile to classes keep their generated code.
+   */
+  static void memory(long allocatedPerIteration) {
+    System.gc();
+    System.gc();
+    var heap = ManagementFactory.getMemoryMXBean().getHeapMemoryUsage().getUsed();
+    long metaspace = 0, code = 0;
+    for (var pool : ManagementFactory.getMemoryPoolMXBeans()) {
+      if (pool.getName().equals("Metaspace")) metaspace = pool.getUsage().getUsed();
+      if (pool.getName().startsWith("CodeHeap")) code += pool.getUsage().getUsed();
+    }
+    System.out.println("bench: diag mem.allocated " + allocatedPerIteration);
+    System.out.println("bench: diag mem.heap " + heap);
+    System.out.println("bench: diag mem.metaspace " + metaspace);
+    System.out.println("bench: diag mem.code " + code);
+  }
+
   /** Child process: load one program on one engine, then report its times and result. */
   static void child(String engine, Program program) throws Exception {
     var sources = new ArrayList<Map.Entry<String, String>>();
@@ -278,14 +299,18 @@ public final class ScriptComparison {
       var samples = new ArrayList<Double>();
       long sampleUntil = System.nanoTime() + 2_000_000_000L;
       String last = result;
+      var threads = (com.sun.management.ThreadMXBean) ManagementFactory.getThreadMXBean();
+      long allocated = threads.getCurrentThreadAllocatedBytes();
       while (samples.size() < 5 || samples.size() < 30 && System.nanoTime() < sampleUntil) {
         long t = System.nanoTime();
         last = loaded.call("bench_run");
         samples.add((System.nanoTime() - t) / 1e6);
       }
+      allocated = threads.getCurrentThreadAllocatedBytes() - allocated;
       iterations += samples.size();
       if (!last.equals(result))
         throw new IllegalStateException("result changed from " + result + " to " + last);
+      memory(allocated / samples.size());
       loaded.call("bench_teardown");
       Collections.sort(samples);
       System.out.println("bench: load " + loadMs);
@@ -489,6 +514,35 @@ public final class ScriptComparison {
         }
         System.out.println(row);
       }
+    }
+
+    System.out.println(
+        "\nMemory, median over forks: KiB allocated in one warm iteration / MiB of heap that stays"
+            + " live after a full collection / MiB of metaspace / MiB of code cache.\n");
+    System.out.println(
+        "| Program | "
+            + String.join(" | ", engines)
+            + " |\n|---|"
+            + "---:|".repeat(engines.size()));
+    for (var program : programs) {
+      var row = new StringBuilder("| " + program.name() + " |");
+      for (var engine : engines) {
+        var forkRuns = runs.get(program.name() + " " + engine);
+        if (forkRuns.stream().anyMatch(r -> r.unsupported() != null || r.diag().isEmpty())) {
+          row.append(" n/a |");
+          continue;
+        }
+        java.util.function.ToDoubleFunction<String> med =
+            key -> median(forkRuns.stream().map(r -> r.diag().getOrDefault(key, 0.0)).toList());
+        row.append(
+            String.format(
+                " %,.0f / %.0f / %.0f / %.0f |",
+                med.applyAsDouble("mem.allocated") / 1024,
+                med.applyAsDouble("mem.heap") / (1 << 20),
+                med.applyAsDouble("mem.metaspace") / (1 << 20),
+                med.applyAsDouble("mem.code") / (1 << 20)));
+      }
+      System.out.println(row);
     }
 
     if (engines.contains("Rocksteady")) {
