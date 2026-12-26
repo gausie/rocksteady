@@ -1972,7 +1972,8 @@ public final class RuntimeRealm {
     return value == DECLINED || Steps.payAt(this, f, pc) ? value : DECLINED;
   }
 
-  // framelessGet at the coarse level, which takes no step for a name.
+  // framelessGet at the coarse level, which takes no step for a name. Frameless code first does
+  // the test of a hit itself (see FramelessEmitter.emitNameGet) and calls this on a miss.
   public Object framelessGetCoarse(Closure c, int site, int sites, int pc) {
     Object[] cache = c.names;
     NameHit hit =
@@ -2651,13 +2652,11 @@ public final class RuntimeRealm {
     bindingEpoch++;
   }
 
-  private static final class NameHit {
-    Environment env;
-    BindingCell cell;
-    // The environment that holds the cell, as resolve gives it. Only sites without a frame set it.
-    Environment holder;
-    long epoch;
-    int misses;
+  /// The binding epoch, which frameless code compares with a cached [NameHit].
+  ///
+  /// @return the epoch
+  public long bindingEpoch() {
+    return bindingEpoch;
   }
 
   // A name that cachedGet already caches for this scope, as the framed entry reads it first:

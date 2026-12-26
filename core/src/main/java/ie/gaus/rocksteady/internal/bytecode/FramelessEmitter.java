@@ -465,6 +465,49 @@ final class FramelessEmitter extends OpEmitter {
           stub.type(),
           ClassFile.ACC_PRIVATE | ClassFile.ACC_STATIC,
           b -> emitStub(b, stub));
+    if (readsNames)
+      c.withMethodBody(
+          nameGetName(),
+          NAME_GET,
+          ClassFile.ACC_PRIVATE | ClassFile.ACC_STATIC,
+          FramelessEmitter::emitNameGet);
+  }
+
+  // ------------------------------------------------------------ name reads
+
+  // Whether the entry reads a name at the coarse level, and so calls the method of nameGetName.
+  private boolean readsNames;
+
+  private String nameGetName() {
+    return (typed ? CallProtocol.TYPED_STUB : CallProtocol.FRAMELESS_NAME + "$") + "name";
+  }
+
+  // RuntimeRealm.framelessGetCoarse, with the test of a hit in the generated class. A shared
+  // method has one branch profile for all scripts. When a closure of a different script misses
+  // often, the JIT keeps the call of the miss path in each inlined copy, and the register spills
+  // around it. Here only the reads of this body make the profile. The method takes the realm,
+  // the closure, the site, the number of sites and the pc.
+  private static void emitNameGet(CodeBuilder b) {
+    int cache = 5, hit = 6, value = 7;
+    Label miss = b.newLabel();
+    b.aload(1).getfield(CLOSURE, "names", CD_Object.arrayType()).astore(cache);
+    b.aload(cache).ifnull(miss);
+    b.aload(cache).iload(2).aaload().astore(value);
+    b.aload(value).instanceOf(NAME_HIT).ifeq(miss);
+    b.aload(value).checkcast(NAME_HIT).astore(hit);
+    b.aload(hit).getfield(NAME_HIT, "env", ENVIRONMENT_CLASS);
+    b.aload(1).getfield(CLOSURE, "outer", ENVIRONMENT_CLASS).if_acmpne(miss);
+    b.aload(hit).getfield(NAME_HIT, "epoch", CD_long);
+    BINDING_EPOCH.emit(b.aload(0)).lcmp().ifne(miss);
+    b.aload(hit).getfield(NAME_HIT, "cell", BINDING_CELL);
+    b.getfield(BINDING_CELL, "value", CD_Object).astore(value);
+    b.aload(value).getstatic(SUPPORT, "EMPTY", CD_Object).if_acmpeq(miss);
+    b.aload(value).instanceOf(LAZY_BINDING).ifne(miss);
+    b.aload(hit).iconst_0().putfield(NAME_HIT, "misses", CD_int);
+    b.aload(value).areturn();
+    b.labelBinding(miss);
+    b.aload(0).aload(1).iload(2).iload(3).iload(4);
+    FRAMELESS_GET_COARSE.emit(b).areturn();
   }
 
   // Adds one method of the entry: the whole entry for part -1.
@@ -792,7 +835,8 @@ final class FramelessEmitter extends OpEmitter {
           } else {
             out.aload(F_REALM).aload(F_CALLEE);
             out.loadConstant(plan.nameSites[pc]).loadConstant(plan.names).loadConstant(pc);
-            FRAMELESS_GET_COARSE.emit(out);
+            readsNames = true;
+            out.invokestatic(OPTIMIZED, nameGetName(), NAME_GET);
           }
         }
         case UPDATE -> {

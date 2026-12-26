@@ -155,6 +155,61 @@ final class OptimizedChecks {
     }
   }
 
+  // A read of a captured or global variable needs no frame, and the generated class keeps no state
+  // of a realm. A read that the cache cannot answer hands over: the temporal dead zone, a built-in
+  // that fills its binding on the first read, a new closure and a binding that a later script adds.
+  @Test
+  void framelessNameReads() {
+    var script =
+        Engine.compile(
+            """
+            var base = 0;
+            function make(k) { return function (x) { return x + k + base; }; }
+            var inner = make(1);
+            function read(x) { return inner(x) + base; }
+            function run(n) { var t = 0; for (var i = 0; i < n; i++) t += read(i); return t; }
+            function sorted(bias) {
+              return [3, 1, 2].sort(function (x, y) { return x - y + bias * 0; }).join('');
+            }
+            function early() { return later; }
+            function lazy() { return typeof DisposableStack; }
+            function dead() { return tdz; }
+            var out = [];
+            for (var i = 0; i < 200; i++) {
+              try { out.length < 1 && out.push(dead()); } catch (e) { out.push(e.name); }
+              try { early(); } catch (e) { out.length < 2 && out.push(e.name); }
+              out.length < 3 && out.push(sorted(i));
+            }
+            let tdz = 'live';
+            out.push(dead(), lazy());
+            """,
+            "reads.js");
+    each(
+        mode -> {
+          var results = new ArrayList<Object>();
+          // Two realms share the generated classes, but each reads its own bindings.
+          for (int r = 1; r <= 2; r++) {
+            var realm = realm(mode);
+            realm.run(script);
+            realm.run(Engine.compile("base = " + r));
+            Object run = realm.run(Engine.compile("run"));
+            for (int i = 0; i < 100; i++) realm.call(run, 10);
+            long framed = Checks.framed(realm);
+            results.add(realm.call(run, 50));
+            if (mode != ExecutionMode.BASELINE) assertThat(Checks.framed(realm)).isEqualTo(framed);
+            realm.run(Engine.compile("let later = 'added'; inner = make(10);"));
+            results.add(realm.run(Engine.compile("out.join() + ',' + early() + ',' + run(3)")));
+          }
+          assertThat(results)
+              .containsExactly(
+                  1375.0,
+                  "ReferenceError,ReferenceError,123,live,function,added,39",
+                  1475.0,
+                  "ReferenceError,ReferenceError,123,live,function,added,45");
+          return results;
+        });
+  }
+
   // An assignment to a captured or global variable needs no frame. A write that a cached cell
   // cannot do the same way hands over before any effect: the temporal dead zone, a constant, a
   // name that resolves to nothing, a with object and a binding that eval adds. Values, errors,

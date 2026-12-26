@@ -115,9 +115,9 @@ public final class Functions {
 
   public static final class Closure extends JsObject {
     public final Code code;
-    final Environment outer;
+    public final Environment outer;
     // Name lookups from optimized code, by site. See RuntimeRealm.cachedGet.
-    Object[] names;
+    public Object[] names;
 
     Object lexicalThis;
     Object lexicalTarget;

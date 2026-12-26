@@ -5,8 +5,12 @@ import static java.lang.constant.ConstantDescs.*;
 import ie.gaus.rocksteady.internal.compiler.Instructions.Op;
 import ie.gaus.rocksteady.internal.objects.PropertyCache;
 import ie.gaus.rocksteady.internal.runtime.Activation;
+import ie.gaus.rocksteady.internal.runtime.BindingCell;
+import ie.gaus.rocksteady.internal.runtime.Environment;
 import ie.gaus.rocksteady.internal.runtime.Frame;
 import ie.gaus.rocksteady.internal.runtime.Functions;
+import ie.gaus.rocksteady.internal.runtime.LazyBinding;
+import ie.gaus.rocksteady.internal.runtime.NameHit;
 import ie.gaus.rocksteady.internal.runtime.Operators;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
 import ie.gaus.rocksteady.internal.runtime.Steps;
@@ -127,6 +131,14 @@ final class BytecodeLinkage {
             CD_int);
     static final Target FRAMELESS_GET_COARSE =
         realm("framelessGetCoarse", CD_Object, CLOSURE, CD_int, CD_int, CD_int);
+    // The name read of a frameless entry at the coarse level. Each class has its own copy.
+    static final MethodTypeDesc NAME_GET =
+        MethodTypeDesc.of(CD_Object, REALM, CLOSURE, CD_int, CD_int, CD_int);
+    static final ClassDesc NAME_HIT = descriptor(NameHit.class);
+    static final ClassDesc ENVIRONMENT_CLASS = descriptor(Environment.class);
+    static final ClassDesc BINDING_CELL = descriptor(BindingCell.class);
+    static final ClassDesc LAZY_BINDING = descriptor(LazyBinding.class);
+    static final Target BINDING_EPOCH = realm("bindingEpoch", CD_long);
     static final Target FRAMELESS_THIS =
         realm("framelessThis", CD_Object, ACTIVATION, CD_Object, CD_boolean, CD_int);
     static final Target FRAMELESS_THIS_COARSE =
