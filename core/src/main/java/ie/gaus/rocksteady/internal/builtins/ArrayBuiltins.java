@@ -22,13 +22,13 @@ import ie.gaus.rocksteady.internal.objects.PropertyAccessor;
 import ie.gaus.rocksteady.internal.objects.PropertyAttributes;
 import ie.gaus.rocksteady.internal.objects.Symbol;
 import ie.gaus.rocksteady.internal.runtime.BindingCell;
+import ie.gaus.rocksteady.internal.runtime.Cursor;
 import ie.gaus.rocksteady.internal.runtime.Functions.Builtin;
 import ie.gaus.rocksteady.internal.runtime.GuestException;
 import ie.gaus.rocksteady.internal.runtime.HostFunction;
 import ie.gaus.rocksteady.internal.runtime.Limits;
 import ie.gaus.rocksteady.internal.runtime.OptionalLibraries;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
-import ie.gaus.rocksteady.internal.runtime.RuntimeRealm.Cursor;
 import ie.gaus.rocksteady.internal.runtime.Values;
 import java.math.BigInteger;
 import java.util.*;
@@ -58,7 +58,7 @@ public final class ArrayBuiltins {
                     ctor, iterable ? new Object[0] : new Object[] {(double) length}, ctor));
     Cursor cursor =
         iterable
-            ? realm.new Cursor(realm.requireObject(realm.invokeCallback(method, input)))
+            ? new Cursor(realm, realm.requireObject(realm.invokeCallback(method, input)))
             : null;
     long i = 0;
     try {

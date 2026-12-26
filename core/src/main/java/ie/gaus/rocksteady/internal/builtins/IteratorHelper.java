@@ -6,27 +6,21 @@ import static ie.gaus.rocksteady.internal.runtime.Values.truth;
 
 import ie.gaus.rocksteady.JsException;
 import ie.gaus.rocksteady.internal.objects.JsObject;
+import ie.gaus.rocksteady.internal.runtime.Cursor;
 import ie.gaus.rocksteady.internal.runtime.GuestException;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
-import ie.gaus.rocksteady.internal.runtime.RuntimeRealm.Cursor;
 import java.util.*;
 
 final class IteratorHelper extends JsObject {
-  final RuntimeRealm.Cursor outer;
-  private RuntimeRealm.Cursor inner;
+  final Cursor outer;
+  private Cursor inner;
   final String op;
   private final Object arg;
   private long left, index;
   private boolean closed, busy, started;
   private final List<Object> window = new ArrayList<>();
 
-  IteratorHelper(
-      RuntimeRealm r,
-      JsObject proto,
-      RuntimeRealm.Cursor source,
-      String op,
-      Object arg,
-      long count) {
+  IteratorHelper(RuntimeRealm r, JsObject proto, Cursor source, String op, Object arg, long count) {
     super(r, proto);
     outer = source;
     this.op = op;
@@ -43,7 +37,7 @@ final class IteratorHelper extends JsObject {
     throw invalid();
   }
 
-  static void closeAfter(RuntimeRealm.Cursor it, GuestException e) {
+  static void closeAfter(Cursor it, GuestException e) {
     if (e.kind() != JsException.Kind.CANCELLED)
       try {
         it.close();
@@ -54,7 +48,7 @@ final class IteratorHelper extends JsObject {
   }
 
   static final class Zip {
-    final List<RuntimeRealm.Cursor> inputs = new ArrayList<>();
+    final List<Cursor> inputs = new ArrayList<>();
     final List<Object> keys;
     final String mode;
     final Object[] padding;
@@ -72,7 +66,7 @@ final class IteratorHelper extends JsObject {
           mode.equals("longest") && options != null ? r.read(options, "padding") : UNDEFINED;
       if (pad != UNDEFINED) r.requireObject(pad);
       keys = keyed ? new ArrayList<>() : null;
-      RuntimeRealm.Cursor source = keyed ? null : r.new Cursor(collection, false);
+      Cursor source = keyed ? null : new Cursor(r, collection, false);
       try {
         if (keyed) {
           for (Object key : JsProxy.keys(collection)) {
@@ -95,7 +89,7 @@ final class IteratorHelper extends JsObject {
           if (keyed) {
             for (int i = 0; i < keys.size(); i++) padding[i] = r.read((JsObject) pad, keys.get(i));
           } else {
-            RuntimeRealm.Cursor it = r.new Cursor(pad, false);
+            Cursor it = new Cursor(r, pad, false);
             for (int i = 0; i < padding.length && !it.done; i++) padding[i] = it.step(false);
             it.close();
           }
@@ -110,7 +104,7 @@ final class IteratorHelper extends JsObject {
     void close(GuestException failure) {
       if (failure != null && failure.kind() == JsException.Kind.CANCELLED) throw failure;
       GuestException pending = failure;
-      for (RuntimeRealm.Cursor it : inputs.reversed()) {
+      for (Cursor it : inputs.reversed()) {
         if (it.stepping) continue;
         try {
           it.close();
@@ -126,7 +120,7 @@ final class IteratorHelper extends JsObject {
       boolean any = false;
       JsObject row = keys == null ? r.array(inputs.size()) : new JsObject(r, null);
       for (int i = 0; i < inputs.size(); i++) {
-        RuntimeRealm.Cursor it = inputs.get(i);
+        Cursor it = inputs.get(i);
         Object value = it.step(false);
         if (it.done) {
           if (mode.equals("shortest")) {
@@ -136,7 +130,7 @@ final class IteratorHelper extends JsObject {
           if (mode.equals("strict")) {
             if (i != 0) throw invalid();
             for (int j = 1; j < inputs.size(); j++) {
-              RuntimeRealm.Cursor remaining = inputs.get(j);
+              Cursor remaining = inputs.get(j);
               remaining.step(true);
               if (!remaining.done) throw invalid();
             }
@@ -199,7 +193,7 @@ final class IteratorHelper extends JsObject {
         switch (op) {
           case "concat" -> {
             Object[] pair = (Object[]) v;
-            inner = owner.new Cursor(owner.requireObject(owner.invokeCallback(pair[1], pair[0])));
+            inner = new Cursor(owner, owner.requireObject(owner.invokeCallback(pair[1], pair[0])));
             continue;
           }
           case "take" -> left--;

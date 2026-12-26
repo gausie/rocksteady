@@ -19,6 +19,7 @@ import ie.gaus.rocksteady.internal.objects.PropertyDescriptors.Description;
 import ie.gaus.rocksteady.internal.objects.ShapedMap;
 import ie.gaus.rocksteady.internal.objects.Symbol;
 import ie.gaus.rocksteady.internal.regexp.RegExp;
+import ie.gaus.rocksteady.internal.runtime.Cursor;
 import ie.gaus.rocksteady.internal.runtime.Errors.ErrorConstructor;
 import ie.gaus.rocksteady.internal.runtime.Errors.ErrorValue;
 import ie.gaus.rocksteady.internal.runtime.Functions.Bound;
@@ -26,7 +27,6 @@ import ie.gaus.rocksteady.internal.runtime.Functions.Builtin;
 import ie.gaus.rocksteady.internal.runtime.Functions.Closure;
 import ie.gaus.rocksteady.internal.runtime.GuestException;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
-import ie.gaus.rocksteady.internal.runtime.RuntimeRealm.Cursor;
 import ie.gaus.rocksteady.internal.runtime.Values;
 import java.util.*;
 
@@ -213,7 +213,7 @@ public final class ObjectBuiltins {
         1,
         (self, a) -> {
           JsObject target = new JsObject(realm, realm.objectPrototype);
-          Cursor iter = realm.new Cursor(arg(a, 0), false);
+          Cursor iter = new Cursor(realm, arg(a, 0), false);
           try {
             while (!iter.done) {
               Object item = iter.step(false);

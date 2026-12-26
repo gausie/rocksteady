@@ -11,12 +11,12 @@ import static ie.gaus.rocksteady.internal.runtime.Values.typeOf;
 import ie.gaus.rocksteady.internal.objects.JsObject;
 import ie.gaus.rocksteady.internal.objects.PropertyAttributes;
 import ie.gaus.rocksteady.internal.regexp.RegExp;
+import ie.gaus.rocksteady.internal.runtime.Cursor;
 import ie.gaus.rocksteady.internal.runtime.Functions.Builtin;
 import ie.gaus.rocksteady.internal.runtime.GuestException;
 import ie.gaus.rocksteady.internal.runtime.Limits;
 import ie.gaus.rocksteady.internal.runtime.OptionalLibraries;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
-import ie.gaus.rocksteady.internal.runtime.RuntimeRealm.Cursor;
 import ie.gaus.rocksteady.internal.unicode.UnicodeProperties;
 import java.text.Normalizer;
 import java.util.*;
@@ -336,7 +336,7 @@ public final class JsString {
             (s, a) -> {
               if (s == null || s == UNDEFINED)
                 throw new GuestException("TypeError", "Missing string receiver");
-              var cursor = r.new Cursor(string(s), false);
+              var cursor = new Cursor(r, string(s), false);
               return IntrinsicIterators.textIterator(
                   r, false, () -> r.iteration(cursor.step(false), cursor.done));
             }));

@@ -13,13 +13,13 @@ import ie.gaus.rocksteady.internal.objects.JsObject;
 import ie.gaus.rocksteady.internal.objects.PropertyAccessor;
 import ie.gaus.rocksteady.internal.objects.PropertyAttributes;
 import ie.gaus.rocksteady.internal.objects.Symbol;
+import ie.gaus.rocksteady.internal.runtime.Cursor;
 import ie.gaus.rocksteady.internal.runtime.Functions.Builtin;
 import ie.gaus.rocksteady.internal.runtime.Functions.TargetConstructor;
 import ie.gaus.rocksteady.internal.runtime.GuestException;
 import ie.gaus.rocksteady.internal.runtime.HostFunction;
 import ie.gaus.rocksteady.internal.runtime.Rope;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
-import ie.gaus.rocksteady.internal.runtime.RuntimeRealm.Cursor;
 import java.util.*;
 
 /** Hash lookup and an insertion-order chain. Cursors survive deletion and reinsertion. */
@@ -142,7 +142,7 @@ public final class KeyedCollection extends JsObject {
     Object items = arg(args, 0), fn = arg(args, 1);
     if (items == UNDEFINED || items == null || !typeOf(fn).equals("function")) throw invalid();
     var groups = new LinkedHashMap<Object, List<Object>>();
-    var it = r.new Cursor(items, false);
+    var it = new Cursor(r, items, false);
     try {
       for (long i = 0; ; i++) {
         Object value = it.step(false);
@@ -206,7 +206,7 @@ public final class KeyedCollection extends JsObject {
               if (source == UNDEFINED || source == null) return out;
               Object adder = r.read(out, add);
               if (!typeOf(adder).equals("function")) throw invalid();
-              var cursor = r.new Cursor(source, false);
+              var cursor = new Cursor(r, source, false);
               while (true) {
                 Object v = cursor.step(false);
                 if (cursor.done) return out;

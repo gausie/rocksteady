@@ -15,23 +15,23 @@ import ie.gaus.rocksteady.internal.builtins.IteratorHelper.Zip;
 import ie.gaus.rocksteady.internal.objects.JsObject;
 import ie.gaus.rocksteady.internal.objects.PropertyAccessor;
 import ie.gaus.rocksteady.internal.objects.PropertyAttributes;
+import ie.gaus.rocksteady.internal.runtime.Cursor;
 import ie.gaus.rocksteady.internal.runtime.Functions.Builtin;
 import ie.gaus.rocksteady.internal.runtime.GuestException;
 import ie.gaus.rocksteady.internal.runtime.Limits;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
-import ie.gaus.rocksteady.internal.runtime.RuntimeRealm.Cursor;
 import java.util.*;
 
 public final class IteratorBuiltins {
-  static RuntimeRealm.Cursor cursor(RuntimeRealm r, Object input) {
+  static Cursor cursor(RuntimeRealm r, Object input) {
     if (input instanceof String) {
       Object method = r.primitiveRead(r.box(input).get(r.iteratorKey), input);
-      return r.new Cursor(r.requireObject(r.invokeCallback(method, input)));
+      return new Cursor(r, r.requireObject(r.invokeCallback(method, input)));
     }
     JsObject o = r.requireObject(input);
     Object fn = r.read(o, r.iteratorKey);
-    return r
-    .new Cursor(fn == null || fn == UNDEFINED ? o : r.requireObject(r.invokeCallback(fn, o)));
+    return new Cursor(
+        r, fn == null || fn == UNDEFINED ? o : r.requireObject(r.invokeCallback(fn, o)));
   }
 
   private static void inherited(
@@ -111,7 +111,7 @@ public final class IteratorBuiltins {
             pairs[i] = new Object[] {o, method};
           }
           return new IteratorHelper(
-              r, proto, r.new Cursor(r.elements(pairs), false), "concat", null, 0);
+              r, proto, new Cursor(r, r.elements(pairs), false), "concat", null, 0);
         });
     JsObject wrapper = new JsObject(r, p);
     for (String name : List.of("next", "return"))
@@ -122,7 +122,7 @@ public final class IteratorBuiltins {
           (s, a) -> {
             IteratorHelper h = helper(s);
             if (!h.op.equals("from")) throw invalid();
-            RuntimeRealm.Cursor it = h.outer;
+            Cursor it = h.outer;
             if (it.iterator == null) return h.next(name.equals("return"));
             Object fn = name.equals("next") ? it.advance : r.read(it.iterator, "return");
             if (name.equals("return") && (fn == null || fn == UNDEFINED))
@@ -212,7 +212,7 @@ public final class IteratorBuiltins {
               }
               throw e;
             }
-            var it = r.new Cursor(obj);
+            var it = new Cursor(r, obj);
             if (switch (name) {
               case "map", "filter", "take", "drop", "flatMap", "chunks", "windows" -> true;
               default -> false;

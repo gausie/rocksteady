@@ -7,11 +7,11 @@ import static ie.gaus.rocksteady.internal.runtime.Values.number;
 
 import ie.gaus.rocksteady.internal.objects.JsObject;
 import ie.gaus.rocksteady.internal.objects.PropertyAttributes;
+import ie.gaus.rocksteady.internal.runtime.Cursor;
 import ie.gaus.rocksteady.internal.runtime.Functions.NativeBody;
 import ie.gaus.rocksteady.internal.runtime.Functions.NumericUnary;
 import ie.gaus.rocksteady.internal.runtime.GuestException;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
-import ie.gaus.rocksteady.internal.runtime.RuntimeRealm.Cursor;
 import java.util.function.DoubleUnaryOperator;
 
 /** Immutable registration, fresh namespace and function objects per realm. */
@@ -114,7 +114,7 @@ public final class JsMath {
   }
 
   private static double sumPrecise(RuntimeRealm r, Object[] args) {
-    RuntimeRealm.Cursor it = r.new Cursor(arg(args, 0), false);
+    Cursor it = new Cursor(r, arg(args, 0), false);
     // Exact binary64 values accumulated without intermediate rounding or overflow.
     java.math.BigDecimal total = null;
     double partial = 0;

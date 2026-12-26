@@ -11,11 +11,11 @@ import ie.gaus.rocksteady.JsException;
 import ie.gaus.rocksteady.internal.objects.JsObject;
 import ie.gaus.rocksteady.internal.objects.PropertyAccessor;
 import ie.gaus.rocksteady.internal.objects.PropertyAttributes;
+import ie.gaus.rocksteady.internal.runtime.Cursor;
 import ie.gaus.rocksteady.internal.runtime.Errors.ErrorValue;
 import ie.gaus.rocksteady.internal.runtime.Functions.Builtin;
 import ie.gaus.rocksteady.internal.runtime.GuestException;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
-import ie.gaus.rocksteady.internal.runtime.RuntimeRealm.Cursor;
 import java.util.*;
 
 public final class PromiseBuiltins {
@@ -94,7 +94,7 @@ public final class PromiseBuiltins {
           };
       JsObject bag = keyed ? realm.requireObject(input) : null;
       Iterator<Object> names = keyed ? JsProxy.keys(bag).iterator() : null;
-      if (!keyed) it = realm.new Cursor(input, false);
+      if (!keyed) it = new Cursor(realm, input, false);
       for (int i = 0; ; i++) {
         realm.tick();
         Object value, key;

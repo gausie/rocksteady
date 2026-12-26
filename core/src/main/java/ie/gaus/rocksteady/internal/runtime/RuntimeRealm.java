@@ -2278,102 +2278,9 @@ public final class RuntimeRealm {
     return flat(value);
   }
 
-  public final class Cursor {
-    final Object source;
-    public JsObject iterator;
-    public Object advance;
-    int index;
-    public boolean done;
-
-    boolean async, asyncFromSync;
-    public boolean stepping;
-    public String operation;
-    public Object input;
-
-    public Cursor(JsObject direct) {
-      source = iterator = direct;
-      advance = read(direct, "next");
-    }
-
-    public Cursor(Object source, boolean async) {
-      this.async = asyncFromSync = async;
-      source = flat(source);
-      this.source = source;
-      if (source instanceof String) return;
-      JsObject obj = box(source);
-      Object method = async ? read(obj, asyncIteratorKey) : UNDEFINED;
-      if (method == UNDEFINED || method == null) method = read(obj, iteratorKey);
-      else asyncFromSync = false;
-      if (intrinsicArrayIteration(obj, method)) return;
-      if (method != UNDEFINED) iterator = requireObject(invokeCallback(method, source));
-      else if (obj instanceof Generator g && (async || !g.async)) {
-        iterator = obj;
-        asyncFromSync = async && !g.async;
-      } else throw new GuestException("TypeError", "Not iterable");
-      if (iterator != null) advance = read(iterator, "next");
-    }
-
-    public Object step(boolean skip) {
-      if (done) return UNDEFINED;
-      tick();
-      if (iterator != null) {
-        stepping = true;
-        // With the intrinsic next captured at iterator acquisition only the cursor sees
-        // the result. Keep the actual iterator for mutation, manual next() and closing.
-        if (iterator instanceof KeyedCollection.KeyIterator it
-            && it.usesIntrinsicNext(RuntimeRealm.this, advance)) {
-          Object value = callbackBoundary(it::nextValue);
-          done = it.exhausted();
-          stepping = false;
-          return skip ? UNDEFINED : value;
-        }
-        JsObject item = requireObject(invokeCallback(advance, iterator));
-        done = truth(read(item, "done"));
-        Object value = done || skip ? UNDEFINED : read(item, "value");
-        stepping = false;
-        return value;
-      }
-      if (source instanceof String text) {
-        if (index < text.length()) {
-          int start = index;
-          index += Character.charCount(text.codePointAt(index));
-          return text.substring(start, index);
-        }
-      } else {
-        JsObject array = (JsObject) source;
-        if (index < number(array.get("length"))) {
-          String key = Values.integerString(index++);
-          return skip ? UNDEFINED : read(array, key);
-        }
-      }
-      done = true;
-      return UNDEFINED;
-    }
-
-    public void closeAbrupt(GuestException cause) {
-      if (stepping || cause.kind() == JsException.Kind.CANCELLED) return;
-      closeAfterFailure();
-    }
-
-    void closeAfterFailure() {
-      try {
-        close();
-      } catch (GuestException e) {
-        if (e.kind() == JsException.Kind.CANCELLED) throw e;
-      }
-    }
-
-    public void close() {
-      if (done || iterator == null) return;
-      done = true;
-      Object method = read(iterator, "return");
-      if (method != null && method != UNDEFINED) requireObject(invokeCallback(method, iterator));
-    }
-  }
-
   public void opITER(Frame f) {
     var i = next(f);
-    f.regs[i.dest()] = new Cursor(f.regs[i.left()], i.right() != 0);
+    f.regs[i.dest()] = new Cursor(this, f.regs[i.left()], i.right() != 0);
   }
 
   public void opPULL(Frame f) {
@@ -2448,7 +2355,7 @@ public final class RuntimeRealm {
 
   public void opSPREAD(Frame f) {
     var i = next(f);
-    var it = new Cursor(f.regs[i.left()], false);
+    var it = new Cursor(this, f.regs[i.left()], false);
     var args = new ArrayList<Object>();
     while (!it.done) {
       var v = it.step(false);
@@ -2467,7 +2374,7 @@ public final class RuntimeRealm {
     switch ((int) i.data()) {
       case 0 -> array.write(Values.integerString(index), value);
       case 1 -> {
-        Cursor it = new Cursor(value, false);
+        Cursor it = new Cursor(this, value, false);
         while (!it.done) {
           Object item = it.step(false);
           if (!it.done) array.write(Values.integerString(index++), item);

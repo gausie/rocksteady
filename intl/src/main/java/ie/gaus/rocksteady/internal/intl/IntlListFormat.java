@@ -5,8 +5,8 @@ import static ie.gaus.rocksteady.internal.intl.Intl.type;
 
 import ie.gaus.rocksteady.JsException;
 import ie.gaus.rocksteady.internal.objects.JsObject;
+import ie.gaus.rocksteady.internal.runtime.Cursor;
 import ie.gaus.rocksteady.internal.runtime.GuestException;
-import ie.gaus.rocksteady.internal.runtime.RuntimeRealm.Cursor;
 import java.util.*;
 
 final class IntlListFormat {
@@ -24,7 +24,7 @@ final class IntlListFormat {
 
   static String list(IntlValue formatter, Object input, List<JsObject> parts) {
     if (input == UNDEFINED) return "";
-    var it = formatter.intl.r.new Cursor(input, false);
+    var it = new Cursor(formatter.intl.r, input, false);
     List<String> values = new ArrayList<>();
     for (; ; ) {
       formatter.intl.r.tick();
