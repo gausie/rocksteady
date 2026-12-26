@@ -31,6 +31,14 @@ allprojects {
     group = 'ie.gaus'
     version = '0.1.0-preview'
     java { toolchain { languageVersion = JavaLanguageVersion.of(25) } }
+    // Checks that run script files fill the disk code cache. Keep that cache in the build folder,
+    // so that a check run does not write to the home folder of the user, and two worktrees with
+    // the same cache key but different generated code do not read the classes of each other.
+    def codeCache = rootProject.layout.buildDirectory.dir('code-cache').get().asFile.absolutePath
+    tasks.withType(Test).configureEach { systemProperty 'rocksteady.cacheDir', codeCache }
+    tasks.withType(JavaExec).configureEach {
+        if (name != 'run') systemProperty 'rocksteady.cacheDir', codeCache
+    }
 
     def part = project == rootProject ? 'standalone' : project.name.substring('rocksteady-'.length())
     def release = project.version
