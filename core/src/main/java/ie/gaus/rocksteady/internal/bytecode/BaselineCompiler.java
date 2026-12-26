@@ -3,9 +3,9 @@ package ie.gaus.rocksteady.internal.bytecode;
 import static ie.gaus.rocksteady.internal.bytecode.BytecodeLinkage.*;
 import static java.lang.constant.ConstantDescs.*;
 
-import ie.gaus.rocksteady.internal.compiler.Instructions;
-import ie.gaus.rocksteady.internal.compiler.Instructions.Code;
-import ie.gaus.rocksteady.internal.compiler.Instructions.Op;
+import ie.gaus.rocksteady.internal.ir.Instructions;
+import ie.gaus.rocksteady.internal.ir.Instructions.Code;
+import ie.gaus.rocksteady.internal.ir.Instructions.Op;
 import ie.gaus.rocksteady.internal.objects.SiteKind;
 import ie.gaus.rocksteady.internal.runtime.Frame;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;

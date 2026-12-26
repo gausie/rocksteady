@@ -1,6 +1,5 @@
-package ie.gaus.rocksteady.internal.compiler;
+package ie.gaus.rocksteady.internal.ir;
 
-import ie.gaus.rocksteady.internal.bytecode.CompiledBody;
 import java.util.*;
 
 /** Register instructions and immutable code metadata shared by both bytecode compilers. */
@@ -117,19 +116,19 @@ public final class Instructions {
   /// sloppy script or eval code that may also get a var binding when the code starts. Function code
   /// has them in vars.
   ///
-  /// A function body can wait for its register lowering until it is first read (see
-  /// [LocalLowering.Pending]). Thus this is a class and not a record: the lowered instructions
-  /// replace the pending body in the field, so that each later read costs no more than before. The
-  /// accessors, equals, hashCode and toString are those of a record with these components.
+  /// A function body can wait for its register lowering until it is first read (see [PendingBody]).
+  /// Thus this is a class and not a record: the lowered instructions replace the pending body in
+  /// the field, so that each later read costs no more than before. The accessors, equals, hashCode
+  /// and toString are those of a record with these components.
   public static final class Code {
     private final List<String> params;
     private final ParameterShape shape;
     private final boolean generator, async, usesArguments, arrow, classInitializer, strict;
     private final Set<String> vars, blockFunctions;
     private final SourceSpan span;
-    private final CompiledBody methods;
+    private final BodyMethods methods;
     // The body that waits for its lowering, or null if the instructions were final at once.
-    private final LocalLowering.Pending pending;
+    private final PendingBody pending;
     // The pending body, or the instructions after the lowering. The field is not volatile, because
     // baseline code reads it often. A race is safe: the lowering runs once under the lock of the
     // pending body, and both values are immutable lists with final fields. A thread that still
@@ -153,7 +152,7 @@ public final class Instructions {
         int registers,
         List<Instruction> instructions,
         SourceSpan span,
-        CompiledBody methods) {
+        BodyMethods methods) {
       this.params = params;
       this.shape = shape;
       this.generator = generator;
@@ -165,41 +164,10 @@ public final class Instructions {
       this.vars = vars;
       this.blockFunctions = blockFunctions;
       this.instructions = instructions;
-      pending = instructions instanceof LocalLowering.Pending body ? body : null;
+      pending = instructions instanceof PendingBody body ? body : null;
       this.registers = pending != null ? -1 : registers;
       this.span = span;
       this.methods = methods;
-    }
-
-    public Code(
-        List<String> params,
-        ParameterShape shape,
-        boolean generator,
-        boolean async,
-        boolean usesArguments,
-        boolean arrow,
-        boolean classInitializer,
-        boolean strict,
-        Set<String> vars,
-        Set<String> blockFunctions,
-        int registers,
-        List<Instruction> instructions,
-        SourceSpan span) {
-      this(
-          params,
-          shape,
-          generator,
-          async,
-          usesArguments,
-          arrow,
-          classInitializer,
-          strict,
-          vars,
-          blockFunctions,
-          registers,
-          instructions,
-          span,
-          new CompiledBody());
     }
 
     public List<String> params() {
@@ -246,7 +214,7 @@ public final class Instructions {
       return span;
     }
 
-    public CompiledBody methods() {
+    public BodyMethods methods() {
       return methods;
     }
 
@@ -255,7 +223,7 @@ public final class Instructions {
     /// @return the instructions
     public List<Instruction> instructions() {
       var body = instructions;
-      return body instanceof LocalLowering.Pending ? lowered().body() : body;
+      return body instanceof PendingBody ? lowered().body() : body;
     }
 
     /// The registers that a frame of the body has, after the register lowering.
@@ -266,15 +234,17 @@ public final class Instructions {
       return count >= 0 ? count : lowered().registers();
     }
 
-    private LocalLowering.Pending.Lowered lowered() {
+    private PendingBody.Lowered lowered() {
       var lowered = pending.lowered();
       instructions = lowered.body();
       registers = lowered.registers();
       return lowered;
     }
 
-    // The body if its lowering waited for its first use, or null.
-    LocalLowering.Pending pending() {
+    /// The body if its lowering waited for its first use.
+    ///
+    /// @return the pending body, or null
+    public PendingBody pending() {
       return pending;
     }
 
@@ -310,7 +280,11 @@ public final class Instructions {
       return first.op() == Op.LOCALS ? first.left() : -1;
     }
 
-    Code withSpan(SourceSpan span) {
+    /// The same code with a different source span.
+    ///
+    /// @param span the source span
+    /// @return the new code
+    public Code withSpan(SourceSpan span) {
       return new Code(
           params,
           shape,

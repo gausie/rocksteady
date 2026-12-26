@@ -1,6 +1,7 @@
 package ie.gaus.rocksteady.internal.bytecode;
 
-import ie.gaus.rocksteady.internal.compiler.Instructions.Code;
+import ie.gaus.rocksteady.internal.ir.BodyMethods;
+import ie.gaus.rocksteady.internal.ir.Instructions.Code;
 import ie.gaus.rocksteady.internal.runtime.HandoverStats;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
@@ -14,7 +15,15 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Function;
 
 /** JVM methods shared by all activations of one code body, including runs in other realms. */
-public final class CompiledBody {
+public final class CompiledBody extends BodyMethods {
+  /// The methods of a body. The compiler gives each body a CompiledBody, so the cast cannot fail.
+  ///
+  /// @param code the body
+  /// @return its methods
+  public static CompiledBody of(Code code) {
+    return (CompiledBody) code.methods();
+  }
+
   private volatile BaselineCompiler baseline;
 
   // Optimized code charges steps for one step counting level, so each level has its own body.
@@ -388,7 +397,7 @@ public final class CompiledBody {
   }
 
   public static BaselineCompiler baseline(Code code) {
-    var methods = code.methods();
+    var methods = of(code);
     var ready = methods.baseline;
     if (ready != null) return ready;
     synchronized (methods) {

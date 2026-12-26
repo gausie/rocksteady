@@ -1,7 +1,7 @@
 package ie.gaus.rocksteady;
 
 import ie.gaus.rocksteady.internal.compiler.ScriptCompiler;
-import ie.gaus.rocksteady.internal.compiler.ScriptCompiler.ModuleCode;
+import ie.gaus.rocksteady.internal.ir.ModuleCode;
 
 /// A compiled ES module. [Engine#compileModule] and [Engine#compileTypeScriptModule] create it.
 ///

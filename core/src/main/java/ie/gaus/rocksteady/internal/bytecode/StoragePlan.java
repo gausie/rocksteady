@@ -2,7 +2,7 @@ package ie.gaus.rocksteady.internal.bytecode;
 
 import static ie.gaus.rocksteady.internal.bytecode.Body.*;
 
-import ie.gaus.rocksteady.internal.compiler.Instructions.Op;
+import ie.gaus.rocksteady.internal.ir.Instructions.Op;
 import java.util.*;
 
 /**
@@ -37,7 +37,7 @@ final class StoragePlan {
     this.body = body;
     this.flow = flow;
     this.exact = exact;
-    loopHeads = body.code.methods().loopHeads(body.code);
+    loopHeads = CompiledBody.of(body.code).loopHeads(body.code);
     int n = body.n, width = flow.width;
     entries.set(0);
     for (int pc = 0; pc < n; pc++) {

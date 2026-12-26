@@ -6,9 +6,9 @@ import static ie.gaus.rocksteady.internal.runtime.Values.EMPTY;
 import static ie.gaus.rocksteady.internal.runtime.Values.typeOf;
 
 import ie.gaus.rocksteady.internal.builtins.JsProxy;
-import ie.gaus.rocksteady.internal.compiler.Instructions;
-import ie.gaus.rocksteady.internal.compiler.Instructions.Binding;
-import ie.gaus.rocksteady.internal.compiler.Instructions.Instruction;
+import ie.gaus.rocksteady.internal.ir.Instructions;
+import ie.gaus.rocksteady.internal.ir.Instructions.Binding;
+import ie.gaus.rocksteady.internal.ir.Instructions.Instruction;
 import ie.gaus.rocksteady.internal.objects.CachePolicy;
 import ie.gaus.rocksteady.internal.objects.PropertyAttributes;
 import ie.gaus.rocksteady.internal.runtime.Functions.Brand;

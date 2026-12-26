@@ -1,6 +1,6 @@
 package ie.gaus.rocksteady.internal.bytecode;
 
-import ie.gaus.rocksteady.internal.compiler.Instructions.Op;
+import ie.gaus.rocksteady.internal.ir.Instructions.Op;
 import java.lang.invoke.MethodHandles;
 import java.util.List;
 import org.junit.jupiter.api.Test;

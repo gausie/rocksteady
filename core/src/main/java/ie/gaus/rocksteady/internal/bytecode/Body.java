@@ -1,9 +1,9 @@
 package ie.gaus.rocksteady.internal.bytecode;
 
 import ie.gaus.rocksteady.Engine;
-import ie.gaus.rocksteady.internal.compiler.Instructions.Code;
-import ie.gaus.rocksteady.internal.compiler.Instructions.Instruction;
-import ie.gaus.rocksteady.internal.compiler.Instructions.Op;
+import ie.gaus.rocksteady.internal.ir.Instructions.Code;
+import ie.gaus.rocksteady.internal.ir.Instructions.Instruction;
+import ie.gaus.rocksteady.internal.ir.Instructions.Op;
 import java.util.*;
 
 /**

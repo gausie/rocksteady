@@ -5,7 +5,7 @@ import static ie.gaus.rocksteady.internal.bytecode.SiteHandles.*;
 
 import ie.gaus.rocksteady.Engine;
 import ie.gaus.rocksteady.ExecutionMode;
-import ie.gaus.rocksteady.internal.compiler.Instructions.Code;
+import ie.gaus.rocksteady.internal.ir.Instructions.Code;
 import ie.gaus.rocksteady.internal.runtime.Activation;
 import ie.gaus.rocksteady.internal.runtime.CallGuards;
 import ie.gaus.rocksteady.internal.runtime.Functions.Builtin;
@@ -123,7 +123,7 @@ final class FramelessSite extends MutableCallSite {
     }
 
     private MutableCallSite valid() {
-      return body.methods().level(code.exact).linked(code);
+      return CompiledBody.of(body).level(code.exact).linked(code);
     }
 
     // Whether the site tests this callee in its dispatch method (see SiteDispatch): a plain call

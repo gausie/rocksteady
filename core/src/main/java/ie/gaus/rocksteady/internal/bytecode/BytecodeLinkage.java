@@ -2,7 +2,7 @@ package ie.gaus.rocksteady.internal.bytecode;
 
 import static java.lang.constant.ConstantDescs.*;
 
-import ie.gaus.rocksteady.internal.compiler.Instructions.Op;
+import ie.gaus.rocksteady.internal.ir.Instructions.Op;
 import ie.gaus.rocksteady.internal.objects.PropertySites;
 import ie.gaus.rocksteady.internal.runtime.Activation;
 import ie.gaus.rocksteady.internal.runtime.BindingCell;

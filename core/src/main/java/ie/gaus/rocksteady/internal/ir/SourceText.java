@@ -1,4 +1,4 @@
-package ie.gaus.rocksteady.internal.compiler;
+package ie.gaus.rocksteady.internal.ir;
 
 import ie.gaus.rocksteady.JsFrame;
 

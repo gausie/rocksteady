@@ -3,7 +3,8 @@ package ie.gaus.rocksteady.internal.runtime;
 import static ie.gaus.rocksteady.Engine.UNDEFINED;
 import static ie.gaus.rocksteady.internal.runtime.Values.NO_ARGUMENTS;
 
-import ie.gaus.rocksteady.internal.compiler.Instructions.Code;
+import ie.gaus.rocksteady.internal.bytecode.CompiledBody;
+import ie.gaus.rocksteady.internal.ir.Instructions.Code;
 import ie.gaus.rocksteady.internal.objects.ArgumentsObject;
 import ie.gaus.rocksteady.internal.objects.ArrayMap;
 import ie.gaus.rocksteady.internal.objects.PropertyAccessor;
@@ -93,7 +94,7 @@ public final class Steps {
   static void jumpStep(RuntimeRealm realm, Frame f, int target) {
     if (!realm.exact
         && target < f.pc
-        && f.code.methods().loopHeads(f.code).get(target)
+        && CompiledBody.of(f.code).loopHeads(f.code).get(target)
         && due(realm)) refill(realm);
   }
 

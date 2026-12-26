@@ -1,6 +1,6 @@
 package ie.gaus.rocksteady.internal.modules;
 
-import ie.gaus.rocksteady.internal.compiler.ScriptCompiler.Template;
+import ie.gaus.rocksteady.internal.ir.Template;
 import ie.gaus.rocksteady.internal.objects.JsObject;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
 import java.util.Map;

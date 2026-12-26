@@ -1,7 +1,7 @@
 package ie.gaus.rocksteady.internal.compiler;
 
-import ie.gaus.rocksteady.internal.compiler.Instructions.Instruction;
-import ie.gaus.rocksteady.internal.compiler.Instructions.Op;
+import ie.gaus.rocksteady.internal.ir.Instructions.Instruction;
+import ie.gaus.rocksteady.internal.ir.Instructions.Op;
 import java.util.*;
 import java.util.function.Predicate;
 

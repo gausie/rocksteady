@@ -4,10 +4,10 @@ import static ie.gaus.rocksteady.Engine.UNDEFINED;
 import static ie.gaus.rocksteady.internal.runtime.Values.EMPTY;
 
 import ie.gaus.rocksteady.internal.builtins.JsProxy;
-import ie.gaus.rocksteady.internal.compiler.Instructions.Binding;
-import ie.gaus.rocksteady.internal.compiler.Instructions.Code;
-import ie.gaus.rocksteady.internal.compiler.Instructions.Instruction;
-import ie.gaus.rocksteady.internal.compiler.Instructions.Op;
+import ie.gaus.rocksteady.internal.ir.Instructions.Binding;
+import ie.gaus.rocksteady.internal.ir.Instructions.Code;
+import ie.gaus.rocksteady.internal.ir.Instructions.Instruction;
+import ie.gaus.rocksteady.internal.ir.Instructions.Op;
 import ie.gaus.rocksteady.internal.objects.PropertyAttributes;
 import ie.gaus.rocksteady.internal.runtime.Functions.Closure;
 import java.util.*;

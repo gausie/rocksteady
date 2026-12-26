@@ -51,15 +51,15 @@ import ie.gaus.rocksteady.internal.bytecode.CompiledBody;
 import ie.gaus.rocksteady.internal.bytecode.HostNumbers;
 import ie.gaus.rocksteady.internal.bytecode.OptimizedCode;
 import ie.gaus.rocksteady.internal.bytecode.TierPolicy;
-import ie.gaus.rocksteady.internal.compiler.Instructions.Code;
-import ie.gaus.rocksteady.internal.compiler.Instructions.Handler;
-import ie.gaus.rocksteady.internal.compiler.Instructions.Instruction;
-import ie.gaus.rocksteady.internal.compiler.Instructions.Op;
 import ie.gaus.rocksteady.internal.compiler.ScriptCompiler;
-import ie.gaus.rocksteady.internal.compiler.ScriptCompiler.ClassBody;
-import ie.gaus.rocksteady.internal.compiler.ScriptCompiler.NamedFunction;
-import ie.gaus.rocksteady.internal.compiler.ScriptCompiler.PrivateName;
-import ie.gaus.rocksteady.internal.compiler.ScriptCompiler.Template;
+import ie.gaus.rocksteady.internal.ir.ClassBody;
+import ie.gaus.rocksteady.internal.ir.Instructions.Code;
+import ie.gaus.rocksteady.internal.ir.Instructions.Handler;
+import ie.gaus.rocksteady.internal.ir.Instructions.Instruction;
+import ie.gaus.rocksteady.internal.ir.Instructions.Op;
+import ie.gaus.rocksteady.internal.ir.NamedFunction;
+import ie.gaus.rocksteady.internal.ir.PrivateName;
+import ie.gaus.rocksteady.internal.ir.Template;
 import ie.gaus.rocksteady.internal.modules.DynamicImport;
 import ie.gaus.rocksteady.internal.modules.ModuleNamespace;
 import ie.gaus.rocksteady.internal.modules.ModuleSourceObject;
@@ -1301,7 +1301,7 @@ public final class RuntimeRealm {
   // The frameless entry a host call to this function can take, or null.
   private OptimizedCode hostTarget(Object fn) {
     Closure c = trace == null && shadowPrototype == null ? localClosure(fn) : null;
-    return c != null ? c.code.methods().host(exact) : null;
+    return c != null ? CompiledBody.of(c.code).host(exact) : null;
   }
 
   /// The compiled code of a body for the step counting level of this realm.
@@ -1309,7 +1309,7 @@ public final class RuntimeRealm {
   /// @param code the body
   /// @return the code that a call of the body in this realm runs
   public CompiledBody methods(Code code) {
-    return code.methods().level(exact);
+    return CompiledBody.of(code).level(exact);
   }
 
   // Eager mode compiles a function for its first call, so a call can run it without a frame from
@@ -1401,7 +1401,7 @@ public final class RuntimeRealm {
   // A call from a built-in through the entry a host call takes. Null if the function has none
   // yet: calls with frames warm it up, as host calls do. Traces need frames.
   public OptimizedCode callbackEntry(Closure c) {
-    return trace == null && shadowPrototype == null ? c.code.methods().host(exact) : null;
+    return trace == null && shadowPrototype == null ? CompiledBody.of(c.code).host(exact) : null;
   }
 
   // A built-in's call through the frameless entry, with the arguments the callee declares. The
@@ -1930,7 +1930,7 @@ public final class RuntimeRealm {
     framedCalls++;
     if (HandoverStats.ON) HandoverStats.count("materialize at " + HandoverStats.op(called, pc));
     Frame f = new Frame(body, c.outer, Frame.DISCARD);
-    int base = body.methods().directBase(body), arity = body.methods().arity(body);
+    int base = CompiledBody.of(body).directBase(body), arity = CompiledBody.of(body).arity(body);
     Object[] regs = f.regs;
     for (int k = base; k < base + arity; k++) regs[k] = UNDEFINED;
     Arrays.fill(regs, base + arity, regs.length, EMPTY);

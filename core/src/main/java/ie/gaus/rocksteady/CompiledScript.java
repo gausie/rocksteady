@@ -1,7 +1,7 @@
 package ie.gaus.rocksteady;
 
-import ie.gaus.rocksteady.internal.compiler.Instructions.Code;
 import ie.gaus.rocksteady.internal.compiler.ScriptCompiler;
+import ie.gaus.rocksteady.internal.ir.Instructions.Code;
 
 /// A compiled script. [Engine#compile(String)], [Engine#compileStrict(String)] and
 /// [Engine#compileTypeScript(String)] create it.

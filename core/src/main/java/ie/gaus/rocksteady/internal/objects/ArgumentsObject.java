@@ -3,7 +3,7 @@ package ie.gaus.rocksteady.internal.objects;
 import static ie.gaus.rocksteady.internal.runtime.RuntimeRealm.iteratorKey;
 
 import ie.gaus.rocksteady.internal.builtins.ArrayBuiltins;
-import ie.gaus.rocksteady.internal.compiler.Instructions.Code;
+import ie.gaus.rocksteady.internal.ir.Instructions.Code;
 import ie.gaus.rocksteady.internal.runtime.BindingCell;
 import ie.gaus.rocksteady.internal.runtime.Functions.Closure;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;

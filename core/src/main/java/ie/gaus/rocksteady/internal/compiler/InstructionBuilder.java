@@ -1,8 +1,9 @@
 package ie.gaus.rocksteady.internal.compiler;
 
-import ie.gaus.rocksteady.internal.compiler.Instructions.Instruction;
-import ie.gaus.rocksteady.internal.compiler.Instructions.Op;
 import ie.gaus.rocksteady.internal.compiler.ScriptCompiler.Loop;
+import ie.gaus.rocksteady.internal.ir.Instructions;
+import ie.gaus.rocksteady.internal.ir.Instructions.Instruction;
+import ie.gaus.rocksteady.internal.ir.Instructions.Op;
 import ie.gaus.rocksteady.internal.objects.ObjectLiterals.Elements;
 import ie.gaus.rocksteady.internal.objects.ObjectLiterals.Layout;
 import java.util.*;

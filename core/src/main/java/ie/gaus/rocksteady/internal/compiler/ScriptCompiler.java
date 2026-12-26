@@ -7,14 +7,27 @@ import static ie.gaus.rocksteady.internal.compiler.Lexer.terminator;
 import ie.gaus.rocksteady.Engine;
 import ie.gaus.rocksteady.ModuleResolver.Kind;
 import ie.gaus.rocksteady.internal.builtins.BigInt;
+import ie.gaus.rocksteady.internal.bytecode.CompiledBody;
 import ie.gaus.rocksteady.internal.bytecode.TierPolicy;
-import ie.gaus.rocksteady.internal.compiler.Instructions.Binding;
-import ie.gaus.rocksteady.internal.compiler.Instructions.Code;
-import ie.gaus.rocksteady.internal.compiler.Instructions.Handler;
-import ie.gaus.rocksteady.internal.compiler.Instructions.Instruction;
-import ie.gaus.rocksteady.internal.compiler.Instructions.Op;
-import ie.gaus.rocksteady.internal.compiler.Instructions.ParameterShape;
-import ie.gaus.rocksteady.internal.compiler.Instructions.SourceSpan;
+import ie.gaus.rocksteady.internal.ir.ClassBody;
+import ie.gaus.rocksteady.internal.ir.ClassMethod;
+import ie.gaus.rocksteady.internal.ir.CommonJSCode;
+import ie.gaus.rocksteady.internal.ir.Decorator;
+import ie.gaus.rocksteady.internal.ir.Dependency;
+import ie.gaus.rocksteady.internal.ir.InferredName;
+import ie.gaus.rocksteady.internal.ir.Instructions;
+import ie.gaus.rocksteady.internal.ir.Instructions.Binding;
+import ie.gaus.rocksteady.internal.ir.Instructions.Code;
+import ie.gaus.rocksteady.internal.ir.Instructions.Handler;
+import ie.gaus.rocksteady.internal.ir.Instructions.Instruction;
+import ie.gaus.rocksteady.internal.ir.Instructions.Op;
+import ie.gaus.rocksteady.internal.ir.Instructions.ParameterShape;
+import ie.gaus.rocksteady.internal.ir.Instructions.SourceSpan;
+import ie.gaus.rocksteady.internal.ir.ModuleCode;
+import ie.gaus.rocksteady.internal.ir.NamedFunction;
+import ie.gaus.rocksteady.internal.ir.PrivateName;
+import ie.gaus.rocksteady.internal.ir.SourceText;
+import ie.gaus.rocksteady.internal.ir.Template;
 import ie.gaus.rocksteady.internal.regexp.RegExp;
 import ie.gaus.rocksteady.internal.runtime.GuestException;
 import java.util.*;
@@ -207,31 +220,6 @@ public final class ScriptCompiler extends Lexer {
         i, new Instruction(x.op(), x.dest(), x.left(), x.right(), data, x.offset()));
   }
 
-  public record Dependency(
-      String source,
-      Map<String, String> imports,
-      boolean star,
-      Kind kind,
-      Map<String, String> attributes,
-      String namespace) {
-    public Dependency {
-      imports = Map.copyOf(imports);
-      attributes = Map.copyOf(attributes);
-    }
-
-    public boolean deferred() {
-      return kind == Kind.DEFERRED_IMPORT;
-    }
-
-    public boolean sourcePhase() {
-      return kind == Kind.SOURCE_IMPORT;
-    }
-
-    public String type() {
-      return attributes.get("type");
-    }
-  }
-
   private Map<String, String> importAttributes() {
     if (!take("with")) return Map.of();
     need("{");
@@ -251,20 +239,6 @@ public final class ScriptCompiler extends Lexer {
       }
     }
     return attributes;
-  }
-
-  public record ModuleCode(
-      Code code,
-      List<Dependency> dependencies,
-      Map<String, String> exports,
-      boolean topLevelAwait) {
-    public ModuleCode(Code code, List<Dependency> dependencies, Map<String, String> exports) {
-      this(
-          code,
-          List.copyOf(dependencies),
-          Map.copyOf(exports),
-          code.instructions().stream().anyMatch(i -> i.op() == Op.YIELD));
-    }
   }
 
   private List<Dependency> dependencies;
@@ -632,7 +606,8 @@ public final class ScriptCompiler extends Lexer {
         builder == root ? Set.copyOf(blockFunctions) : Set.of(),
         registers,
         body,
-        null);
+        null,
+        new CompiledBody());
   }
 
   // Marks the instructions that must know if their code is strict. A class heritage or a computed
@@ -811,7 +786,7 @@ public final class ScriptCompiler extends Lexer {
         Set<String> declared = new HashSet<>(scope.keySet());
         declared.addAll(builder.vars);
         for (Dependency d : dependencies)
-          for (String local : d.imports.keySet())
+          for (String local : d.imports().keySet())
             if (!declared.add(local)) throw early("Duplicate import " + local);
         for (String id : exports.values())
           if (!declared.contains(id)) throw early("Missing export binding " + id);
@@ -838,8 +813,6 @@ public final class ScriptCompiler extends Lexer {
     scope = parent;
   }
 
-  public record PrivateName(String id) {}
-
   private final Deque<Set<String>> privateUses = new ArrayDeque<>();
 
   private List<Integer> callArguments() {
@@ -853,16 +826,6 @@ public final class ScriptCompiler extends Lexer {
     }
     return List.copyOf(args);
   }
-
-  public record Decorator(int function, int receiver) {}
-
-  public record ClassMethod(
-      Object name,
-      boolean isStatic,
-      Op kind,
-      Code code,
-      List<Decorator> decorators,
-      boolean accessor) {}
 
   private List<Decorator> decorators() {
     if (!token.equals("@")) return List.of();
@@ -903,26 +866,19 @@ public final class ScriptCompiler extends Lexer {
     return classBody(declaration, decorators);
   }
 
-  public enum InferredName {
-    FIELD
-  }
-
   private void inferClassName(Object key) {
     ClassBody body = (ClassBody) builder.instructions.getLast().data();
     patch(
         mark() - 1,
         new ClassBody(
-            null, key, body.constructor, body.methods, body.base, body.implicit, body.decorators));
+            null,
+            key,
+            body.constructor(),
+            body.methods(),
+            body.base(),
+            body.implicit(),
+            body.decorators()));
   }
-
-  public record ClassBody(
-      String name,
-      Object inferredName,
-      Code constructor,
-      List<ClassMethod> methods,
-      int base,
-      boolean implicit,
-      List<Decorator> decorators) {}
 
   private int classBody(boolean declaration) {
     return classBody(declaration, List.of());
@@ -1084,7 +1040,8 @@ public final class ScriptCompiler extends Lexer {
               Set.of(),
               0,
               List.of(new Instruction(Op.ENTER, 0, 0, 0, Map.of(), pos)),
-              null);
+              null,
+              new CompiledBody());
     constructor = constructor.withSpan(new SourceSpan(file, Math.max(0, classStart), lastEnd));
     int result =
         emit(
@@ -1216,8 +1173,6 @@ public final class ScriptCompiler extends Lexer {
     return token.equals("[") || token.equals("{");
   }
 
-  public record NamedFunction(String id, Code code) {}
-
   private int named(Object key) {
     boolean classExpression =
         token.equals("class")
@@ -1235,7 +1190,7 @@ public final class ScriptCompiler extends Lexer {
         && last.dest() == result
         && (mark() == start + 1 || classExpression && last.op() == Op.CLASS)
         && (last.op() == Op.FUNCTION && last.data() instanceof Code
-            || last.op() == Op.CLASS && ((ClassBody) last.data()).name == null)) {
+            || last.op() == Op.CLASS && ((ClassBody) last.data()).name() == null)) {
       if (last.op() == Op.CLASS) inferClassName(key);
       else emit(Op.NAME, result, result, 0, key);
     }
@@ -1554,8 +1509,6 @@ public final class ScriptCompiler extends Lexer {
   private boolean commonJSBody;
   // Whether the expression that called primary allows in. See expression.
   private boolean primaryNoIn;
-
-  public record CommonJSCode(Code code, Set<String> declaredNames) {}
 
   public static CommonJSCode commonJS(String id, String body, boolean typescript, boolean strict) {
     if (body.startsWith("\ufeff")) body = body.substring(1);
@@ -2752,8 +2705,6 @@ public final class ScriptCompiler extends Lexer {
     if (end < source.length() && source.charAt(end) == 92)
       throw early("Escaped regular expression flag");
   }
-
-  public record Template(List<Object> cooked, List<String> raw, boolean module) {}
 
   private int tagged(int fn, int receiver) {
     var args = new ArrayList<Integer>();

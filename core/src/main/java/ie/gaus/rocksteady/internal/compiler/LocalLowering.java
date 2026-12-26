@@ -4,11 +4,13 @@ import static ie.gaus.rocksteady.internal.compiler.ScriptCompiler.SPECIALIZE;
 
 import ie.gaus.rocksteady.Engine;
 import ie.gaus.rocksteady.internal.bytecode.TierPolicy;
-import ie.gaus.rocksteady.internal.compiler.Instructions.Binding;
-import ie.gaus.rocksteady.internal.compiler.Instructions.Code;
-import ie.gaus.rocksteady.internal.compiler.Instructions.Handler;
-import ie.gaus.rocksteady.internal.compiler.Instructions.Instruction;
-import ie.gaus.rocksteady.internal.compiler.Instructions.Op;
+import ie.gaus.rocksteady.internal.ir.Instructions;
+import ie.gaus.rocksteady.internal.ir.Instructions.Binding;
+import ie.gaus.rocksteady.internal.ir.Instructions.Code;
+import ie.gaus.rocksteady.internal.ir.Instructions.Handler;
+import ie.gaus.rocksteady.internal.ir.Instructions.Instruction;
+import ie.gaus.rocksteady.internal.ir.Instructions.Op;
+import ie.gaus.rocksteady.internal.ir.PendingBody;
 import java.util.*;
 
 /** Replaces eligible lexical bindings with frame registers after parsing a function. */
@@ -115,11 +117,7 @@ final class LocalLowering {
   /// of a large script never run, and the lowering of all of them costs about a fifth of the parse
   /// time. The lowering only changes the instructions and the registers, so a body that waits for
   /// it does the same thing.
-  static final class Pending extends AbstractList<Instruction> implements RandomAccess {
-    /// The lowered body. Its fields are final, so a thread that reads it without a lock sees all of
-    /// them.
-    record Lowered(List<Instruction> body, int registers) {}
-
+  static final class Pending extends PendingBody {
     // The state of the function at the end of its parse. Null after the lowering.
     private InstructionBuilder builder;
     private final List<String> params;
@@ -135,7 +133,8 @@ final class LocalLowering {
       this.strict = strict;
     }
 
-    Lowered lowered() {
+    @Override
+    public Lowered lowered() {
       var result = done;
       return result != null ? result : lower();
     }
@@ -168,16 +167,6 @@ final class LocalLowering {
 
     synchronized boolean mentions(List<String> parameters) {
       return LocalLowering.mentions(done != null ? done.body() : builder.instructions, parameters);
-    }
-
-    @Override
-    public Instruction get(int index) {
-      return lowered().body().get(index);
-    }
-
-    @Override
-    public int size() {
-      return lowered().body().size();
     }
   }
 

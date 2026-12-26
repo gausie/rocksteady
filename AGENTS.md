@@ -17,6 +17,8 @@ bytecode. Read this file before you change the code.
 
 - `internal/compiler/` parses source and makes instructions in one pass (`ScriptCompiler`,
   `InstructionBuilder`). `LocalLowering` moves variables to registers.
+- `internal/ir/` holds the instructions (`Instructions`, `Code`) and the data that they carry. The
+  bytecode tiers read these types and do not depend on the compiler.
 - `internal/bytecode/BaselineCompiler` makes one helper call for each instruction.
 - `internal/bytecode/OptimizingCompiler` makes speculative code with hidden classes. Each body has
   a framed `run`, a frameless `call` and a typed `callTyped` entry. `FramelessSite` links calls

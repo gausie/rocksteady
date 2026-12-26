@@ -15,7 +15,9 @@ One [CompiledScript](CompiledScript.java) can run in more than one realm.
 
 1. [Lexer](internal/compiler/Lexer.java) reads tokens and records source offsets.
    [ScriptCompiler](internal/compiler/ScriptCompiler.java) parses expressions and statements
-   directly into [register instructions](internal/compiler/Instructions.java).
+   directly into [register instructions](internal/ir/Instructions.java). The `internal/ir`
+   package holds the instructions and the data that they carry. The compiler makes them, and the
+   bytecode tiers and the runtime read them.
    [TypeScriptSyntax](internal/compiler/TypeScriptSyntax.java) reads and discards erasable types.
    [InstructionBuilder](internal/compiler/InstructionBuilder.java) collects the instructions of the
    current function. [LocalLowering](internal/compiler/LocalLowering.java) replaces applicable

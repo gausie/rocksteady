@@ -3,7 +3,7 @@ package ie.gaus.rocksteady.internal.bytecode;
 import static ie.gaus.rocksteady.internal.bytecode.Body.*;
 
 import ie.gaus.rocksteady.Engine;
-import ie.gaus.rocksteady.internal.compiler.Instructions.Op;
+import ie.gaus.rocksteady.internal.ir.Instructions.Op;
 import java.util.*;
 
 /**

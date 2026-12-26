@@ -1,8 +1,8 @@
 package ie.gaus.rocksteady.internal.modules;
 
 import ie.gaus.rocksteady.internal.compiler.ScriptCompiler;
-import ie.gaus.rocksteady.internal.compiler.ScriptCompiler.CommonJSCode;
-import ie.gaus.rocksteady.internal.compiler.ScriptCompiler.ModuleCode;
+import ie.gaus.rocksteady.internal.ir.CommonJSCode;
+import ie.gaus.rocksteady.internal.ir.ModuleCode;
 import java.util.LinkedHashMap;
 
 /** Per-realm accounting for a private or explicitly shared store of successful compilations. */

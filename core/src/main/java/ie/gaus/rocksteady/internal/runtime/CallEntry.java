@@ -2,7 +2,7 @@ package ie.gaus.rocksteady.internal.runtime;
 
 import static ie.gaus.rocksteady.Engine.UNDEFINED;
 
-import ie.gaus.rocksteady.internal.compiler.Instructions.Code;
+import ie.gaus.rocksteady.internal.ir.Instructions.Code;
 import ie.gaus.rocksteady.internal.objects.ArgumentsObject;
 import ie.gaus.rocksteady.internal.objects.JsObject;
 import ie.gaus.rocksteady.internal.runtime.Functions.Closure;

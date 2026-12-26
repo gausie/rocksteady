@@ -6,7 +6,7 @@ import static ie.gaus.rocksteady.internal.bytecode.BytecodeLinkage.Optimized.*;
 import static ie.gaus.rocksteady.internal.bytecode.CallProtocol.*;
 import static java.lang.constant.ConstantDescs.*;
 
-import ie.gaus.rocksteady.internal.compiler.Instructions.Op;
+import ie.gaus.rocksteady.internal.ir.Instructions.Op;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
 import java.lang.classfile.*;
 import java.lang.classfile.instruction.*;

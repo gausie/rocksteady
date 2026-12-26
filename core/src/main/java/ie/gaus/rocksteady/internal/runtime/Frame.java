@@ -4,8 +4,8 @@ import static ie.gaus.rocksteady.Engine.UNDEFINED;
 
 import ie.gaus.rocksteady.internal.bytecode.BaselineCompiler;
 import ie.gaus.rocksteady.internal.bytecode.OptimizedCode;
-import ie.gaus.rocksteady.internal.compiler.Instructions.Code;
-import ie.gaus.rocksteady.internal.compiler.Instructions.Instruction;
+import ie.gaus.rocksteady.internal.ir.Instructions.Code;
+import ie.gaus.rocksteady.internal.ir.Instructions.Instruction;
 import ie.gaus.rocksteady.internal.objects.JsObject;
 
 /** Suspended or running guest activation, including its registers and exception handlers. */

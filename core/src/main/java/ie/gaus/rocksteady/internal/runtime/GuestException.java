@@ -3,7 +3,7 @@ package ie.gaus.rocksteady.internal.runtime;
 import static ie.gaus.rocksteady.Engine.display;
 
 import ie.gaus.rocksteady.JsFrame;
-import ie.gaus.rocksteady.internal.compiler.SourceText;
+import ie.gaus.rocksteady.internal.ir.SourceText;
 import ie.gaus.rocksteady.internal.objects.JsObject;
 import ie.gaus.rocksteady.internal.runtime.Errors.ErrorValue;
 import java.util.List;

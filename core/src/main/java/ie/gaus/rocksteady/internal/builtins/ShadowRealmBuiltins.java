@@ -9,7 +9,7 @@ import static ie.gaus.rocksteady.internal.runtime.Values.typeOf;
 import ie.gaus.rocksteady.JsException;
 import ie.gaus.rocksteady.ModuleResolver.Kind;
 import ie.gaus.rocksteady.ModuleResolver.Request;
-import ie.gaus.rocksteady.internal.compiler.Instructions.Code;
+import ie.gaus.rocksteady.internal.ir.Instructions.Code;
 import ie.gaus.rocksteady.internal.modules.ModuleGraph;
 import ie.gaus.rocksteady.internal.modules.ModuleInstance;
 import ie.gaus.rocksteady.internal.objects.JsObject;

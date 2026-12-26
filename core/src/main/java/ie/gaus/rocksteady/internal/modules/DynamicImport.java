@@ -8,7 +8,7 @@ import ie.gaus.rocksteady.JsException;
 import ie.gaus.rocksteady.ModuleResolver.Kind;
 import ie.gaus.rocksteady.ModuleResolver.Request;
 import ie.gaus.rocksteady.internal.builtins.JsPromise;
-import ie.gaus.rocksteady.internal.compiler.Instructions.Instruction;
+import ie.gaus.rocksteady.internal.ir.Instructions.Instruction;
 import ie.gaus.rocksteady.internal.objects.JsObject;
 import ie.gaus.rocksteady.internal.runtime.GuestException;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;

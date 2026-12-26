@@ -5,7 +5,7 @@ import static ie.gaus.rocksteady.internal.bytecode.BytecodeLinkage.*;
 import static ie.gaus.rocksteady.internal.bytecode.BytecodeLinkage.Optimized.*;
 import static java.lang.constant.ConstantDescs.*;
 
-import ie.gaus.rocksteady.internal.compiler.Instructions.Op;
+import ie.gaus.rocksteady.internal.ir.Instructions.Op;
 import ie.gaus.rocksteady.internal.objects.SiteKind;
 import java.lang.classfile.*;
 import java.lang.constant.*;

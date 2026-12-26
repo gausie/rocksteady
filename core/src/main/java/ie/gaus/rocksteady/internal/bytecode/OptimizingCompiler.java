@@ -6,9 +6,9 @@ import static ie.gaus.rocksteady.internal.bytecode.BytecodeLinkage.Optimized.*;
 
 import ie.gaus.rocksteady.Engine;
 import ie.gaus.rocksteady.internal.bytecode.CallProtocol.ClassHeader;
-import ie.gaus.rocksteady.internal.compiler.Instructions.Code;
-import ie.gaus.rocksteady.internal.compiler.Instructions.Handler;
-import ie.gaus.rocksteady.internal.compiler.Instructions.Op;
+import ie.gaus.rocksteady.internal.ir.Instructions.Code;
+import ie.gaus.rocksteady.internal.ir.Instructions.Handler;
+import ie.gaus.rocksteady.internal.ir.Instructions.Op;
 import ie.gaus.rocksteady.internal.runtime.Frame;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
 import java.lang.invoke.*;
@@ -225,7 +225,7 @@ final class OptimizingCompiler {
   // so a hit cannot capture another script's globals. The body's part is a digest that its
   // CompiledBody keeps, so each build hashes only what it speculates on.
   private String key() {
-    return "optimized/52/"
+    return "optimized/53/"
         + TierPolicy.CODE_KEY
         + "/"
         + TierPolicy.SPECIALIZED
@@ -236,7 +236,7 @@ final class OptimizingCompiler {
         + "/"
         + spec
         + "/"
-        + code.methods().digest(code, OptimizingCompiler::content);
+        + CompiledBody.of(code).digest(code, OptimizingCompiler::content);
   }
 
   // The body as the generated code sees it. Each string starts with its length.

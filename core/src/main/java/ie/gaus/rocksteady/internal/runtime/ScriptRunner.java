@@ -4,9 +4,9 @@ import static ie.gaus.rocksteady.Engine.UNDEFINED;
 
 import ie.gaus.rocksteady.ModuleResolver;
 import ie.gaus.rocksteady.internal.bytecode.DiskCodeCache;
-import ie.gaus.rocksteady.internal.compiler.Instructions.Code;
 import ie.gaus.rocksteady.internal.compiler.ScriptCompiler;
-import ie.gaus.rocksteady.internal.compiler.ScriptCompiler.ModuleCode;
+import ie.gaus.rocksteady.internal.ir.Instructions.Code;
+import ie.gaus.rocksteady.internal.ir.ModuleCode;
 import ie.gaus.rocksteady.internal.modules.CommonJS;
 import ie.gaus.rocksteady.internal.modules.ModuleAccess;
 import ie.gaus.rocksteady.internal.modules.ModuleCodeCache;

@@ -4,8 +4,8 @@ import static ie.gaus.rocksteady.internal.runtime.Values.EMPTY;
 
 import ie.gaus.rocksteady.ExecutionMode;
 import ie.gaus.rocksteady.internal.bytecode.CompiledBody;
-import ie.gaus.rocksteady.internal.compiler.Instructions.Code;
-import ie.gaus.rocksteady.internal.compiler.Instructions.Op;
+import ie.gaus.rocksteady.internal.ir.Instructions.Code;
+import ie.gaus.rocksteady.internal.ir.Instructions.Op;
 import ie.gaus.rocksteady.internal.runtime.Functions.Builtin;
 import ie.gaus.rocksteady.internal.runtime.Functions.Closure;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
@@ -78,14 +78,14 @@ final class CallbackShortcuts {
   /** Whether calls of this closure can still take the string test or count towards one. */
   static boolean watchesStrings(RuntimeRealm realm, Closure c) {
     if (realm.execution() == ExecutionMode.BASELINE || c == null) return false;
-    var body = c.code.methods();
+    var body = CompiledBody.of(c.code);
     return body.stringTest() != null || body.stringSamples() < STRING_SAMPLES;
   }
 
   /** One call with a string that answered a boolean. */
   static void observe(Closure c) {
     Code code = c.code;
-    CompiledBody body = code.methods();
+    CompiledBody body = CompiledBody.of(code);
     if (!body.sampleString(STRING_SAMPLES)) return;
     var ops = code.instructions();
     if (ops.size() != 6
@@ -121,7 +121,7 @@ final class CallbackShortcuts {
    * so an accessor or a replaced method takes the call.
    */
   static Object stringTest(RuntimeRealm realm, Closure c, String value) {
-    var test = c.code.methods().stringTest();
+    var test = CompiledBody.of(c.code).stringTest();
     if (test == null
         || !(realm.stringPrototype.properties.get(test.property()) instanceof Builtin method)
         || method.owner != realm

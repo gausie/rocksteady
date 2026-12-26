@@ -6,9 +6,9 @@ import static ie.gaus.rocksteady.internal.runtime.RuntimeRealm.tagKey;
 
 import ie.gaus.rocksteady.ModuleResolver.Request;
 import ie.gaus.rocksteady.internal.builtins.JsPromise;
-import ie.gaus.rocksteady.internal.compiler.Instructions.Code;
 import ie.gaus.rocksteady.internal.compiler.ScriptCompiler;
-import ie.gaus.rocksteady.internal.compiler.ScriptCompiler.ModuleCode;
+import ie.gaus.rocksteady.internal.ir.Instructions.Code;
+import ie.gaus.rocksteady.internal.ir.ModuleCode;
 import ie.gaus.rocksteady.internal.objects.JsObject;
 import ie.gaus.rocksteady.internal.objects.PropertyAttributes;
 import ie.gaus.rocksteady.internal.runtime.BindingCell;

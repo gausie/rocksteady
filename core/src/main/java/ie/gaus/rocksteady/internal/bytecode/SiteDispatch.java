@@ -2,7 +2,7 @@ package ie.gaus.rocksteady.internal.bytecode;
 
 import static ie.gaus.rocksteady.internal.bytecode.CallProtocol.*;
 
-import ie.gaus.rocksteady.internal.compiler.Instructions.Code;
+import ie.gaus.rocksteady.internal.ir.Instructions.Code;
 import ie.gaus.rocksteady.internal.runtime.CallGuards;
 import java.lang.classfile.ClassFile;
 import java.lang.classfile.CodeBuilder;

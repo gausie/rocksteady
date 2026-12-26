@@ -1,6 +1,6 @@
 package ie.gaus.rocksteady.internal.bytecode;
 
-import ie.gaus.rocksteady.internal.compiler.Instructions.Code;
+import ie.gaus.rocksteady.internal.ir.Instructions.Code;
 import java.util.BitSet;
 
 /**

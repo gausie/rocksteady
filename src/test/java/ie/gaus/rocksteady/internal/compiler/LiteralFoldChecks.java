@@ -2,9 +2,9 @@ package ie.gaus.rocksteady.internal.compiler;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import ie.gaus.rocksteady.internal.compiler.Instructions.Code;
-import ie.gaus.rocksteady.internal.compiler.Instructions.Instruction;
-import ie.gaus.rocksteady.internal.compiler.Instructions.Op;
+import ie.gaus.rocksteady.internal.ir.Instructions.Code;
+import ie.gaus.rocksteady.internal.ir.Instructions.Instruction;
+import ie.gaus.rocksteady.internal.ir.Instructions.Op;
 import ie.gaus.rocksteady.internal.objects.ObjectLiterals.Elements;
 import ie.gaus.rocksteady.internal.objects.ObjectLiterals.Layout;
 import java.util.List;

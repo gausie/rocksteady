@@ -3,7 +3,7 @@ package ie.gaus.rocksteady.internal.bytecode;
 import static ie.gaus.rocksteady.internal.bytecode.BytecodeLinkage.*;
 import static ie.gaus.rocksteady.internal.bytecode.BytecodeLinkage.Optimized.*;
 
-import ie.gaus.rocksteady.internal.compiler.Instructions.Code;
+import ie.gaus.rocksteady.internal.ir.Instructions.Code;
 import ie.gaus.rocksteady.internal.runtime.HandoverStats;
 import java.lang.classfile.*;
 import java.lang.classfile.attribute.CodeAttribute;
@@ -74,7 +74,7 @@ final class EntryLayout {
   // typed entry, and then with a frameless entry that only hands over, the class is smaller. A
   // framed entry that is too large is split into parts, smaller each time a part is too large.
   byte[] generate() {
-    var methods = code.methods();
+    var methods = CompiledBody.of(code);
     var memo = methods.layout();
     if (memo.split()) {
       if (memo.framelessLimit() < Integer.MAX_VALUE && frameless.reducible())
@@ -117,7 +117,7 @@ final class EntryLayout {
   private boolean reduce(Set<Kind> kinds) {
     // Sizes from an earlier build can give a part that is too large. Measure them again first.
     if (parts != null && framelessEstimated && kinds.contains(Kind.FRAMELESS_PART)) {
-      var methods = code.methods();
+      var methods = CompiledBody.of(code);
       methods.layout(methods.layout().withFramelessSizes(null));
       return true;
     }
@@ -244,7 +244,7 @@ final class EntryLayout {
   // entry gives the sizes.
   private byte[] build() {
     parts = null;
-    var methods = code.methods();
+    var methods = CompiledBody.of(code);
     int[] known = methods.layout().framelessSizes();
     framelessEstimated = known != null && known.length == body.n + 1;
     byte[] bytes;

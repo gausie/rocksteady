@@ -1,7 +1,8 @@
 package ie.gaus.rocksteady.internal.runtime;
 
+import ie.gaus.rocksteady.internal.bytecode.CompiledBody;
 import ie.gaus.rocksteady.internal.bytecode.OptimizedCode;
-import ie.gaus.rocksteady.internal.compiler.Instructions.Code;
+import ie.gaus.rocksteady.internal.ir.Instructions.Code;
 import ie.gaus.rocksteady.internal.runtime.Functions.Builtin;
 import ie.gaus.rocksteady.internal.runtime.Functions.Closure;
 import ie.gaus.rocksteady.internal.runtime.Functions.NumericUnary;
@@ -32,7 +33,7 @@ public final class CallGuards {
       int depth,
       int nesting) {
     return fn instanceof Closure c
-        && c.code.methods().frameless() == expected
+        && CompiledBody.of(c.code).frameless() == expected
         && c.owner == realm.leanSelf
         && !c.classConstructor
         && nests(depth, nesting);
@@ -49,7 +50,7 @@ public final class CallGuards {
       int depth,
       int nesting) {
     return fn instanceof Closure c
-        && c.code.methods().exactFrameless() == expected
+        && CompiledBody.of(c.code).exactFrameless() == expected
         && c.owner == realm.leanSelf
         && !c.classConstructor
         && nests(depth, nesting);

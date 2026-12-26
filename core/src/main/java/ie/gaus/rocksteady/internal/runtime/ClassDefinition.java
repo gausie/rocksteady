@@ -7,12 +7,12 @@ import static ie.gaus.rocksteady.internal.runtime.Values.typeOf;
 
 import ie.gaus.rocksteady.internal.builtins.JsProxy;
 import ie.gaus.rocksteady.internal.builtins.ObjectBuiltins;
-import ie.gaus.rocksteady.internal.compiler.Instructions.Op;
-import ie.gaus.rocksteady.internal.compiler.ScriptCompiler.ClassBody;
-import ie.gaus.rocksteady.internal.compiler.ScriptCompiler.ClassMethod;
-import ie.gaus.rocksteady.internal.compiler.ScriptCompiler.Decorator;
-import ie.gaus.rocksteady.internal.compiler.ScriptCompiler.InferredName;
-import ie.gaus.rocksteady.internal.compiler.ScriptCompiler.PrivateName;
+import ie.gaus.rocksteady.internal.ir.ClassBody;
+import ie.gaus.rocksteady.internal.ir.ClassMethod;
+import ie.gaus.rocksteady.internal.ir.Decorator;
+import ie.gaus.rocksteady.internal.ir.InferredName;
+import ie.gaus.rocksteady.internal.ir.Instructions.Op;
+import ie.gaus.rocksteady.internal.ir.PrivateName;
 import ie.gaus.rocksteady.internal.modules.ModuleNamespace;
 import ie.gaus.rocksteady.internal.objects.JsObject;
 import ie.gaus.rocksteady.internal.objects.PropertyAccessor;
