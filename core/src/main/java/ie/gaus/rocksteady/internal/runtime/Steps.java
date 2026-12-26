@@ -20,14 +20,26 @@ import ie.gaus.rocksteady.internal.runtime.Functions.Closure;
 /// levels.
 ///
 /// The interrupt bound: at `COARSE`, the realm looks for a stop each time a slice of
-/// [Limits#STEP_SLICE] steps runs out, so it sees an interrupt within 8,192 steps. At `EXACT`, the
-/// realm looks for a stop at each call and loop iteration.
+/// [Limits#STEP_SLICE] steps runs out, so it sees an interrupt within 8,192 steps. A coarse realm
+/// with no budget and no host predicate has no steps to count. Its coarse steps count nothing and
+/// look for a stop each time. At `EXACT`, the realm looks for a stop at each call and loop
+/// iteration.
 ///
 /// The state stays on the realm, so that generated code reads it with one field load. The methods
 /// are static and take the realm first, so that a call has the same size as a call of a realm
 /// method, and the JIT inlines the same methods.
 public final class Steps {
   private Steps() {}
+
+  // A coarse step: true if the slow path must run. A realm that counts takes one step from the
+  // slice. A realm that does not count only looks for a stop, so a loop does not write the realm,
+  // and the JIT can make the slow path a trap. The thread comes first: its volatile read makes
+  // the JIT read the realm again on each step.
+  private static boolean due(RuntimeRealm realm) {
+    return realm.uncounted
+        ? Thread.currentThread().isInterrupted() || realm.retired
+        : --realm.remaining < 0;
+  }
 
   // The step of an instruction or a return, which only the exact level charges.
   static void instructionStep(RuntimeRealm realm) {
@@ -72,7 +84,7 @@ public final class Steps {
   // The step of a call of a closure at the coarse level. The callee is not on the guest stack
   // yet, so a stop here shows the call in its caller, as at the exact level.
   static void callStep(RuntimeRealm realm) {
-    if (!realm.exact && --realm.remaining < 0) refill(realm);
+    if (!realm.exact && due(realm)) refill(realm);
   }
 
   // A jump in baseline code. At the coarse level some jumps back to the same pc or before are a
@@ -82,7 +94,7 @@ public final class Steps {
     if (!realm.exact
         && target < f.pc
         && f.code.methods().loopHeads(f.code).get(target)
-        && --realm.remaining < 0) refill(realm);
+        && due(realm)) refill(realm);
   }
 
   /// A loop iteration in framed code at the coarse level.
@@ -91,7 +103,7 @@ public final class Steps {
   /// @param f the frame
   /// @param pc the position after the jump
   public static void loopStep(RuntimeRealm realm, Activation f, int pc) {
-    if (--realm.remaining < 0) {
+    if (due(realm)) {
       f.pc = pc;
       refill(realm);
     }
@@ -108,7 +120,7 @@ public final class Steps {
   /// @return the activation, which can be new
   public static Activation loopStep(
       RuntimeRealm realm, Activation f, Closure callee, Activation caller, int pc) {
-    if (--realm.remaining >= 0) return f;
+    if (!due(realm)) return f;
     f = activation(f, callee, caller);
     f.pc = pc;
     refillAt(realm, f);
@@ -278,8 +290,12 @@ public final class Steps {
 
   // The budget of the outermost host call. At the exact level without a host predicate, the
   // entire budget is available in one slice. Otherwise each slice has Limits.STEP_SLICE steps,
-  // and the realm polls as a slice runs out.
+  // and the realm polls as a slice runs out. A coarse realm with no budget and no host predicate
+  // has nothing to count: it can never run out, and a slice would only time its polls. Built-ins
+  // still charge their work, which also polls.
   static void start(RuntimeRealm realm) {
+    realm.uncounted =
+        !realm.exact && realm.interrupted == null && realm.budget == Limits.DEFAULT_BUDGET;
     if (realm.interrupted == null && realm.exact)
       realm.remaining = realm.budget - realm.cleanupSteps;
     else {
@@ -321,6 +337,8 @@ public final class Steps {
     if (realm.aborting == null) {
       realm.aborting = signal;
       realm.interrupted = null;
+      // Cleanup counts its steps, as the reserve or the slices limit it.
+      realm.uncounted = false;
       realm.remaining =
           realm.cleanupSteps == 0 ? realm.remaining + realm.laterSlices : realm.cleanupSteps;
       realm.laterSlices = 0;
@@ -361,6 +379,7 @@ public final class Steps {
   public static void inheritSteps(RuntimeRealm realm, RuntimeRealm source) {
     realm.remaining = source.remaining;
     realm.laterSlices = source.laterSlices;
+    realm.uncounted = source.uncounted;
     // Crossing a realm boundary during unwinding must not release the reserve twice.
     if (source.aborting != null) {
       realm.aborting = source.aborting;
@@ -417,7 +436,7 @@ public final class Steps {
   ///   stored pc + 1 already.
   /// @param pc the position of the call
   public static void callStep(RuntimeRealm realm, Activation caller, int pc) {
-    if (--realm.remaining < 0) callStepAt(realm, caller, pc);
+    if (due(realm)) callStepAt(realm, caller, pc);
     if (RuntimeRealm.COUNTERS) realm.framelessCalls++;
   }
 
@@ -437,7 +456,7 @@ public final class Steps {
   /// @param realm the realm of the callee
   /// @return the nesting of the callee, as a callback has only part of the JVM nesting
   public static int hostCallStep(RuntimeRealm realm) {
-    if (--realm.remaining < 0) refill(realm);
+    if (due(realm)) refill(realm);
     if (RuntimeRealm.COUNTERS) realm.framelessCalls++;
     return realm.callbacks == 0 ? 1 : RuntimeRealm.CALLBACK_BASE + 1;
   }
@@ -471,7 +490,7 @@ public final class Steps {
   /// @param pc the position of the call
   /// @return the caller of the callee, which is null for a caller without an Activation
   public static Activation tailCaller(RuntimeRealm realm, Activation caller, int pc) {
-    if (--realm.remaining < 0) callStepAt(realm, caller, pc);
+    if (due(realm)) callStepAt(realm, caller, pc);
     return caller == null ? null : caller.caller;
   }
 

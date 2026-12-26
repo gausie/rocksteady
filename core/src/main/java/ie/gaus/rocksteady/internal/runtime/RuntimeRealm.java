@@ -155,12 +155,15 @@ public final class RuntimeRealm {
   // The step counting level. EXACT charges each instruction and each return; COARSE charges
   // each loop iteration and each call of a closure. Built-in work charges at both levels. The
   // coarse steps look for a stop only when a slice runs out, so their fast path is a
-  // subtraction and a test.
+  // subtraction and a test. In a realm with no budget and no host predicate, they count nothing
+  // and only look for a stop.
   public final boolean exact;
 
   public BooleanSupplier interrupted;
   // The steps of the current slice and of the slices after it. Steps changes them.
   long remaining, laterSlices;
+  // Whether the coarse steps of the current outer call count nothing. Steps sets it.
+  boolean uncounted;
   // The stop that the realm unwinds, if any. Steps keeps it through cleanup.
   HostAbort aborting;
 

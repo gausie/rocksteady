@@ -53,7 +53,8 @@ public final class Limits {
 
   // Steps between polls of a host interrupt predicate. At the coarse level, also the steps
   // between tests for a thread interrupt or a retired realm, so a coarse step is a subtraction
-  // and a test. Short enough that an interrupt lands promptly, long enough that refilling the
+  // and a test. A coarse realm with no budget and no predicate does not count, and tests at each
+  // coarse step. Short enough that an interrupt lands promptly, long enough that refilling the
   // slice costs nothing measurable. The documentation promises a stop within this number of
   // coarse steps.
   static final int STEP_SLICE = 8192;

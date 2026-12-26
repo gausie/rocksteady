@@ -61,6 +61,8 @@ final class StepCountingChecks {
     // Each getter call is a call, also when no call instruction makes it.
     steps(
         2000, "var o = { get x() { return 1; } }, t = 0; for (var i = 0; i < 1000; i++) t += o.x;");
+    // A ShadowRealm takes its steps from the budget of the realm that calls it.
+    steps(9000, "new ShadowRealm().evaluate('for (var i = 0; i < 9000; i++);');");
   }
 
   // The same scripts take the same steps in each mode, at each level.
@@ -155,7 +157,7 @@ final class StepCountingChecks {
   }
 
   // At the coarse level, a thread interrupt stops the script within 8,192 steps. Each iteration
-  // here takes at least one step.
+  // here takes at least one step. A budget or a host predicate makes the realm count its steps.
   @ParameterizedTest
   @EnumSource(ExecutionMode.class)
   void coarseInterruptWithinSlice(ExecutionMode mode) {
@@ -164,19 +166,86 @@ final class StepCountingChecks {
           List.of(
               "for (var i = 0; ; i++) { mark(i); if (i == 5) stop(); }",
               "function g(n) { mark(n); if (n == 5) stop(); } for (var i = 0; ; i++) g(i);")) {
-        var marks = new ArrayList<Object>();
-        var realm = interrupting(StepCounting.COARSE, mode, marks);
-        fails("Cancelled", () -> realm.run(Engine.compile(source)));
-        assertThat(Thread.interrupted()).isTrue();
-        assertThat((Double) marks.getLast()).isBetween(5.0, 5.0 + 8192);
+        for (var builder :
+            List.of(
+                Realm.builder().budget(1L << 40),
+                Realm.builder().interruptWhen(() -> false),
+                Realm.builder())) {
+          var marks = new ArrayList<Object>();
+          var realm = interrupting(builder.execution(mode), marks);
+          fails("Cancelled", () -> realm.run(Engine.compile(source)));
+          assertThat(Thread.interrupted()).isTrue();
+          assertThat((Double) marks.getLast()).isBetween(5.0, 5.0 + 8192);
+        }
       }
     } finally {
       Thread.interrupted();
     }
   }
 
+  // A coarse realm with no budget and no host predicate has no steps to count. So it looks for a
+  // thread interrupt at each loop iteration and call, also in a loop with no calls and in calls
+  // with no loop.
+  @ParameterizedTest
+  @EnumSource(ExecutionMode.class)
+  void uncountedInterruptAtNextIterationOrCall(ExecutionMode mode) {
+    try {
+      for (String source :
+          List.of(
+              "for (var i = 0; ; i++) { mark(i); if (i == 5) stop(); }",
+              "for (var i = 0; ; i++) { if (i == 5) { mark(i); stop(); } }",
+              "function f() { mark(9); } mark(0); stop(); f();",
+              "function g(n) { return n + 1; }"
+                  + " for (var i = 0; ; i = g(i)) if (i == 5) { mark(i); stop(); }",
+              "function h(n) { if (n == 5) { mark(n); stop(); } h(n + 1); } h(0);")) {
+        var script = Engine.compile(source);
+        // The script runs again in new realms as its code gets warm. A stop retires the realm.
+        for (int round = 0; round < 20; round++) {
+          var marks = new ArrayList<Object>();
+          var realm = interrupting(StepCounting.COARSE, mode, marks);
+          fails("Cancelled", () -> realm.run(script));
+          assertThat(Thread.interrupted()).isTrue();
+          assertThat(marks.getLast()).as(source).isIn(5.0, 0.0);
+          assertThat(marks).as(source).doesNotContain(9.0, 6.0);
+        }
+      }
+    } finally {
+      Thread.interrupted();
+    }
+  }
+
+  // A host predicate is a poll each time a slice runs out, so the realm counts its steps and polls
+  // at the same steps in each mode.
+  @Test
+  void predicatePollsAtTheSameStepsInEachMode() {
+    var polls = new ArrayList<Integer>();
+    for (var mode : ExecutionMode.values()) {
+      int[] count = {0};
+      var realm =
+          Realm.builder()
+              .execution(mode)
+              .interruptWhen(
+                  () -> {
+                    count[0]++;
+                    return false;
+                  })
+              .build();
+      realm.run(
+          Engine.compile(
+              "function g(n) { return n + 1; }"
+                  + " var t = 0; for (var i = 0; i < 100000; i++) t = g(t);"));
+      polls.add(count[0]);
+    }
+    assertThat(polls).containsOnly(polls.getFirst());
+    assertThat(polls.getFirst()).isGreaterThan(200000 / 8192);
+  }
+
   private static Realm interrupting(StepCounting level, ExecutionMode mode, List<Object> marks) {
-    var realm = Realm.builder().stepCounting(level).execution(mode).build();
+    return interrupting(Realm.builder().stepCounting(level).execution(mode), marks);
+  }
+
+  private static Realm interrupting(Realm.Builder builder, List<Object> marks) {
+    var realm = builder.build();
     realm.function("mark", (context, args) -> marks.add(args.get(0)));
     realm.function(
         "stop",
@@ -198,7 +267,10 @@ final class StepCountingChecks {
             "var i = 0; while (true) i++;",
             "function f(n) { if (n > 0) { f(n - 1); f(n - 1); } } f(60);",
             "/(a+)+b/.test('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa');",
-            "var a = []; for (var i = 0; i < 1e6; i++) a.push(-i); for (;;) a.sort();")) {
+            "var a = []; for (var i = 0; i < 1e6; i++) a.push(-i); for (;;) a.sort();",
+            "new ShadowRealm().evaluate('for (;;) {}');",
+            "new ShadowRealm().evaluate("
+                + "'function f(n) { if (n > 0) { f(n - 1); f(n - 1); } } f(60);');")) {
       try (var executor = Executors.newSingleThreadExecutor()) {
         var started = new CountDownLatch(1);
         Future<JsException> run =

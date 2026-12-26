@@ -48,7 +48,9 @@ Only the outermost `begin` fills the budget again. Reentrant calls share the bud
 `COARSE` level, a step is a call or a loop iteration, and built-ins charge for their work. At the
 `EXACT` level, each instruction is a step. Use `callStep`, `jumpStep` and `instructionStep`, so
 that each level charges the same in each mode. If the host sets an interrupt predicate, or at
-the `COARSE` level, `refill` gives a maximum of 8,192 steps between polls. `beforeCallback` and `afterCallback` also poll before and after user callbacks. They keep a stop
+the `COARSE` level, `refill` gives a maximum of 8,192 steps between polls. A `COARSE` realm with
+no budget and no predicate counts no steps, and each step polls. `beforeCallback` and
+`afterCallback` also poll before and after user callbacks. They keep a stop
 from nested evaluation, also when Java catches the exception.
 
 Synchronous cleanup can use the remaining budget. `propagateAbort` retires the realm at the outer
