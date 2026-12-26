@@ -113,23 +113,64 @@ public final class Instructions {
     public static final ParameterShape NONE = new ParameterShape(true, 0, false);
   }
 
-  // blockFunctions names the functions in blocks of sloppy script or eval code that may also get
-  // a var binding when the code starts. Function code has them in vars.
-  public record Code(
-      List<String> params,
-      ParameterShape shape,
-      boolean generator,
-      boolean async,
-      boolean usesArguments,
-      boolean arrow,
-      boolean classInitializer,
-      boolean strict,
-      Set<String> vars,
-      Set<String> blockFunctions,
-      int registers,
-      List<Instruction> instructions,
-      SourceSpan span,
-      CompiledBody methods) {
+  /// The compiled form of a script or a function. blockFunctions names the functions in blocks of
+  /// sloppy script or eval code that may also get a var binding when the code starts. Function code
+  /// has them in vars.
+  ///
+  /// A function body can wait for its register lowering until it is first read (see
+  /// [LocalLowering.Pending]). Thus this is a class and not a record: the lowered instructions
+  /// replace the pending body in the field, so that each later read costs no more than before. The
+  /// accessors, equals, hashCode and toString are those of a record with these components.
+  public static final class Code {
+    private final List<String> params;
+    private final ParameterShape shape;
+    private final boolean generator, async, usesArguments, arrow, classInitializer, strict;
+    private final Set<String> vars, blockFunctions;
+    private final SourceSpan span;
+    private final CompiledBody methods;
+    // The body that waits for its lowering, or null if the instructions were final at once.
+    private final LocalLowering.Pending pending;
+    // The pending body, or the instructions after the lowering. The field is not volatile, because
+    // baseline code reads it often. A race is safe: the lowering runs once under the lock of the
+    // pending body, and both values are immutable lists with final fields. A thread that still
+    // reads the pending body gets the same lowered body from it.
+    private List<Instruction> instructions;
+    // -1 until the lowering. Volatile, so that a thread that reads a count also sees the lowered
+    // instructions.
+    private volatile int registers;
+
+    public Code(
+        List<String> params,
+        ParameterShape shape,
+        boolean generator,
+        boolean async,
+        boolean usesArguments,
+        boolean arrow,
+        boolean classInitializer,
+        boolean strict,
+        Set<String> vars,
+        Set<String> blockFunctions,
+        int registers,
+        List<Instruction> instructions,
+        SourceSpan span,
+        CompiledBody methods) {
+      this.params = params;
+      this.shape = shape;
+      this.generator = generator;
+      this.async = async;
+      this.usesArguments = usesArguments;
+      this.arrow = arrow;
+      this.classInitializer = classInitializer;
+      this.strict = strict;
+      this.vars = vars;
+      this.blockFunctions = blockFunctions;
+      this.instructions = instructions;
+      pending = instructions instanceof LocalLowering.Pending body ? body : null;
+      this.registers = pending != null ? -1 : registers;
+      this.span = span;
+      this.methods = methods;
+    }
+
     public Code(
         List<String> params,
         ParameterShape shape,
@@ -161,6 +202,82 @@ public final class Instructions {
           new CompiledBody());
     }
 
+    public List<String> params() {
+      return params;
+    }
+
+    public ParameterShape shape() {
+      return shape;
+    }
+
+    public boolean generator() {
+      return generator;
+    }
+
+    public boolean async() {
+      return async;
+    }
+
+    public boolean usesArguments() {
+      return usesArguments;
+    }
+
+    public boolean arrow() {
+      return arrow;
+    }
+
+    public boolean classInitializer() {
+      return classInitializer;
+    }
+
+    public boolean strict() {
+      return strict;
+    }
+
+    public Set<String> vars() {
+      return vars;
+    }
+
+    public Set<String> blockFunctions() {
+      return blockFunctions;
+    }
+
+    public SourceSpan span() {
+      return span;
+    }
+
+    public CompiledBody methods() {
+      return methods;
+    }
+
+    /// The instructions of the body, after the register lowering.
+    ///
+    /// @return the instructions
+    public List<Instruction> instructions() {
+      var body = instructions;
+      return body instanceof LocalLowering.Pending ? lowered().body() : body;
+    }
+
+    /// The registers that a frame of the body has, after the register lowering.
+    ///
+    /// @return the number of registers
+    public int registers() {
+      int count = registers;
+      return count >= 0 ? count : lowered().registers();
+    }
+
+    private LocalLowering.Pending.Lowered lowered() {
+      var lowered = pending.lowered();
+      instructions = lowered.body();
+      registers = lowered.registers();
+      return lowered;
+    }
+
+    // The body if its lowering waited for its first use, or null.
+    LocalLowering.Pending pending() {
+      return pending;
+    }
+
     /// Whether a call changes a primitive or missing this value to an object. This is true for
     /// sloppy code that has its own this value.
     public boolean boxesThis() {
@@ -189,7 +306,7 @@ public final class Instructions {
     /// The register of the first parameter, or -1 if the parameters are not in registers. Local
     /// lowering puts a LOCALS instruction first when it moves the parameters to registers.
     public int parameterBase() {
-      Instruction first = instructions.getFirst();
+      Instruction first = instructions().getFirst();
       return first.op() == Op.LOCALS ? first.left() : -1;
     }
 
@@ -205,10 +322,46 @@ public final class Instructions {
           strict,
           vars,
           blockFunctions,
-          registers,
-          instructions,
+          pending != null ? -1 : registers,
+          pending != null ? pending : instructions,
           span,
           methods);
+    }
+
+    private List<Object> components() {
+      return Arrays.asList(
+          params,
+          shape,
+          generator,
+          async,
+          usesArguments,
+          arrow,
+          classInitializer,
+          strict,
+          vars,
+          blockFunctions,
+          registers(),
+          instructions(),
+          span,
+          methods);
+    }
+
+    @Override
+    public boolean equals(Object other) {
+      return other instanceof Code code && components().equals(code.components());
+    }
+
+    @Override
+    public int hashCode() {
+      return components().hashCode();
+    }
+
+    @Override
+    public String toString() {
+      return ("Code[params=%s, shape=%s, generator=%s, async=%s, usesArguments=%s, arrow=%s, "
+              + "classInitializer=%s, strict=%s, vars=%s, blockFunctions=%s, registers=%s, "
+              + "instructions=%s, span=%s, methods=%s]")
+          .formatted(components().toArray());
     }
   }
 

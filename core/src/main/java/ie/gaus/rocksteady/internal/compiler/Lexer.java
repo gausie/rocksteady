@@ -286,25 +286,44 @@ abstract class Lexer {
 
   // Reuse common identifiers locally. A collision just replaces a spelling.
   private String asciiName() {
-    end++;
-    while (end < source.length()) {
-      char c = source.charAt(end);
+    // Locals and not fields in the loop, so that the JIT keeps them in registers.
+    String text = source;
+    int start = pos, stop = start + 1, n = text.length();
+    while (stop < n) {
+      char c = text.charAt(stop);
       if (c > 127 || (ASCII[c] & (NAME | DIGIT)) == 0) {
-        if (c == '\\' || c > 127 && idPart(source.codePointAt(end))) {
-          end = pos;
+        if (c == '\\' || c > 127 && idPart(text.codePointAt(stop))) {
+          end = start;
           return scanId();
         }
         break;
       }
-      end++;
+      stop++;
     }
+    end = stop;
     if (skipNames > 0) return SKIPPED;
-    int length = end - pos;
-    if (names == null || length > 64) return source.substring(pos, end);
-    int slot = ((source.charAt(pos) * 31 + source.charAt(end - 1)) * 31 + length) & (NAMES - 1);
+    int length = stop - start;
+    // Minified code has many names of one character.
+    if (length == 1) return LETTERS[text.charAt(start)];
+    if (names == null || length > 64) return text.substring(start, stop);
+    int slot = ((text.charAt(start) * 31 + text.charAt(stop - 1)) * 31 + length) & (NAMES - 1);
     String prior = names[slot];
-    if (prior != null && prior.length() == length && source.startsWith(prior, pos)) return prior;
-    return names[slot] = source.substring(pos, end);
+    if (prior != null && prior.length() == length && spelled(prior, text, start)) return prior;
+    return names[slot] = text.substring(start, stop);
+  }
+
+  private static final String[] LETTERS = new String[128];
+
+  static {
+    for (char c = 0; c < 128; c++) if (asciiStart(c)) LETTERS[c] = String.valueOf(c).intern();
+  }
+
+  // Whether the text at start has the spelling of the name. A loop is faster than startsWith for
+  // the short names of most code.
+  private static boolean spelled(String name, String text, int start) {
+    for (int i = name.length() - 1; i >= 0; i--)
+      if (name.charAt(i) != text.charAt(start + i)) return false;
+    return true;
   }
 
   private String numberLiteral() {

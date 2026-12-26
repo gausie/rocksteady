@@ -111,6 +111,29 @@ final class TypeScriptSyntax {
     return true;
   }
 
+  // Words that cannot start a parameter list. Without this test, the lookahead for an arrow scans
+  // each wrapper such as (function () { ... }), and that can be the whole source.
+  private static final List<String> NOT_PARAMETERS =
+      List.of("function", "new", "typeof", "void", "delete", "this", "true", "false", "null");
+
+  // False if the text after an opening parenthesis surely does not start parameters. True if the
+  // lookahead must scan the group.
+  private static boolean parameterStart(String source, int at) {
+    int n = source.length();
+    while (at < n && (source.charAt(at) == ' ' || source.charAt(at) == '\t')) at++;
+    if (at == n) return true;
+    char c = source.charAt(at);
+    if (Lexer.digit(c) || "'\"`!~(+-".indexOf(c) >= 0) return false;
+    if (!Lexer.asciiStart(c)) return true;
+    int stop = at + 1;
+    while (stop < n && (Lexer.asciiStart(source.charAt(stop)) || Lexer.digit(source.charAt(stop))))
+      stop++;
+    if (stop < n && (source.charAt(stop) == '\\' || source.charAt(stop) > 127)) return true;
+    for (String word : NOT_PARAMETERS)
+      if (word.length() == stop - at && source.startsWith(word, at)) return false;
+    return true;
+  }
+
   static boolean arrowAhead(ScriptCompiler parser) {
     if (!parser.token.equals("(")
         && !parser.token.equals("async")
@@ -125,6 +148,7 @@ final class TypeScriptSyntax {
             return !parser.lineBefore && parser.token.equals("=>");
           });
     }
+    if (parser.token.equals("(") && !parameterStart(parser.source, parser.end)) return false;
     return parser.probe(
         () -> {
           if (parser.take("async")) {

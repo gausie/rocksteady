@@ -123,6 +123,15 @@ public final class TierPolicy {
   // entry hands over take most of its code, and the entry only hands over.
   static final int MIN_FRAMELESS_REGION = 16;
 
+  // The fewest characters in a bracket group that a lookahead of the parser keeps for later
+  // lookaheads. A new scan of a shorter group costs less than the map entry. Each lookahead at an
+  // outer group scans the inner groups, but a short group can hold little nesting.
+  public static final int KEPT_GROUP = 64;
+
+  // The most names in a scope of the register lowering that a linear search finds. A larger scope
+  // uses a hash map. Most functions have fewer parameters, vars and lexical bindings than this.
+  public static final int SEARCHED_SCOPE = 8;
+
   // Thresholds above that shape the generated classes. Part of the optimized cache key.
   static final String CODE_KEY =
       LOOP_HANDOVER

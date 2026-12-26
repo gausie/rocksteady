@@ -608,13 +608,18 @@ public final class ScriptCompiler extends Lexer {
         if (!id.equals("arguments") || builder.nonSimple && !builder.arrow) builder.vars.add(id);
     DynamicNames.strictReads(builder, builder.strictPcs);
     names.finished(builder);
-    LocalLowering.lowerLocals(this, params);
-    markStrict(builder.instructions);
-    // An array-backed copy, because each step of baseline code reads its instruction from it.
-    List<Instruction> body = List.copyOf(builder.instructions);
-    builder.instructions = List.of();
+    List<String> parameters = List.copyOf(params);
+    List<Instruction> body;
+    // For a pending body, the count before the lowering. Code.registers() gives the count after it.
+    int registers = builder.registers;
+    if (builder == root) {
+      // Script code has no register locals, and it runs at once.
+      markStrict(builder, strict());
+      body = List.copyOf(builder.instructions);
+      builder.instructions = List.of();
+    } else body = new LocalLowering.Pending(builder, parameters, strict());
     return new Code(
-        List.copyOf(params),
+        parameters,
         builder.nonSimple ? builder.shape : new ParameterShape(true, params.size(), false),
         builder.generator,
         builder.async,
@@ -624,21 +629,21 @@ public final class ScriptCompiler extends Lexer {
         strict(),
         Set.copyOf(builder.vars),
         builder == root ? Set.copyOf(blockFunctions) : Set.of(),
-        builder.registers,
+        registers,
         body,
         null);
   }
 
   // Marks the instructions that must know if their code is strict. A class heritage or a computed
   // key in sloppy code is strict code, but it runs in the frame of the sloppy function.
-  private void markStrict(List<Instruction> body) {
+  static void markStrict(InstructionBuilder builder, boolean strict) {
     var pcs = builder.strictPcs;
-    boolean strict = strict();
     if (!strict && pcs == null) return;
+    var body = builder.instructions;
     for (int pc = 0; pc < body.size(); pc++) {
       var i = body.get(pc);
       if (Instructions.MODAL.contains(i.op()) && (strict || pcs.get(pc)))
-        builder.instructions.set(
+        body.set(
             pc, new Instruction(i.op(), i.dest(), i.left(), i.right(), i.data(), i.offset(), true));
     }
   }
@@ -1136,8 +1141,10 @@ public final class ScriptCompiler extends Lexer {
   void bindingGroup() {
     enter();
     int start = pos, outerPeak = peak;
-    if (probing > 0 && groups != null) {
+    if (probing > 0) {
+      if (groups == null) groups = new GroupEnds(source.length());
       long known = groups.get(start);
+      if (known < 0) known = groups.scan(source, start, NESTING - depth);
       if (known >= 0 && depth + GroupEnds.nesting(known) <= NESTING) {
         peak = Math.max(outerPeak, depth + GroupEnds.nesting(known));
         end = GroupEnds.end(known);
@@ -1155,19 +1162,43 @@ public final class ScriptCompiler extends Lexer {
           case "{" -> "}";
           default -> ")";
         };
+    // Whether a slash here starts a regular expression and not a division. GroupEnds.scan uses
+    // the same rule, so both scans find the same end.
+    boolean operand = true, dot = false;
     while (!token.equals(close)) {
       String t = token;
-      // Each token that has a case below has one character or none.
-      if (t.length() > 1) {
+      int from = pos, to = end;
+      char c = t.isEmpty() ? 0 : t.charAt(0);
+      boolean single = t.length() == 1;
+      if (c == 0 || single && (c == ')' || c == ']' || c == '}')) throw syntax("Missing " + close);
+      if (c == '`') {
+        skipTemplate();
+        operand = false;
+      } else if (single && (c == '(' || c == '[' || c == '{')) {
+        bindingGroup();
+        operand = false;
+      } else if (c == '/' && operand) {
+        skipRegex();
+        operand = false;
+      } else {
         advance();
+        operand =
+            switch (c) {
+              case '"', '\'' -> false;
+              // A postfix update is the usual case of ++ or --.
+              case '+', '-' -> single || t.charAt(1) == '=';
+              case '.' -> single || t.charAt(1) == '.';
+              default ->
+                  Lexer.digit(c)
+                      ? false
+                      : Lexer.asciiStart(c) || c > 127 || c == '#'
+                          ? !dot && GroupEnds.regexAfter(source, from, to)
+                          : true;
+            };
+        dot = t.equals(".") || t.equals("?.");
         continue;
       }
-      switch (t.isEmpty() ? 0 : t.charAt(0)) {
-        case 0, ')', ']', '}' -> throw syntax("Missing " + close);
-        case '`' -> skipTemplate();
-        case '(', '[', '{' -> bindingGroup();
-        default -> advance();
-      }
+      dot = false;
     }
     // The token after the group is a real token, because the caller reads it.
     if (probing > 0) skipNames--;
@@ -2679,7 +2710,25 @@ public final class ScriptCompiler extends Lexer {
 
   private RegExp.Literal scanRegex() {
     int begin = pos + 1;
-    end = begin;
+    regexBody();
+    String body = source.substring(begin, end - 1);
+    int start = end;
+    regexFlags();
+    String flags = source.substring(start, end);
+    advance();
+    return new RegExp.Literal(body, flags);
+  }
+
+  // A lookahead skips a regular expression without a copy of its text.
+  private void skipRegex() {
+    regexBody();
+    regexFlags();
+    advance();
+  }
+
+  // Moves end past the slash that closes the regular expression at pos.
+  private void regexBody() {
+    end = pos + 1;
     boolean bracket = false;
     while (end < source.length()) {
       char c = source.charAt(end++);
@@ -2691,19 +2740,16 @@ public final class ScriptCompiler extends Lexer {
       if (terminator(c)) break;
       if (c == '[') bracket = true;
       if (c == ']') bracket = false;
-      if (c == '/' && !bracket) {
-        String body = source.substring(begin, end - 1);
-        int start = end;
-        while (end < source.length() && idPart(source.codePointAt(end)))
-          end += Character.charCount(source.codePointAt(end));
-        if (end < source.length() && source.charAt(end) == 92)
-          throw early("Escaped regular expression flag");
-        String flags = source.substring(start, end);
-        advance();
-        return new RegExp.Literal(body, flags);
-      }
+      if (c == '/' && !bracket) return;
     }
     throw early("Unterminated regular expression");
+  }
+
+  private void regexFlags() {
+    while (end < source.length() && idPart(source.codePointAt(end)))
+      end += Character.charCount(source.codePointAt(end));
+    if (end < source.length() && source.charAt(end) == 92)
+      throw early("Escaped regular expression flag");
   }
 
   public record Template(List<Object> cooked, List<String> raw, boolean module) {}

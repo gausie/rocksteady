@@ -109,7 +109,9 @@ public final class LexerChecks {
     sloppy("({ 'a': [x, {y: z}] } = obj)");
     sloppy("([a] = [(b) => b]) => a");
     sloppy("f((a) => (b) => (c) => a + b + c)");
-    sloppyError("(function(){}) => 1", "Reserved identifier function at offset 1");
+    // An arrow cannot have a parameter list that starts with function, so no lookahead scans it.
+    sloppyError("(function(){}) => 1", "Invalid statement continuation at offset 15");
+    sloppyError("(a, function(){}) => 1", "Reserved identifier function at offset 4");
     sloppyError("(a)\n=> 1", "Missing operand before => at offset 4");
     sloppyError("'use strict'; ((a, 010) => 1)", "Expected identifier at offset 19");
     sloppyError("({a: function(){}} = 1)", "Invalid assignment reference at offset 17");
@@ -120,6 +122,44 @@ public final class LexerChecks {
     sloppy("f(" + "{a:".repeat(190) + "1" + "}".repeat(190) + ")");
     sloppyError(
         "f(" + "{a:".repeat(199) + "1" + "}".repeat(199) + ")", "Nesting limit at offset 596");
+  }
+
+  // A lookahead over a bracket group must find the end of a regular expression, a string or a
+  // comment in the group. A bracket or a quote in them does not close or open anything.
+  @Test
+  void lookaheadLiterals() {
+    value("var x = {a: undefined}, a; ({a = /\\d/} = x); a.source", "\\d");
+    value("var a; [a = /\"/] = []; a.source", "\"");
+    value("var a; [a = /]/] = []; a.source", "]");
+    value("var a; [a = /[)]/] = []; a.source", "[)]");
+    value("var o = {}; [o.p = /\\//g] = []; o.p.source + o.p.flags", "\\/g");
+    value("var a; ({a = 1 ? /'/ : 0} = {}); a.source", "'");
+    value("var a; [a = typeof /x/] = []; a", "object");
+    value("var a; [a = function () { return /}/ }] = []; a().source", "}");
+    value("try { throw [] } catch ([a = /\"/]) { a.source }", "\"");
+    value("var [a = /`/] = []; a.source", "`");
+    value("var a, b; [a = 6 / 2, b = 3 / 4] = []; a + b", 3.75);
+    value("var a, x = {in: 6}; [a = x.in / 2 / 1] = []; a", 3d);
+    value("var a, b = 2, c; [a = (b) / 2 / 1, c = 1] = []; a + c", 2d);
+    value("var a; [a = \"]\" + ']'] = []; a", "]]");
+    value("var a; [a = 1 /* ] */] = []; a", 1d);
+    value("var a; [a = 1 // ]\n] = []; a", 1d);
+    value("var a; [a = `]${[1][0]}`] = []; a", "]1");
+    value("var a; [a = '\\u005d'] = []; a", "]");
+    value("var a, \\u0062 = 'b'; [a = b] = []; a", "b");
+    value("var a, é = 'é'; [a = é] = []; a", "é");
+    value("var a; [a = class { #p = 1; m() { return this.#p } }] = []; new a().m()", 1d);
+    value("var a, b = 3, c = 1; [a = b-->c] = []; a", true);
+    // A template makes the token scan read the group. It must find the same ends.
+    value("var a, b; [a = /\"/, b = `}`] = []; a.source + b", "\"}");
+    value("var a, b; [b = `)`, a = 6 / 2 / 1] = []; a + b", "3)");
+    value("var a; [a = `${[1].map(x => /]/.test(x))}`] = []; a", "false");
+    value("var a; [a = `${{b: 1}.b}`, {a} = {a: /'/}] = []; a.source", "'");
+  }
+
+  private static void value(String source, Object expected) {
+    var realm = ie.gaus.rocksteady.Realm.builder().build();
+    assertThat(realm.run(ie.gaus.rocksteady.Engine.compile(source))).as(source).isEqualTo(expected);
   }
 
   private static void sloppy(String source) {
