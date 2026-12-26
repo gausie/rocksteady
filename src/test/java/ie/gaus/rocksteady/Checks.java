@@ -67,7 +67,7 @@ public class Checks {
   }
 
   @Test
-  void languageAndBuiltins() {
+  void inferredCallsFollowRedefinitions() {
     var inferred = new Realm();
     assertThat(
             inferred.run(
@@ -92,6 +92,10 @@ public class Checks {
                 cost(4);
                 """)))
         .isEqualTo(13d);
+  }
+
+  @Test
+  void destructuringAndSpread() {
     assertThat(eval("function f([{v=5}={},...tail]=[{},1,2]){return v+tail.length;}f();"))
         .isEqualTo(7d);
     assertThat(eval("const {a,...rest}={a:1,b:8};rest.b;")).isEqualTo(8d);
@@ -111,6 +115,10 @@ public class Checks {
     assertThat(eval("function sum(a,b,c){return a+b+c;}sum(...[1,...[2],3]);")).isEqualTo(6d);
     assertThat(eval("const a={x:1};const b={...a,y:2};b.x+b.y;")).isEqualTo(3d);
     fails("SyntaxError", () -> Engine.compile("...a;"));
+  }
+
+  @Test
+  void privateClassMembers() {
     assertThat(
             eval(
                 "class A{#x=2;#add(y){return this.#x+y;} get(){return this.#add(3);}}new A().get();"))
@@ -128,6 +136,10 @@ public class Checks {
     fails("TypeError", () -> eval("class A{#n=4;f(o){return o.#n;}} new A().f({});"));
     fails("SyntaxError", () -> Engine.compile("class A{f(){return this.#absent;}}"));
     fails("SyntaxError", () -> Engine.compile("class A{#n;#n;}"));
+  }
+
+  @Test
+  void functionNamesAndLengths() {
     assertThat(eval("const outer=function inner(){return inner.name;};outer();"))
         .isEqualTo("inner");
     assertThat(eval("const [f=(()=>{})]=[];f.name;")).isEqualTo("f");
@@ -153,6 +165,10 @@ public class Checks {
         old + ':' + abs.name + ':' + abs.length;
         """))
         .isEqualTo("abs:1:renamed:1");
+  }
+
+  @Test
+  void propertyDefinitionsAndWrappers() {
     assertThat(eval("({get ['x'](){return 42;}}).x;")).isEqualTo(42d);
     assertThat(eval("let o={};Object.defineProperties(o,{x:{value:3}});o.x;")).isEqualTo(3d);
     assertThat(
@@ -168,6 +184,10 @@ public class Checks {
     assertThat(eval("new String('abc')[1];")).isEqualTo("b");
     assertThat(eval("new Boolean(false) instanceof Boolean;")).isEqualTo(true);
     assertThat(eval("Object.fromEntries([['x',3]]).x;")).isEqualTo(3d);
+  }
+
+  @Test
+  void arrayMethods() {
     assertThat(
             eval(
                 "Array.prototype.reduceRight.call({0:2,get 1(){return 4;},length:2},(a,b)=>a+b,'');"))
@@ -211,6 +231,10 @@ public class Checks {
     assertThat(eval("[3,1].toSorted((a,b)=>a-b).join();")).isEqualTo("1,3");
     assertThat(eval("const it=[4].values();it.next().value;")).isEqualTo(4d);
     fails("TypeError", () -> eval("delete Array.prototype[Symbol.iterator];const [n]=[1];"));
+  }
+
+  @Test
+  void typedArraysAndDataViews() {
     assertThat(
             eval(
                 "let b=new ArrayBuffer(4);let d=new"
@@ -260,6 +284,10 @@ public class Checks {
                 "let b=new ArrayBuffer(2,{maxByteLength:4});let t=new"
                     + " Uint8Array(b);Object.defineProperty(t,'length',{value:4});Array.prototype.sort.call(t,function(){b.resize(4);return"
                     + " 0;});"));
+  }
+
+  @Test
+  void setsAndMaps() {
     assertThat(
             eval(
                 "let s=new Set([1,2,3]);let"
@@ -270,6 +298,10 @@ public class Checks {
         .isEqualTo("1,3");
     fails("TypeError", () -> eval("new WeakSet([Symbol.for('key')]);"));
     assertThat(eval("let k=Symbol();new WeakMap([[k,4]]).get(k);")).isEqualTo(4d);
+  }
+
+  @Test
+  void stringsAndDates() {
     assertThat(eval("'a--b'.split('-').join(',');")).isEqualTo("a,,b");
     assertThat(eval("'ab'.replaceAll('','-');")).isEqualTo("-a-b-");
     assertThat(eval("'\\uFEFFa\\u00A0'.trim();")).isEqualTo("a");
@@ -284,6 +316,10 @@ public class Checks {
         .isEqualTo(2001d);
     assertThat(eval("new Date(Infinity).toJSON();")).isNull();
     fails("RangeError", () -> eval("new Date(8640000000000001).toISOString();"));
+  }
+
+  @Test
+  void iteratorHelpersAndComputedKeys() {
     assertThat(eval("let x={[Symbol.toPrimitive](hint){return hint;}};x+'';")).isEqualTo("default");
     assertThat(eval("Array.prototype.map=null;new Uint8Array([2]).map(x=>x+1)[0];")).isEqualTo(3d);
     assertThat(
@@ -304,6 +340,10 @@ public class Checks {
     assertThat(
             eval("let s=Symbol();let k={[Symbol.toPrimitive](){return s;}};let o={[k]:'x'};o[s];"))
         .isEqualTo("x");
+  }
+
+  @Test
+  void regExpMatchesAndSuperCalls() {
     assertThat(eval("'ab AB'.match(/ab/gi).join(',');")).isEqualTo("ab,AB");
     assertThat(eval("/(?<letter>b)/.exec('abc').groups.letter;")).isEqualTo("b");
     assertThat(eval("'ab'.replace(/(a)(b)/,'$2-$1');")).isEqualTo("b-a");
@@ -325,7 +365,7 @@ public class Checks {
   }
 
   @Test
-  void libraryAndSyntax() {
+  void temporalAndDateTimeFormat() {
     assertThat(eval("Temporal.PlainDate.from('2024-01-31').add({months:1}).toString();"))
         .isEqualTo("2024-02-29");
     assertThat(eval("new Temporal.Instant(-1n).toString();"))
@@ -358,6 +398,10 @@ public class Checks {
     fails(
         "RangeError",
         () -> eval("Temporal.PlainDate.from({year:2023,month:2,day:29},{overflow:'reject'});"));
+  }
+
+  @Test
+  void newTargetSuperAndEarlyErrors() {
     assertThat(eval("function F(){this.ok=(()=>eval('new.target'))()===F;}new F().ok;"))
         .isEqualTo(true);
     assertThat(
@@ -381,6 +425,10 @@ public class Checks {
                 "let t=function(){}.bind(null);Object.defineProperty(t,'prototype',{get(){throw"
                     + " 42;}});Reflect.construct(Int32Array,[Symbol()],t);"));
     fails("SyntaxError", () -> eval("function f(){eval('super()');} f();"));
+  }
+
+  @Test
+  void reflectProxyAndAtomics() {
     assertThat(eval("let p=new Proxy({x:3},{get(t,k,r){return Reflect.get(t,k,r)+1;}});p.x;"))
         .isEqualTo(4d);
     assertThat(eval("let o={};Reflect.set(o,'k',1);o.k;")).isEqualTo(1d);
@@ -406,6 +454,10 @@ public class Checks {
     assertThat(waits.run(Engine.compile("Atomics.notify(a,1);"))).isEqualTo(1d);
     waits.drainJobs();
     assertThat(waits.run(Engine.compile("log;"))).isEqualTo("aokbok");
+  }
+
+  @Test
+  void encodingJsonAndGlobalFunctions() {
     assertThat(eval("Uint8Array.fromBase64(Uint8Array.fromHex('aAfF').toBase64()).toHex();"))
         .isEqualTo("aaff");
     fails("SyntaxError", () -> eval("Uint8Array.fromHex('f');"));
@@ -424,6 +476,10 @@ public class Checks {
     assertThat(eval("String.raw`x\\n${4}`;")).isEqualTo("x\\n4");
     assertThat(eval("delete globalThis.JSON;typeof JSON==='undefined';")).isEqualTo(true);
     assertThat(eval("let n=0;do{n++;}while(n<2);n;")).isEqualTo(2d);
+  }
+
+  @Test
+  void explicitResourceManagement() {
     assertThat(
             eval(
                 "let s=''; function f(){using a={[Symbol.dispose](){s+='a'}},"
@@ -439,6 +495,10 @@ public class Checks {
                 "let s='', d=new"
                     + " DisposableStack();d.defer(()=>s+='a');d.defer(()=>s+='b');d.move().dispose();s;"))
         .isEqualTo("ba");
+  }
+
+  @Test
+  void intlNumberFormatAndLocale() {
     fails("RangeError", () -> eval("Intl.getCanonicalLocales('de-1996-1996');"));
     fails("RangeError", () -> eval("Intl.getCanonicalLocales('no-nyn');"));
     assertThat(eval("Intl.getCanonicalLocales(['en-us','en-US']).join();")).isEqualTo("en-US");
@@ -473,6 +533,10 @@ public class Checks {
     assertThat(eval("new Intl.Locale('en-US').getTimeZones().includes('America/New_York');"))
         .isEqualTo(true);
     fails("RangeError", () -> eval("new Intl.Locale('en',{variants:'fonipa-FONIPA'});"));
+  }
+
+  @Test
+  void intlDurationRelativeAndListFormats() {
     assertThat(
             eval(
                 "new Intl.DurationFormat('en',{style:'digital',fractionalDigits:2}).format('-PT3M4.129S');"))
@@ -488,6 +552,10 @@ public class Checks {
     assertThat(eval("new Intl.RelativeTimeFormat('pl').format(2,'day');")).isEqualTo("za 2 dni");
     assertThat(eval("new Intl.ListFormat('en',{style:'short'}).format(['a','b','c']);"))
         .isEqualTo("a, b, & c");
+  }
+
+  @Test
+  void groupingAndLegacyMethods() {
     assertThat(
             eval(
                 "let g=Object.groupBy([1,2,3],n=>n===2?'__proto__':'x');Object.getPrototypeOf(g)===null&&g.x.length===2&&g.__proto__[0]===2;"))
@@ -506,6 +574,10 @@ public class Checks {
     assertThat(eval("new Intl.NumberFormat('en-US').formatToParts(1234.5)[1].type;"))
         .isEqualTo("group");
     fails("RangeError", () -> eval("new Intl.NumberFormat('en',{maximumFractionDigits:-1});"));
+  }
+
+  @Test
+  void temporalCalendarsAndDurations() {
     assertThat(
             eval(
                 "let a=new"
@@ -543,6 +615,10 @@ public class Checks {
     assertThat(
             eval("let a=new Uint8Array(4);try{a.setFromBase64('AQIDBA===')}catch(e){}a.join(',');"))
         .isEqualTo("1,2,3,0");
+  }
+
+  @Test
+  void intlCanonicalizationAndCalendars() {
     fails(
         "SyntaxError",
         () -> eval("Uint8Array.fromBase64('A#',{lastChunkHandling:'stop-before-partial'});"));
@@ -577,6 +653,10 @@ public class Checks {
     assertThat(eval("new Temporal.PlainDate(2019,5,1,'japanese').era;")).isEqualTo("reiwa");
     assertThat(eval("new Temporal.PlainDate(2020,1,1,'islamicc').calendarId;"))
         .isEqualTo("islamic-civil");
+  }
+
+  @Test
+  void argumentsAndAssignmentTargets() {
     assertThat(eval("let n=0;outer:while(true){n=3;break outer;}n;")).isEqualTo(3d);
     assertThat(eval("let x=8;switch(x){case 8:let x=4;break;}x;")).isEqualTo(8d);
     fails("SyntaxError", () -> eval("class A{m(x=1){'use strict';}}"));
@@ -605,6 +685,10 @@ public class Checks {
     assertThat(eval("let obj={};for(obj.x of [4,5]){}obj.x;")).isEqualTo(5d);
     fails("SyntaxError", () -> strict("f()=1;"));
     fails("SyntaxError", () -> strict("for(f() of []){}"));
+  }
+
+  @Test
+  void derivedConstructorsAndPrivateBrandChecks() {
     assertThat(eval("class C extends Object{constructor(){}}try{new C()}catch(e){e.name;}"))
         .isEqualTo("ReferenceError");
     assertThat(
@@ -619,6 +703,10 @@ public class Checks {
     fails("SyntaxError", () -> eval("class C{#x;f(){delete (this.#x);}}"));
     fails("SyntaxError", () -> eval("class C{#x;f(){return super.#x;}}"));
     fails("SyntaxError", () -> eval("class C{get #x(){} static set #x(v){}}"));
+  }
+
+  @Test
+  void completionsThroughFinallyAndLoops() {
     assertThat(
             eval(
                 "let s=''; for(let i=0;i<2;i++){try{try{continue;}finally{s+='a'}}finally{s+='b'}}s;"))
@@ -661,7 +749,7 @@ public class Checks {
   }
 
   @Test
-  void modules() {
+  void moduleExportsAndStarConflicts() {
     assertThat(
             new Realm()
                 .runModule("a", id -> "f(); export default function f(){f=2;}")
@@ -690,6 +778,10 @@ public class Checks {
             new Realm()
                 .runModule(
                     "main", id -> id.equals("main") ? "import {x} from 'a';" : stars.get(id)));
+  }
+
+  @Test
+  void moduleReexportsDeferAndAttributes() {
     var reexport =
         Map.of(
             "a",
@@ -731,6 +823,10 @@ public class Checks {
             "let x=20,y=22;export {x as '*',y as if};");
     assertThat(new Realm().runModule("a", quoted::get).get("default")).isEqualTo(42d);
     fails("SyntaxError", () -> new Realm().runModule("a", id -> "import {x as eval} from 'a';"));
+  }
+
+  @Test
+  void literalsNamesAndParameterScopes() {
     assertThat(eval("Object(2n)+3n===5n && Object(10n).toString(2)==='1010';")).isEqualTo(true);
     assertThat(eval("let n=0;try{Symbol()*{valueOf(){n++;return 1;}}}catch(e){}n;")).isEqualTo(0d);
     assertThat(eval("[1e-7,1e-6,1e20,1e21].join();"))
@@ -756,6 +852,10 @@ public class Checks {
     fails("SyntaxError", () -> eval("for(false;false){}"));
     fails("SyntaxError", () -> eval("let x=0; x\n++;"));
     fails("SyntaxError", () -> eval("let x=0; ({x=1});"));
+  }
+
+  @Test
+  void delegatedYieldAndDerivedClasses() {
     assertThat(
             eval(
                 "function* g(){yield* {[Symbol.iterator](){return this},next(){return"
@@ -795,6 +895,10 @@ public class Checks {
                     + " Proxy({},{defineProperty(o,k,d){x=d.value;return true}})}}class C extends"
                     + " B{y=4}new C();x;"))
         .isEqualTo(4d);
+  }
+
+  @Test
+  void decorators() {
     assertThat(
             eval(
                 "function inc(_,ctx){return {init:x=>x+1}} function twice(f){return function(){return"
@@ -813,6 +917,10 @@ public class Checks {
         .isEqualTo(2d);
     fails("TypeError", () -> eval("function bad(){return 3}@bad class C{}"));
     assertThat(eval("const X=(class {});X.name;")).isEqualTo("X");
+  }
+
+  @Test
+  void tailCallsAndRecursionLimits() {
     // Only strict code has tail calls, so sloppy recursion this deep runs out of stack.
     assertThat(strict("function f(n){return n?g(n-1):1}function g(n){return f(n)} f(10000);"))
         .isEqualTo(1d);
@@ -833,6 +941,10 @@ public class Checks {
                 .budget(1000)
                 .build()
                 .run(Engine.compile("function f(){return f()} f()")));
+  }
+
+  @Test
+  void dynamicImportsAndGlobalBindings() {
     var liveImports =
         Realm.builder()
             .modules(
@@ -858,6 +970,10 @@ public class Checks {
     importsRealm.drainJobs();
     assertThat(importsRealm.run(Engine.compile("seen;"))).isEqualTo("ok");
     fails("SyntaxError", () -> Engine.compile("im" + (char) 92 + "u0070ort('file')"));
+  }
+
+  @Test
+  void builtinSubclassesAndSloppyGlobals() {
     assertThat(eval("class W extends WeakRef{}let o={};new W(o).deref()===o;")).isEqualTo(true);
     assertThat(eval("class B extends ArrayBuffer{}new B(3).slice(1) instanceof B;"))
         .isEqualTo(true);
@@ -895,6 +1011,10 @@ public class Checks {
         .isEqualTo("object");
     fails("TypeError", () -> strict("Math.PI=0;"));
     assertThat(eval("Math.PI=0;Math.PI;")).isEqualTo(Math.PI);
+  }
+
+  @Test
+  void byteImportsAndIterationEdges() {
     String byteImport = "import data from 'bytes' with {type:'bytes'};";
     assertThat(
             new Realm()
@@ -921,6 +1041,10 @@ public class Checks {
     fails("ReferenceError", () -> eval("switch(0){default:let x=1;} x;"));
     fails("ReferenceError", () -> strict("x=(globalThis.x=1);"));
     assertThat(eval("let x; x=(globalThis.x=1)+2;x;")).isEqualTo(3d);
+  }
+
+  @Test
+  void sourceImportsAndAsyncModuleOrder() {
     assertThat(
             new Realm()
                 .runModule(
@@ -961,7 +1085,7 @@ public class Checks {
   }
 
   @Test
-  void regExpsAndShadowRealms() {
+  void scriptPropertiesAndTemporalRounding() {
     assertThat(eval("/^\\p{scx=Grek}+$/u.test('·')")).isEqualTo(true);
     assertThat(eval("/^\\p{Script=Greek}+$/u.test('·')")).isEqualTo(false);
     assertThat(eval("/[\\p{Script=Sidetic}]/u.test(String.fromCodePoint(0x10940))"))
@@ -995,6 +1119,10 @@ public class Checks {
             eval(
                 "new Intl.DateTimeFormat('en-US',{year:'numeric',timeZone:'America/New_York'}).format(Temporal.Instant.from('1970-01-01T00Z'));"))
         .isEqualTo("1969");
+  }
+
+  @Test
+  void iteratorZipAndFinalizationRegistry() {
     assertThat(
             eval("Iterator.zip([[1,2],['a']],{mode:'longest',padding:[0,'x']}).toArray().join();"))
         .isEqualTo("1,a,2,x");
@@ -1014,6 +1142,10 @@ public class Checks {
             eval(
                 "Object.getPrototypeOf(Object.getPrototypeOf(''[Symbol.iterator]()))===Iterator.prototype;"))
         .isEqualTo(true);
+  }
+
+  @Test
+  void shadowRealmsAndIndirectEval() {
     assertThat(
             eval(
                 "const r=new ShadowRealm();"
@@ -1051,6 +1183,10 @@ public class Checks {
                 .budget(500)
                 .build()
                 .run(Engine.compile("new ShadowRealm().evaluate('while(true){}');")));
+  }
+
+  @Test
+  void asyncArraysAndErrorStacks() {
     var asyncArray = new Realm();
     asyncArray.run(
         Engine.compile(
@@ -1070,6 +1206,10 @@ public class Checks {
         .isEqualTo("Error: test\n    at capture (c.js:1:36)\n    at c.js:1:53");
     assertThat(eval("let e=new TypeError();e.stack='custom';e.stack;")).isEqualTo("custom");
     fails("TypeError", () -> eval("new Error().stack=3;"));
+  }
+
+  @Test
+  void regExpGroupsFlagsAndSets() {
     assertThat(eval("let s=Symbol('a');Object(s)[Symbol.toPrimitive]()===s;")).isEqualTo(true);
     assertThat(eval("'ab'.replace(/(?<α>a)(?<β>b)/u,'$<β>$<α>');")).isEqualTo("ba");
     assertThat(eval("/(?<x>a)|(?<x>b)/.exec('b').groups.x;")).isEqualTo("b");
@@ -1135,7 +1275,7 @@ public class Checks {
   }
 
   @Test
-  void framesAndPropertyCaches() {
+  void eagerCallsTakeFramesOnlyWhenNeeded() {
     var eager =
         Realm.builder()
             .stepCounting(StepCounting.EXACT)
@@ -1148,6 +1288,14 @@ public class Checks {
     assertThat(eager.call(loop, "x")).isEqualTo("x0123456789");
     // Only the call with a string needed a frame.
     assertThat(framed(eager)).isEqualTo(1L);
+    var nestedCall = eager.run(Engine.compile("function twice(x){return x+x;} twice(3);"));
+    assertThat(nestedCall).isEqualTo(6d);
+    // The script's top level runs in baseline, where a call takes a frame.
+    assertThat(framed(eager)).isEqualTo(2L);
+  }
+
+  @Test
+  void literalObjectsStayLocal() {
     var literals =
         Realm.builder()
             .stepCounting(StepCounting.EXACT)
@@ -1167,6 +1315,10 @@ public class Checks {
     fails("ReferenceError", () -> literals.call(early, 1));
     var constant = literals.run(Engine.compile("(function(n){const x=n;x=2;return x;});"));
     fails("TypeError", () -> literals.call(constant, 1));
+  }
+
+  @Test
+  void propertyCachesFollowShapes() {
     var shapes = new Realm();
     var read = shapes.run(Engine.compile("(function(o){return o.x;});"));
     var obj = shapes.run(Engine.compile("let item={x:1,y:2};item;"));
@@ -1189,6 +1341,10 @@ public class Checks {
     assertThat(shapes.call(read, obj)).isEqualTo(Engine.UNDEFINED);
     shapes.run(Engine.compile("Object.defineProperty(item,'x',{get:function(){return 7;}});"));
     for (int k = 0; k < 5; k++) assertThat(shapes.call(read, obj)).isEqualTo(7d);
+  }
+
+  @Test
+  void hotFunctionsSpecialize() {
     var hot = new Realm();
     var square = hot.run(Engine.compile("(function(x){return x*x;});"));
     // The 64th call specializes the function, and later calls need no frame.
@@ -1196,10 +1352,16 @@ public class Checks {
     assertThat(framed(hot)).isEqualTo(64L);
     assertThat(hot.call(square, 3)).isEqualTo(9d);
     assertThat(framed(hot)).isEqualTo(64L);
-    var nestedCall = eager.run(Engine.compile("function twice(x){return x+x;} twice(3);"));
-    assertThat(nestedCall).isEqualTo(6d);
-    // The script's top level runs in baseline, where a call takes a frame.
-    assertThat(framed(eager)).isEqualTo(2L);
+  }
+
+  @Test
+  void eagerComparisonsMatchBaseline() {
+    var eager =
+        Realm.builder()
+            .stepCounting(StepCounting.EXACT)
+            .budget(1000)
+            .execution(ExecutionMode.EAGER)
+            .build();
     for (String op : List.of("+", "-", "*", "/", "%", "<", "<=", ">", ">=")) {
       var js = Engine.compile("(function(x,y){return x" + op + "y;});");
       var base =
@@ -1215,6 +1377,10 @@ public class Checks {
         assertThat(eager.call(fast, x, 0)).isEqualTo(base.call(ref, x, 0));
       assertThat(framed(eager)).isEqualTo(before);
     }
+  }
+
+  @Test
+  void eagerLoopsHonourBudget() {
     var limited =
         Realm.builder()
             .stepCounting(StepCounting.EXACT)
@@ -1226,7 +1392,7 @@ public class Checks {
   }
 
   @Test
-  void realmsAndJobs() throws Exception {
+  void closuresStayInTheirRealm() {
     var script =
         Engine.compile(
             """
@@ -1248,6 +1414,10 @@ public class Checks {
       assertThat(r.call(next)).isEqualTo(43d);
       fails("TypeError", () -> new Realm().call(next));
     }
+  }
+
+  @Test
+  void objectLiteralsAndAccessors() {
     assertThat(eval("const base={read(){return this.x;}};const o={__proto__:base,x:42};o.read();"))
         .isEqualTo(42d);
     assertThat(eval("const base={x:7};const o={__proto__:base};o.x=8;base.x;")).isEqualTo(7d);
@@ -1273,6 +1443,10 @@ public class Checks {
             nested.run(
                 Engine.compile("const o={get x(){return reenter(function(){return 42;});}};o.x;")))
         .isEqualTo(42d);
+  }
+
+  @Test
+  void declarationsArraysAndSymbols() {
     assertThat(eval("x; if(false){var x=2;}")).isEqualTo(Engine.UNDEFINED);
     assertThat(eval("var x=1,y=2;var x;x+y;")).isEqualTo(3d);
     assertThat(eval("function f(x){var x;{var y=2;}return x+y;}f(3);")).isEqualTo(5d);
@@ -1294,6 +1468,10 @@ public class Checks {
     assertThat(eval("const o={}, s=Symbol();o[s]=42;o[s];")).isEqualTo(42d);
     assertThat(eval("const o={};o[Symbol()]=1;o[Symbol()];")).isEqualTo(Engine.UNDEFINED);
     assertThat(eval("function f(x){{let x=3;{{x=x+1;}}}return x;} f(6);")).isEqualTo(6d);
+  }
+
+  @Test
+  void loopClosuresAndTryFinally() {
     assertThat(
             eval(
                 "let i=0;const a=[];while(i<3){let j=i;a[i]=function(){return"
@@ -1317,6 +1495,10 @@ public class Checks {
                 .build()
                 .run(Engine.compile("try{while(true){}}catch(e){1;}")));
     fails("SyntaxError", () -> eval("throw\n1;"));
+  }
+
+  @Test
+  void typeofInstanceofAndCaller() {
     assertThat(eval("typeof absent;")).isEqualTo("undefined");
     assertThat(eval("typeof null;")).isEqualTo("object");
     assertThat(eval("typeof Symbol();")).isEqualTo("symbol");
@@ -1348,6 +1530,10 @@ public class Checks {
     assertThat(eval("function f(){return f.caller;}function g(){return f();}g()===g;"))
         .isEqualTo(true);
     assertThat(eval("function f(){return f.caller;}f();")).isNull();
+  }
+
+  @Test
+  void switchStatements() {
     assertThat(eval("let total=0;for(var i=0;i<10;i++){total+=i;}total;")).isEqualTo(45d);
     assertThat(eval("let n=0;switch(1){case 1:n+=1;case missing():n+=2;break;default:n=9;}n;"))
         .isEqualTo(3d);
@@ -1361,6 +1547,10 @@ public class Checks {
     assertThat(eval("function f(){switch(1){case 1:return 7\ncase 2:return 8}}f();")).isEqualTo(7d);
     fails("SyntaxError", () -> Engine.compile("switch(1){case 1:break 2;}"));
     assertThat(eval("let i='1';i++;")).isEqualTo(1d);
+  }
+
+  @Test
+  void hostCallArgumentConversion() {
     var owner = new Realm();
     var identity = owner.run(Engine.compile("(function(x){return x;});"));
     Object[] supplied = {123};
@@ -1372,6 +1562,10 @@ public class Checks {
     assertThat(owner.call(identity)).isEqualTo(Engine.UNDEFINED);
     assertThatThrownBy(() -> owner.call(identity, 1, eval("({});")))
         .isInstanceOf(IllegalArgumentException.class);
+  }
+
+  @Test
+  void stringEscapesAndCodePoints() {
     assertThat(eval("'\\x61\\u{1F600}'")).isEqualTo("a😀");
     assertThat(eval("'\\u0041'")).isEqualTo("A");
     fails("SyntaxError", () -> eval("'\\u{}'"));
@@ -1386,6 +1580,10 @@ public class Checks {
     assertThat(eval("'abcd'.slice(1,-1);")).isEqualTo("bc");
     assertThat(eval("'abc'.at(-1);")).isEqualTo("c");
     fails("RangeError", () -> eval("String.fromCodePoint(0x110000);"));
+  }
+
+  @Test
+  void generatorProtocol() {
     assertThat(
             eval(
                 """
@@ -1407,6 +1605,10 @@ public class Checks {
     assertThat(eval("function* f(){yield 2;}const it=f();it.return(42);it.next().done;"))
         .isEqualTo(true);
     fails("TypeError", () -> eval("function* f(){it.next();} const it=f();it.next();"));
+  }
+
+  @Test
+  void promiseJobsRunInOrder() {
     var jobs = new Realm();
     List<Object> events = new ArrayList<>();
     jobs.function(
@@ -1424,6 +1626,15 @@ public class Checks {
             note(2);
             """));
     assertThat(events).isEqualTo(List.of(1d, 2d));
+    jobs.drainJobs();
+    assertThat(events).isEqualTo(List.of(1d, 2d, 3d, 4d, 5d, 6d));
+    jobs.run(Engine.compile("const next=async x=>await x+1;next(6).then(note);"));
+    jobs.drainJobs();
+    assertThat(events.getLast()).isEqualTo(7d);
+  }
+
+  @Test
+  void promiseStaticsAndSubclasses() {
     assertThat(eval("const p=Promise.resolve(4);Promise.try(()=>p)===p;")).isEqualTo(true);
     assertThat(eval("class P extends Promise {} P.resolve().then() instanceof P;")).isEqualTo(true);
     var reactions = new Realm();
@@ -1432,8 +1643,10 @@ public class Checks {
             "let seen=false;Promise.allSettled(false).catch(e=>{seen=Object.getPrototypeOf(e)===TypeError.prototype});"));
     reactions.drainJobs();
     assertThat(reactions.run(Engine.compile("seen;"))).isEqualTo(true);
-    jobs.drainJobs();
-    assertThat(events).isEqualTo(List.of(1d, 2d, 3d, 4d, 5d, 6d));
+  }
+
+  @Test
+  void argumentsThisAndGlobalsByMode() {
     assertThat(strict("function f(a){arguments[0]=3;return a;}f(1);")).isEqualTo(1d);
     assertThat(strict("function f(a){a=2;return arguments[0];}f(1);")).isEqualTo(1d);
     assertThat(eval("function f(a){'use strict';a=2;return arguments[0];}f(1);")).isEqualTo(1d);
@@ -1446,6 +1659,10 @@ public class Checks {
     fails("TypeError", () -> strict("this.undefined=42;this.undefined;"));
     assertThat(eval("this.undefined=42;this.undefined;")).isEqualTo(Engine.UNDEFINED);
     fails("TypeError", () -> eval("'use strict';this.Infinity=42;"));
+  }
+
+  @Test
+  void moduleCyclesAndLiveBindings() {
     var graph =
         Map.of(
             "a", "import {bump} from 'b';export let n=41;bump();export function inc(){n=n+1;}",
@@ -1464,6 +1681,10 @@ public class Checks {
     fails("TypeError", () -> new Realm().runModule("a", graph2::get));
     fails(
         "ResolutionError", () -> new Realm().runModule("a", Map.of("a", "import 'missing';")::get));
+  }
+
+  @Test
+  void arrayCallbacksAndArrowFunctions() {
     assertThat(eval("[1,,3].map(function(x){return x*2;}).join();")).isEqualTo("2,,6");
     assertThat(eval("0 in new Array(3).slice();")).isEqualTo(false);
     assertThat(eval("[,].includes(undefined);")).isEqualTo(true);
@@ -1500,9 +1721,10 @@ public class Checks {
         .isEqualTo(42d);
     assertThat(eval("const fn=a=>b=>{return a+b;};fn(2)(3);")).isEqualTo(5d);
     fails("TypeError", () -> eval("const f=()=>1;new f();"));
-    jobs.run(Engine.compile("const next=async x=>await x+1;next(6).then(note);"));
-    jobs.drainJobs();
-    assertThat(events.getLast()).isEqualTo(7d);
+  }
+
+  @Test
+  void mathAndNumberFunctions() {
     assertThat(eval("Math.round(-0.5);")).isEqualTo(-0d);
     assertThat(eval("Math.min(0,-0);")).isEqualTo(-0d);
     assertThat(eval("Math.imul(0xFFFFFFFF,2);")).isEqualTo(-2d);
@@ -1520,6 +1742,10 @@ public class Checks {
     assertThat(eval("Number.isFinite('1');")).isEqualTo(false);
     assertThat(eval("Number.isNaN(Number('13f'));")).isEqualTo(true);
     assertThat(eval("Number('0x10');")).isEqualTo(16d);
+  }
+
+  @Test
+  void forInOrderAndPropertyDescriptors() {
     assertThat(
             eval(
                 "const p={b:2};const o={__proto__:p,a:1,'2':0,'1':1};let s='';for(var k in"
@@ -1539,6 +1765,10 @@ public class Checks {
     assertThat(eval("function f(a,b){}const bound=f.bind(null,0);bound.name+':'+bound.length;"))
         .isEqualTo("bound f:1");
     assertThat(eval("function C(){}const b=C.bind(null);new b instanceof b;")).isEqualTo(true);
+  }
+
+  @Test
+  void boundFunctionsAndConversions() {
     assertThat(
             eval(
                 "class Base{} let C=Base;for(let i=0;i<100;i++) C=class extends"
@@ -1563,6 +1793,10 @@ public class Checks {
                 "let count=0;const n={valueOf(){count++;return"
                     + " 0;}};[].includes(1,n);[].indexOf(1,n);count;"))
         .isEqualTo(0d);
+  }
+
+  @Test
+  void directAndIndirectEval() {
     assertThat(eval("function f(x){eval('var y=2;x=x+y');return x;}f(40);")).isEqualTo(42d);
     assertThat(eval("function f(x){return eval('arguments[0]');}f(3);")).isEqualTo(3d);
     assertThat(eval("function f(){'use strict';eval('var x=1');return typeof x;}f();"))
@@ -1588,6 +1822,10 @@ public class Checks {
     fails("SyntaxError", () -> strict("var eval=x=>x+1;eval(3);"));
     fails("ReferenceError", () -> eval("eval('missing <<= 1');"));
     assertThat(eval("Object.keys(globalThis).includes('eval');")).isEqualTo(false);
+  }
+
+  @Test
+  void classesAndLexicalScope() {
     assertThat(
             eval(
                 "class C{constructor(n){this.x=n;}get value(){return this.x;}static of(n){return new"
@@ -1605,6 +1843,10 @@ public class Checks {
     fails("ReferenceError", () -> eval("function f(){return x;let x=2;}f();"));
     fails("ReferenceError", () -> eval("function f(){x=1;let x;}f();"));
     fails("TypeError", () -> eval("function f(){const x=1;x=2;}f();"));
+  }
+
+  @Test
+  void equalityNumbersAndBigInts() {
     assertThat(eval("null==undefined && null!=0 && true=='1' && false=='';")).isEqualTo(true);
     assertThat(eval("const x={valueOf(){return 42;}};x==42&&42==x&&x!='41';")).isEqualTo(true);
     assertThat(eval("let hits=0;const x={valueOf(){hits++;}};x==null;x=={};hits;")).isEqualTo(0d);
@@ -1632,6 +1874,10 @@ public class Checks {
     assertThat(eval("let n=1n; n++===1n && ++n===3n;")).isEqualTo(true);
     assertThat(eval("const o={x:2};o.x++ + o.x;")).isEqualTo(5d);
     assertThat(eval("let hits=0;const o={x:1};o[(hits=hits+1)]++;hits;")).isEqualTo(1d);
+  }
+
+  @Test
+  void logicalAssignmentAndOptionalChaining() {
     assertThat(
             eval(
                 "function f(n){let i=0;while(i<n){i++;if(i<3)continue;if(i===8)break;}return"
@@ -1658,6 +1904,10 @@ public class Checks {
     fails("SyntaxError", () -> eval("const o={};o?.x=2;"));
     fails("SyntaxError", () -> eval("const o={};++o?.x;"));
     assertThat(eval("true?.5:0;")).isEqualTo(0.5d);
+  }
+
+  @Test
+  void blocksRecursionAndDeclarationErrors() {
     assertThat(eval("let n=0; while(n<10){ n=n+1; } n;")).isEqualTo(10d);
     assertThat(eval("let x=7; {let x=3;} x;")).isEqualTo(7d);
     assertThat(eval("{1+2;}")).isEqualTo(3d);
@@ -1672,6 +1922,10 @@ public class Checks {
     fails("SyntaxError", () -> eval("return 3;"));
     fails("ReferenceError", () -> eval("let x=x;"));
     fails("TypeError", () -> eval("const x=1;x=2;"));
+  }
+
+  @Test
+  void hostErrorsAndBudgetCancellation() {
     var r = Realm.builder().stepCounting(StepCounting.EXACT).budget(100).build();
     r.function(
         "bad",
@@ -1690,6 +1944,10 @@ public class Checks {
                 .budget(50)
                 .build()
                 .run(Engine.compile("while(true){}")));
+  }
+
+  @Test
+  void orderExampleCallsHost() throws Exception {
     var orders = new Realm();
     List<Object> ids = new ArrayList<>();
     orders.function(
@@ -1857,7 +2115,7 @@ public class Checks {
   }
 
   @Test
-  void sharedCodeChecks() throws Exception {
+  void sharedBodyLinksPerRealm() {
     // One shared body links to distinct typed hosts, boxed hosts and guest functions.
     var script = Engine.compile("(function(x){return price(x)*2;});");
     for (int round = 0; round < 3; round++) {
@@ -1906,6 +2164,10 @@ public class Checks {
             empty.call(empty.run(script), 1);
           });
     }
+  }
+
+  @Test
+  void realmsRunSharedCodeConcurrently() throws Exception {
     var source =
         Engine.compile(
             "function price(x){return x*3;} function bill(x){return price(x)*2;} bill(4);");
@@ -1914,6 +2176,10 @@ public class Checks {
       for (int i = 0; i < 24; i++) results.add(workers.submit(() -> new Realm().run(source)));
       for (var result : results) assertThat(result.get()).isEqualTo(24d);
     }
+  }
+
+  @Test
+  void manyEagerFunctionsNeedNoFrame() {
     var realm =
         Realm.builder()
             .stepCounting(StepCounting.EXACT)
@@ -1946,7 +2212,7 @@ public class Checks {
   }
 
   @Test
-  void fileChecks() throws Exception {
+  void diskCacheReusesAndRejectsEntries() throws Exception {
     Path dir = Files.createTempDirectory("rocksteady-check");
     String previous = System.getProperty("rocksteady.cacheDir");
     Path cache = dir.resolve("cache"), file = dir.resolve("input.ts");
@@ -1974,13 +2240,28 @@ public class Checks {
       }
       System.setProperty("rocksteady.cacheDir", "");
       assertThat(new Realm().runtime.scripts.run(file)).isEqualTo(20d);
-      typeStripping();
     } finally {
-      if (previous == null) System.clearProperty("rocksteady.cacheDir");
-      else System.setProperty("rocksteady.cacheDir", previous);
+      restoreCacheDir(previous);
       try (var paths = Files.walk(dir)) {
         for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) Files.delete(path);
       }
+    }
+  }
+
+  static void restoreCacheDir(String previous) {
+    if (previous == null) System.clearProperty("rocksteady.cacheDir");
+    else System.setProperty("rocksteady.cacheDir", previous);
+  }
+
+  @Test
+  void typeScriptStripsTypes() throws Exception {
+    String previous = System.getProperty("rocksteady.cacheDir");
+    // Turn off the disk cache, so that these scripts do not write to the cache of the user.
+    System.setProperty("rocksteady.cacheDir", "");
+    try {
+      typeStripping();
+    } finally {
+      restoreCacheDir(previous);
     }
   }
 
