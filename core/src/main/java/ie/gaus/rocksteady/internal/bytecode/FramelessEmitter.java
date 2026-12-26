@@ -287,7 +287,7 @@ final class FramelessEmitter extends OpEmitter {
 
   // Finish the call on the cold path with the given key.
   private void callStub(String key, boolean onStack, BitSet reads, Runnable body) {
-    String name = (typed ? "typed" : "call") + "$" + key;
+    String name = (typed ? CallProtocol.TYPED_STUB : CallProtocol.FRAMELESS_NAME + "$") + key;
     Stub stub = stubs.computeIfAbsent(name, k -> stub(k, onStack, reads, body));
     for (int s : stub.inputs()) out.loadLocal(TypeKind.from(slotTypes[s]), s);
     line(FramelessLines.STUB + linePc);

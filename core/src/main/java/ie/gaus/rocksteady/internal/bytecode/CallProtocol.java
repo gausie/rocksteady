@@ -45,6 +45,8 @@ final class CallProtocol {
   static final String TYPED_NAME = "callTyped";
   // Each part of an entry after the first is a method with this after the name of the entry.
   static final String PART_MARK = "$part";
+  // The cold paths of the typed entry are methods whose names start with this.
+  static final String TYPED_STUB = "typed$";
 
   // The types of the parameters of an entry before the arguments.
   private static final List<ClassDesc> ENTRY_PREFIX =

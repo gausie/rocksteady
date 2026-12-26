@@ -1,8 +1,6 @@
 package ie.gaus.rocksteady.internal.bytecode;
 
 import ie.gaus.rocksteady.internal.compiler.Instructions.Code;
-import ie.gaus.rocksteady.internal.compiler.Instructions.Instruction;
-import ie.gaus.rocksteady.internal.compiler.Instructions.Op;
 import ie.gaus.rocksteady.internal.runtime.HandoverStats;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
@@ -11,10 +9,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.BitSet;
-import java.util.EnumSet;
 import java.util.HexFormat;
-import java.util.List;
-import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Function;
 
@@ -85,89 +80,31 @@ public final class CompiledBody {
   private final BitSet failed = new BitSet();
   // The guards that the speculative code can have, in the same form as failed.
   private final BitSet guarded = new BitSet();
-  // Whether an earlier build of this body split its framed entry, and the limit of its frameless
-  // entry (see FramelessPlan). A body that respeculates then skips the builds that are too large.
-  volatile boolean split;
-  volatile int framelessLimit = Integer.MAX_VALUE;
-  // The size of each instruction's framed code in the earlier build, and the size of the code
-  // that no instruction owns. A respeculation plans its parts from them and does not measure.
-  volatile int[] sizes;
-  volatile int unowned;
-  // The size of each instruction's code in the frameless entry of the earlier build, then the
-  // size of the code that no instruction owns. A build plans the parts of its frameless entry
-  // from them and does not measure.
-  volatile int[] framelessSizes;
+  // What the earlier builds of this body found about the layout of its entries. Builds for the
+  // two levels can change it at the same time, and then one change can get lost. That only costs
+  // a build or a measurement more.
+  private volatile EntryLayout.LayoutMemo layout = EntryLayout.LayoutMemo.NONE;
+
+  EntryLayout.LayoutMemo layout() {
+    return layout;
+  }
+
+  void layout(EntryLayout.LayoutMemo memo) {
+    layout = memo;
+  }
 
   // The coarse level charges a step for a jump to one of these instructions from the same pc or
   // after it. Thus each mode charges the same jumps.
   private volatile BitSet loopHeads;
 
-  /// The targets of jumps back where the coarse level charges a loop iteration.
-  ///
-  /// A jump back does not take a step if the code at its target goes without a branch to an
-  /// unconditional jump back, because that jump takes the step. Thus the step of a `for` loop is at
-  /// the jump to the test, and not also at the jump to the update. Each path that goes round a loop
-  /// takes at least one step.
+  /// The targets of jumps back where the coarse level charges a loop iteration (see LoopHeads).
   ///
   /// @param code the body
   /// @return the targets. Do not change them.
   public BitSet loopHeads(Code code) {
     BitSet ready = loopHeads;
     if (ready != null) return ready;
-    var ops = code.instructions();
-    BitSet heads = new BitSet();
-    for (int pc = 0; pc < ops.size(); pc++) {
-      var i = ops.get(pc);
-      if (JUMPS.contains(i.op()) && (Integer) i.data() <= pc) heads.set((Integer) i.data());
-    }
-    for (int t = heads.nextSetBit(0); t >= 0; t = heads.nextSetBit(t + 1))
-      if (!takesStep(ops, t)) heads.clear(t);
-    return loopHeads = heads;
-  }
-
-  private static final Set<Op> JUMPS =
-      EnumSet.of(Op.JUMP, Op.TRUE, Op.FALSE, Op.OPTIONAL, Op.PRESENT, Op.NEXT, Op.EXIT_LOOP);
-  // Instructions after which the next instruction is possibly not the one that follows.
-  private static final Set<Op> BRANCHES =
-      EnumSet.of(
-          Op.TRUE,
-          Op.FALSE,
-          Op.OPTIONAL,
-          Op.PRESENT,
-          Op.NEXT,
-          Op.EXIT_LOOP,
-          Op.RETURN,
-          Op.THROW,
-          Op.YIELD,
-          Op.COMPLETE,
-          Op.RESUME);
-
-  // Whether a jump back to t takes a step. It does not if the path from t goes to a jump back
-  // that takes one. A chain of such paths that comes back on itself is a loop with no other
-  // step, so each jump in it takes one.
-  private static boolean takesStep(List<Instruction> ops, int t) {
-    BitSet seen = new BitSet();
-    for (int at = t; ; ) {
-      seen.set(at);
-      int back = backAfter(ops, at);
-      if (back < 0) return at == t;
-      at = (Integer) ops.get(back).data();
-      if (seen.get(at)) return true;
-    }
-  }
-
-  // The unconditional jump back that the code at pc goes to without a branch, or -1.
-  private static int backAfter(List<Instruction> ops, int pc) {
-    while (pc < ops.size()) {
-      var i = ops.get(pc);
-      if (i.op() == Op.JUMP) {
-        int target = (Integer) i.data();
-        if (target <= pc) return pc;
-        pc = target;
-      } else if (BRANCHES.contains(i.op())) return -1;
-      else pc++;
-    }
-    return -1;
+    return loopHeads = LoopHeads.of(code);
   }
 
   // Optimized code can call a body directly if it starts with its parameters in registers.
@@ -355,7 +292,7 @@ public final class CompiledBody {
   }
 
   private void speculating(Code code, Object[] regs) {
-    if (!TierPolicy.mayRespeculate(attempts, split)) {
+    if (!TierPolicy.mayRespeculate(attempts, layout.split())) {
       settled = true;
       return;
     }
@@ -410,7 +347,7 @@ public final class CompiledBody {
       built.exact = exact;
       optimizerBuilds.incrementAndGet();
       return built;
-    } catch (OptimizingCompiler.TooLarge e) {
+    } catch (EntryLayout.TooLarge e) {
       if (params == 0 && sites.isEmpty()) {
         unoptimizable = true;
         tooLargeBodies.incrementAndGet();

@@ -10,12 +10,7 @@ import ie.gaus.rocksteady.internal.compiler.Instructions.Code;
 import ie.gaus.rocksteady.internal.compiler.Instructions.Handler;
 import ie.gaus.rocksteady.internal.compiler.Instructions.Op;
 import ie.gaus.rocksteady.internal.runtime.Frame;
-import ie.gaus.rocksteady.internal.runtime.HandoverStats;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
-import java.lang.classfile.*;
-import java.lang.classfile.attribute.CodeAttribute;
-import java.lang.classfile.attribute.LineNumberInfo;
-import java.lang.constant.ConstantDescs;
 import java.lang.invoke.*;
 import java.util.*;
 
@@ -27,7 +22,8 @@ import java.util.*;
  * <p>The passes run in order. {@link TypeFlow} finds an abstract state per register and program
  * counter, {@link Virtualization} keeps some objects in locals, {@link FramelessPlan} and {@link
  * StoragePlan} decide the entries and where each register lives, and the emitters write the framed
- * entry ({@link FramedEmitter}) and the frameless entries ({@link FramelessEmitter}).
+ * entry ({@link FramedEmitter}) and the frameless entries ({@link FramelessEmitter}). {@link
+ * EntryLayout} puts the entries in methods that the JVM and the JIT can take.
  */
 final class OptimizingCompiler {
   private static final SequencedMap<String, OptimizedCode> compiled =
@@ -42,23 +38,6 @@ final class OptimizingCompiler {
   private TypeFlow flow;
   private FramelessPlan frameless;
   private StoragePlan plan;
-  // Whether the framed entry tries the property sites before its helpers. They make the method
-  // larger, so a body that is too large with them goes without them.
-  private boolean framedSites = TierPolicy.SPECIALIZED;
-  // The parts of the framed entry, or null if it is one method.
-  private SplitPlan split;
-  private int partBytes = TierPolicy.PART_BYTES;
-  // The size of each instruction's framed code, for the frameless plan it was measured with, or
-  // null if the sizes are not known.
-  private FramelessPlan measured;
-  private int[] sizes;
-  private int unowned;
-  // Whether the sizes come from an earlier build with other types, so they are not exact.
-  private boolean estimated;
-  // The methods of the frameless entries, or null if each is one method, and whether they come
-  // from the sizes of an earlier build.
-  private FramelessParts parts;
-  private boolean framelessEstimated;
 
   OptimizingCompiler(Code code, long params, BitSet sites, boolean exact) {
     this.code = code;
@@ -227,15 +206,18 @@ final class OptimizingCompiler {
 
   private byte[] payload() {
     analyze();
-    byte[] bytes = generate();
+    var layout = new EntryLayout(code, body, flow, frameless, plan, exact);
+    byte[] bytes = layout.generate();
+    // The layout can change the frameless plan and the storage plan as it makes the class smaller.
+    var frameless = layout.frameless();
     return new ClassHeader(
             frameless.frameless == null ? -1 : body.arity,
             !frameless.typedEntry ? 0 : frameless.typedReturn ? 2 : 1,
             frameless.returnsFrameless,
-            split != null,
+            layout.framedInParts(),
             frameless.typedDoubles,
             body.collects,
-            plan.entries)
+            layout.plan().entries)
         .encode(bytes);
   }
 
@@ -323,350 +305,5 @@ final class OptimizingCompiler {
     frameless = new FramelessPlan(body, flow, Integer.MAX_VALUE);
     plan = new StoragePlan(body, flow, frameless, null, exact);
     frameless.planTyped(plan);
-  }
-
-  // A frameless entry that is too large must not keep the framed entry in baseline. Without the
-  // typed entry, and then with a frameless entry that only hands over, the class is smaller. A
-  // framed entry that is too large is split into parts, smaller each time a part is too large.
-  private byte[] generate() {
-    var methods = code.methods();
-    if (methods.split) {
-      if (methods.framelessLimit < Integer.MAX_VALUE && frameless.reducible())
-        reduceFrameless(methods.framelessLimit);
-      int[] known = methods.sizes;
-      if (known != null && known.length == body.n) {
-        sizes = known;
-        unowned = methods.unowned;
-        measured = frameless;
-        estimated = true;
-      }
-      // A body that fits in one method after all does not take a frame for the parts.
-      if (split() && split.parts() == 1) {
-        split = null;
-        plan = new StoragePlan(body, flow, frameless, null, exact);
-      }
-    }
-    while (true) {
-      try {
-        byte[] built = build();
-        if (split != null) {
-          methods.split = true;
-          methods.framelessLimit = framelessLimit;
-          if (!estimated) {
-            methods.unowned = unowned;
-            methods.sizes = sizes;
-          }
-          if (HandoverStats.ON)
-            HandoverStats.count(
-                "body split in " + split.parts() + " parts: " + CompiledBody.describe(code));
-        }
-        return built;
-      } catch (TooLarge e) {
-        if (!reduce(e.methods)) throw e;
-      }
-    }
-  }
-
-  // Makes the entries smaller if some of their methods are too large. All changes for one build
-  // happen at once, so the parts are planned for the frameless plan that the next build uses.
-  private boolean reduce(List<String> methods) {
-    // Sizes from an earlier build can give a part that is too large. Measure them again first.
-    if (parts != null
-        && framelessEstimated
-        && methods.stream().anyMatch(m -> m.contains(CallProtocol.PART_MARK))) {
-      code.methods().framelessSizes = null;
-      return true;
-    }
-    boolean typed = false, framed = false, part = false, other = false;
-    for (String method : methods) {
-      if (method.startsWith(CallProtocol.TYPED_NAME) || method.startsWith("typed$")) typed = true;
-      else if (method.equals(ENTRY_NAME)) framed = true;
-      else if (method.startsWith(FramedEmitter.PART_NAME)) part = true;
-      else other = true;
-    }
-    if (framed && split != null || other && !frameless.reducible()) return false;
-    // Parts as small as policy allows that are still too large go without the property sites.
-    boolean smallest = part && !estimated && partBytes <= TierPolicy.MIN_PART_BYTES;
-    if (smallest && !framedSites) return false;
-    if (typed) {
-      frameless.dropTyped();
-      if (HandoverStats.ON)
-        HandoverStats.count("body without typed entry: " + CompiledBody.describe(code));
-    }
-    if (other) reduceFrameless(frameless.smaller());
-    if (part && estimated) measured = null;
-    else if (smallest) dropSites();
-    else if (part) partBytes = TierPolicy.smallerPart(partBytes);
-    if (!(framed || part || other && split != null) || split()) return true;
-    // A split is better than code without the property sites, so drop them only if no split
-    // fits. The next build tries the body as one method, then in parts, without them.
-    if (!framedSites) return false;
-    dropSites();
-    split = null;
-    plan = new StoragePlan(body, flow, frameless, null, exact);
-    return true;
-  }
-
-  private void dropSites() {
-    framedSites = false;
-    partBytes = TierPolicy.PART_BYTES;
-    measured = null;
-    if (HandoverStats.ON)
-      HandoverStats.count("body without framed property sites: " + CompiledBody.describe(code));
-  }
-
-  // The limit of the frameless plan of this build.
-  private int framelessLimit = Integer.MAX_VALUE;
-
-  private void reduceFrameless(int limit) {
-    framelessLimit = limit;
-    frameless = new FramelessPlan(body, flow, limit);
-    plan = new StoragePlan(body, flow, frameless, null, exact);
-    if (HandoverStats.ON)
-      HandoverStats.count(
-          (limit == 0 ? "body with hand-over entry: " : "body with smaller frameless entry: ")
-              + CompiledBody.describe(code));
-  }
-
-  // Plans the parts of the framed entry from the size of each instruction's code.
-  private boolean split() {
-    var whole = new StoragePlan(body, flow, frameless, null, exact);
-    if (measured != frameless) {
-      sizes = new int[body.n];
-      int[] other = {0};
-      if (!measure(whole, 0, body.n, sizes, other)) return false;
-      unowned = other[0];
-      measured = frameless;
-      estimated = false;
-    }
-    split = SplitPlan.of(body, flow, whole, sizes, unowned, partBytes);
-    if (split == null && estimated) {
-      measured = null;
-      return split();
-    }
-    if (split == null) return false;
-    plan = new StoragePlan(body, flow, frameless, split.cuts, exact);
-    // A new entry can box a parameter, and then the typed entry cannot pass it unboxed.
-    if (frameless.typedEntry) {
-      frameless.dropTyped();
-      frameless.planTyped(plan);
-    }
-    return true;
-  }
-
-  // The bytes of code for each instruction in a range, from a method with a line number at the
-  // code of each instruction. A range too large for one method is measured in halves.
-  private boolean measure(StoragePlan whole, int lo, int hi, int[] sizes, int[] other) {
-    if (hi - lo <= 0) return true;
-    byte[] built = null;
-    // Line numbers are 16 bits.
-    if (hi - lo < 65000)
-      try {
-        var emitter =
-            new FramedEmitter(body, flow, whole, frameless, framedSites, lo, hi, true, true);
-        built =
-            ClassFile.of()
-                .build(
-                    OPTIMIZED,
-                    c ->
-                        c.withMethodBody(
-                            FramedEmitter.PART_NAME, FramedEmitter.PART, 0, emitter::emit));
-      } catch (IllegalArgumentException e) {
-        if (hi - lo == 1) return false;
-      }
-    if (built == null) {
-      int mid = (lo + hi) >>> 1;
-      return measure(whole, lo, mid, sizes, other) && measure(whole, mid, hi, sizes, other);
-    }
-    var code =
-        (CodeAttribute) ClassFile.of().parse(built).methods().getFirst().code().orElseThrow();
-    var lines =
-        code.findAttribute(Attributes.lineNumberTable()).orElseThrow().lineNumbers().stream()
-            .sorted(Comparator.comparingInt(LineNumberInfo::startPc))
-            .toList();
-    int unowned = lines.isEmpty() ? code.codeLength() : lines.getFirst().startPc();
-    for (int k = 0; k < lines.size(); k++) {
-      int end = k + 1 < lines.size() ? lines.get(k + 1).startPc() : code.codeLength();
-      int size = end - lines.get(k).startPc(), line = lines.get(k).lineNumber();
-      if (line == 0) unowned += size;
-      else sizes[lo + line - 1] += size;
-    }
-    // Each entry has a case in two switches, which SplitPlan counts with its instruction.
-    int entries = whole.entries.get(lo, hi).cardinality();
-    other[0] = Math.max(other[0], unowned - 16 * entries);
-    return true;
-  }
-
-  // A frameless entry too large for the JIT to compile quickly is split into parts. The size of
-  // each instruction's code comes from the class with the entry as one method, and later builds
-  // of the body use the same sizes. If that class is too large for the JVM, a class with only the
-  // entry gives the sizes.
-  private byte[] build() {
-    parts = null;
-    var methods = code.methods();
-    int[] known = methods.framelessSizes;
-    framelessEstimated = known != null && known.length == body.n + 1;
-    byte[] bytes;
-    if (framelessEstimated) {
-      parts = FramelessParts.of(body, flow, plan, frameless, known);
-      bytes = emit();
-    } else {
-      TooLarge failed = null;
-      bytes = null;
-      try {
-        bytes = emit();
-      } catch (TooLarge e) {
-        failed = e;
-      }
-      if (frameless.frameless != null) {
-        int[] sizes =
-            FramelessParts.sizes(framelessCode(bytes != null ? bytes : framelessAlone()), body.n);
-        methods.framelessSizes = sizes;
-        if (sizes != null) parts = FramelessParts.of(body, flow, plan, frameless, sizes);
-      }
-      if (parts != null) bytes = bytes != null ? withParts(bytes) : emit();
-      else if (failed != null) throw failed;
-    }
-    if (parts != null && HandoverStats.ON)
-      HandoverStats.count(
-          "frameless entry in " + parts.parts() + " parts: " + CompiledBody.describe(code));
-    // HotSpot does not JIT very large methods, which would be slower than baseline chunks.
-    var large = new ArrayList<String>();
-    for (var method : ClassFile.of().parse(bytes).methods())
-      if (((CodeAttribute) method.code().orElseThrow()).codeLength() > TierPolicy.MAX_METHOD_BYTES)
-        large.add(method.methodName().stringValue());
-    if (!large.isEmpty()) throw new TooLarge(large);
-    return bytes;
-  }
-
-  private static CodeAttribute framelessCode(byte[] bytes) {
-    if (bytes == null) return null;
-    for (var method : ClassFile.of().parse(bytes).methods())
-      if (method.methodName().equalsString(CallProtocol.FRAMELESS_NAME))
-        return (CodeAttribute) method.code().orElseThrow();
-    return null;
-  }
-
-  // The class with the frameless entries in parts. The framed methods stay as they are.
-  private byte[] withParts(byte[] whole) {
-    try {
-      return ClassFile.of()
-          .transformClass(
-              ClassFile.of().parse(whole),
-              ClassTransform.dropping(
-                      e ->
-                          e instanceof MethodModel m
-                              && (m.methodName()
-                                      .stringValue()
-                                      .startsWith(CallProtocol.FRAMELESS_NAME)
-                                  || m.methodName().stringValue().startsWith("typed$")))
-                  .andThen(ClassTransform.endHandler(this::framelessEntries)));
-    } catch (IllegalArgumentException e) {
-      throw new TooLarge(List.of(CallProtocol.FRAMELESS_NAME));
-    }
-  }
-
-  private void framelessEntries(ClassBuilder c) {
-    if (frameless.frameless != null)
-      new FramelessEmitter(body, flow, plan, frameless, false, parts).emit(c);
-    if (frameless.typedEntry)
-      new FramelessEmitter(body, flow, plan, frameless, true, parts).emit(c);
-  }
-
-  private byte[] framelessAlone() {
-    try {
-      return ClassFile.of()
-          .build(
-              OPTIMIZED,
-              c -> new FramelessEmitter(body, flow, plan, frameless, false, null).emit(c));
-    } catch (IllegalArgumentException e) {
-      return null;
-    }
-  }
-
-  private byte[] emit() {
-    byte[] bytes;
-    try {
-      bytes =
-          ClassFile.of()
-              .build(
-                  OPTIMIZED,
-                  c -> {
-                    if (split == null)
-                      c.withMethodBody(
-                          ENTRY_NAME,
-                          ENTRY,
-                          ClassFile.ACC_STATIC,
-                          new FramedEmitter(body, flow, plan, frameless, framedSites)::emit);
-                    else {
-                      c.withMethodBody(ENTRY_NAME, ENTRY, ClassFile.ACC_STATIC, this::driver);
-                      for (int k = 0; k < split.parts(); k++) {
-                        var part =
-                            new FramedEmitter(
-                                body,
-                                flow,
-                                plan,
-                                frameless,
-                                framedSites,
-                                split.bounds[k],
-                                split.bounds[k + 1],
-                                true,
-                                false);
-                        c.withMethodBody(
-                            FramedEmitter.PART_NAME + k,
-                            FramedEmitter.PART,
-                            ClassFile.ACC_STATIC | ClassFile.ACC_PRIVATE,
-                            part::emit);
-                      }
-                    }
-                    framelessEntries(c);
-                  });
-    } catch (IllegalArgumentException e) {
-      // The JVM's own 64 KiB method limit. The framed entry is the largest method, then the
-      // frameless entry that runs the same code, which is then too large for the JIT as well.
-      var methods = new ArrayList<String>();
-      // A frameless entry in parts is seldom the cause.
-      if (frameless.reducible() && (parts == null || split != null))
-        methods.add(CallProtocol.FRAMELESS_NAME);
-      if (split == null) methods.add(ENTRY_NAME);
-      else if (methods.isEmpty()) methods.add(FramedEmitter.PART_NAME);
-      throw new TooLarge(methods);
-    }
-    return bytes;
-  }
-
-  // The framed entry of a split body calls the part that holds the frame's pc until a part
-  // returns something other than CONTINUE. A part that cannot start at the pc after an earlier
-  // part ran returns true, so the trampoline continues the frame in baseline code.
-  private void driver(CodeBuilder out) {
-    int first = 2, pc = 3, result = 4;
-    out.iconst_1().istore(first);
-    Label loop = out.newBoundLabel(), returned = out.newLabel();
-    out.aload(1).getfield(FRAME, "pc", ConstantDescs.CD_int).istore(pc);
-    for (int k = 0; k < split.parts(); k++) {
-      Label next = out.newLabel();
-      if (k + 1 < split.parts()) out.iload(pc).loadConstant(split.bounds[k + 1]).if_icmpge(next);
-      out.aload(0)
-          .aload(1)
-          .invokestatic(OPTIMIZED, FramedEmitter.PART_NAME + k, FramedEmitter.PART);
-      out.goto_(returned).labelBinding(next);
-    }
-    Label done = out.newLabel(), ran = out.newLabel();
-    out.labelBinding(returned).istore(result);
-    out.iload(result).loadConstant(FramedEmitter.CONTINUE).if_icmpne(done);
-    out.iconst_0().istore(first).goto_(loop);
-    out.labelBinding(done).iload(result).ifne(ran).iload(first).ifeq(ran);
-    out.iconst_0().ireturn();
-    out.labelBinding(ran).iconst_1().ireturn();
-  }
-
-  static final class TooLarge extends RuntimeException {
-    // The names of the methods that are too large.
-    final List<String> methods;
-
-    TooLarge(List<String> methods) {
-      super(null, null, false, false);
-      this.methods = methods;
-    }
   }
 }
