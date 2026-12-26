@@ -2,6 +2,7 @@ package ie.gaus.rocksteady.internal.bytecode;
 
 import ie.gaus.rocksteady.internal.compiler.Instructions.Code;
 import ie.gaus.rocksteady.internal.runtime.Activation;
+import ie.gaus.rocksteady.internal.runtime.CallGuards;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
 import java.lang.classfile.ClassFile;
 import java.lang.classfile.CodeBuilder;
@@ -53,6 +54,7 @@ final class SiteDispatch {
   private static final int DATA = 4;
 
   private static final ClassDesc REALM = desc(RuntimeRealm.class),
+      GUARDS = desc(CallGuards.class),
       ACTIVATION = desc(Activation.class),
       CODE = desc(Code.class),
       SITE = desc(MutableCallSite.class),
@@ -193,7 +195,7 @@ final class SiteDispatch {
       // The callee is the linked body, its owner is the realm and the call nests.
       data(m, DATA * k, CODE);
       for (int p = 0; p < 6; p++) load(m, type, p);
-      m.invokestatic(REALM, "lean", LEAN).ifeq(next);
+      m.invokestatic(GUARDS, "lean", LEAN).ifeq(next);
       m.aload(1).aload(2).iload(3);
       m.invokestatic(REALM, callee.exact() ? "callStepExact" : "callStep", STEP);
       MethodTypeDesc entry = callee.entry().type().describeConstable().orElseThrow();

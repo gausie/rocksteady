@@ -4,6 +4,7 @@ import ie.gaus.rocksteady.Engine;
 import ie.gaus.rocksteady.ExecutionMode;
 import ie.gaus.rocksteady.internal.compiler.Instructions.Code;
 import ie.gaus.rocksteady.internal.runtime.Activation;
+import ie.gaus.rocksteady.internal.runtime.CallGuards;
 import ie.gaus.rocksteady.internal.runtime.Construction;
 import ie.gaus.rocksteady.internal.runtime.Functions.Builtin;
 import ie.gaus.rocksteady.internal.runtime.Functions.Closure;
@@ -78,7 +79,7 @@ final class FramelessSite extends MutableCallSite {
       var lookup = MethodHandles.lookup();
       FRAMELESS =
           lookup.findStatic(
-              RuntimeRealm.class,
+              CallGuards.class,
               "frameless",
               MethodType.methodType(
                   boolean.class,
@@ -102,7 +103,7 @@ final class FramelessSite extends MutableCallSite {
               FramelessSite.class, "builtin", MethodType.methodType(boolean.class, Object.class));
       SHORTCUT =
           lookup.findStatic(
-              RuntimeRealm.class,
+              CallGuards.class,
               "shortcut",
               MethodType.methodType(boolean.class, byte.class, Object.class, RuntimeRealm.class));
       HOST =
@@ -121,7 +122,7 @@ final class FramelessSite extends MutableCallSite {
                   Object.class));
       UNARY =
           lookup.findStatic(
-              RuntimeRealm.class,
+              CallGuards.class,
               "unary",
               MethodType.methodType(
                   boolean.class,
@@ -178,10 +179,10 @@ final class FramelessSite extends MutableCallSite {
       BOXED =
           lookup.findVirtual(
               RuntimeRealm.class, "boxed", MethodType.methodType(Object.class, double.class));
-      CONSTRUCTIBLE = lookup.findStatic(RuntimeRealm.class, "constructible", FRAMELESS.type());
-      FRAMELESS_EXACT = lookup.findStatic(RuntimeRealm.class, "framelessExact", FRAMELESS.type());
+      CONSTRUCTIBLE = lookup.findStatic(CallGuards.class, "constructible", FRAMELESS.type());
+      FRAMELESS_EXACT = lookup.findStatic(CallGuards.class, "framelessExact", FRAMELESS.type());
       CONSTRUCTIBLE_EXACT =
-          lookup.findStatic(RuntimeRealm.class, "constructibleExact", FRAMELESS.type());
+          lookup.findStatic(CallGuards.class, "constructibleExact", FRAMELESS.type());
       BEGIN =
           lookup.findStatic(
               Construction.class,
@@ -199,7 +200,7 @@ final class FramelessSite extends MutableCallSite {
               MethodType.methodType(void.class, String.class, Object.class, RuntimeRealm.class));
       THROUGH =
           lookup.findStatic(
-              RuntimeRealm.class,
+              CallGuards.class,
               "callsThrough",
               FRAMELESS.type().changeParameterType(0, byte.class));
       APPLY_THROUGH =
@@ -223,7 +224,7 @@ final class FramelessSite extends MutableCallSite {
                   .appendParameterTypes(FRAMELESS.type().dropParameterTypes(0, 1).parameterList()));
       RECORDED =
           lookup.findStatic(
-              RuntimeRealm.class,
+              CallGuards.class,
               "recorded",
               FRAMELESS
                   .type()
@@ -232,7 +233,7 @@ final class FramelessSite extends MutableCallSite {
       TAIL_TAKEN = lookup.findStatic(RuntimeRealm.class, "tailCallerTaken", TAIL_CALLER.type());
       RECORDED_SHARED =
           lookup.findStatic(
-              RuntimeRealm.class,
+              CallGuards.class,
               "recordedShared",
               FRAMELESS.type().insertParameterTypes(1, boolean.class));
       CALL_STEP =
@@ -245,10 +246,10 @@ final class FramelessSite extends MutableCallSite {
           lookup.findStatic(RuntimeRealm.class, "tailCallerExact", TAIL_CALLER.type());
       LEAN =
           lookup.findStatic(
-              RuntimeRealm.class, "lean", FRAMELESS.type().changeParameterType(0, Code.class));
+              CallGuards.class, "lean", FRAMELESS.type().changeParameterType(0, Code.class));
       LEAN_CONSTRUCT =
           lookup.findStatic(
-              RuntimeRealm.class,
+              CallGuards.class,
               "leanConstructible",
               FRAMELESS.type().changeParameterType(0, Code.class));
       ENTER_TAIL =
@@ -473,13 +474,12 @@ final class FramelessSite extends MutableCallSite {
     OptimizedCode code = realm.framelessTarget(fn);
     if (code == null) return declined;
     if (realm.records())
-      return RuntimeRealm.recorded(
-              ((Closure) fn).code, false, fn, realm, caller, pc, depth, nesting)
+      return CallGuards.recorded(((Closure) fn).code, false, fn, realm, caller, pc, depth, nesting)
           ? code.generic(passed, spread, true)
           : declined;
     return (code.exact
-            ? RuntimeRealm.framelessExact(code, fn, realm, caller, pc, depth, nesting)
-            : RuntimeRealm.frameless(code, fn, realm, caller, pc, depth, nesting))
+            ? CallGuards.framelessExact(code, fn, realm, caller, pc, depth, nesting)
+            : CallGuards.frameless(code, fn, realm, caller, pc, depth, nesting))
         ? code.generic(passed, spread, false)
         : declined;
   }
@@ -968,7 +968,7 @@ final class FramelessSite extends MutableCallSite {
         && !spread
         && type().parameterCount() == FRAMELESS_PREFIX + 1) code = realm.unaryTarget(fn);
     if (code == null && fn instanceof Builtin b && (accepts() & SHORTCUTS << b.shortcut) != 0)
-      code = RuntimeRealm.shortcut(b.shortcut, fn, realm) ? shortcut(b.shortcut, passed()) : null;
+      code = CallGuards.shortcut(b.shortcut, fn, realm) ? shortcut(b.shortcut, passed()) : null;
     if (code == null && !construct && !spread)
       code =
           switch (realm.callsThrough(fn)) {
