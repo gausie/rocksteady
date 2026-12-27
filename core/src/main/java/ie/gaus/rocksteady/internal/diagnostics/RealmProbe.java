@@ -53,6 +53,13 @@ public final class RealmProbe {
   int handedPc;
   Event handedEvent;
 
+  // The reason of an element access that a call without an activation declined, and its pc. The
+  // frame that the call makes next gives the function.
+  String declined;
+  int declinedPc;
+  // The frame that the call made after the access declined. It can decline the access again.
+  Frame retried;
+
   /// Makes the records for a realm.
   ///
   /// @param sampling the time between samples, or zero for no sampler

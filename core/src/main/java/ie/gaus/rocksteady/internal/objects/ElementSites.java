@@ -3,6 +3,7 @@ package ie.gaus.rocksteady.internal.objects;
 import ie.gaus.rocksteady.internal.binary.TypedArray;
 import ie.gaus.rocksteady.internal.binary.TypedArrayBuiltins;
 import ie.gaus.rocksteady.internal.builtins.JsProxy;
+import ie.gaus.rocksteady.internal.diagnostics.Probes;
 import ie.gaus.rocksteady.internal.modules.ModuleNamespace;
 import ie.gaus.rocksteady.internal.runtime.Activation;
 import ie.gaus.rocksteady.internal.runtime.BindingCell;
@@ -43,6 +44,14 @@ public final class ElementSites {
   // that an ordinary array or a literal keeps in its table. A key that is not an index needs
   // opPROPERTY.
   static Object readOther(RuntimeRealm realm, Activation f, Object receiver, double key, int pc) {
+    Object value = readRest(realm, f, receiver, key, pc);
+    if (value == RuntimeRealm.DECLINED && realm.probe != null)
+      Probes.elementDeclined(realm, f, pc, readDeclined(receiver, key));
+    return value;
+  }
+
+  private static Object readRest(
+      RuntimeRealm realm, Activation f, Object receiver, double key, int pc) {
     int index = (int) key;
     if (index != key || index < 0) return RuntimeRealm.DECLINED;
     if (receiver instanceof TypedArray typed) {
@@ -100,9 +109,72 @@ public final class ElementSites {
   static boolean writeOther(
       RuntimeRealm realm, Activation f, Object receiver, double key, Object value, int pc) {
     Object target = target(receiver, key, value);
-    if (target == null || realm.exact && !Steps.payAt(realm, f, pc)) return false;
+    if (target == null) {
+      if (realm.probe != null)
+        Probes.elementDeclined(realm, f, pc, writeDeclined(receiver, key, value));
+      return false;
+    }
+    if (realm.exact && !Steps.payAt(realm, f, pc)) return false;
     store(target, (int) key, value);
     return true;
+  }
+
+  // Why readOther declines a read, for the diagnostic mode. Null if it declines only because the
+  // step budget stops the step. This follows readOther.
+  private static String readDeclined(Object receiver, double key) {
+    int index = (int) key;
+    if (index != key || index < 0) return "the key is not an array index";
+    if (receiver instanceof TypedArray typed)
+      return index >= typed.count() ? "the index is past the end of the typed array" : null;
+    if (receiver instanceof Rope rope) receiver = rope.toString();
+    if (receiver instanceof String text)
+      return index >= text.length() ? "the index is past the end of the string" : null;
+    if (!(receiver instanceof JsObject obj)) return "the receiver is " + type(receiver);
+    Object item = null;
+    boolean own = false;
+    if (PropertySites.elementsOf(obj) instanceof ArrayMap elements) {
+      item = elements.at(index);
+      own = item != null || elements.present(index);
+    }
+    boolean ordinary = obj.array && obj.getClass() == JsObject.class;
+    if (!own && (ordinary || obj instanceof ObjectLiterals.Literal)) {
+      String name = Values.integerString(index);
+      item = obj.properties.get(name);
+      own = item != null || obj.properties.containsKey(name);
+    }
+    if (!own)
+      return ordinary || obj instanceof ArgumentsObject || obj instanceof ObjectLiterals.Literal
+          ? "the " + (obj.array ? "array" : "object") + " has no element at the index"
+          : "the receiver is not an ordinary array";
+    return PropertySites.plain(item) ? null : "the element is an accessor";
+  }
+
+  // Why target gives null, for the diagnostic mode. This follows target.
+  private static String writeDeclined(Object receiver, double key, Object value) {
+    int index = (int) key;
+    if (index != key || index < 0) return "the key is not an array index";
+    if (receiver instanceof TypedArray typed) {
+      if (!(value instanceof Double)) return "the value for the typed array is not a number";
+      if (!typed.numeric()) return "the typed array holds big integers";
+      if (index >= typed.count()) return "the index is past the end of the typed array";
+      return "the typed array is read-only";
+    }
+    if (!(receiver instanceof JsObject obj)) return "the receiver is " + type(receiver);
+    if (obj.flags != null) return "a property of the array has attributes";
+    if (!obj.array
+        || obj.getClass() != JsObject.class
+        || !(obj.properties instanceof ArrayMap elements))
+      return "the receiver is not an ordinary array";
+    if (elements.at(index) != null) return "the element is an accessor";
+    if (index < elements.count()) return "the write fills a hole in the array";
+    if (index != elements.count()) return "the write leaves a hole in the array";
+    if (!elements.packed()) return "the array has holes";
+    if (!obj.extensible) return "the array is not extensible";
+    return "a prototype of the array has the index or can change the write";
+  }
+
+  private static String type(Object value) {
+    return value == null ? "null" : Values.typeOf(value);
   }
 
   /// Finds what an assignment of the value at the key can write without opPUT, before the step of

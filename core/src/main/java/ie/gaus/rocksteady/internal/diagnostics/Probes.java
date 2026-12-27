@@ -5,6 +5,7 @@ import ie.gaus.rocksteady.internal.bytecode.CompiledBody;
 import ie.gaus.rocksteady.internal.ir.Instructions.Code;
 import ie.gaus.rocksteady.internal.ir.Instructions.Instruction;
 import ie.gaus.rocksteady.internal.ir.Instructions.Op;
+import ie.gaus.rocksteady.internal.runtime.Activation;
 import ie.gaus.rocksteady.internal.runtime.Frame;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
 import ie.gaus.rocksteady.internal.runtime.Values;
@@ -89,6 +90,13 @@ public final class Probes {
   /// @param pc the instruction where the frame continues
   public static void materialized(RuntimeRealm realm, Frame f, int pc) {
     var probe = realm.probe;
+    if (probe.declined != null) {
+      if (probe.declinedPc == pc) {
+        probe.record(f.code, DiagnosticKind.ELEMENT_DECLINED, pc, probe.declined);
+        probe.retried = f;
+      }
+      probe.declined = null;
+    }
     probe.registry.callee(f.code, f.callee);
     String reason = "a call without a frame made its frame at " + describe(f.code, pc);
     probe.handed = f;
@@ -123,6 +131,30 @@ public final class Probes {
   public static void propertyMiss(
       RuntimeRealm realm, Object site, int pc, boolean write, Object shape, String key) {
     realm.probe.sites.propertyMiss(site, pc, write, shape, key);
+  }
+
+  /// Records an element read or write that its fast path declines. A call without a frame can have
+  /// no activation yet. Then the frame that the call makes next gives the function.
+  ///
+  /// @param realm the realm, which has a probe
+  /// @param f the activation of the function, or null
+  /// @param pc the instruction
+  /// @param reason why the fast path declines, or null if only the step budget stops it
+  public static void elementDeclined(RuntimeRealm realm, Activation f, int pc, String reason) {
+    if (reason == null) return;
+    var probe = realm.probe;
+    if (f == null) {
+      probe.declined = reason;
+      probe.declinedPc = pc;
+      return;
+    }
+    // The new frame tries the same access again, which is not a second finding.
+    if (probe.retried == f && probe.declinedPc == pc) {
+      probe.retried = null;
+      return;
+    }
+    Code code = f instanceof Frame frame ? frame.code : f.callee.code;
+    probe.record(code, DiagnosticKind.ELEMENT_DECLINED, pc, reason);
   }
 
   // The ops whose data is an operator, which tells more than the op.

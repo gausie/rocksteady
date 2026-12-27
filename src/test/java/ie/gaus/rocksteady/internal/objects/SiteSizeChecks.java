@@ -51,6 +51,17 @@ final class SiteSizeChecks {
     assertThat(size(nested("WriteSite"), "entry")).isGreaterThan(CachePolicy.INLINE_BYTES);
   }
 
+  // An element site copies only its test of an ordinary array.
+  @Test
+  void elementTestsAreCopied() throws Exception {
+    assertThat(size(ElementSites.class, "read"))
+        .isPositive()
+        .isLessThanOrEqualTo(CachePolicy.INLINE_BYTES);
+    assertThat(size(ElementSites.class, "write"))
+        .isPositive()
+        .isLessThanOrEqualTo(CachePolicy.INLINE_BYTES);
+  }
+
   // A frame handover runs at each call of a function that needs a frame, so C2 must copy it.
   @Test
   void handoverIsCopied() throws Exception {

@@ -23,6 +23,8 @@ final class ProbeSiteChecks {
   // The methods that can read RuntimeRealm.probe or call Probes, as "class#method".
   private static final Set<String> ALLOWED =
       Set.of(
+          "ElementSites#readOther",
+          "ElementSites#writeOther",
           "Handover#adoptFrameless",
           "Handover#materialize",
           "Handover#observe",

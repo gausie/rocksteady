@@ -330,4 +330,44 @@ final class DiagnosticsChecks {
     assertThat(found.getFirst().reason())
         .isEqualTo("the write of " + y + " saw 8 shapes, more than the 4 that a site keeps");
   }
+
+  @ParameterizedTest
+  @EnumSource(
+      value = ExecutionMode.class,
+      names = {"TIERED", "EAGER"})
+  void readPastTheEndIsDeclined(ExecutionMode mode) {
+    var report =
+        report(
+            mode,
+            """
+            function at(a, i) { return a[i]; }
+            var all = [1, 2, 3];
+            for (var i = 0; i < 3000; i++) at(all, i % 4);
+            """);
+    var found = findings(function(report, "at"), DiagnosticKind.ELEMENT_DECLINED);
+    assertThat(found).hasSize(1);
+    assertThat(found.getFirst().reason()).isEqualTo("the array has no element at the index");
+    assertThat(found.getFirst().position().line()).isEqualTo(1);
+    assertThat(found.getFirst().count()).isPositive();
+  }
+
+  @ParameterizedTest
+  @EnumSource(
+      value = ExecutionMode.class,
+      names = {"TIERED", "EAGER"})
+  void writeWithAGapIsDeclined(ExecutionMode mode) {
+    var report =
+        report(
+            mode,
+            """
+            function put(a, i) { a[i] = i; }
+            for (var i = 0; i < 3000; i++) put([], 2);
+            """);
+    var found = findings(function(report, "put"), DiagnosticKind.ELEMENT_DECLINED);
+    assertThat(found).hasSize(1);
+    assertThat(found.getFirst().reason()).isEqualTo("the write leaves a hole in the array");
+    assertThat(found.getFirst().position().line()).isEqualTo(1);
+    // The frame that the call makes tries the write again. That is not a second finding.
+    if (mode == ExecutionMode.EAGER) assertThat(found.getFirst().count()).isEqualTo(3000);
+  }
 }
