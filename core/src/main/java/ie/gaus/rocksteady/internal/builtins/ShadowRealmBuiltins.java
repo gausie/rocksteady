@@ -22,6 +22,7 @@ import ie.gaus.rocksteady.internal.runtime.Functions.Builtin;
 import ie.gaus.rocksteady.internal.runtime.GuestException;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
 import ie.gaus.rocksteady.internal.runtime.Steps;
+import ie.gaus.rocksteady.internal.runtime.Trampoline;
 import ie.gaus.rocksteady.internal.runtime.Values;
 import java.math.BigInteger;
 import java.util.Map;
@@ -101,7 +102,7 @@ public final class ShadowRealmBuiltins {
   static Object shadowEval(RuntimeRealm realm, Code code) {
     Frame frame = EvalScope.frame(realm, code, null);
     frame.receiver = realm.globalObject;
-    return realm.execute(frame);
+    return Trampoline.execute(realm, frame);
   }
 
   public static JsObject shadowRealms(RuntimeRealm realm) {

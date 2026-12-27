@@ -3,6 +3,7 @@ package ie.gaus.rocksteady.internal.bytecode;
 import static ie.gaus.rocksteady.internal.bytecode.SiteHandles.BUILTIN;
 
 import ie.gaus.rocksteady.internal.runtime.Activation;
+import ie.gaus.rocksteady.internal.runtime.Calls;
 import ie.gaus.rocksteady.internal.runtime.Functions.Builtin;
 import ie.gaus.rocksteady.internal.runtime.Handover;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
@@ -42,7 +43,7 @@ final class BuiltinTargets {
       int nesting,
       Object receiver,
       double x) {
-    return realm.charCodeAt(caller, fn, receiver, x, pc);
+    return Calls.charCodeAt(realm, caller, fn, receiver, x, pc);
   }
 
   static double charCodeAt(
@@ -54,7 +55,7 @@ final class BuiltinTargets {
       int nesting,
       Object receiver,
       Object arg) {
-    return realm.charCodeAt(caller, fn, receiver, arg, pc);
+    return Calls.charCodeAt(realm, caller, fn, receiver, arg, pc);
   }
 
   static double push(
@@ -66,7 +67,7 @@ final class BuiltinTargets {
       int nesting,
       Object receiver,
       Object arg) {
-    return realm.push(caller, fn, receiver, arg, pc);
+    return Calls.push(realm, caller, fn, receiver, arg, pc);
   }
 
   static Object pop(
@@ -77,7 +78,7 @@ final class BuiltinTargets {
       int depth,
       int nesting,
       Object receiver) {
-    return realm.pop(caller, fn, receiver, pc);
+    return Calls.pop(realm, caller, fn, receiver, pc);
   }
 
   // f.apply(self, list) as a call of f through a site that takes the arguments in an array. The
@@ -112,7 +113,7 @@ final class BuiltinTargets {
       int nesting,
       Object receiver,
       Object arg) {
-    return realm.hostCall(caller, fn, receiver, arg, pc);
+    return Calls.hostCall(realm, caller, fn, receiver, arg, pc);
   }
 
   // A built-in of one number, called with one.
@@ -126,7 +127,7 @@ final class BuiltinTargets {
       int nesting,
       Object receiver,
       double x) {
-    return realm.callUnary(operation, caller, pc, x);
+    return Calls.callUnary(realm, operation, caller, pc, x);
   }
 
   // The same with the argument boxed, which is a number unless something else is going on.
@@ -141,8 +142,8 @@ final class BuiltinTargets {
       Object receiver,
       Object arg) {
     return arg instanceof Double x
-        ? realm.callUnary(operation, caller, pc, x)
-        : Handover.pass(realm, realm.hostCall(caller, fn, receiver, arg, pc));
+        ? Calls.callUnary(realm, operation, caller, pc, x)
+        : Handover.pass(realm, Calls.hostCall(realm, caller, fn, receiver, arg, pc));
   }
 
   // The same in tail position. A built-in has no frame to take the caller's place, so the caller
@@ -156,7 +157,7 @@ final class BuiltinTargets {
       int nesting,
       Object receiver,
       Object arg) {
-    return realm.tailHostCall(caller, fn, receiver, arg, pc);
+    return Calls.tailHostCall(realm, caller, fn, receiver, arg, pc);
   }
 
   // A built-in with a different number of arguments, which the site collects into an array.
@@ -169,7 +170,7 @@ final class BuiltinTargets {
       int nesting,
       Object receiver,
       Object[] args) {
-    return realm.hostCall(caller, fn, receiver, args, pc);
+    return Calls.hostCall(realm, caller, fn, receiver, args, pc);
   }
 
   static Object hostConstruct(
@@ -181,7 +182,7 @@ final class BuiltinTargets {
       int nesting,
       Object receiver,
       Object[] args) {
-    return realm.hostConstruct(caller, fn, args, pc);
+    return Calls.hostConstruct(realm, caller, fn, args, pc);
   }
 
   static Object tailHosts(
@@ -193,6 +194,6 @@ final class BuiltinTargets {
       int nesting,
       Object receiver,
       Object[] args) {
-    return realm.tailHostCall(caller, fn, receiver, args, pc);
+    return Calls.tailHostCall(realm, caller, fn, receiver, args, pc);
   }
 }

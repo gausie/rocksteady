@@ -17,6 +17,7 @@ import ie.gaus.rocksteady.internal.runtime.Frame;
 import ie.gaus.rocksteady.internal.runtime.GuestException;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
 import ie.gaus.rocksteady.internal.runtime.Scopes;
+import ie.gaus.rocksteady.internal.runtime.Trampoline;
 import java.util.*;
 
 /** Live bindings, execution frame and evaluation state of one module in a graph. */
@@ -209,7 +210,7 @@ public final class ModuleInstance {
         }
       }
       if (waits.isEmpty() && !topLevelAwait) {
-        realm.execute(takeFrame());
+        Trampoline.execute(realm, takeFrame());
         finishVisit(stack);
         evaluated = true;
         evaluating = false;
@@ -228,9 +229,9 @@ public final class ModuleInstance {
           waits,
           completion,
           () -> {
-            if (topLevelAwait) realm.runAsync(takeFrame(), completion);
+            if (topLevelAwait) Trampoline.runAsync(realm, takeFrame(), completion);
             else {
-              realm.execute(takeFrame());
+              Trampoline.execute(realm, takeFrame());
               completion.resolve(UNDEFINED, false);
             }
           });

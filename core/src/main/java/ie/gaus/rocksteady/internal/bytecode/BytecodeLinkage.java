@@ -17,6 +17,8 @@ import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
 import ie.gaus.rocksteady.internal.runtime.Scopes;
 import ie.gaus.rocksteady.internal.runtime.Steps;
 import ie.gaus.rocksteady.internal.runtime.TierSupport;
+import ie.gaus.rocksteady.internal.runtime.Tiers;
+import ie.gaus.rocksteady.internal.runtime.Trampoline;
 import java.lang.classfile.CodeBuilder;
 import java.lang.classfile.Opcode;
 import java.lang.constant.*;
@@ -36,7 +38,11 @@ final class BytecodeLinkage {
   static final Target HAS_CHILD =
       new Target(Opcode.INVOKEVIRTUAL, FRAME, "hasChild", MethodTypeDesc.of(CD_boolean));
   static final Target LOOP =
-      new Target(Opcode.INVOKEVIRTUAL, REALM, "loop", MethodTypeDesc.of(CD_boolean, FRAME));
+      new Target(
+          Opcode.INVOKESTATIC,
+          descriptor(Tiers.class),
+          "loop",
+          MethodTypeDesc.of(CD_boolean, REALM, FRAME));
   static final DirectMethodHandleDesc LINK =
       MethodHandleDesc.ofMethod(
           DirectMethodHandleDesc.Kind.STATIC,
@@ -92,9 +98,10 @@ final class BytecodeLinkage {
     static final Target FRAMELESS_LOOP_STEP =
         steps("loopStep", ACTIVATION, ACTIVATION, CLOSURE, ACTIVATION, CD_int);
     static final Target CHARGE_WHOLE = steps("chargeWhole", CD_boolean, CD_int);
-    static final Target LOOP_HOT = realm("loopHot", CD_boolean, FRAME);
+    static final Target LOOP_HOT = tiers("loopHot", CD_boolean, FRAME);
     static final ClassDesc JS_EXCEPTION = descriptor(ie.gaus.rocksteady.JsException.class);
-    static final Target CAUGHT = realm("caught", CD_void, FRAME, JS_EXCEPTION);
+    static final Target CAUGHT =
+        withRealm(descriptor(Trampoline.class), "caught", CD_void, FRAME, JS_EXCEPTION);
     static final Target CACHED_GET = scopes("cachedGet", CD_void, FRAME, CD_int, CD_int);
     static final Target FRAMED_GET = scopes("framedGet", CD_Object, FRAME, CD_int, CD_int);
     static final ClassDesc CODE = descriptor(OptimizedCode.class);
@@ -240,6 +247,10 @@ final class BytecodeLinkage {
 
     private static Target handover(String name, ClassDesc result, ClassDesc... params) {
       return withRealm(HANDOVER, name, result, params);
+    }
+
+    private static Target tiers(String name, ClassDesc result, ClassDesc... params) {
+      return withRealm(descriptor(Tiers.class), name, result, params);
     }
 
     private static Target scopes(String name, ClassDesc result, ClassDesc... params) {

@@ -192,7 +192,7 @@ public final class ScriptRunner {
             Environment env = new Environment(origin, realm.globals.cells);
             Frame f = new Frame(script, env, Frame.SCRIPT);
             f.receiver = realm.globalObject;
-            return realm.execute(f);
+            return Trampoline.execute(realm, f);
           });
     }
   }
@@ -213,7 +213,7 @@ public final class ScriptRunner {
           env.cells.put("@origin", new BindingCell(true, new Origin(realm, graph(resolver), id)));
           var frame = new Frame(script, env, Frame.SCRIPT);
           frame.receiver = realm.globalObject;
-          return realm.execute(frame);
+          return Trampoline.execute(realm, frame);
         });
   }
 
@@ -222,7 +222,7 @@ public final class ScriptRunner {
         () -> {
           Frame scriptFrame = new Frame(script, realm.globals, Frame.SCRIPT);
           scriptFrame.receiver = realm.globalObject;
-          return realm.execute(scriptFrame);
+          return Trampoline.execute(realm, scriptFrame);
         });
   }
 }

@@ -43,7 +43,6 @@ import ie.gaus.rocksteady.internal.builtins.PromiseBuiltins;
 import ie.gaus.rocksteady.internal.builtins.ShadowRealmBuiltins;
 import ie.gaus.rocksteady.internal.builtins.ShadowRealmBuiltins.Shadow;
 import ie.gaus.rocksteady.internal.builtins.StringBuiltins;
-import ie.gaus.rocksteady.internal.builtins.StringPadding;
 import ie.gaus.rocksteady.internal.builtins.SymbolBuiltins;
 import ie.gaus.rocksteady.internal.builtins.WeakRefBuiltins;
 import ie.gaus.rocksteady.internal.builtins.WeakRefBuiltins.WeakTarget;
@@ -90,7 +89,6 @@ import ie.gaus.rocksteady.internal.runtime.Functions.Builtin;
 import ie.gaus.rocksteady.internal.runtime.Functions.Closure;
 import ie.gaus.rocksteady.internal.runtime.Functions.DerivedThis;
 import ie.gaus.rocksteady.internal.runtime.Functions.NativeBody;
-import ie.gaus.rocksteady.internal.runtime.Functions.NumericUnary;
 import ie.gaus.rocksteady.internal.runtime.Functions.TargetConstructor;
 import ie.gaus.rocksteady.internal.runtime.Values.SmallIntegers;
 import java.math.BigInteger;
@@ -100,7 +98,7 @@ import java.util.function.*;
 
 /** A JavaScript global environment and job queue confined to the thread that created it. */
 public final class RuntimeRealm {
-  private final ExecutionMode execution;
+  final ExecutionMode execution;
   public long cacheHits;
   // Calls that ran in a frame, newly built or reused. Tests use it to check that a call took a
   // path without one, whichever tier provided it.
@@ -111,7 +109,7 @@ public final class RuntimeRealm {
   // JVMs leave the counts out of the call paths.
   public static final boolean COUNTERS = Boolean.getBoolean("rocksteady.counters");
   // Framed calls that found no optimized code, so ran baseline from their first instruction.
-  private long baselineCalls;
+  long baselineCalls;
   // Shaped lookups an inline cache could not answer. Only counted where the cache is refilled.
   public long cacheMisses;
 
@@ -235,13 +233,13 @@ public final class RuntimeRealm {
     if (fn instanceof Builtin nativeFn)
       return callbackBoundary(
           () -> nativeFn.body.apply(flat(receiver), Values.flatArguments(args)));
-    if (fn instanceof HostFunction h) return invokeHost(h, args);
+    if (fn instanceof HostFunction h) return Calls.invokeHost(this, h, args);
     return callbackBoundary(
         () -> {
-          Frame called = frame(fn, args, Frame.DISCARD);
+          Frame called = Calls.frame(this, fn, args, Frame.DISCARD);
           if (!called.code.arrow()) called.receiver = receiver;
           // The built-in that calls back can test the result for String.
-          return flat(start(called));
+          return flat(Trampoline.start(this, called));
         });
   }
 
@@ -268,7 +266,7 @@ public final class RuntimeRealm {
     // Sloppy code boxes a primitive receiver again for each call, so it cannot keep one.
     receiver = CallEntry.stableThis(this, c.code.boxesThis(), receiver);
     if (receiver == DECLINED) return null;
-    Frame f = buildFrame(c, NO_ARGUMENTS, Frame.DISCARD);
+    Frame f = Calls.buildFrame(this, c, NO_ARGUMENTS, Frame.DISCARD);
     if (!c.code.arrow()) f.receiver = receiver;
     return f;
   }
@@ -287,7 +285,7 @@ public final class RuntimeRealm {
         callbackBoundary(
             () -> {
               Steps.callStep(this);
-              return execute(f);
+              return Trampoline.execute(this, f);
             });
     int locals = base + arity;
     Arrays.fill(r, 0, locals, null);
@@ -454,9 +452,9 @@ public final class RuntimeRealm {
         || c.code.arrow()) throw new GuestException("TypeError", "Expected constructor");
     return callbackBoundary(
         () -> {
-          Frame called = frame(fn, args, Frame.DISCARD);
+          Frame called = Calls.frame(this, fn, args, Frame.DISCARD);
           prepareConstruction(called, args, target == null ? c : target);
-          return execute(called);
+          return Trampoline.execute(this, called);
         });
   }
 
@@ -470,39 +468,6 @@ public final class RuntimeRealm {
   }
 
   public JsObject aggregatePrototype;
-
-  private Object start(Frame f) {
-    if (f.code.generator()) return GeneratorBuiltins.generator(this, f);
-    if (!f.code.async()) return execute(f);
-    JsPromise result = new JsPromise(this);
-    runAsync(f, result);
-    return result;
-  }
-
-  public void runAsync(Frame f, JsPromise result) {
-    try {
-      Object value = execute(f);
-      if (f.yieldSlot < 0) {
-        result.resolve(value, false);
-        return;
-      }
-      int dest = f.yieldSlot;
-      f.yieldSlot = -1;
-      JsPromise awaited = resolved(value);
-      awaited.observe(
-          () -> {
-            if (awaited.rejected) {
-              if (!unwind(f, EMPTY, GuestException.guest(awaited.result))) {
-                result.resolve(awaited.result, true);
-                return;
-              }
-            } else f.regs[dest] = awaited.result;
-            runAsync(f, result);
-          });
-    } catch (GuestException e) {
-      reject(result, e);
-    }
-  }
 
   public JsObject generatorPrototype, syncGeneratorPrototype;
   public JsObject generatorFunctionPrototype,
@@ -791,14 +756,14 @@ public final class RuntimeRealm {
     return Math.rint(x / step) * step;
   }
 
-  private Builtin evalFunction;
+  Builtin evalFunction;
 
   // Scripts that the realm compiles itself, such as a related realm's evalScript.
   public Code scriptCode(String source) {
     return new ScriptCompiler(source, false, !forceStrict).compile();
   }
 
-  private Object evaluate(Object source, Frame caller, boolean callerStrict) {
+  Object evaluate(Object source, Frame caller, boolean callerStrict) {
     if (!(flat(source) instanceof String text)) return source;
     return callbackBoundary(
         () -> {
@@ -825,7 +790,7 @@ public final class RuntimeRealm {
           frame.evalHome = caller == null ? null : caller.home();
           if (caller != null) CallEntry.boxThis(this, caller);
           frame.receiver = caller == null ? globalObject : caller.receiver;
-          return execute(frame);
+          return Trampoline.execute(this, frame);
         });
   }
 
@@ -1063,11 +1028,11 @@ public final class RuntimeRealm {
     return record;
   }
 
-  private Object callRelated(JsObject fn, Object receiver, Object[] args, boolean construct) {
+  Object callRelated(JsObject fn, Object receiver, Object[] args, boolean construct) {
     return callRelated(fn, receiver, args, construct ? fn : null);
   }
 
-  private Object callRelated(JsObject fn, Object receiver, Object[] args, JsObject newTarget) {
+  Object callRelated(JsObject fn, Object receiver, Object[] args, JsObject newTarget) {
     boolean construct = newTarget != null;
     RuntimeRealm target = fn.owner;
     if (target.family != family) throw new GuestException("TypeError", "Unrelated realm");
@@ -1145,7 +1110,7 @@ public final class RuntimeRealm {
     globalObject.properties.put(name, globals.cells.get(name));
   }
 
-  private void begin() {
+  void begin() {
     check();
     if (nesting == 0) Steps.start(this);
     if (nesting - callbacks >= Limits.HOST_NESTING) {
@@ -1160,7 +1125,7 @@ public final class RuntimeRealm {
   // Each level of callbacks also nests on the JVM stack, which can be small. The first levels fit
   // in any supported stack. A deeper level starts only if a probe finds enough free stack, so that
   // the RangeError comes from this check and not from the JVM.
-  private void enterCallback() {
+  void enterCallback() {
     if (nesting == 0) begin();
     else {
       check();
@@ -1174,7 +1139,7 @@ public final class RuntimeRealm {
     callbacks++;
   }
 
-  private void leaveCallback() {
+  void leaveCallback() {
     callbacks--;
     nesting--;
     // The probe of a level holds until the callback below it returns. Until then the stack below
@@ -1234,7 +1199,7 @@ public final class RuntimeRealm {
     }
   }
 
-  private HostAbort propagateAbort(HostAbort signal) {
+  HostAbort propagateAbort(HostAbort signal) {
     if (nesting == 1) retire();
     return Steps.unwindAbort(this, signal);
   }
@@ -1266,42 +1231,22 @@ public final class RuntimeRealm {
   // Numbers go to the typed entry. Everything else is in callOne and callTwo, so that what the
   // JIT inlines into the host's loop stays small.
   public Object call(Object fn, Object x) {
-    OptimizedCode code = hostTarget(fn);
+    OptimizedCode code = Tiers.hostTarget(this, fn);
     HostNumbers numbers;
     if (code != null && x instanceof Double left && (numbers = code.hostNumbers(1)) != null)
-      return Handover.boxed(this, hostTyped(numbers, (Closure) fn, left, 0));
-    return callOne(code, fn, x);
+      return Handover.boxed(this, Tiers.hostTyped(this, numbers, (Closure) fn, left, 0));
+    return Tiers.callOne(this, code, fn, x);
   }
 
   public Object call(Object fn, Object x, Object y) {
-    OptimizedCode code = hostTarget(fn);
+    OptimizedCode code = Tiers.hostTarget(this, fn);
     HostNumbers numbers;
     if (code != null
         && x instanceof Double left
         && y instanceof Double right
         && (numbers = code.hostNumbers(2)) != null)
-      return Handover.boxed(this, hostTyped(numbers, (Closure) fn, left, right));
-    return callTwo(code, fn, x, y);
-  }
-
-  private Object callOne(OptimizedCode code, Object fn, Object x) {
-    if (code == null && execution == ExecutionMode.EAGER)
-      code = eagerTarget(fn, new Object[] {x}, 0);
-    if (code != null) return hostFrameless(code, (Closure) fn, 1, x, null, null);
-    return call(fn, new Object[] {x});
-  }
-
-  private Object callTwo(OptimizedCode code, Object fn, Object x, Object y) {
-    if (code == null && execution == ExecutionMode.EAGER)
-      code = eagerTarget(fn, new Object[] {x, y}, 0);
-    if (code != null) return hostFrameless(code, (Closure) fn, 2, x, y, null);
-    return call(fn, new Object[] {x, y});
-  }
-
-  // The frameless entry a host call to this function can take, or null.
-  private OptimizedCode hostTarget(Object fn) {
-    Closure c = trace == null && shadowPrototype == null ? localClosure(fn) : null;
-    return c != null ? CompiledBody.of(c.code).host(exact) : null;
+      return Handover.boxed(this, Tiers.hostTyped(this, numbers, (Closure) fn, left, right));
+    return Tiers.callTwo(this, code, fn, x, y);
   }
 
   /// The compiled code of a body for the step counting level of this realm.
@@ -1312,174 +1257,18 @@ public final class RuntimeRealm {
     return CompiledBody.of(code).level(exact);
   }
 
-  // Eager mode compiles a function for its first call, so a call can run it without a frame from
-  // the start. The arguments start at from. Speculation looks at them as they will be once
-  // imported.
-  public OptimizedCode eagerTarget(Object fn, Object[] args, int from) {
-    Closure c = localClosure(fn);
-    if (execution != ExecutionMode.EAGER || trace != null || c == null || !methods(c.code).cold())
-      return null;
-    int base = c.code.parameterBase();
-    if (base < 0) return null;
-    Object[] regs = new Object[c.code.registers()];
-    for (int k = 0; k < Math.min(args.length - from, c.code.params().size()); k++) {
-      Object value = args[from + k];
-      regs[base + k] = value instanceof Number ? 0d : value;
-    }
-    methods(c.code).optimized(c.code, regs, true);
-    return hostTarget(fn);
-  }
-
-  // A host call straight into the function's frameless entry, with Doubles passed to its typed
-  // entry if it has one. The function builds frames only if it needs them, and then they run
-  // here as a call with frames would.
-  private Object hostFrameless(
-      OptimizedCode code, Closure c, int passed, Object x, Object y, Object[] rest) {
-    begin();
-    try {
-      Object result = enterHost(code, c, passed, x, y, rest);
-      check();
-      return result;
-    } catch (HostAbort abort) {
-      throw propagateAbort(abort);
-    } finally {
-      nesting--;
-    }
-  }
-
-  // As hostFrameless, inside a boundary.
-  private Object enterHost(
-      OptimizedCode code, Closure c, int passed, Object x, Object y, Object[] rest) {
-    if (passed == 1) x = importValue(x);
-    else if (passed == 2) {
-      x = importValue(x);
-      y = importValue(y);
-    } else if (passed > 2) {
-      Object[] imported = new Object[passed];
-      for (int k = 0; k < passed; k++) imported[k] = importValue(rest[k]);
-      rest = imported;
-    }
-    try {
-      Object result =
-          switch (passed) {
-            case 0 -> (Object) code.host(0).invokeExact(c, this, (Object) UNDEFINED);
-            case 1 -> (Object) code.host(1).invokeExact(c, this, (Object) UNDEFINED, x);
-            case 2 -> (Object) code.host(2).invokeExact(c, this, (Object) UNDEFINED, x, y);
-            default -> (Object) code.host(passed).invokeExact(c, this, (Object) UNDEFINED, rest);
-          };
-      return result == SUSPENDED ? execute(Handover.takeHanded(this)) : result;
-    } catch (RuntimeException | Error e) {
-      throw e;
-    } catch (Throwable e) {
-      throw new AssertionError(e);
-    }
-  }
-
-  // The typed entry left frames to run. Their result takes the place of the entry's.
-  private double resume() {
-    passed = null;
-    return Handover.pass(this, execute(Handover.takeHanded(this)));
-  }
-
-  // bindUnary and bindBinary: numbers in and out, through the typed entry if there is one. The
-  // closure was checked when bound; what can change is checked here, as hostTarget would.
-  double hostNumber(Closure c, CompiledBody body, int passed, double x, double y) {
-    OptimizedCode code = trace == null && shadowPrototype == null ? body.host() : null;
-    HostNumbers numbers = code == null ? null : code.hostNumbers(passed);
-    if (numbers == null)
-      return number(passed == 1 ? call(c, (Object) x) : call(c, (Object) x, (Object) y));
-    double value = hostTyped(numbers, c, x, y);
-    return Double.doubleToRawLongBits(value) == Handover.PASSED
-        ? number(Handover.taken(this))
-        : value;
-  }
-
-  // A call from a built-in through the entry a host call takes. Null if the function has none
-  // yet: calls with frames warm it up, as host calls do. Traces need frames.
-  public OptimizedCode callbackEntry(Closure c) {
-    return trace == null && shadowPrototype == null ? CompiledBody.of(c.code).host(exact) : null;
-  }
-
-  // A built-in's call through the frameless entry, with the arguments the callee declares. The
-  // built-in runs inside a boundary already, so the values are this realm's.
-  public Object callFrameless(
-      OptimizedCode code,
-      Closure c,
-      Object receiver,
-      int passed,
-      Object x,
-      Object y,
-      Object z,
-      Object w) {
-    enterCallback();
-    try {
-      Object result =
-          switch (passed) {
-            case 0 -> (Object) code.host(0).invokeExact(c, this, receiver);
-            case 1 -> (Object) code.host(1).invokeExact(c, this, receiver, x);
-            case 2 -> (Object) code.host(2).invokeExact(c, this, receiver, x, y);
-            case 3 -> (Object) code.host(3).invokeExact(c, this, receiver, new Object[] {x, y, z});
-            default ->
-                (Object) code.host(4).invokeExact(c, this, receiver, new Object[] {x, y, z, w});
-          };
-      if (result == SUSPENDED) result = execute(Handover.takeHanded(this));
-      check();
-      return result;
-    } catch (HostAbort abort) {
-      throw propagateAbort(abort);
-    } catch (RuntimeException | Error e) {
-      throw e;
-    } catch (Throwable e) {
-      throw new AssertionError(e);
-    } finally {
-      leaveCallback();
-    }
-  }
-
-  // hostTyped for a built-in. A copy, so that the JIT's profile of the entries a host calls is
-  // not mixed with those of every callback.
-  public double callbackTyped(HostNumbers numbers, Closure c, double x, double y) {
-    enterCallback();
-    try {
-      double value = numbers.call(c, this, x, y);
-      if (Double.doubleToRawLongBits(value) == Handover.PASSED && passed == SUSPENDED)
-        value = resume();
-      check();
-      return value;
-    } catch (HostAbort abort) {
-      throw propagateAbort(abort);
-    } finally {
-      leaveCallback();
-    }
-  }
-
-  // A host call with numbers into the typed entry. Anything but a number comes back as PASSED,
-  // the value waiting in the realm. Kept small so the JIT inlines it into the host's loop.
-  private double hostTyped(HostNumbers numbers, Closure c, double x, double y) {
-    begin();
-    try {
-      double value = numbers.call(c, this, x, y);
-      if (Double.doubleToRawLongBits(value) == Handover.PASSED && passed == SUSPENDED)
-        value = resume();
-      check();
-      return value;
-    } catch (HostAbort abort) {
-      throw propagateAbort(abort);
-    } finally {
-      nesting--;
-    }
-  }
-
   public Object call(Object function, Object... args) {
     return boundary(
         () -> {
           if (localClosure(function) instanceof Closure c) {
-            OptimizedCode code = args.length <= TierPolicy.MAX_HOST_ARITY ? hostTarget(c) : null;
+            OptimizedCode code =
+                args.length <= TierPolicy.MAX_HOST_ARITY ? Tiers.hostTarget(this, c) : null;
             if (code == null
                 && args.length <= TierPolicy.MAX_HOST_ARITY
-                && execution == ExecutionMode.EAGER) code = eagerTarget(c, args, 0);
+                && execution == ExecutionMode.EAGER) code = Tiers.eagerTarget(this, c, args, 0);
             if (code != null)
-              return enterHost(
+              return Tiers.enterHost(
+                  this,
                   code,
                   c,
                   args.length,
@@ -1493,27 +1282,12 @@ public final class RuntimeRealm {
               || exportedCallback(function)) {
             Object[] converted = new Object[args.length];
             for (int i = 0; i < args.length; i++) converted[i] = importValue(args[i]);
-            if (function instanceof HostFunction host) return invokeHost(host, converted);
+            if (function instanceof HostFunction host)
+              return Calls.invokeHost(this, host, converted);
             return invokeCallback(function, UNDEFINED, converted);
           }
-          return start(frame(function, args, Frame.HOST_CALL));
+          return Trampoline.start(this, Calls.frame(this, function, args, Frame.HOST_CALL));
         });
-  }
-
-  Object invokeHost(HostFunction h, Object... args) {
-    Values.flatArguments(args);
-    if (h instanceof NumericUnary || h instanceof ErrorConstructor)
-      return importValue(h.invoke(args));
-    var previous = Steps.beforeCallback(this);
-    try {
-      return importValue(h.invoke(args));
-    } catch (GuestException | HostAbort e) {
-      throw e;
-    } catch (RuntimeException ex) {
-      throw GuestException.callbackFailure(ex);
-    } finally {
-      Steps.afterCallback(this, previous);
-    }
   }
 
   public Object importValue(Object v) {
@@ -1534,230 +1308,8 @@ public final class RuntimeRealm {
 
   public PropertyAccessor restrictedCallee;
 
-  // The frame of a call, which takes the call's step.
-  private Frame frame(Object fn, Object[] args, int dest) {
-    Frame f = buildFrame(fn, args, dest);
-    Steps.callStep(this);
-    return f;
-  }
-
-  private Frame buildFrame(Object fn, Object[] args, int dest) {
-    if (!(fn instanceof Closure c) || c.owner != this)
-      throw new GuestException("TypeError", "Expected local function");
-    int arity = c.code.params().size();
-    int base = c.code.parameterBase();
-    if (base >= 0) {
-      Frame result = new Frame(c.code, c.outer, dest);
-      result.args = CallEntry.kept(c.code, args, dest);
-      Arrays.fill(result.regs, base + arity, result.regs.length, EMPTY);
-      for (int i = 0; i < arity; i++) {
-        Object value = arg(args, i);
-        result.regs[base + i] = dest == Frame.HOST_CALL ? importValue(value) : value;
-      }
-      if (dest == Frame.HOST_CALL) for (int i = arity; i < args.length; i++) importValue(args[i]);
-      CallEntry.arguments(this, c, args, dest == Frame.HOST_CALL, result.regs, base);
-      return prepare(result, c);
-    }
-    Environment params = new Environment(c.outer);
-    for (int i = 0; i < arity; i++) {
-      Object value = i < args.length ? args[i] : UNDEFINED;
-      if (dest == Frame.HOST_CALL) value = importValue(value);
-      if (c.code.shape().rest() && i == arity - 1) {
-        Object[] rest = new Object[Math.max(0, args.length - i)];
-        for (int k = 0; k < rest.length; k++)
-          rest[k] = dest == Frame.HOST_CALL ? importValue(args[i + k]) : args[i + k];
-        value = elements(rest);
-      }
-      BindingCell param = new BindingCell(false, value);
-      param.variable = true;
-      params.cells.put(c.code.params().get(i), param);
-    }
-    if (dest == Frame.HOST_CALL) for (int i = arity; i < args.length; i++) importValue(args[i]);
-    CallEntry.arguments(this, c, args, dest == Frame.HOST_CALL, params);
-    Frame result = new Frame(c.code, params, dest);
-    result.args = CallEntry.kept(c.code, args, dest);
-    return prepare(result, c);
-  }
-
-  private Frame prepare(Frame result, Closure c) {
-    framedCalls++;
-    result.opt = optimized(c.code, result.regs);
-    // Outside BASELINE: the first calls of a body (see TierPolicy.WARM), and bodies the
-    // optimizer gave up on.
-    if (result.opt == null) baselineCalls++;
-    if (c.code.arrow()) {
-      result.receiver = c.lexicalThis;
-      result.newTarget = c.lexicalTarget;
-    } else result.newTarget = UNDEFINED;
-    result.callee = c;
-    return result;
-  }
-
-  private OptimizedCode optimized(Code code, Object[] regs) {
-    if (execution == ExecutionMode.BASELINE) return null;
-    return methods(code).optimized(code, regs, execution == ExecutionMode.EAGER);
-  }
-
-  // Run an optimized callee as a JVM call. If it pushes a frame of its own, deoptimizes or
-  // leaves the optimized code, the trampoline continues it as an ordinary child frame.
-  private void runDirect(Frame f, Frame called, int dest) {
-    called.caller = f;
-    called.depth = f.depth + 1;
-    called.nesting = f.nesting + 1 + called.opt.extraNesting;
-    called.program = CompiledBody.baseline(called.code);
-    if (trace != null) runRecorded(f, called);
-    else if (!called.opt.run(this, called)) called.opt = null;
-    else if (COUNTERS) optimizedRuns++;
-    if (called.child == called) called.child = null;
-    if (called.child != null || called.pc != called.code.instructions().size()) {
-      f.child = called;
-      return;
-    }
-    Steps.instructionStep(this);
-    if (dest != Frame.DISCARD) f.regs[dest] = called.result;
-  }
-
-  // runDirect in a realm that records stacks. The callee takes the place of the caller in the
-  // entry of the caller. This is a separate method, so that runDirect stays small.
-  private void runRecorded(Frame f, Frame called) {
-    int at = trace.top(f);
-    if (at >= 0) trace.entries[at] = called;
-    try {
-      if (!called.opt.run(this, called)) called.opt = null;
-      else if (COUNTERS) optimizedRuns++;
-    } finally {
-      if (at >= 0) trace.entries[at] = f;
-    }
-  }
-
-  // A one-argument call from optimized code to a built-in of this realm, taking the same branch
-  // as invoke with the same steps and frame position, for a caller with or without a frame.
-  // DECLINED before anything has happened if the callee is not such a built-in.
-  public Object hostCall(Activation f, Object fn, Object receiver, Object arg, int pc) {
-    if (!(fn instanceof Builtin builtin)
-        || builtin.owner != this
-        || builtin.callsThrough != 0
-        || shadowPrototype != null
-        || arg instanceof Spread) return DECLINED;
-    Steps.hostStep(this, f, pc);
-    Object value = unaryBuiltin(builtin.body, arg);
-    return value != EMPTY ? value : builtin.body.apply(flat(receiver), new Object[] {flat(arg)});
-  }
-
-  // hostCall with any other number of arguments.
-  public Object hostCall(Activation f, Object fn, Object receiver, Object[] args, int pc) {
-    if (!(fn instanceof Builtin builtin)
-        || builtin.owner != this
-        || builtin.callsThrough != 0
-        || shadowPrototype != null) return DECLINED;
-    for (Object arg : args) if (arg instanceof Spread) return DECLINED;
-    Steps.hostStep(this, f, pc);
-    return builtin.body.apply(
-        flat(receiver), args.length == 0 ? NO_ARGUMENTS : Values.flatArguments(args));
-  }
-
-  // A call with new from optimized code to a built-in that callBuiltin constructs without a frame,
-  // with the same step. DECLINED before anything has happened for any other callee.
-  public Object hostConstruct(Activation f, Object fn, Object[] args, int pc) {
-    if (!(fn instanceof Builtin builtin)
-        || builtin.owner != this
-        || shadowPrototype != null
-        || builtin == promiseConstructor
-        || builtin.construct == null && builtin != arrayConstructor && builtin != objectConstructor)
-      return DECLINED;
-    for (Object arg : args) if (arg instanceof Spread) return DECLINED;
-    Steps.hostStep(this, f, pc);
-    args = args.length == 0 ? NO_ARGUMENTS : Values.flatArguments(args);
-    return builtin.construct != null
-        ? builtin.construct.apply(UNDEFINED, args)
-        : builtin.body.apply(UNDEFINED, args);
-  }
-
-  public Object tailHostCall(Activation f, Object fn, Object receiver, Object[] args, int pc) {
-    Object value = hostCall(f, fn, receiver, args, pc);
-    if (value == DECLINED) return DECLINED;
-    hosted = value;
-    return HOSTED;
-  }
-
-  // A built-in of one number as a frameless call site sees it: its operation, which is the same
-  // object in every realm for a Math method, so the site can call it directly. Null for others.
-  public DoubleUnaryOperator unaryTarget(Object fn) {
-    return fn instanceof Builtin b
-            && b.owner == this
-            && b.body instanceof NumericUnary unary
-            && shadowPrototype == null
-        ? unary.operation()
-        : null;
-  }
-
-  // hostCall for that callee with the number unboxed.
-  public double callUnary(DoubleUnaryOperator operation, Activation f, int pc, double x) {
-    Steps.hostStep(this, f, pc);
-    return TierSupport.number(NumericUnary.apply(operation, x));
-  }
-
-  // The shortcuts do what the built-in does for a common receiver, with the step and the
-  // positions of hostCall, but without an argument array and with the number unboxed. For any
-  // other receiver they call hostCall, which takes the step.
-  public double charCodeAt(Activation f, Object fn, Object receiver, double x, int pc) {
-    if (receiver instanceof Rope rope) receiver = rope.toString();
-    if (!(receiver instanceof String s))
-      return Handover.pass(this, hostCall(f, fn, receiver, (Object) x, pc));
-    Steps.hostStep(this, f, pc);
-    int i = (int) x;
-    return i >= 0 && i < s.length() ? s.charAt(i) : Double.NaN;
-  }
-
-  public double charCodeAt(Activation f, Object fn, Object receiver, Object arg, int pc) {
-    return arg instanceof Double x
-        ? charCodeAt(f, fn, receiver, (double) x, pc)
-        : Handover.pass(this, hostCall(f, fn, receiver, arg, pc));
-  }
-
-  public double push(Activation f, Object fn, Object receiver, Object arg, int pc) {
-    ArrayMap elements = plainArray(receiver);
-    if (elements == null || !elements.packed() || arg instanceof Spread)
-      return Handover.pass(this, hostCall(f, fn, receiver, arg, pc));
-    Steps.hostStep(this, f, pc);
-    elements.append(arg);
-    return elements.count();
-  }
-
-  public Object pop(Activation f, Object fn, Object receiver, int pc) {
-    ArrayMap elements = plainArray(receiver);
-    int last = elements == null || !elements.packed() ? -1 : elements.count() - 1;
-    // A guest null, an accessor or a cell needs the general path.
-    Object value = last < 0 ? null : elements.at(last);
-    if (value == null || value instanceof PropertyAccessor || value instanceof BindingCell)
-      return hostCall(f, fn, receiver, NO_ARGUMENTS, pc);
-    Steps.hostStep(this, f, pc);
-    var array = (JsObject) receiver;
-    array.remove(Values.integerString(last));
-    array.write("length", (double) last);
-    return value;
-  }
-
-  // hostCall in tail position. The caller carries on to its return with the value, which waits
-  // in hosted, as a built-in leaves the caller's frame in place.
-  public Object tailHostCall(Activation f, Object fn, Object receiver, Object arg, int pc) {
-    Object value = hostCall(f, fn, receiver, arg, pc);
-    if (value == DECLINED) return DECLINED;
-    hosted = value;
-    return HOSTED;
-  }
-
   // The value of a built-in in tail position. See Handover.hosted.
   Object hosted;
-
-  // The built-ins that invoke and hostCall run with one argument without building an argument
-  // array, or EMPTY for the rest.
-  private static Object unaryBuiltin(NativeBody body, Object arg) {
-    if (body instanceof NumericUnary unary && arg instanceof Double x) return unary.apply(x);
-    if (body instanceof NativeDefinition.ModuleFunction function && !(arg instanceof Spread))
-      return function.invokeOne(flat(arg));
-    return EMPTY;
-  }
 
   // Frameless calls. Optimized code calls an optimized function as a JVM method that keeps its
   // registers in locals and has an Activation instead of a frame. Steps, positions and the
@@ -1780,12 +1332,6 @@ public final class RuntimeRealm {
   // The frame a frameless callee left for the trampoline, until its caller adopts it.
   Frame handed;
 
-  /** The code a frameless call to this function would run now, ignoring how deep the call is. */
-  public OptimizedCode framelessTarget(Object fn) {
-    Closure c = localClosure(fn);
-    return c != null && shadowPrototype == null ? methods(c.code).frameless() : null;
-  }
-
   /** A function of this realm that can be called without new, or null. */
   public Closure localClosure(Object fn) {
     return fn instanceof Closure c && c.owner == this && !c.classConstructor ? c : null;
@@ -1807,47 +1353,6 @@ public final class RuntimeRealm {
     boolean plain = shadowPrototype == null;
     leanSelf = plain && trace == null ? this : null;
     recordedSelf = plain && trace != null ? this : null;
-  }
-
-  // The start of a call that records its callee. Returns what endRecorded takes.
-  public int enterRecorded(Object fn, int depth) {
-    return trace.push(fn, depth + 1);
-  }
-
-  public void endRecorded(int at) {
-    trace.size = at;
-  }
-
-  // The same for a call in tail position, whose callee takes the place of the caller. The step
-  // comes first, because a stop in the step shows the call in its caller.
-  public int enterTail(Object fn, Activation caller, int pc, int depth) {
-    if (exact) Steps.tailCallerExact(this, caller, pc);
-    else Steps.tailCaller(this, caller, pc);
-    return trace.tail(fn, caller, depth);
-  }
-
-  public void endTail(int at, Activation caller) {
-    trace.tailEnd(at, caller);
-  }
-
-  // Function.prototype.call or apply of this realm as a frameless call site sees it: the kind of
-  // call through it, or 0. The site then calls the function that the built-in calls.
-  public byte callsThrough(Object fn) {
-    return fn instanceof Builtin b
-            && b.owner == this
-            && shadowPrototype == null
-            && (b.callsThrough == Builtin.CALL || b.callsThrough == Builtin.APPLY)
-        ? b.callsThrough
-        : 0;
-  }
-
-  /// Tells if a frameless call site can construct with this function.
-  ///
-  /// @param fn the callee of `new`
-  /// @return true for a plain function of this realm
-  public boolean constructs(Object fn) {
-    Closure c = localClosure(fn);
-    return c != null && !c.method && c.initializers == null && !c.code.arrow();
   }
 
   // The caller's pc for a frameless entry from the host, which has no caller.
@@ -1891,62 +1396,6 @@ public final class RuntimeRealm {
   // from guest code, so they need no import.
   public Object framelessArguments(Closure callee, Object[] args) {
     return ArgumentsObject.create(this, callee, args, false, null, 0, null);
-  }
-
-  public boolean unwind(Frame f, Object returned, GuestException error) {
-    JsException pending = transfer(f, returned, error);
-    if (pending instanceof HostAbort abort) throw abort;
-    return pending == null;
-  }
-
-  // A cleanup can supersede a JavaScript completion but cannot suppress a host abort.
-  private JsException transfer(Frame f, Object returned, JsException error) {
-    while (f.active != null) {
-      var t = f.active;
-      Handler h = t.handler;
-      f.env = t.outer;
-      if (t.cleaning && t.pendingError instanceof HostAbort abort) error = abort;
-      if (error instanceof GuestException guest && !t.cleaning && !t.caught && h.catcher() >= 0) {
-        t.caught = true;
-        f.pc = h.catcher();
-        f.result = UNDEFINED;
-        if (h.name() != null) {
-          f.env = new Environment(f.env);
-          f.env.catchClause = true;
-          f.env.cells.put(h.name(), new BindingCell(false, reason(guest)));
-        }
-        return null;
-      }
-      if (!t.cleaning && h.cleanup() >= 0) {
-        t.cleaning = true;
-        t.pendingReturn = returned;
-        t.pendingError = error;
-        t.completion = f.result;
-        f.result = UNDEFINED;
-        f.pc = h.cleanup();
-        return null;
-      }
-      f.active = t.parent;
-      if (returned == EMPTY && error == null) {
-        f.pc = h.end();
-        return null;
-      }
-    }
-    if (error != null) return error;
-    f.result = returned;
-    f.pc = f.code.instructions().size();
-    return null;
-  }
-
-  // Optimized code handles a throw inside its own try statements as executeFrames would, but
-  // without leaving its method. Anything not handled here goes on to the callers.
-  public void caught(Frame f, JsException e) {
-    if (e instanceof HostAbort abort) Steps.unwindAbort(this, abort);
-    else if (e.kind() == JsException.Kind.CANCELLED) throw e;
-    if (trace != null && e instanceof GuestException guest && guest.frames().isEmpty())
-      guest.capture(stackTrace());
-    JsException pending = transfer(f, EMPTY, e);
-    if (pending != null) throw pending;
   }
 
   public Instruction next(Frame f) {
@@ -2051,7 +1500,7 @@ public final class RuntimeRealm {
     } else f.regs[i.dest()] = item;
   }
 
-  private record Spread(List<Object> values) {}
+  record Spread(List<Object> values) {}
 
   public void opSPREAD(Frame f) {
     var i = next(f);
@@ -2169,7 +1618,7 @@ public final class RuntimeRealm {
 
   public void opCOMPLETE(Frame f) {
     next(f);
-    unwind(f, EMPTY, null);
+    Trampoline.unwind(this, f, EMPTY, null);
   }
 
   public void opRESUME(Frame f) {
@@ -2181,7 +1630,7 @@ public final class RuntimeRealm {
     f.env = t.outer;
     if (t.pendingError != null) throw t.pendingError;
     if (t.pendingJump != null) exitLoop(f, t.pendingJump, t.remainingHandlers);
-    else if (t.pendingReturn != EMPTY) unwind(f, t.pendingReturn, null);
+    else if (t.pendingReturn != EMPTY) Trampoline.unwind(this, f, t.pendingReturn, null);
   }
 
   public void opENTER(Frame f) {
@@ -2369,7 +1818,7 @@ public final class RuntimeRealm {
     return array((Integer) data);
   }
 
-  private void prepareConstruction(Frame f, Object[] args, JsObject target) {
+  void prepareConstruction(Frame f, Object[] args, JsObject target) {
     f.constructing = true;
     f.newTarget = target;
     if (f.callee.derived) {
@@ -2402,9 +1851,9 @@ public final class RuntimeRealm {
       if (superDepth >= Limits.SUPER_DEPTH) throw tooDeep();
       superDepth++;
       try {
-        Frame call = frame(c, args, Frame.DISCARD);
+        Frame call = Calls.frame(this, c, args, Frame.DISCARD);
         prepareConstruction(call, args, target);
-        value = execute(call);
+        value = Trampoline.execute(this, call);
       } finally {
         superDepth--;
       }
@@ -2588,7 +2037,7 @@ public final class RuntimeRealm {
         invokeCallback(acc.write(), o, r[b]);
         return;
       }
-      Frame setter = frame(acc.write(), new Object[] {r[b]}, Frame.DISCARD);
+      Frame setter = Calls.frame(this, acc.write(), new Object[] {r[b]}, Frame.DISCARD);
       setter.receiver = o;
       {
         setter.caller = f;
@@ -2715,7 +2164,7 @@ public final class RuntimeRealm {
             r[d] = invokeCallback(acc.read(), i.right() > 0 ? r[i.right() - 1] : o);
             return;
           }
-          Frame getter = frame(acc.read(), new Object[0], d);
+          Frame getter = Calls.frame(this, acc.read(), new Object[0], d);
           getter.receiver = i.right() > 0 ? r[i.right() - 1] : o;
           {
             getter.caller = f;
@@ -2777,7 +2226,7 @@ public final class RuntimeRealm {
 
   public void opEVAL(Frame f) {
     if (shadowPrototype == null) {
-      invoke(f);
+      Calls.invoke(this, f);
       return;
     }
     // An exported function can construct a ShadowRealm long after linking.
@@ -2785,158 +2234,10 @@ public final class RuntimeRealm {
     Frame previous = shadowCaller;
     shadowCaller = f;
     try {
-      invoke(f);
+      Calls.invoke(this, f);
     } finally {
       shadowCaller = previous;
     }
-  }
-
-  // CALL, CONSTRUCT and EVAL from baseline, and from optimized code that did not call directly.
-  @SuppressWarnings("unchecked")
-  private void invoke(Frame f) {
-    var i = next(f);
-    var r = f.regs;
-    var indices = (List<Integer>) i.data();
-    boolean construct = i.op() == Op.CONSTRUCT;
-    int d = i.dest();
-    Object fn = r[i.left()];
-    // Built-ins and host functions test their receiver and arguments for String.
-    Object receiver =
-        i.right() < 0 ? UNDEFINED : fn instanceof Closure ? r[i.right()] : flat(r[i.right()]);
-    if (fn instanceof Builtin builtin && builtin.owner == this && indices.size() == 1) {
-      Object value = oneArgument(builtin, i.op(), r[indices.getFirst()]);
-      if (value != EMPTY) {
-        r[d] = value;
-        return;
-      }
-    }
-    Object[] args = arguments(r, indices, fn);
-    if (!(fn instanceof Closure)) Values.flatArguments(args);
-    // An if chain rather than a pattern switch, which would bootstrap a type switch call site.
-    if (fn instanceof JsObject foreign && foreign.owner != this && !(foreign instanceof JsProxy))
-      r[d] = callRelated(foreign, receiver, args, construct);
-    else if (fn instanceof JsProxy proxy)
-      r[d] = callbackBoundary(() -> proxy.invoke(this, receiver, args, construct, proxy));
-    else if (fn instanceof Builtin builtin) callBuiltin(f, i, builtin, receiver, args);
-    else if (fn instanceof ErrorConstructor ctor) {
-      r[d] = ctor.invoke(args);
-    } else if (construct) constructFrame(f, fn, args, d);
-    else if (fn instanceof Closure c && c.classConstructor)
-      throw new GuestException("TypeError", "Class requires new");
-    else if (fn instanceof StringPadding pad) r[d] = pad.apply(receiver, args);
-    else if (fn instanceof HostFunction h) r[d] = invokeHost(h, args);
-    else callFrame(f, i, fn, args);
-  }
-
-  private void callBuiltin(Frame f, Instruction i, Builtin fn, Object receiver, Object[] args) {
-    boolean construct = i.op() == Op.CONSTRUCT;
-    Object[] r = f.regs;
-    int d = i.dest();
-    if (i.op() == Op.EVAL && fn == evalFunction) r[d] = evaluate(arg(args, 0), f, i.strict());
-    else if (construct && fn == promiseConstructor)
-      r[d] = PromiseBuiltins.constructPromise(this, arg(args, 0));
-    else if (construct && fn.construct != null) r[d] = fn.construct.apply(UNDEFINED, args);
-    else if (fn.callsThrough != 0 && i.op() == Op.CALL && callThrough(f, d, fn, receiver, args))
-      return;
-    else if (!construct || fn == arrayConstructor || fn == objectConstructor)
-      r[d] = fn.body.apply(receiver, args);
-    else constructFrame(f, fn, args, d);
-  }
-
-  // Function.prototype.call and apply and Reflect.apply run an ordinary closure as the caller's
-  // callee on this trampoline, as the spec's tail call in them allows, rather than on a nested
-  // one. Recursion through them then goes as deep as plain recursion and costs no JVM stack.
-  // False before anything has happened for other targets, which take the built-in's own path.
-  private boolean callThrough(Frame f, int d, Builtin fn, Object receiver, Object[] args) {
-    boolean reflect = fn.callsThrough == Builtin.REFLECT_APPLY;
-    if (!((reflect ? arg(args, 0) : receiver) instanceof Closure c)
-        || c.owner != this
-        || c.classConstructor
-        || c.code.async()
-        || c.code.generator()) return false;
-    Object self = arg(args, reflect ? 1 : 0);
-    Object[] list =
-        switch (fn.callsThrough) {
-          case Builtin.CALL -> ObjectBuiltins.called(args);
-          case Builtin.APPLY -> ObjectBuiltins.applied(this, arg(args, 1));
-          default -> JsProxy.args(this, arg(args, 2));
-        };
-    var called = frame(c, list, d);
-    if (!c.code.arrow()) called.receiver = self;
-    called.caller = f;
-    f.child = called;
-    return true;
-  }
-
-  // The one-argument built-ins that need no argument array, or EMPTY for any other call.
-  private Object oneArgument(Builtin builtin, Op op, Object arg) {
-    if (op == Op.CALL) return unaryBuiltin(builtin.body, arg);
-    // A fixed-size array here can be eliminated when the JVM inlines the constructor.
-    if (op == Op.CONSTRUCT
-        && builtin.construct != null
-        && builtin != promiseConstructor
-        && !(arg instanceof Spread))
-      return builtin.construct.apply(UNDEFINED, new Object[] {flat(arg)});
-    return EMPTY;
-  }
-
-  private static Object[] arguments(Object[] r, List<Integer> indices, Object fn) {
-    // Keep the varargs arrays passed to public HostFunction callbacks independent.
-    Object[] args =
-        indices.isEmpty() && fn instanceof Builtin ? NO_ARGUMENTS : new Object[indices.size()];
-    boolean spread = false;
-    for (int k = 0; k < args.length; k++) {
-      args[k] = r[indices.get(k)];
-      spread |= args[k] instanceof Spread;
-    }
-    if (!spread) return args;
-    var all = new ArrayList<Object>();
-    for (Object value : args) {
-      if (value instanceof Spread list) all.addAll(list.values());
-      else all.add(value);
-    }
-    return all.toArray();
-  }
-
-  private void constructFrame(Frame f, Object fn, Object[] args, int d) {
-    if (HandoverStats.ON) framedStat(f, fn);
-    Frame called = frame(fn, args, d);
-    if (called.callee.method
-        || called.code.arrow()
-        || called.code.generator()
-        || called.code.async())
-      throw new GuestException("TypeError", "Generator is not constructible");
-    prepareConstruction(called, args, called.callee);
-    called.caller = f;
-    f.child = called;
-  }
-
-  private void callFrame(Frame f, Instruction i, Object fn, Object[] args) {
-    if (HandoverStats.ON) framedStat(f, fn);
-    int d = i.dest();
-    var called = frame(fn, args, d);
-    if (i.right() >= 0 && !called.code.arrow()) called.receiver = f.regs[i.right()];
-    if (called.code.async()) f.regs[d] = callbackBoundary(() -> start(called));
-    else if (called.code.generator()) f.regs[d] = GeneratorBuiltins.generator(this, called);
-    else if (called.opt != null
-        && i.op() == Op.CALL
-        && CallGuards.nests(f.depth, f.nesting)
-        && !f.program.tailCall(f.pc - 1)) runDirect(f, called, d);
-    else {
-      called.caller = f;
-      f.child = called;
-    }
-  }
-
-  private void framedStat(Frame f, Object fn) {
-    HandoverStats.count(
-        "framed "
-            + HandoverStats.op(f, f.pc - 1)
-            + (f.program != null && f.program.tailCall(f.pc - 1) ? " in tail position" : "")
-            + (f.opt != null
-                ? " from optimized: "
-                : " from baseline (" + HandoverStats.callee(f.callee, this) + "): ")
-            + HandoverStats.callee(fn, this));
   }
 
   public void opRESULT(Frame f) {
@@ -2952,7 +2253,7 @@ public final class RuntimeRealm {
     var a = i.left();
     var r = f.regs;
 
-    unwind(f, r[a], null);
+    Trampoline.unwind(this, f, r[a], null);
   }
 
   public void opSAVE_ENV(Frame f) {
@@ -3239,43 +2540,6 @@ public final class RuntimeRealm {
         };
   }
 
-  // A loop in code still running in baseline, either because it had not been compiled when the
-  // activation began or because it left optimized code. Enter optimized code at the loop header.
-  private void backEdge(Frame f) {
-    if (f.yieldSlot >= 0
-        || ++f.loops < (f.callee == null ? TierPolicy.SCRIPT_LOOPS : TierPolicy.FUNCTION_LOOPS))
-      return;
-    f.loops = 0;
-    if (execution == ExecutionMode.BASELINE) return;
-    var code = methods(f.code).looped(f.code, f.regs, execution == ExecutionMode.EAGER);
-    if (code != null && code.enters(f.pc)) f.opt = code;
-  }
-
-  // A back edge that stays in one baseline chunk. The chunk goes on unless optimized code can
-  // now enter at the loop header.
-  public boolean loop(Frame f) {
-    if (execution != ExecutionMode.BASELINE) backEdge(f);
-    return f.opt == null;
-  }
-
-  // Generic optimized code at a loop header with every live register in the frame.
-  public boolean loopHot(Frame f) {
-    if (f.yieldSlot >= 0) return false;
-    var code = methods(f.code).hot(f.code, f.regs);
-    if (code == null || code == f.opt || !code.enters(f.pc)) return false;
-    f.opt = code;
-    return true;
-  }
-
-  private static boolean canTailCall(Frame f) {
-    if (f.constructing || !f.program.tailCall(f.pc - 1)) return false;
-    for (ActiveTry t = f.active; t != null; t = t.parent) {
-      if (t.pendingError instanceof HostAbort
-          || !t.cleaning && (!t.caught || t.handler.cleanup() >= 0)) return false;
-    }
-    return true;
-  }
-
   GuestStack trace;
 
   public void enableStack() {
@@ -3290,113 +2554,5 @@ public final class RuntimeRealm {
 
   public List<JsFrame> errorStack(Object value) {
     return value instanceof ErrorValue error ? error.frames : List.of();
-  }
-
-  public Object execute(Frame first) {
-    if (trace == null) return executeFrames(first);
-    var previous = GuestStack.CURRENT.get();
-    GuestStack.CURRENT.set(trace);
-    int base = trace.size;
-    try {
-      return executeFrames(first);
-    } finally {
-      trace.size = base;
-      GuestStack.CURRENT.set(previous);
-    }
-  }
-
-  private Object executeFrames(Frame first) {
-    if (first.callee != null && first.callee.classConstructor && !first.constructing)
-      throw new GuestException("TypeError", "Class requires new");
-    Frame top = first;
-    int depth = 1;
-    // A frame left by a frameless call from the host may already have callees waiting.
-    while (top.child != null) {
-      Frame next = top.child;
-      top.child = null;
-      if (canTailCall(top)) {
-        next.caller = top.caller;
-        next.dest = top.dest;
-      } else depth++;
-      top = next;
-    }
-    // The entry of this trampoline in the guest stack, which holds its top frame.
-    int slot = -1;
-    while (true) {
-      Frame f = top;
-      if (trace != null) {
-        if (slot < 0) slot = trace.push(f, 0);
-        else trace.entries[slot] = f;
-      }
-
-      try {
-        // The callee has not started, so its caller is the first that can catch this.
-        if (depth > Limits.GUEST_DEPTH) throw tooDeep();
-        // Completion errors from a derived constructor belong to its caller.
-        if (f.pc == f.code.instructions().size()) {
-          Steps.instructionStep(this);
-          top = (Frame) f.caller;
-          depth--;
-          if (f.constructing
-              && !(f.result instanceof JsObject
-                  || f.result instanceof HostFunction
-                  || f.result instanceof GuestException)) {
-            if (f.callee.derived && f.result != UNDEFINED)
-              throw new GuestException("TypeError", "Invalid derived constructor return")
-                  .completionOf(f.callee);
-            f.result = f.receiver instanceof DerivedThis binding ? binding.value : f.receiver;
-            if (f.result == EMPTY)
-              throw new GuestException("ReferenceError", "Missing super call")
-                  .completionOf(f.callee);
-          }
-          if (top == null) return f.result;
-          if (f.dest != Frame.DISCARD) top.regs[f.dest] = f.result;
-          continue;
-        }
-
-        f.depth = depth;
-        f.nesting = (callbacks == 0 ? 0 : CALLBACK_BASE) + (f.opt != null ? f.opt.extraNesting : 0);
-        if (f.program == null) f.program = CompiledBody.baseline(f.code);
-        if (f.opt != null && f.opt.run(this, f)) {
-          if (COUNTERS) optimizedRuns++;
-        } else {
-          f.opt = null;
-          int from = f.pc;
-          f.program.run(this, f);
-          // A chunk that stopped for optimized code has already counted its back edge.
-          if (f.pc <= from
-              && f.child == null
-              && f.opt == null
-              && execution != ExecutionMode.BASELINE) backEdge(f);
-        }
-        if (f.yieldSlot >= 0) return f.regs[f.suspension().left()];
-        if (f.child == f) f.child = null;
-        // Optimized callers that ran callees directly may hand over a chain of suspended frames.
-        while (f.child != null) {
-          Frame next = f.child;
-          f.child = null;
-          if (canTailCall(f)) {
-            next.caller = f.caller;
-            next.dest = f.dest;
-          } else depth++;
-          f = next;
-          top = next;
-        }
-
-      } catch (GuestException | HostAbort e) {
-        if (e instanceof HostAbort abort) Steps.unwindAbort(this, abort);
-        else if (e.kind() == JsException.Kind.CANCELLED) throw e;
-        if (trace != null && e instanceof GuestException guest && guest.frames().isEmpty())
-          guest.capture(stackTrace());
-        JsException pending = e;
-        while (top != null) {
-          pending = transfer(top, EMPTY, pending);
-          if (pending == null) break;
-          top = (Frame) top.caller;
-          depth--;
-        }
-        if (pending != null) throw pending;
-      }
-    }
   }
 }

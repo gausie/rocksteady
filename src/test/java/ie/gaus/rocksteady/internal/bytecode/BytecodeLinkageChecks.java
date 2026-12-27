@@ -16,12 +16,8 @@ public final class BytecodeLinkageChecks {
       lookup.findVirtual(owner, BytecodeLinkage.operation(op), signature);
     }
     BytecodeLinkage.LINK.resolveConstantDesc(lookup);
-    for (var child : List.of(BytecodeLinkage.HAS_CHILD, BytecodeLinkage.LOOP)) {
-      lookup.findVirtual(
-          child.owner().resolveConstantDesc(lookup),
-          child.name(),
-          child.type().resolveConstantDesc(lookup));
-    }
+    for (var child : List.of(BytecodeLinkage.HAS_CHILD, BytecodeLinkage.LOOP))
+      resolve(lookup, child);
     var operators = new java.util.ArrayList<>(Body.ARITHMETIC);
     operators.addAll(Body.COMPARISON);
     operators.addAll(List.of("in", "instanceof"));
@@ -34,14 +30,18 @@ public final class BytecodeLinkageChecks {
     }
     for (var field : BytecodeLinkage.Optimized.class.getDeclaredFields()) {
       if (field.getType() != BytecodeLinkage.Target.class) continue;
-      var target = (BytecodeLinkage.Target) field.get(null);
-      var type = target.type().resolveConstantDesc(lookup);
-      var receiver = target.owner().resolveConstantDesc(lookup);
-      switch (target.opcode()) {
-        case INVOKEVIRTUAL -> lookup.findVirtual(receiver, target.name(), type);
-        case INVOKESTATIC -> lookup.findStatic(receiver, target.name(), type);
-        default -> throw new AssertionError(target);
-      }
+      resolve(lookup, (BytecodeLinkage.Target) field.get(null));
+    }
+  }
+
+  private static void resolve(MethodHandles.Lookup lookup, BytecodeLinkage.Target target)
+      throws ReflectiveOperationException {
+    var type = target.type().resolveConstantDesc(lookup);
+    var receiver = target.owner().resolveConstantDesc(lookup);
+    switch (target.opcode()) {
+      case INVOKEVIRTUAL -> lookup.findVirtual(receiver, target.name(), type);
+      case INVOKESTATIC -> lookup.findStatic(receiver, target.name(), type);
+      default -> throw new AssertionError(target);
     }
   }
 }

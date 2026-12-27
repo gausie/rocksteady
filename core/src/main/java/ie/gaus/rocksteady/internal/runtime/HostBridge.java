@@ -140,7 +140,7 @@ public final class HostBridge {
     Object[] args = new Object[arguments.length];
     for (int i = 0; i < args.length; i++) args[i] = realm.importValue(arguments[i]);
     if (target instanceof HostFunction host && !(target instanceof JsObject))
-      return realm.invokeHost(host, args);
+      return Calls.invokeHost(realm, host, args);
     return realm.invokeCallback(target, receiver, args);
   }
 
@@ -150,14 +150,14 @@ public final class HostBridge {
     Closure c = bound(function, 1);
     CompiledBody body = realm.methods(c.code);
     RuntimeRealm realm = this.realm;
-    return x -> realm.hostNumber(c, body, 1, x, 0);
+    return x -> Tiers.hostNumber(realm, c, body, 1, x, 0);
   }
 
   public DoubleBinaryOperator bindBinary(Object function) {
     Closure c = bound(function, 2);
     CompiledBody body = realm.methods(c.code);
     RuntimeRealm realm = this.realm;
-    return (x, y) -> realm.hostNumber(c, body, 2, x, y);
+    return (x, y) -> Tiers.hostNumber(realm, c, body, 2, x, y);
   }
 
   // A bound function takes numbers, so it is specialized for them at once, as eager mode would on

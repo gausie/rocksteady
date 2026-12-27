@@ -8,11 +8,13 @@ import ie.gaus.rocksteady.ExecutionMode;
 import ie.gaus.rocksteady.internal.ir.Instructions.Code;
 import ie.gaus.rocksteady.internal.runtime.Activation;
 import ie.gaus.rocksteady.internal.runtime.CallGuards;
+import ie.gaus.rocksteady.internal.runtime.Calls;
 import ie.gaus.rocksteady.internal.runtime.Functions.Builtin;
 import ie.gaus.rocksteady.internal.runtime.Functions.Closure;
 import ie.gaus.rocksteady.internal.runtime.Functions.NumericUnary;
 import ie.gaus.rocksteady.internal.runtime.HandoverStats;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
+import ie.gaus.rocksteady.internal.runtime.Tiers;
 import java.lang.invoke.*;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -30,34 +32,34 @@ final class FramelessSite extends MutableCallSite {
   // A realm that records stacks keeps the callee of each call without a frame in its guest
   // stack while the call runs.
   static int enterRecorded(Object fn, RuntimeRealm realm, Activation caller, int pc, int depth) {
-    return realm.enterRecorded(fn, depth);
+    return Calls.enterRecorded(realm, fn, depth);
   }
 
   static Object endRecorded(
       Throwable thrown, Object result, int at, Object fn, RuntimeRealm realm) {
-    realm.endRecorded(at);
+    Calls.endRecorded(realm, at);
     return result;
   }
 
   static double endRecorded(
       Throwable thrown, double result, int at, Object fn, RuntimeRealm realm) {
-    realm.endRecorded(at);
+    Calls.endRecorded(realm, at);
     return result;
   }
 
   static int enterTail(Object fn, RuntimeRealm realm, Activation caller, int pc, int depth) {
-    return realm.enterTail(fn, caller, pc, depth);
+    return Calls.enterTail(realm, fn, caller, pc, depth);
   }
 
   static Object endTail(
       Throwable thrown, Object result, int at, Object fn, RuntimeRealm realm, Activation caller) {
-    realm.endTail(at, caller);
+    Calls.endTail(realm, at, caller);
     return result;
   }
 
   static double endTail(
       Throwable thrown, double result, int at, Object fn, RuntimeRealm realm, Activation caller) {
-    realm.endTail(at, caller);
+    Calls.endTail(realm, at, caller);
     return result;
   }
 
@@ -168,7 +170,7 @@ final class FramelessSite extends MutableCallSite {
     if (fn instanceof Closure c) {
       CompiledBody body = realm.methods(c.code);
       return (body.frameless() != null || realm.execution() == ExecutionMode.EAGER && body.cold())
-          && ((accepts & CONSTRUCTS) == 0 || realm.constructs(fn));
+          && ((accepts & CONSTRUCTS) == 0 || Calls.constructs(realm, fn));
     }
     return fn instanceof Builtin b
         && ((accepts & CALLS_THROUGH) != 0
@@ -216,7 +218,7 @@ final class FramelessSite extends MutableCallSite {
       int pc,
       int depth,
       int nesting) {
-    OptimizedCode code = realm.framelessTarget(fn);
+    OptimizedCode code = Tiers.framelessTarget(realm, fn);
     if (code == null) return declined;
     if (realm.records())
       return CallGuards.recorded(((Closure) fn).code, false, fn, realm, caller, pc, depth, nesting)
@@ -574,16 +576,17 @@ final class FramelessSite extends MutableCallSite {
     Object fn = site[0];
     var realm = (RuntimeRealm) site[1];
     // A function that new cannot take as a plain function gets the general path.
-    OptimizedCode code = construct && !realm.constructs(fn) ? null : realm.framelessTarget(fn);
+    OptimizedCode code =
+        construct && !Calls.constructs(realm, fn) ? null : Tiers.framelessTarget(realm, fn);
     boolean records = realm.records();
     // Generated code is shared, so a body compiled just now can already be linked.
     boolean compiled =
         code == null
-            && (!construct || realm.constructs(fn))
+            && (!construct || Calls.constructs(realm, fn))
             && (code =
                     spread
-                        ? realm.eagerTarget(fn, (Object[]) site[CallProtocol.PREFIX], 0)
-                        : realm.eagerTarget(fn, site, CallProtocol.PREFIX))
+                        ? Tiers.eagerTarget(realm, fn, (Object[]) site[CallProtocol.PREFIX], 0)
+                        : Tiers.eagerTarget(realm, fn, site, CallProtocol.PREFIX))
                 != null;
     Callee callee =
         code != null && fn instanceof Closure c
@@ -595,14 +598,14 @@ final class FramelessSite extends MutableCallSite {
         && !construct
         && !spread
         && type().parameterCount() == CallProtocol.PREFIX + 1) {
-      DoubleUnaryOperator operation = realm.unaryTarget(fn);
+      DoubleUnaryOperator operation = Calls.unaryTarget(realm, fn);
       if (operation != null) callee = new UnaryCallee(operation);
     }
     if (callee == null && fn instanceof Builtin b && (accepts() & SHORTCUTS << b.shortcut) != 0)
       callee = CallGuards.shortcut(b.shortcut, fn, realm) ? shortcut(b.shortcut, passed()) : null;
     if (callee == null && !construct && !spread)
       callee =
-          switch (realm.callsThrough(fn)) {
+          switch (Calls.callsThrough(realm, fn)) {
             case Builtin.CALL -> CALL_THROUGH;
             case Builtin.APPLY -> tail ? null : APPLY;
             default -> null;

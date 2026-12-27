@@ -15,6 +15,7 @@ import ie.gaus.rocksteady.internal.runtime.Functions.Builtin;
 import ie.gaus.rocksteady.internal.runtime.Generator;
 import ie.gaus.rocksteady.internal.runtime.GuestException;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
+import ie.gaus.rocksteady.internal.runtime.Trampoline;
 import java.util.*;
 
 public final class GeneratorBuiltins {
@@ -147,7 +148,7 @@ public final class GeneratorBuiltins {
   public static Generator generator(RuntimeRealm realm, Frame frame) {
     generatorPrototypes(realm, frame.code.async());
     if (!frame.code.shape().simple()) {
-      realm.callbackBoundary(() -> realm.execute(frame));
+      realm.callbackBoundary(() -> Trampoline.execute(realm, frame));
       frame.yieldSlot = -1;
     }
     Generator result = new Generator(realm, frame);
@@ -208,14 +209,14 @@ public final class GeneratorBuiltins {
         delegate.input = input;
       } else if (slot >= 0)
         switch (operation) {
-          case "return" -> realm.unwind(frame, input, null);
+          case "return" -> Trampoline.unwind(realm, frame, input, null);
           case "throw" -> {
             GuestException error = GuestException.guest(input);
-            if (!realm.unwind(frame, EMPTY, error)) throw error;
+            if (!Trampoline.unwind(realm, frame, EMPTY, error)) throw error;
           }
           default -> frame.regs[slot] = input;
         }
-      Object result = realm.execute(frame);
+      Object result = Trampoline.execute(realm, frame);
       if (frame.yieldSlot >= 0) g.suspended = frame;
       if (!g.async && g.suspended != null && "delegate".equals(frame.suspension().data()))
         return realm.requireObject(result);

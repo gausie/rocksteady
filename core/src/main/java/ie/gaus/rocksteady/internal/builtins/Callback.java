@@ -11,6 +11,7 @@ import ie.gaus.rocksteady.internal.runtime.Frame;
 import ie.gaus.rocksteady.internal.runtime.Functions.Closure;
 import ie.gaus.rocksteady.internal.runtime.Handover;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
+import ie.gaus.rocksteady.internal.runtime.Tiers;
 import ie.gaus.rocksteady.internal.runtime.Values;
 
 /**
@@ -88,9 +89,10 @@ final class Callback {
         && arity <= 2
         && value instanceof Double x
         && (numbers = code.callbackNumbers()) != null)
-      return Handover.boxed(realm, realm.callbackTyped(numbers, closure, x, index));
+      return Handover.boxed(realm, Tiers.callbackTyped(realm, numbers, closure, x, index));
     int passed = Math.min(arity, 3);
-    return realm.callFrameless(
+    return Tiers.callFrameless(
+        realm,
         code,
         closure,
         receiver,
@@ -117,9 +119,10 @@ final class Callback {
         && accumulator instanceof Double x
         && value instanceof Double y
         && (numbers = code.callbackNumbers()) != null)
-      return Handover.boxed(realm, realm.callbackTyped(numbers, closure, x, y));
+      return Handover.boxed(realm, Tiers.callbackTyped(realm, numbers, closure, x, y));
     int passed = Math.min(arity, 4);
-    return realm.callFrameless(
+    return Tiers.callFrameless(
+        realm,
         code,
         closure,
         receiver,
@@ -149,15 +152,15 @@ final class Callback {
         && x instanceof Double a
         && y instanceof Double b
         && (numbers = code.callbackNumbers()) != null) {
-      order = realm.callbackTyped(numbers, closure, a, b);
+      order = Tiers.callbackTyped(realm, numbers, closure, a, b);
       if (Double.doubleToRawLongBits(order) == Handover.PASSED)
         order = number(Handover.taken(realm));
-    } else order = number(realm.callFrameless(code, closure, receiver, 2, x, y, null, null));
+    } else order = number(Tiers.callFrameless(realm, code, closure, receiver, 2, x, y, null, null));
     return (int) Math.signum(order);
   }
 
   private OptimizedCode entry() {
-    return closure == null ? null : realm.callbackEntry(closure);
+    return closure == null ? null : Tiers.callbackEntry(realm, closure);
   }
 
   // Whether to call through the reused frame, which is prepared at most once.
