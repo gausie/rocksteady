@@ -6,11 +6,14 @@ import ie.gaus.rocksteady.Finding;
 import ie.gaus.rocksteady.FunctionReport;
 import ie.gaus.rocksteady.JsFrame;
 import ie.gaus.rocksteady.internal.bytecode.CompiledBody;
+import ie.gaus.rocksteady.internal.compiler.LocalLowering;
 import ie.gaus.rocksteady.internal.ir.Instructions.Code;
+import ie.gaus.rocksteady.internal.ir.Instructions.Op;
 import ie.gaus.rocksteady.internal.runtime.Frame;
 import ie.gaus.rocksteady.internal.runtime.Limits;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -111,6 +114,28 @@ public final class RealmProbe {
     if (event != null) event.count--;
   }
 
+  // The pc of each name site of a body: the GET, SET and RESOLVE instructions in their order.
+  private final Map<Code, int[]> namePcs = new IdentityHashMap<>();
+
+  /// Gives the pc of a name site, numbered as optimized code numbers them.
+  ///
+  /// @return the pc, or -1 if the body has fewer sites
+  int namePc(Code code, int site) {
+    int[] pcs = namePcs.get(code);
+    if (pcs == null) {
+      var body = code.instructions();
+      pcs = new int[body.size()];
+      int n = 0;
+      for (int pc = 0; pc < body.size(); pc++) {
+        var op = body.get(pc).op();
+        if (op == Op.GET || op == Op.SET || op == Op.RESOLVE) pcs[n++] = pc;
+      }
+      pcs = Arrays.copyOf(pcs, n);
+      if (namePcs.size() < Limits.DIAGNOSTIC_FINDINGS) namePcs.put(code, pcs);
+    }
+    return site < pcs.length ? pcs[site] : -1;
+  }
+
   /// Stops the records. A later report gives the same window.
   public void stop() {
     if (stopped < 0) stopped = System.nanoTime();
@@ -162,7 +187,18 @@ public final class RealmProbe {
                 "the realm uses ExecutionMode.BASELINE",
                 1,
                 0));
-    } else {
+    }
+    if (kinds.contains(DiagnosticKind.HEAP_SCOPE))
+      for (Code code : names.keySet()) {
+        if (code.pending() == null) continue;
+        var kept = LocalLowering.keptReason(code);
+        if (kept == null) continue;
+        var position = registry.position(code, kept.pc(), registry.name(code, names));
+        found
+            .computeIfAbsent(code, k -> new ArrayList<>())
+            .add(new Finding(DiagnosticKind.HEAP_SCOPE, position, kept.reason(), 1, 0));
+      }
+    if (!baseline) {
       for (Code code : codes) {
         var finding = TierReasons.of(this, code, registry.name(code, names));
         if (finding != null) found.computeIfAbsent(code, k -> new ArrayList<>()).add(finding);

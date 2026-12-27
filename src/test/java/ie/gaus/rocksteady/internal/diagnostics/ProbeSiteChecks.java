@@ -36,6 +36,9 @@ final class ProbeSiteChecks {
           "ScriptRunner#executeCommonJS",
           "ScriptRunner#run",
           "ScriptRunner#runScript",
+          "Scopes#cachedGet",
+          "Scopes#fill",
+          "Scopes#observed",
           "TierSupport#deoptimize",
           "TierSupport#exit");
 

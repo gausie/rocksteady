@@ -423,4 +423,46 @@ final class DiagnosticsChecks {
     assertThat(findings(function(report, "keep"), DiagnosticKind.NO_TYPED_ENTRY)).hasSize(1);
     assertThat(findings(function(report, "call"), DiagnosticKind.BOXED_CALL)).isEmpty();
   }
+
+  private static final String NAMES =
+      """
+      var g = 1;
+      function reader() { return g; }
+      function keep(x) { var y = x; return function () { return y; }; }
+      for (var i = 0; i < 3000; i++) { reader(); keep(i); }
+      function scoped(o) { with (o) { return function () { return q; }; } }
+      var inner = scoped({ q: 1 });
+      for (var i = 0; i < 3000; i++) inner();
+      """;
+
+  @ParameterizedTest
+  @EnumSource(ExecutionMode.class)
+  void heapScopeNamesTheCause(ExecutionMode mode) {
+    var report = report(mode, NAMES);
+    var kept = findings(function(report, "keep"), DiagnosticKind.HEAP_SCOPE);
+    assertThat(kept).hasSize(1);
+    assertThat(kept.getFirst().reason())
+        .isEqualTo("a closure can see the variables of the function");
+    assertThat(kept.getFirst().position().line()).isEqualTo(3);
+    // A function with register locals and the code of the script have no such finding.
+    assertThat(report.functions())
+        .filteredOn(
+            f -> f.function().function().equals("reader") || f.function().function().isEmpty())
+        .allMatch(f -> findings(f, DiagnosticKind.HEAP_SCOPE).isEmpty());
+  }
+
+  @ParameterizedTest
+  @EnumSource(
+      value = ExecutionMode.class,
+      names = {"TIERED", "EAGER"})
+  void nameCacheMissNamesTheCause(ExecutionMode mode) {
+    var report = report(mode, NAMES);
+    assertThat(findings(function(report, "reader"), DiagnosticKind.NAME_CACHE_MISS))
+        .extracting(Finding::reason)
+        .contains("a scope got or lost a binding, so the binding of g is stale");
+    var with = findings(function(report, "<anonymous>"), DiagnosticKind.NAME_CACHE_MISS);
+    assertThat(with).hasSize(1);
+    assertThat(with.getFirst().reason()).isEqualTo("a with statement can change the binding of q");
+    assertThat(with.getFirst().position().line()).isEqualTo(5);
+  }
 }

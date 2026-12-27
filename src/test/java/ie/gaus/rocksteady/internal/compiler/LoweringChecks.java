@@ -107,6 +107,57 @@ public final class LoweringChecks {
     }
   }
 
+  // The reason that a function keeps its bindings is null exactly when the lowering gives it
+  // register locals, for each case that keeps them.
+  @Test
+  void keptReasonFollowsTheLowering() {
+    String[] sources = {
+      "function f(a) { var b = a + 1; return b; }",
+      "function f(a) { let b = a; { let c = b; b = c + 1; } return b; }",
+      "function f(a = 1) { return a; }",
+      "function f({ a }) { return a; }",
+      "function f() { return () => arguments[0]; }",
+      "function f() { function g() {} return g; }",
+      "function f(a) { return function () { return a; }; }",
+      "function f(a) { var t = a; return function (b) { return b; }; }",
+      "function f(a) { return function (b) { return b; }; }",
+      "function f(a) { let t = a; { let u = t; } return function (b) { return b; }; }",
+      "function f() { { function g() {} } return 1; }",
+      "function f(s) { return eval(s); }",
+      "function f() { class A {} return A; }",
+      "function f(o) { var [a, b] = o; return a + b; }",
+      "function f(o) { for (var k in o) { let v = k; if (v) break; } return 1; }",
+      "function f() { x = 1; return delete x; }",
+      "function f(o) { return delete o.p; }",
+      "function f(a) { try { return a.b; } catch (e) { return e; } }",
+      "function f(a) { with (a) { return b; } }",
+    };
+    for (String source : sources) {
+      var codes = new ArrayList<Code>();
+      collect(new ScriptCompiler(source, false, true).compile(), codes);
+      for (Code code : codes) {
+        boolean lowered = code.instructions().getFirst().op() == Op.LOCALS;
+        assertThat(LocalLowering.keptReason(code) == null).as(source).isEqualTo(lowered);
+      }
+    }
+    // The cases above include both outcomes.
+    assertThat(LocalLowering.keptReason(function(sources[0], "f"))).isNull();
+    assertThat(LocalLowering.keptReason(function(sources[2], "f")).reason())
+        .isEqualTo("the parameters have default values or patterns");
+  }
+
+  // The code and each function in it, at any depth.
+  private static void collect(Code code, List<Code> codes) {
+    codes.add(code);
+    for (var instruction : code.instructions()) {
+      if (instruction.data() instanceof Code inner) collect(inner, codes);
+      if (instruction.data() instanceof Map<?, ?> map)
+        for (Object value : map.values())
+          if (value instanceof Binding binding && binding.function() != null)
+            collect(binding.function(), codes);
+    }
+  }
+
   @SuppressWarnings("unchecked")
   private static Map<String, Binding> bindings(Code code) {
     return (Map<String, Binding>) code.instructions().getFirst().data();

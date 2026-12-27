@@ -15,7 +15,9 @@ import ie.gaus.rocksteady.internal.ir.PendingBody;
 import java.util.*;
 
 /** Replaces eligible lexical bindings with frame registers after parsing a function. */
-final class LocalLowering {
+public final class LocalLowering {
+  private LocalLowering() {}
+
   // Declared is true for a parameter, a var or a binding of the body, false for the local that
   // holds the arguments object.
   private record Local(int slot, Binding binding, boolean declared) {}
@@ -181,59 +183,120 @@ final class LocalLowering {
   // What the first pass found out about a function that gets register locals.
   private record Plan(boolean nested, boolean hasTry, Map<String, Binding> bindings) {}
 
-  // The plan for the lowering of the body, or null if it keeps its bindings. Each lexical block
-  // has a fixed range of slots. When a closure or direct eval can observe an environment, the
-  // whole function stays on the binding-cell path.
+  /// Why a function keeps its bindings in a scope on the heap and does not get register locals.
+  ///
+  /// @param reason the cause, for a person
+  /// @param pc the instruction that causes it, or -1 if the whole function causes it
+  public record Kept(String reason, int pc) {}
+
+  /// Tells why a function keeps its bindings in a scope on the heap. This follows the decision of
+  /// the register lowering. The instructions of a function that keeps its bindings do not change in
+  /// the lowering, so the decision is the same after it.
+  ///
+  /// @param code a body
+  /// @return the reason, or null if the body gets register locals
+  public static Kept keptReason(Code code) {
+    var body = code.instructions();
+    if (!body.isEmpty() && body.getFirst().op() == Op.LOCALS) return null;
+    if (code.pending() == null) return new Kept("only the body of a function gets registers", -1);
+    return keptReason(
+        body,
+        code.params(),
+        !code.shape().simple(),
+        code.usesArguments(),
+        code.arrow(),
+        code.vars());
+  }
+
+  // The reason that a body keeps its bindings, or null if it gets register locals. Each lexical
+  // block has a fixed range of slots. When a closure or direct eval can observe an environment,
+  // the whole function stays on the binding-cell path.
   @SuppressWarnings("unchecked")
-  private static Plan plan(InstructionBuilder builder, List<String> params) {
-    if (builder.nonSimple
-        || builder.usesArguments && builder.arrow
-        || !builder.vars.isEmpty() && !SPECIALIZE) return null;
-    var code = builder.instructions;
+  private static Kept keptReason(
+      List<Instruction> code,
+      List<String> params,
+      boolean nonSimple,
+      boolean usesArguments,
+      boolean arrow,
+      Set<String> vars) {
+    if (nonSimple) return new Kept("the parameters have default values or patterns", -1);
+    if (usesArguments && arrow) return new Kept("the arrow function uses arguments", -1);
+    if (!vars.isEmpty() && !SPECIALIZE)
+      return new Kept("the function has vars and the engine makes only generic code", -1);
     var bindings = (Map<String, Binding>) code.getFirst().data();
-    for (var binding : bindings.values()) if (binding.function() != null) return null;
-    int depth = 0;
-    boolean nested = false, hasFunction = false, hasTry = false;
+    for (var binding : bindings.values())
+      if (binding.function() != null)
+        return new Kept("a function declaration in the body can see the variables", -1);
+    int depth = 0, function = -1;
+    boolean nested = false;
     for (int i = 1; i < code.size(); i++) {
       var ins = code.get(i);
       switch (ins.op()) {
         case ENTER -> {
-          if (ins.left() != 0 || ins.right() != 0) return null;
+          if (ins.left() != 0 || ins.right() != 0)
+            return new Kept("a block has a scope of a different kind", i);
           var block = (Map<String, Binding>) ins.data();
           if (!block.isEmpty()) {
-            if (!SPECIALIZE) return null;
-            for (var binding : block.values()) if (binding.function() != null) return null;
+            if (!SPECIALIZE)
+              return new Kept("a block has bindings and the engine makes only generic code", i);
+            for (var binding : block.values())
+              if (binding.function() != null)
+                return new Kept("a function declaration in a block can see the variables", i);
             nested = true;
             depth++;
           }
         }
         case LEAVE -> {
-          if (--depth < 0) return null;
+          if (--depth < 0) return new Kept("a block exit has no block entry", i);
         }
         case FUNCTION -> {
           if (!SPECIALIZE
-              || builder.usesArguments
-              || !builder.vars.isEmpty()
+              || usesArguments
+              || !vars.isEmpty()
               || !bindings.isEmpty()
               || !(ins.data() instanceof Code inner)
-              || !ignoresParameters(inner, params)) return null;
-          hasFunction = true;
+              || !ignoresParameters(inner, params))
+            return new Kept("a closure can see the variables of the function", i);
+          if (function < 0) function = i;
         }
-        case TRY -> hasTry = true;
-        case COERCE, EVAL, CLASS -> {
-          return null;
+        case COERCE -> {
+          return new Kept("a destructuring pattern reads its source from the scope", i);
+        }
+        case EVAL -> {
+          return new Kept("a direct eval can see the variables of the function", i);
+        }
+        case CLASS -> {
+          return new Kept("a class can see the variables of the function", i);
         }
         // A delete of a name searches the scope, so it must find the bindings there. A delete of
         // a property does not read the scope.
         case DELETE -> {
-          if (ins.left() < 0) return null;
+          if (ins.left() < 0) return new Kept("a delete of a name searches the scope", i);
         }
         default -> {}
       }
     }
     // A for-in body can exit its environment by jumping instead of a matching LEAVE.
-    if (depth != 0 || hasFunction && nested) return null;
-    return new Plan(nested, hasTry, bindings);
+    if (depth != 0) return new Kept("a loop leaves a block with a jump", -1);
+    if (function >= 0 && nested)
+      return new Kept("a closure and a block with bindings are in the same function", function);
+    return null;
+  }
+
+  // The plan for the lowering of the body, or null if it keeps its bindings.
+  @SuppressWarnings("unchecked")
+  private static Plan plan(InstructionBuilder builder, List<String> params) {
+    var code = builder.instructions;
+    if (keptReason(
+            code, params, builder.nonSimple, builder.usesArguments, builder.arrow, builder.vars)
+        != null) return null;
+    boolean nested = false, hasTry = false;
+    for (int i = 1; i < code.size(); i++) {
+      var ins = code.get(i);
+      if (ins.op() == Op.ENTER && !((Map<String, Binding>) ins.data()).isEmpty()) nested = true;
+      if (ins.op() == Op.TRY) hasTry = true;
+    }
+    return new Plan(nested, hasTry, (Map<String, Binding>) code.getFirst().data());
   }
 
   @SuppressWarnings("unchecked")

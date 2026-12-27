@@ -5,6 +5,7 @@ import ie.gaus.rocksteady.internal.bytecode.CompiledBody;
 import ie.gaus.rocksteady.internal.ir.Instructions.Code;
 import ie.gaus.rocksteady.internal.ir.Instructions.Instruction;
 import ie.gaus.rocksteady.internal.ir.Instructions.Op;
+import ie.gaus.rocksteady.internal.objects.CachePolicy;
 import ie.gaus.rocksteady.internal.runtime.Activation;
 import ie.gaus.rocksteady.internal.runtime.Frame;
 import ie.gaus.rocksteady.internal.runtime.Functions.Closure;
@@ -226,6 +227,53 @@ public final class Probes {
       Code code = caller instanceof Frame frame ? frame.code : caller.callee.code;
       probe.record(code, kind, pc, reason, functions);
     } else if (probe.kinds.contains(kind)) probe.sites.deferred(pc, kind, reason, functions);
+  }
+
+  /// A name cache misses because a with statement is on the way to the binding.
+  public static final int NAME_WITH = 0;
+
+  /// A name cache misses because the binding is a mapped parameter or a property of a with object.
+  public static final int NAME_SPECIAL = 1;
+
+  /// A name cache misses because an assignment is to a constant or an import.
+  public static final int NAME_CONSTANT = 2;
+
+  /// A name cache misses because no scope declares the name.
+  public static final int NAME_GLOBAL = 3;
+
+  /// A name cache finds its binding again because a scope got or lost a binding.
+  public static final int NAME_STALE = 4;
+
+  /// A name site stops its cache after too many misses.
+  public static final int NAME_STOPPED = 5;
+
+  /// Records a miss of the name cache of a site.
+  ///
+  /// @param realm the realm, which has a probe
+  /// @param code the body of the site
+  /// @param site the name site: the number of GET, SET and RESOLVE instructions before it
+  /// @param why the cause, one of the NAME constants
+  public static void nameMiss(RuntimeRealm realm, Code code, int site, int why) {
+    var probe = realm.probe;
+    int pc = probe.namePc(code, site);
+    Object data = pc < 0 ? null : code.instructions().get(pc).data();
+    String name = data instanceof String text ? text : "the name";
+    String reason =
+        switch (why) {
+          case NAME_WITH -> "a with statement can change the binding of " + name;
+          case NAME_SPECIAL -> name + " is a mapped parameter or a property of a with object";
+          case NAME_CONSTANT -> "the assignment to " + name + " is to a constant or an import";
+          case NAME_GLOBAL -> "no scope declares " + name + ", so it is a global property";
+          case NAME_STALE ->
+              "a scope got or lost a binding, so the binding of " + name + " is stale";
+          default ->
+              "the site stopped its cache of "
+                  + name
+                  + " after "
+                  + CachePolicy.NAME_MISSES
+                  + " misses";
+        };
+    probe.record(code, DiagnosticKind.NAME_CACHE_MISS, pc, reason);
   }
 
   // The ops whose data is an operator, which tells more than the op.

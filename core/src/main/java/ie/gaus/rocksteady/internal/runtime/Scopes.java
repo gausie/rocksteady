@@ -6,6 +6,7 @@ import static ie.gaus.rocksteady.internal.runtime.Values.EMPTY;
 import static ie.gaus.rocksteady.internal.runtime.Values.typeOf;
 
 import ie.gaus.rocksteady.internal.builtins.JsProxy;
+import ie.gaus.rocksteady.internal.diagnostics.Probes;
 import ie.gaus.rocksteady.internal.ir.Instructions;
 import ie.gaus.rocksteady.internal.ir.Instructions.Binding;
 import ie.gaus.rocksteady.internal.ir.Instructions.Instruction;
@@ -404,6 +405,7 @@ public final class Scopes {
           return;
         }
       } else if (++hit.misses > CachePolicy.NAME_MISSES) {
+        if (realm.probe != null) Probes.nameMiss(realm, f.code, site, Probes.NAME_STOPPED);
         get(realm, f);
         return;
       }
@@ -415,11 +417,54 @@ public final class Scopes {
   }
 
   // Searches from env for name and keeps the cell that it finds in the site of the name cache of
-  // env: the closure's for its outer scope, else the frame's. Only bindings in ordinary
-  // environments: global object properties and with objects can change without a new epoch. A
-  // site that writes keeps only a cell that a SET can change with no other effect: not a constant
-  // and not an import. Gives the hit, or null.
+  // env: the closure's for its outer scope, else the frame's. Gives the hit, or null.
   private static NameHit fill(
+      RuntimeRealm realm,
+      Closure c,
+      Frame f,
+      Environment env,
+      int site,
+      int sites,
+      String name,
+      boolean writes) {
+    if (realm.probe != null) return observed(realm, c, f, env, site, sites, name, writes);
+    return search(realm, c, f, env, site, sites, name, writes);
+  }
+
+  // fill in a realm with the diagnostic mode, which tells the probe why the cache misses.
+  private static NameHit observed(
+      RuntimeRealm realm,
+      Closure c,
+      Frame f,
+      Environment env,
+      int site,
+      int sites,
+      String name,
+      boolean writes) {
+    Object[] cache = f == null || env == c.outer ? c.names : f.names;
+    boolean stale = cache != null && cache[site] instanceof NameHit;
+    NameHit hit = search(realm, c, f, env, site, sites, name, writes);
+    int why = hit != null ? stale ? Probes.NAME_STALE : -1 : missed(env, name, writes);
+    if (why >= 0) Probes.nameMiss(realm, c.code, site, why);
+    return hit;
+  }
+
+  // Why search finds no cell that the cache can keep. This follows search.
+  private static int missed(Environment env, String name, boolean writes) {
+    for (Environment e = env; e != null; e = e.parent) {
+      if (e.with != null) return Probes.NAME_WITH;
+      BindingCell cell = e.cells.get(name);
+      if (cell == null) continue;
+      if (cell.getClass() != BindingCell.class) return Probes.NAME_SPECIAL;
+      return Probes.NAME_CONSTANT;
+    }
+    return Probes.NAME_GLOBAL;
+  }
+
+  // The search of fill. Only bindings in ordinary environments: global object properties and with
+  // objects can change without a new epoch. A site that writes keeps only a cell that a SET can
+  // change with no other effect: not a constant and not an import.
+  private static NameHit search(
       RuntimeRealm realm,
       Closure c,
       Frame f,

@@ -3,6 +3,7 @@ package ie.gaus.rocksteady.internal.objects;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import ie.gaus.rocksteady.internal.runtime.Handover;
+import ie.gaus.rocksteady.internal.runtime.Scopes;
 import java.io.IOException;
 import java.lang.classfile.Attributes;
 import java.lang.classfile.ClassFile;
@@ -60,6 +61,16 @@ final class SiteSizeChecks {
     assertThat(size(ElementSites.class, "write"))
         .isPositive()
         .isLessThanOrEqualTo(CachePolicy.INLINE_BYTES);
+  }
+
+  // A name cache copies its hit test.
+  @Test
+  void nameTestsAreCopied() throws Exception {
+    for (String method : new String[] {"framedGet", "framelessGetCoarse", "cachedGet"})
+      assertThat(size(Scopes.class, method))
+          .as(method)
+          .isPositive()
+          .isLessThanOrEqualTo(CachePolicy.INLINE_BYTES);
   }
 
   // A frame handover runs at each call of a function that needs a frame, so C2 must copy it.
