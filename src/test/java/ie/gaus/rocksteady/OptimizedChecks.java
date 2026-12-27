@@ -3308,6 +3308,40 @@ final class OptimizedChecks {
     }
   }
 
+  // The pop shortcut removes the last element of a packed array without a general delete. The
+  // length, the keys and later pushes and index writes must see the same array as the built-in.
+  @Test
+  void popKeepsLengthInStep() {
+    String source =
+        """
+        function drain(n) {
+          var a = [], out = [];
+          for (var i = 0; i < n; i++) a.push(i);
+          for (var j = 0; j < 3; j++) out.push(a.pop());
+          out.push(a.length, Object.keys(a).join(), a.push(9), a.join());
+          a.pop(); a.pop();
+          a[a.length] = 'x';
+          out.push(a.length, a.join(), JSON.stringify(Object.getOwnPropertyDescriptor(a, 'length')));
+          while (a.length) a.pop();
+          out.push(a.length, a.pop(), a.length, a.push(1, 2), a.join());
+          return out.join('|');
+        }
+        var result;
+        for (var k = 0; k < 200; k++) result = drain(6);
+        result;
+        """;
+    each(
+        mode -> {
+          Object result = realm(mode).run(Engine.compile(source));
+          assertThat(result)
+              .isEqualTo(
+                  "5|4|3|3|0,1,2|4|0,1,2,9|3|0,1,x"
+                      + "|{\"value\":3,\"writable\":true,\"enumerable\":false,"
+                      + "\"configurable\":false}|0||0|2|1,2");
+          return result;
+        });
+  }
+
   // A call site runs charCodeAt, push and pop itself for a string or a plain array, and calls
   // the built-in for all other receivers. It also calls a built-in with up to 5 arguments without
   // a frame. Steps and frames stay the same.

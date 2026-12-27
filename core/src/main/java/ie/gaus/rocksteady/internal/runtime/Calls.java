@@ -407,10 +407,8 @@ public final class Calls {
     if (value == null || value instanceof PropertyAccessor || value instanceof BindingCell)
       return hostCall(realm, f, fn, receiver, NO_ARGUMENTS, pc);
     Steps.hostStep(realm, f, pc);
-    var array = (JsObject) receiver;
-    array.remove(Values.integerString(last));
-    array.write("length", (double) last);
-    return value;
+    // A plain array has a length that permits writes, so a packed one needs no general delete.
+    return elements.pop();
   }
 
   // Function.prototype.call or apply of this realm as a frameless call site sees it: the kind of

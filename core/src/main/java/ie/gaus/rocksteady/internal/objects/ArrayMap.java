@@ -109,6 +109,18 @@ public final class ArrayMap extends AbstractMap<Object, Object> {
     counted = true;
   }
 
+  /**
+   * Removes the last element of a packed array that is not empty, and gives it. Length stays equal
+   * to the element count, so pop does not box a length or write one.
+   */
+  public Object pop() {
+    Object item = items[--count];
+    items[count] = null;
+    present--;
+    counted = true;
+    return load(item);
+  }
+
   /** Adds an element just past the dense part of an array with no holes or strays. */
   public boolean appendAt(long index, Object value) {
     if (index != count || present != count || stray != 0 || count == Integer.MAX_VALUE - 8)
