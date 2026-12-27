@@ -214,8 +214,10 @@ final class EntryLayout {
       try {
         var emitter =
             new FramedEmitter(body, flow, whole, frameless, framedSites, lo, hi, true, true);
+        // Only the size of the code counts, so the class needs no stack maps, which take much of
+        // the time of a build.
         built =
-            ClassFile.of()
+            ClassFile.of(ClassFile.StackMapsOption.DROP_STACK_MAPS)
                 .build(
                     OPTIMIZED,
                     c ->
