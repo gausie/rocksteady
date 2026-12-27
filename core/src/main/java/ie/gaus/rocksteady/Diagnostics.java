@@ -17,6 +17,10 @@ import java.util.Set;
 /// DiagnosticReport report = realm.stopDiagnostics();
 /// }
 ///
+/// [DiagnosticReport#summary()] gives the report as text. The realm samples its thread with JFR.
+/// Without the module jdk.jfr, the report has findings but no samples, and it tells why. On the
+/// module path, add `--add-modules jdk.jfr`.
+///
 /// The settings are immutable. Each method returns new settings.
 ///
 /// @see Realm.Builder#diagnostics(Diagnostics)

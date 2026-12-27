@@ -280,6 +280,10 @@ public final class Realm {
     ///
     /// The diagnostic mode does not change the code that the realm compiles or the steps that it
     /// counts. Slow operations, for example a failed speculation, take more time while it records.
+    /// A realm without the diagnostic mode does not pay for it.
+    ///
+    /// The realm samples the thread that builds it. Without the module jdk.jfr, the realm records
+    /// findings but takes no samples.
     ///
     /// @param settings the settings of the diagnostic mode
     /// @return this builder
@@ -750,7 +754,8 @@ public final class Realm {
   }
 
   /// Stops the diagnostic mode and gives the final report. After the stop, the realm runs as a
-  /// realm without the diagnostic mode, and [#diagnosticReport()] gives the final report again.
+  /// realm without the diagnostic mode, and [#diagnosticReport()] gives the final report again. The
+  /// first stop also writes the JFR events that [Diagnostics#jfrEvents(boolean)] asks for.
   ///
   /// @return the final report of the diagnostic mode
   /// @throws IllegalStateException if the realm does not have the diagnostic mode. Refer to
