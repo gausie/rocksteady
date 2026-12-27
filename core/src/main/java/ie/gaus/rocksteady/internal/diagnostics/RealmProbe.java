@@ -34,6 +34,8 @@ public final class RealmProbe {
   final Set<DiagnosticKind> kinds;
   final int functions;
   final boolean exact, baseline;
+  // Whether the final report goes to JFR events. False without the module jdk.jfr.
+  private final boolean jfrEvents;
   final CodeRegistry registry = new CodeRegistry();
   final SiteRecords sites = new SiteRecords();
   private final long started = System.nanoTime();
@@ -80,25 +82,27 @@ public final class RealmProbe {
   /// @param functions the maximum number of functions in a report
   /// @param exact true if the realm counts steps at the exact level
   /// @param baseline true if the realm runs only baseline code
+  /// @param events true to write the findings of the final report as JFR events
   public RealmProbe(
       Duration sampling,
       Set<DiagnosticKind> kinds,
       int functions,
       boolean exact,
-      boolean baseline) {
+      boolean baseline,
+      boolean events) {
     this.sampling = sampling;
     this.kinds = kinds;
     this.functions = functions;
     this.exact = exact;
     this.baseline = baseline;
+    this.jfrEvents = events && jfr();
     if (sampling.isZero()) {
       counts = null;
       sampler = null;
       state = "sampling is off";
       return;
     }
-    var jfr = ModuleLayer.boot().findModule("jdk.jfr");
-    if (jfr.isEmpty() || !RealmProbe.class.getModule().canRead(jfr.get())) {
+    if (!jfr()) {
       counts = null;
       sampler = null;
       state =
@@ -182,10 +186,26 @@ public final class RealmProbe {
   }
 
   /// Stops the records and the sampler. A later report gives the same window.
-  public void stop() {
-    if (stopped >= 0) return;
+  ///
+  /// @return true for the first stop
+  public boolean stop() {
+    if (stopped >= 0) return false;
     stopped = System.nanoTime();
     if (sampler != null) sampler.run();
+    return true;
+  }
+
+  /// Writes the findings of a report as JFR events, if the settings ask for them.
+  ///
+  /// @param report the final report
+  public void emit(DiagnosticReport report) {
+    if (jfrEvents) JfrFindings.emit(report);
+  }
+
+  // Whether this module can use the JFR API.
+  private static boolean jfr() {
+    var jfr = ModuleLayer.boot().findModule("jdk.jfr");
+    return jfr.isPresent() && RealmProbe.class.getModule().canRead(jfr.get());
   }
 
   /// Makes a report from the records.

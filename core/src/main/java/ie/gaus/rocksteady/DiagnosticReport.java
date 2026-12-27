@@ -33,4 +33,57 @@ public record DiagnosticReport(
     functions = List.copyOf(functions);
     unattributed = List.copyOf(unattributed);
   }
+
+  /// Gives the report as text for a person. The text has a heading line, then a block for each
+  /// function and a block for the findings without a function. The format is not part of the API.
+  ///
+  /// @return the text of the report
+  public String summary() {
+    var text = new StringBuilder("Diagnostic report: ").append(window.toMillis()).append(" ms");
+    if (samples > 0)
+      text.append(", ")
+          .append(samples)
+          .append(" samples, ")
+          .append(guestSamples)
+          .append(" in JavaScript");
+    text.append(". ").append(sampler).append(".\n");
+    for (var function : functions) {
+      text.append('\n').append(function.function()).append(", ").append(function.tier());
+      if (guestSamples > 0)
+        text.append(": ")
+            .append(function.selfSamples())
+            .append(" self samples (")
+            .append(Math.round(100.0 * function.selfSamples() / guestSamples))
+            .append("%), ")
+            .append(function.totalSamples())
+            .append(" total, ")
+            .append(Math.round(100 * function.baselineShare()))
+            .append("% in baseline code");
+      text.append('\n');
+      for (var line : function.hotLines())
+        text.append("  ")
+            .append(place(line.position()))
+            .append(": ")
+            .append(line.samples())
+            .append(" samples\n");
+      for (var finding : function.findings()) line(text, finding, true);
+    }
+    if (!unattributed.isEmpty()) {
+      text.append("\nFindings without a function:\n");
+      for (var finding : unattributed) line(text, finding, false);
+    }
+    return text.toString();
+  }
+
+  private static void line(StringBuilder text, Finding finding, boolean placed) {
+    text.append("  ").append(finding.kind());
+    if (placed) text.append(" at ").append(place(finding.position()));
+    text.append(" (").append(finding.count()).append(finding.count() == 1 ? " time" : " times");
+    if (finding.shapes() > 0) text.append(", ").append(finding.shapes()).append(" shapes");
+    text.append("): ").append(finding.reason()).append('\n');
+  }
+
+  private static String place(JsFrame position) {
+    return position.source() + ":" + position.line() + ":" + position.column();
+  }
 }

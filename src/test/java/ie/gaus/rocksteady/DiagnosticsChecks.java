@@ -5,8 +5,11 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.CopyOnWriteArrayList;
+import jdk.jfr.consumer.RecordingStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -533,6 +536,70 @@ final class DiagnosticsChecks {
       var report = realm.stopDiagnostics();
       System.out.println(report.sampler());
       System.out.println("findings " + report.functions().size());
+    }
+  }
+
+  @Test
+  void summaryHasABlockForEachFunction() {
+    var realm = diagnosed(ExecutionMode.EAGER);
+    realm.run(
+        Engine.compile(
+            """
+            function add(a, b) { return a + b; }
+            for (var i = 0; i < 300; i++) add(i, 1);
+            add("s", 1);
+            """,
+            "t.js"));
+    var report = realm.stopDiagnostics();
+    var lines = report.summary().lines().toList();
+    assertThat(lines.getFirst()).startsWith("Diagnostic report: ").endsWith("sampling is off.");
+    assertThat(lines).anyMatch(l -> l.startsWith("add (t.js:1:1), "));
+    assertThat(lines)
+        .contains(
+            "  SPECULATION_FAILED at t.js:1:1 (1 time): parameter a had type string, not number");
+    var baseline =
+        report(ExecutionMode.BASELINE, "function f() {}\nf();").summary().lines().toList();
+    assertThat(baseline)
+        .containsSequence(
+            "Findings without a function:",
+            "  KEPT_IN_BASELINE (1 time): " + "the realm uses ExecutionMode.BASELINE");
+  }
+
+  @Test
+  void findingsGoToJfrEvents() throws Exception {
+    var received = new CopyOnWriteArrayList<String>();
+    try (var stream = new RecordingStream()) {
+      stream.enable("ie.gaus.rocksteady.Finding");
+      stream.onEvent(
+          "ie.gaus.rocksteady.Finding",
+          e ->
+              received.add(
+                  e.getString("kind") + " " + e.getInt("line") + " " + e.getString("reason")));
+      stream.startAsync();
+      var realm =
+          Realm.builder()
+              .execution(ExecutionMode.EAGER)
+              .diagnostics(Diagnostics.defaults().sampling(Duration.ZERO).jfrEvents(true))
+              .build();
+      realm.run(
+          Engine.compile(
+              """
+              function add(a, b) { return a + b; }
+              for (var i = 0; i < 300; i++) add(i, 1);
+              add("s", 1);
+              """,
+              "t.js"));
+      var report = realm.stopDiagnostics();
+      realm.stopDiagnostics();
+      stream.stop();
+      // One event for each finding, and a second stop writes no more events.
+      var expected = new ArrayList<String>();
+      for (var function : report.functions())
+        for (var finding : function.findings())
+          expected.add(finding.kind() + " " + finding.position().line() + " " + finding.reason());
+      assertThat(received)
+          .containsExactlyElementsOf(expected)
+          .contains("SPECULATION_FAILED 1 parameter a had type string, not number");
     }
   }
 }

@@ -322,7 +322,8 @@ public final class Realm {
                 settings.kinds,
                 settings.functions,
                 builder.stepCounting == StepCounting.EXACT,
-                builder.execution == ExecutionMode.BASELINE);
+                builder.execution == ExecutionMode.BASELINE,
+                settings.events);
     runtime.probe = probe;
     if (probe != null) probe.watch(this);
   }
@@ -758,7 +759,9 @@ public final class Realm {
     runtime.check();
     if (probe == null) throw new IllegalStateException("Diagnostics are off");
     runtime.probe = null;
-    probe.stop();
-    return probe.report();
+    boolean first = probe.stop();
+    var report = probe.report();
+    if (first) probe.emit(report);
+    return report;
   }
 }

@@ -24,22 +24,25 @@ public final class Diagnostics {
   final Duration sampling;
   final Set<DiagnosticKind> kinds;
   final int functions;
+  final boolean events;
 
-  private Diagnostics(Duration sampling, Set<DiagnosticKind> kinds, int functions) {
+  private Diagnostics(Duration sampling, Set<DiagnosticKind> kinds, int functions, boolean events) {
     this.sampling = sampling;
     this.kinds = kinds;
     this.functions = functions;
+    this.events = events;
   }
 
-  /// Gives the default settings: a sample each 10 milliseconds, all the kinds of findings, and a
-  /// maximum of 25 functions in a report.
+  /// Gives the default settings: a sample each 10 milliseconds, all the kinds of findings, a
+  /// maximum of 25 functions in a report, and no JFR events.
   ///
   /// @return the default settings
   public static Diagnostics defaults() {
     return new Diagnostics(
         Duration.ofMillis(Limits.DIAGNOSTIC_PERIOD_MILLIS),
         Set.copyOf(EnumSet.allOf(DiagnosticKind.class)),
-        Limits.DIAGNOSTIC_FUNCTIONS);
+        Limits.DIAGNOSTIC_FUNCTIONS,
+        false);
   }
 
   /// Sets the time between two samples of the thread of the realm.
@@ -50,7 +53,7 @@ public final class Diagnostics {
   /// @throws IllegalArgumentException if the period is negative
   public Diagnostics sampling(Duration period) {
     if (period.isNegative()) throw new IllegalArgumentException("Negative sampling period");
-    return new Diagnostics(period, kinds, functions);
+    return new Diagnostics(period, kinds, functions, events);
   }
 
   /// Sets the kinds of findings that the realm records. The realm does not record other kinds.
@@ -58,7 +61,7 @@ public final class Diagnostics {
   /// @param kinds the kinds to record
   /// @return new settings with these kinds
   public Diagnostics only(Set<DiagnosticKind> kinds) {
-    return new Diagnostics(sampling, Set.copyOf(kinds), functions);
+    return new Diagnostics(sampling, Set.copyOf(kinds), functions, events);
   }
 
   /// Sets the maximum number of functions in a report.
@@ -68,6 +71,17 @@ public final class Diagnostics {
   /// @throws IllegalArgumentException if the limit is less than 1
   public Diagnostics functions(int limit) {
     if (limit < 1) throw new IllegalArgumentException("Function limit below 1");
-    return new Diagnostics(sampling, kinds, limit);
+    return new Diagnostics(sampling, kinds, limit, events);
+  }
+
+  /// Sets if the realm writes its findings as JFR events. When [Realm#stopDiagnostics()] stops the
+  /// diagnostic mode, the realm commits one event of type `ie.gaus.rocksteady.Finding` for each
+  /// finding of the final report. A JFR recording that enables that type keeps the events. Without
+  /// the module jdk.jfr, the realm writes no events.
+  ///
+  /// @param emit true to write the events
+  /// @return new settings with this choice
+  public Diagnostics jfrEvents(boolean emit) {
+    return new Diagnostics(sampling, kinds, functions, emit);
   }
 }
