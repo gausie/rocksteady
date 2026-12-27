@@ -7,6 +7,7 @@ import ie.gaus.rocksteady.FunctionReport;
 import ie.gaus.rocksteady.JsFrame;
 import ie.gaus.rocksteady.LineTime;
 import ie.gaus.rocksteady.internal.bytecode.CompiledBody;
+import ie.gaus.rocksteady.internal.bytecode.Explanation;
 import ie.gaus.rocksteady.internal.compiler.LocalLowering;
 import ie.gaus.rocksteady.internal.ir.Instructions.Code;
 import ie.gaus.rocksteady.internal.ir.Instructions.Op;
@@ -232,6 +233,7 @@ public final class RealmProbe {
           else merge(merged, code, new Key(kind, pc, reason), count, shapes);
         });
     var found = new IdentityHashMap<Code, List<Finding>>();
+    var explained = new IdentityHashMap<Code, Explanation>();
     merged.forEach(
         (code, byKey) -> {
           String name = registry.name(code, names);
@@ -239,12 +241,30 @@ public final class RealmProbe {
               (key, event) -> {
                 if (event.count <= 0) return;
                 var position = registry.position(code, key.pc(), name);
+                String reason = explained(code, key, explained);
                 found
                     .computeIfAbsent(code, k -> new ArrayList<>())
-                    .add(
-                        new Finding(key.kind(), position, key.reason(), event.count, event.shapes));
+                    .add(new Finding(key.kind(), position, reason, event.count, event.shapes));
               });
         });
+    if (!baseline && kinds.contains(DiagnosticKind.FRAME_HANDOVER))
+      for (Code code : names.keySet()) {
+        String name = registry.name(code, names);
+        // Nothing calls the code of a script or a module.
+        if (name.isEmpty()) continue;
+        var explanation = explain(code, explained);
+        if (explanation == null || explanation.frameless() == null) continue;
+        var position = registry.position(code, -1, name);
+        found
+            .computeIfAbsent(code, k -> new ArrayList<>())
+            .add(
+                new Finding(
+                    DiagnosticKind.FRAME_HANDOVER,
+                    position,
+                    "each call of the function makes a frame: " + explanation.frameless(),
+                    1,
+                    0));
+      }
     if (baseline) {
       if (kinds.contains(DiagnosticKind.KEPT_IN_BASELINE))
         unattributed.add(
@@ -375,6 +395,32 @@ public final class RealmProbe {
       long each = samples / bodies.size() + (k < samples % bodies.size() ? 1 : 0);
       if (each > 0) part.add(time.computeIfAbsent(bodies.get(k), c -> new Time()), each);
     }
+  }
+
+  // The reason of a finding, with the cause that the optimizer gives for it if there is one.
+  private String explained(Code code, Key key, Map<Code, Explanation> explained) {
+    String reason = key.reason();
+    if (key.kind() == DiagnosticKind.NO_TYPED_ENTRY) {
+      var explanation = explain(code, explained);
+      if (explanation != null && explanation.typed() != null)
+        return reason + ": " + explanation.typed();
+    }
+    if (key.kind() == DiagnosticKind.FRAME_HANDOVER && reason.startsWith(Probes.MADE_FRAME)) {
+      var explanation = explain(code, explained);
+      String cause = explanation == null ? null : explanation.handovers().get(key.pc());
+      if (cause != null) return reason + ": " + cause;
+    }
+    return reason;
+  }
+
+  // What the optimizer decided about the code that a function runs now, or null. A report asks
+  // once for each function.
+  private Explanation explain(Code code, Map<Code, Explanation> explained) {
+    if (baseline || code.loweredInstructions() == null) return null;
+    if (explained.containsKey(code)) return explained.get(code);
+    var explanation = CompiledBody.of(code).level(exact).explain(code);
+    explained.put(code, explanation);
+    return explanation;
   }
 
   private static void merge(

@@ -297,6 +297,31 @@ final class OptimizingCompiler {
     return key.toString();
   }
 
+  // What the analysis decides about the entries of the body, for the diagnostic mode. This runs
+  // the analysis of compile and emits nothing, so no cache changes. The built code tells what the
+  // layout removed to make the class small enough.
+  static Explanation explain(
+      Code code, long params, BitSet sites, boolean exact, OptimizedCode built) {
+    var compiler = new OptimizingCompiler(code, params, sites, exact);
+    String refusal = FramelessPlan.refusal(new Body(code, compiler.params, sites));
+    if (refusal != null) return new Explanation(refusal, refusal, Map.of());
+    compiler.analyze();
+    var frameless = compiler.frameless;
+    var handovers = new TreeMap<Integer, String>();
+    for (int pc = 0; pc < compiler.body.n; pc++) {
+      String reason = frameless.handover(pc);
+      if (reason != null) handovers.put(pc, reason);
+    }
+    String typed = frameless.typedRefusal(compiler.plan);
+    if (typed == null && built != null && built.typed == null)
+      typed = "the engine removed the typed entry to keep the class small";
+    String none =
+        built != null && !built.frameless()
+            ? "the engine removed the entry without a frame to keep the class small"
+            : null;
+    return new Explanation(none, typed, handovers);
+  }
+
   private void analyze() {
     body = new Body(code, params, spec);
     var regions = new TryRegions(body);

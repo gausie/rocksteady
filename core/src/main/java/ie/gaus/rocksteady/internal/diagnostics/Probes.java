@@ -100,7 +100,7 @@ public final class Probes {
       probe.declined = null;
     }
     probe.registry.callee(f.code, f.callee);
-    String reason = "a call without a frame made its frame at " + describe(f.code, pc);
+    String reason = MADE_FRAME + describe(f.code, pc);
     probe.handed = f;
     probe.handedPc = pc;
     probe.handedEvent = probe.record(f.code, DiagnosticKind.FRAME_HANDOVER, pc, reason);
@@ -275,6 +275,9 @@ public final class Probes {
         };
     probe.record(code, DiagnosticKind.NAME_CACHE_MISS, pc, reason);
   }
+
+  // The start of the reason of a frame that a call without a frame makes at an instruction.
+  static final String MADE_FRAME = "a call without a frame made its frame at ";
 
   // The ops whose data is an operator, which tells more than the op.
   private static final Set<Op> OPERATORS = EnumSet.of(Op.ADD, Op.BINARY, Op.UNARY, Op.UPDATE);

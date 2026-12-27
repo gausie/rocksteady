@@ -212,4 +212,98 @@ final class FramelessPlan {
           && !tailOnly.get(pc)) typedReturn = false;
     typedEntry = typedDoubles != 0 || typedReturn;
   }
+
+  // The reasons below are for the diagnostic mode. Each follows a decision above and changes
+  // nothing, so that a change to a decision needs the same change here.
+
+  // Why the body has no frameless entry, or null if it has one. This follows the constructor.
+  static String refusal(Body body) {
+    var code = body.code;
+    if (!TierPolicy.SPECIALIZED) return "the engine makes only generic code";
+    if (body.base < 0) return "the function keeps its variables in a scope on the heap";
+    if (body.mapped) return "the arguments object of the function changes with its parameters";
+    if (code.async()) return "the function is async";
+    if (code.generator()) return "the function is a generator";
+    if (body.arity > TierPolicy.MAX_FRAMELESS_ARITY)
+      return "the function has more than " + TierPolicy.MAX_FRAMELESS_ARITY + " parameters";
+    if (body.base + body.arity > body.registers)
+      return "the parameters of the function are not all in registers";
+    return null;
+  }
+
+  // Why the frameless entry makes a frame at pc, or null if it does not.
+  String handover(int pc) {
+    if (frameless == null || handovers == null || !handovers.get(pc)) return null;
+    if (!returnsFrameless) {
+      int stop = firstStop();
+      return stop < 0
+          ? "no path of the function returns without a frame"
+          : "no path of the function returns without a frame. The first instruction that needs"
+              + " a frame is "
+              + body.ops.get(stop).op()
+              + " at pc "
+              + stop
+              + ": "
+              + opReason(stop);
+    }
+    if (!framelessOp(pc)) return opReason(pc);
+    if (declines(pc)) return "the code without a frame could not do " + body.ops.get(pc).op();
+    return "the code without a frame runs only a part of the function, to keep its class small";
+  }
+
+  // The first instruction that a walk from the entry finds and that needs a frame, or -1. This
+  // follows the walk of the constructor without a limit.
+  private int firstStop() {
+    var seen = new BitSet();
+    var work = new ArrayDeque<Integer>();
+    work.add(0);
+    while (!work.isEmpty()) {
+      int pc = work.poll();
+      if (pc >= body.n || seen.get(pc) || !flow.reached(pc)) continue;
+      seen.set(pc);
+      if (!framelessOp(pc)) return pc;
+      for (int to : flow.successors(pc)) work.add(to);
+    }
+    return -1;
+  }
+
+  // Why framelessOp is false at pc. This follows framelessOp.
+  private String opReason(int pc) {
+    var i = body.ops.get(pc);
+    if (flow.guards(pc) != null) return "the instruction is in a try statement";
+    return switch (flow.handling(pc)) {
+      case NATIVE -> i.op() + " changes the scope";
+      case EXIT -> "optimized code gives " + i.op() + " to baseline code";
+      case HELPER ->
+          switch (i.op()) {
+            case SET, RESOLVE -> "the arguments object of a call without a frame is in no scope";
+            case THIS -> "an arrow function reads the receiver from its scope";
+            case PROPERTY, PUT -> "the key of " + i.op() + " is not a name or a register";
+            case TRY -> "a try statement needs a frame to unwind to";
+            case CALL -> "the call is not a direct call";
+            case CONSTRUCT -> "the construction is not a direct call";
+            default -> i.op() + " needs a frame";
+          };
+    };
+  }
+
+  // Why planTyped gives no typed entry, or null if it gives one. This follows planTyped.
+  String typedRefusal(StoragePlan plan) {
+    if (frameless == null) return refusal(body);
+    if (body.collects) return "the entry takes its arguments in an array";
+    if (typedEntry) return null;
+    BitSet live = flow.live(0);
+    int[] entry = flow.state(0);
+    for (int r = live.nextSetBit(0); r >= 0; r = live.nextSetBit(r + 1)) {
+      int s = entry[r];
+      if (r >= body.registers || s != D && s != B) continue;
+      String name =
+          body.parameter(r) ? "parameter " + body.code.params().get(r - body.base) : "a local";
+      if (s != D) return name + " is a boolean at the entry";
+      if (plan.storage[r] != D)
+        return name + " is a number, but the framed entry keeps it in a box";
+      if (!body.parameter(r)) return "a local that is not a parameter is a number at the entry";
+    }
+    return "no parameter is a number at the entry, and not all returns give a number";
+  }
 }

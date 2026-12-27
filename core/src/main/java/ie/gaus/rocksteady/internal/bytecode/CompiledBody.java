@@ -297,6 +297,29 @@ public final class CompiledBody extends BodyMethods {
       if (optimized != null) each.accept(optimized.owner(), 0);
   }
 
+  /// Tells what the optimizer decided about the entries of the code that calls without a frame run
+  /// now: the specialized code, else the generic code. This runs the analysis again and emits no
+  /// class, so no cache changes.
+  ///
+  /// @param code the body, with lowered instructions
+  /// @return the explanation, or null if the body has no optimized code
+  public Explanation explain(Code code) {
+    OptimizedCode built;
+    long params = 0;
+    var sites = new BitSet();
+    synchronized (this) {
+      if (unoptimizable) return null;
+      built = speculative != null ? speculative : generic;
+      if (built == null) return null;
+      if (built == speculative && guarded != null) {
+        long[] words = guarded.get(0, 64).toLongArray();
+        params = words.length == 0 ? 0 : words[0];
+        guarded.stream().filter(k -> k >= 64).forEach(k -> sites.set(k - 64));
+      }
+    }
+    return OptimizingCompiler.explain(code, params, sites, exact, built);
+  }
+
   /// Gives the hidden class of the specialized code, which a failed guard removes.
   ///
   /// @return the class, or null if the body has no specialized code

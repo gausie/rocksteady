@@ -377,6 +377,12 @@ final class DiagnosticsChecks {
 
   // All realms share the call sites, so each mode compiles its own functions.
   private static DiagnosticReport calls(ExecutionMode mode) {
+    return calls(mode, mode.ordinal() + 2);
+  }
+
+  // Each test that runs this script gives its own key, as a realm finds the sites that an earlier
+  // realm filled.
+  private static DiagnosticReport calls(ExecutionMode mode, int key) {
     return report(
         mode,
         """
@@ -394,7 +400,7 @@ final class DiagnosticsChecks {
         function run(n) { var t = 0; for (var i = 0; i < n; i++) t += keep(i + 0.5).length; return t; }
         for (var i = 0; i < 200; i++) run(100);
         """
-            .replace("K", String.valueOf(mode.ordinal() + 2)));
+            .replace("K", String.valueOf(key)));
   }
 
   @ParameterizedTest
@@ -426,6 +432,61 @@ final class DiagnosticsChecks {
     assertThat(boxed.getFirst().position().line()).isEqualTo(12);
     assertThat(findings(function(report, "keep"), DiagnosticKind.NO_TYPED_ENTRY)).hasSize(1);
     assertThat(findings(function(report, "call"), DiagnosticKind.BOXED_CALL)).isEmpty();
+  }
+
+  @ParameterizedTest
+  @EnumSource(
+      value = ExecutionMode.class,
+      names = {"TIERED", "EAGER"})
+  void missingTypedEntrySaysWhy(ExecutionMode mode) {
+    var report = calls(mode, mode.ordinal() + 12);
+    var found = findings(function(report, "keep"), DiagnosticKind.NO_TYPED_ENTRY);
+    assertThat(found).hasSize(1);
+    assertThat(found.getFirst().reason())
+        .isEqualTo(
+            "a call gives numbers, but the optimized code takes no numbers without a box: no"
+                + " parameter is a number at the entry, and not all returns give a number");
+  }
+
+  @ParameterizedTest
+  @EnumSource(
+      value = ExecutionMode.class,
+      names = {"TIERED", "EAGER"})
+  void handoverAtTheEntryNamesTheFirstFramedInstruction(ExecutionMode mode) {
+    var report =
+        report(
+            mode,
+            """
+            function t(x) { try { return x + K; } catch (e) { return 0; } }
+            function u(x) { return t(x) * 2; }
+            for (var i = 0; i < 3000; i++) u(i);
+            """
+                .replace("K", String.valueOf(mode.ordinal() + 2)));
+    var found = findings(function(report, "t"), DiagnosticKind.FRAME_HANDOVER);
+    assertThat(found).hasSize(1);
+    assertThat(found.getFirst().reason())
+        .startsWith("a call without a frame made its frame at ")
+        .endsWith(
+            ": no path of the function returns without a frame. The first instruction that"
+                + " needs a frame is TRY at pc 1: a try statement needs a frame to unwind to");
+  }
+
+  @ParameterizedTest
+  @EnumSource(
+      value = ExecutionMode.class,
+      names = {"TIERED", "EAGER"})
+  void functionWithoutAFramelessEntrySaysWhy(ExecutionMode mode) {
+    var report = report(mode, NAMES);
+    var found = findings(function(report, "keep"), DiagnosticKind.FRAME_HANDOVER);
+    assertThat(found).hasSize(1);
+    assertThat(found.getFirst().reason())
+        .isEqualTo(
+            "each call of the function makes a frame: the function keeps its variables in a"
+                + " scope on the heap");
+    // Nothing calls the code of the script.
+    assertThat(report.functions())
+        .filteredOn(f -> f.function().function().isEmpty())
+        .allMatch(f -> findings(f, DiagnosticKind.FRAME_HANDOVER).isEmpty());
   }
 
   private static final String NAMES =
