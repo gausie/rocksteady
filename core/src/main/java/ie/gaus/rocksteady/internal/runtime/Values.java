@@ -171,14 +171,14 @@ public final class Values {
     return Double.valueOf(value);
   }
 
+  // Objects, booleans and numbers come first, because most conditions test them. An object
+  // then takes two type tests, not seven.
   public static boolean truth(Object v) {
-    return v != null
-        && v != UNDEFINED
-        && !htmlDda(v)
-        && (!(v instanceof BigInteger n) || n.signum() != 0)
-        && !Boolean.FALSE.equals(v)
-        && !"".equals(v)
-        && (!(v instanceof Double n) || n != 0 && !n.isNaN());
+    if (v instanceof JsObject) return !htmlDda(v);
+    if (v instanceof Boolean b) return b;
+    if (v instanceof Double n) return n != 0 && !n.isNaN();
+    if (v instanceof String s) return !s.isEmpty();
+    return v != null && v != UNDEFINED && (!(v instanceof BigInteger n) || n.signum() != 0);
   }
 
   public static Object numericPrimitive(Object value) {

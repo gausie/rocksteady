@@ -3308,6 +3308,31 @@ final class OptimizedChecks {
     }
   }
 
+  // A condition on a value of each kind gives the same truth in each mode, from the optimized
+  // test of truth too.
+  @Test
+  void truthOfEachKind() {
+    String source =
+        """
+        function t(v) { return v ? 1 : 0; }
+        var values = [{}, [], new String(''), new Boolean(false), function () {}, true, false,
+          0, -0, NaN, 1, -1, '', 'a', '0', null, undefined, 0n, 1n, -1n, Symbol(),
+          'ab'.concat('c')];
+        var out;
+        for (var k = 0; k < 300; k++) {
+          out = '';
+          for (var i = 0; i < values.length; i++) out += t(values[i]);
+        }
+        out;
+        """;
+    each(
+        mode -> {
+          Object result = realm(mode).run(Engine.compile(source));
+          assertThat(result).isEqualTo("1111110000110110001111");
+          return result;
+        });
+  }
+
   // The pop shortcut removes the last element of a packed array without a general delete. The
   // length, the keys and later pushes and index writes must see the same array as the built-in.
   @Test
