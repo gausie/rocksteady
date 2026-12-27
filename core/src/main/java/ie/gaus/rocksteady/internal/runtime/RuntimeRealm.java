@@ -116,6 +116,7 @@ public final class RuntimeRealm {
     counters.put("propertyCacheHits", cacheHits);
     counters.put("propertyCacheMisses", cacheMisses);
     counters.put("baselineCalls", baselineCalls);
+    counters.put("bindingChanges", bindingEpoch);
     counters.put("skippedBodies", CompiledBody.skippedBodies.get());
     counters.put("tooLargeBodies", CompiledBody.tooLargeBodies.get());
     counters.put("tooLargeSpeculations", CompiledBody.tooLargeSpeculations.get());

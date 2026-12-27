@@ -75,9 +75,13 @@ public final class Scopes {
     boolean blockFunctions = body && !f.code.blockFunctions().isEmpty();
     // A parameter body always gets its scope: sloppy eval code in it declares vars there.
     if (bindings.isEmpty() && !instantiateVars && !parameterBody && !blockFunctions) return;
-    // Bindings added to an environment that already exists can shadow cached lookups.
+    // Bindings added to an environment that already exists can shadow cached lookups. The first
+    // instruction of a call whose variables are not in registers adds them to the scope that
+    // Calls.buildFrame made for this call. No lookup went through that scope yet, so the caches
+    // stay valid. A script, a module or eval code adds to a scope that other code can have
+    // searched, and so does a call that runs in the scope of its closure.
     if (f.pc != 1) f.env = new Environment(f.env);
-    else bindingsChanged(realm);
+    else if (f.callee == null || f.env == f.callee.outer) bindingsChanged(realm);
     var globalObject = realm.globalObject;
     boolean global = f.env.cells == realm.globals.cells;
     for (var entry : bindings.entrySet()) {

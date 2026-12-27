@@ -699,4 +699,112 @@ final class SloppyChecks {
           return traces;
         });
   }
+
+  // A call of a function that keeps its variables in a scope object makes a new scope. No cached
+  // name lookup can go through a scope that did not exist, so the call must not make the name
+  // caches of the realm stale.
+  @Test
+  void callsWithScopeObjectsKeepNameCaches() {
+    each(
+        mode -> {
+          var realm = realm(mode);
+          realm.run(
+              sloppy(
+                  """
+                  var g = 1;
+                  function make(x) { var y = x; return function () { return y; }; }
+                  function reader() { return g; }
+                  for (var i = 0; i < 1000; i++) { make(i); reader(); }
+                  """));
+          assertThat(realm.diagnostics().get("bindingChanges")).as("%s", mode).isLessThan(100L);
+          return true;
+        });
+  }
+
+  // These changes add or remove a variable in a scope that a cached lookup can go through, so
+  // each lookup after them must find the new variable.
+  @Test
+  void changesOfVariablesReachCachedLookups() {
+    // A direct eval declares a var in the scope of the function.
+    script(
+        "global,local",
+        """
+        var x = "global";
+        function f(code) {
+          var g = function () { return x; };
+          var before = "";
+          for (var i = 0; i < 300; i++) before = g();
+          eval(code);
+          return before + "," + g();
+        }
+        for (var k = 0; k < 50; k++) f("");
+        f("var x = 'local'");
+        """);
+    // A later script declares a global that shadows a property of the global object.
+    script(
+        2.0,
+        "globalThis.x = 1; function r() { return x; } for (var i = 0; i < 300; i++) r();",
+        "let x = 2; r()");
+    // A delete removes the var that eval made, so the lookup finds the global again.
+    script(
+        "inner,outer",
+        """
+        var x = "outer";
+        function f() {
+          eval("var x = 'inner'");
+          var g = function () { return x; };
+          var before = "";
+          for (var i = 0; i < 300; i++) before = g();
+          delete x;
+          return before + "," + g();
+        }
+        for (var k = 0; k < 50; k++) f();
+        f()
+        """);
+    // A sloppy assignment makes a global that a lookup did not find before.
+    script(
+        "none,made",
+        """
+        function r() { return typeof made === "undefined" ? "none" : made; }
+        var before;
+        for (var i = 0; i < 300; i++) before = r();
+        made = "made";
+        before + "," + r()
+        """);
+    // A function in a block makes a var in the function (Annex B).
+    script(
+        "none,block",
+        """
+        var h = function () { return "outer"; };
+        function f(flag) {
+          var g = function () { return typeof h === "function" ? h() : "none"; };
+          var before = "";
+          for (var i = 0; i < 300; i++) before = g();
+          if (flag) { function h() { return "block"; } }
+          return before + "," + g();
+        }
+        for (var k = 0; k < 50; k++) f(false);
+        f(true)
+        """);
+    // The scope of a call is new for each call, and the closures of each call see their own
+    // variables.
+    script(
+        "0,1,2,3",
+        """
+        function make(x) { var y = x; return function () { return y; }; }
+        var fns = [];
+        for (var i = 0; i < 300; i++) fns.push(make(i));
+        [fns[0](), fns[1](), fns[2](), fns[3]()].join()
+        """);
+    // A default parameter sees the scope of the parameters, not the vars of the body.
+    script(
+        "outer",
+        """
+        var x = "outer";
+        function f(a = () => x) { var x = "inner"; return a(); }
+        var r;
+        for (var i = 0; i < 300; i++) r = f();
+        r
+        """);
+  }
 }
