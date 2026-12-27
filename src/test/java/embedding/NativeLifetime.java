@@ -6,8 +6,10 @@ import ie.gaus.rocksteady.Realm;
 import ie.gaus.rocksteady.nativeapi.NativeContext;
 import ie.gaus.rocksteady.nativeapi.NativeModule;
 import ie.gaus.rocksteady.nativeapi.NativeType;
+import java.lang.ref.Reference;
 import java.lang.ref.WeakReference;
 import java.util.*;
+import java.util.concurrent.TimeUnit;
 import java.util.function.IntFunction;
 
 /** Runs with a small heap. Only the documented embedding API is available in this package. */
@@ -16,7 +18,23 @@ public final class NativeLifetime {
     if (!ok) throw new AssertionError(message);
   }
 
-  public static void main(String[] args) {
+  // G1 does not clear a weak reference to an old object at a known time. A concurrent cycle
+  // can keep a dead cohort as floating garbage, mostly when other JVMs load the machine. A
+  // full collection then shows if the objects are unreachable. An object with a strong
+  // reference still causes a failure after the deadline.
+  private static long survivors(List<? extends Reference<?>> refs, int limit)
+      throws InterruptedException {
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+    long kept;
+    while ((kept = refs.stream().filter(r -> !r.refersTo(null)).count()) >= limit
+        && System.nanoTime() < deadline) {
+      System.gc();
+      Thread.sleep(10);
+    }
+    return kept;
+  }
+
+  public static void main(String[] args) throws InterruptedException {
     verify("NativeType", MyNativeDate.TYPE, MyNativeDate::new);
     verify("NativePayload", LinkedDate.TYPE, LinkedDate::new);
   }
@@ -82,7 +100,8 @@ public final class NativeLifetime {
     return readers;
   }
 
-  private static <T> void verify(String name, NativeType<T> type, IntFunction<T> create) {
+  private static <T> void verify(String name, NativeType<T> type, IntFunction<T> create)
+      throws InterruptedException {
     var retained = create.apply(12);
     var wrappers = new ArrayList<WeakReference<Object>>();
     var payloads = new ArrayList<WeakReference<T>>();
@@ -206,8 +225,8 @@ public final class NativeLifetime {
                         : old === current && current.label === "old" && labels.get(current) === "original");
                     """))),
         "re-export changed live identity or resurrected a dead wrapper");
-    long keptWrappers = wrappers.stream().filter(w -> !w.refersTo(null)).count();
-    long keptPayloads = payloads.stream().filter(w -> !w.refersTo(null)).count();
+    long keptWrappers = survivors(wrappers, 64);
+    long keptPayloads = survivors(payloads, 64);
     System.out.printf(
         "%s lifetime: 2 x 1,000,000, retained %d/%d wrappers and %d/%d payloads%n",
         name, keptWrappers, wrappers.size(), keptPayloads, payloads.size());
@@ -217,9 +236,7 @@ public final class NativeLifetime {
         wrappers.size() == 768 && payloads.size() == 512 && keptWrappers < 64 && keptPayloads < 64,
         "temporary wrappers or payloads survived sustained heap pressure");
     check(realm.call(again, javaHandle) == javaHandle, "realm did not stay live");
-    check(
-        discarded.stream().filter(w -> !w.refersTo(null)).count() < 16,
-        "a live function or module retained temporary values");
+    check(survivors(discarded, 16) < 16, "a live function or module retained temporary values");
     java.lang.ref.Reference.reachabilityFence(readers);
   }
 }
