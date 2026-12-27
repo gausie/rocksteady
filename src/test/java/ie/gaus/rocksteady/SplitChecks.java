@@ -278,6 +278,45 @@ final class SplitChecks {
                 }));
   }
 
+  // A body with more than 256 locals of numbers, each used in one place only. Each part of the
+  // framed code gives its locals slots in the order of first use, so a part uses few slots. The
+  // results stay the same in each mode, and the body still runs optimized.
+  @Test
+  void manyLocalsInParts() {
+    var source = new StringBuilder("function wide(n) {\n  var t = 0;\n");
+    for (int k = 0; k < 300; k++) source.append("  var b" + k + " = n + " + k + ";\n");
+    for (int k = 0; k < 300; k++)
+      source.append(
+          "  b"
+              + k
+              + " = (b"
+              + k
+              + " * 3 + g(b"
+              + k
+              + ")) % 1009; t = (t + b"
+              + k
+              + ") % 65521;\n  if ("
+              + k
+              + " % 25 == 0) mark(t);\n");
+    source.append("  return t;\n}\n");
+    levels(
+        () ->
+            each(
+                mode -> {
+                  var marks = new ArrayList<Object>();
+                  var realm = realm(mode, 100_000_000, marks);
+                  realm.run(Engine.compile(source.toString()));
+                  long tooLarge = realm.diagnostics().get("tooLargeBodies");
+                  Object wide = realm.run(Engine.compile("wide"));
+                  Object result = null;
+                  for (int k = 0; k < 100; k++) result = realm.call(wide, k);
+                  assertThat(realm.diagnostics().get("tooLargeBodies")).isEqualTo(tooLarge);
+                  assertThat(realm.diagnostics().get("optimizedRuns") > 0)
+                      .isEqualTo(mode != ExecutionMode.BASELINE);
+                  return List.of(result, marks);
+                }));
+  }
+
   // The functions run optimized, as no function in the script is small enough for one method.
   @Test
   void splitResults() {

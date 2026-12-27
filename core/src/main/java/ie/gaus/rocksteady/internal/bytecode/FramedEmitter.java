@@ -9,9 +9,12 @@ import ie.gaus.rocksteady.internal.ir.Instructions.Op;
 import ie.gaus.rocksteady.internal.objects.SiteKind;
 import ie.gaus.rocksteady.internal.runtime.Handover;
 import java.lang.classfile.*;
-import java.lang.classfile.instruction.SwitchCase;
+import java.lang.classfile.instruction.*;
 import java.lang.constant.*;
 import java.util.*;
+import java.util.function.IntBinaryOperator;
+import java.util.function.IntPredicate;
+import java.util.function.IntUnaryOperator;
 
 /**
  * The framed entry, `run`. The frame holds every register on entry and whenever control leaves, so
@@ -78,25 +81,88 @@ final class FramedEmitter extends OpEmitter {
   }
 
   void emit(CodeBuilder out) {
+    if (!part || measure) {
+      emit(out, null);
+      return;
+    }
+    // A part uses few of the registers of the body. Its locals get slots in the order of first
+    // use, so that each frame of its stack map is small. The JVM needs these frames, and the time
+    // to compute them grows with the number of locals.
+    int[] map = new int[tempX + 1];
+    Arrays.fill(map, -1);
+    int[] next = {0};
+    IntBinaryOperator mapped =
+        (s, size) -> {
+          if (map[s] < 0) {
+            map[s] = next[0];
+            next[0] += size;
+          }
+          return map[s];
+        };
+    // The locals that the method uses are known only at its end, so the transform keeps the code
+    // until then. The code that sets the locals then goes first, and no jump goes back to the
+    // start, which the JVM would count as a loop.
+    var kept = new ArrayList<CodeElement>();
+    var remap =
+        new CodeTransform() {
+          @Override
+          public void accept(CodeBuilder c, CodeElement e) {
+            if (e instanceof LoadInstruction l)
+              e =
+                  LoadInstruction.of(
+                      l.typeKind(), mapped.applyAsInt(l.slot(), l.typeKind().slotSize()));
+            else if (e instanceof StoreInstruction st)
+              e =
+                  StoreInstruction.of(
+                      st.typeKind(), mapped.applyAsInt(st.slot(), st.typeKind().slotSize()));
+            else if (e instanceof IncrementInstruction i)
+              e = IncrementInstruction.of(mapped.applyAsInt(i.slot(), 1), i.constant());
+            kept.add(e);
+          }
+
+          @Override
+          public void atEnd(CodeBuilder c) {
+            FramedEmitter.this.out = c;
+            initialize(map);
+            kept.forEach(c::with);
+          }
+        };
+    for (int s = 0; s < 3; s++) mapped.applyAsInt(s, 1);
+    out.transforming(remap, inner -> emit(inner, map));
+  }
+
+  // Each local has a value of its type from the start, so that most stack map frames are the
+  // same as the frame before them (see LocalDefaults). With a map, only the locals that the
+  // method uses get a value, in their slots from the map.
+  private void initialize(int[] map) {
+    IntPredicate used = s -> map == null || map[s] >= 0;
+    IntUnaryOperator at = s -> map == null ? s : map[s];
+    if (used.test(tempL)) out.iconst_0().istore(at.applyAsInt(tempL));
+    out.dconst_0();
+    for (int r = 0; r < flow.width; r++)
+      if (storage[r] == D && used.test(slot[r])) out.dup2().dstore(at.applyAsInt(slot[r]));
+    if (used.test(tempD)) out.dstore(at.applyAsInt(tempD));
+    else out.pop2();
+    out.iconst_0();
+    for (int r = 0; r < flow.width; r++)
+      if (storage[r] == B && used.test(slot[r])) out.dup().istore(at.applyAsInt(slot[r]));
+    out.pop();
+    out.aconst_null().checkcast(CD_Object);
+    for (int r = 0; r < flow.width; r++)
+      if (storage[r] == LOCAL && used.test(slot[r])) out.dup().astore(at.applyAsInt(slot[r]));
+    if (used.test(tempO)) out.astore(at.applyAsInt(tempO));
+    else out.pop();
+    if (used.test(tempX)) out.aconst_null().checkcast(JS_EXCEPTION).astore(at.applyAsInt(tempX));
+  }
+
+  private void emit(CodeBuilder out, int[] map) {
     this.out = out;
     int n = body.n, registers = body.registers;
     labels = new Label[n + 1];
     Arrays.setAll(labels, k -> out.newLabel());
     line(-1);
     out.aload(1).getfield(FRAME, "regs", CD_Object.arrayType()).astore(2);
-    // Each local has a value of its type from the start, so that most stack map frames are the
-    // same as the frame before them (see LocalDefaults).
-    out.iconst_0().istore(tempL);
-    out.dconst_0();
-    for (int r = 0; r < flow.width; r++) if (storage[r] == D) out.dup2().dstore(slot[r]);
-    out.dstore(tempD);
-    out.iconst_0();
-    for (int r = 0; r < flow.width; r++) if (storage[r] == B) out.dup().istore(slot[r]);
-    out.pop();
-    out.aconst_null().checkcast(CD_Object);
-    for (int r = 0; r < flow.width; r++) if (storage[r] == LOCAL) out.dup().astore(slot[r]);
-    out.astore(tempO);
-    out.aconst_null().checkcast(JS_EXCEPTION).astore(tempX);
+    if (map == null) initialize(null);
     Label refuse = out.newLabel();
     List<SwitchCase> cases = new ArrayList<>();
     Map<Integer, Label> resumes = new TreeMap<>();
