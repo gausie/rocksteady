@@ -3,6 +3,7 @@ package ie.gaus.rocksteady.internal.bytecode;
 import ie.gaus.rocksteady.Engine;
 import ie.gaus.rocksteady.internal.ir.Instructions.Code;
 import ie.gaus.rocksteady.internal.runtime.Frame;
+import ie.gaus.rocksteady.internal.runtime.Handover;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
 import ie.gaus.rocksteady.internal.runtime.Steps;
 import ie.gaus.rocksteady.internal.runtime.TierSupport;
@@ -201,8 +202,10 @@ public final class OptimizedCode {
                   TierSupport.class, "box", MethodType.methodType(Double.class, double.class))
               .asType(MethodType.methodType(Object.class, double.class));
       PASS =
-          lookup.findVirtual(
-              RuntimeRealm.class, "pass", MethodType.methodType(double.class, Object.class));
+          lookup.findStatic(
+              Handover.class,
+              "pass",
+              MethodType.methodType(double.class, RuntimeRealm.class, Object.class));
       HOST_STEP =
           lookup.findStatic(
               Steps.class, "hostCallStep", MethodType.methodType(int.class, RuntimeRealm.class));

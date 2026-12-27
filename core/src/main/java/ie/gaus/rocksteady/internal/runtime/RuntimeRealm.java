@@ -104,7 +104,7 @@ public final class RuntimeRealm {
   public long cacheHits;
   // Calls that ran in a frame, newly built or reused. Tests use it to check that a call took a
   // path without one, whichever tier provided it.
-  private long framedCalls;
+  long framedCalls;
   long optimizedRuns, deoptimizations, exits, framelessCalls;
 
   // The test JVM counts the runs of optimized code and the frameless calls for diagnostics. Other
@@ -1269,7 +1269,7 @@ public final class RuntimeRealm {
     OptimizedCode code = hostTarget(fn);
     HostNumbers numbers;
     if (code != null && x instanceof Double left && (numbers = code.hostNumbers(1)) != null)
-      return boxed(hostTyped(numbers, (Closure) fn, left, 0));
+      return Handover.boxed(this, hostTyped(numbers, (Closure) fn, left, 0));
     return callOne(code, fn, x);
   }
 
@@ -1280,7 +1280,7 @@ public final class RuntimeRealm {
         && x instanceof Double left
         && y instanceof Double right
         && (numbers = code.hostNumbers(2)) != null)
-      return boxed(hostTyped(numbers, (Closure) fn, left, right));
+      return Handover.boxed(this, hostTyped(numbers, (Closure) fn, left, right));
     return callTwo(code, fn, x, y);
   }
 
@@ -1367,7 +1367,7 @@ public final class RuntimeRealm {
             case 2 -> (Object) code.host(2).invokeExact(c, this, (Object) UNDEFINED, x, y);
             default -> (Object) code.host(passed).invokeExact(c, this, (Object) UNDEFINED, rest);
           };
-      return result == SUSPENDED ? execute(takeHanded()) : result;
+      return result == SUSPENDED ? execute(Handover.takeHanded(this)) : result;
     } catch (RuntimeException | Error e) {
       throw e;
     } catch (Throwable e) {
@@ -1378,13 +1378,7 @@ public final class RuntimeRealm {
   // The typed entry left frames to run. Their result takes the place of the entry's.
   private double resume() {
     passed = null;
-    return pass(execute(takeHanded()));
-  }
-
-  private Frame takeHanded() {
-    Frame f = handed;
-    handed = null;
-    return f;
+    return Handover.pass(this, execute(Handover.takeHanded(this)));
   }
 
   // bindUnary and bindBinary: numbers in and out, through the typed entry if there is one. The
@@ -1395,7 +1389,9 @@ public final class RuntimeRealm {
     if (numbers == null)
       return number(passed == 1 ? call(c, (Object) x) : call(c, (Object) x, (Object) y));
     double value = hostTyped(numbers, c, x, y);
-    return Double.doubleToRawLongBits(value) == PASSED ? number(taken()) : value;
+    return Double.doubleToRawLongBits(value) == Handover.PASSED
+        ? number(Handover.taken(this))
+        : value;
   }
 
   // A call from a built-in through the entry a host call takes. Null if the function has none
@@ -1426,7 +1422,7 @@ public final class RuntimeRealm {
             default ->
                 (Object) code.host(4).invokeExact(c, this, receiver, new Object[] {x, y, z, w});
           };
-      if (result == SUSPENDED) result = execute(takeHanded());
+      if (result == SUSPENDED) result = execute(Handover.takeHanded(this));
       check();
       return result;
     } catch (HostAbort abort) {
@@ -1446,7 +1442,8 @@ public final class RuntimeRealm {
     enterCallback();
     try {
       double value = numbers.call(c, this, x, y);
-      if (Double.doubleToRawLongBits(value) == PASSED && passed == SUSPENDED) value = resume();
+      if (Double.doubleToRawLongBits(value) == Handover.PASSED && passed == SUSPENDED)
+        value = resume();
       check();
       return value;
     } catch (HostAbort abort) {
@@ -1462,7 +1459,8 @@ public final class RuntimeRealm {
     begin();
     try {
       double value = numbers.call(c, this, x, y);
-      if (Double.doubleToRawLongBits(value) == PASSED && passed == SUSPENDED) value = resume();
+      if (Double.doubleToRawLongBits(value) == Handover.PASSED && passed == SUSPENDED)
+        value = resume();
       check();
       return value;
     } catch (HostAbort abort) {
@@ -1704,7 +1702,8 @@ public final class RuntimeRealm {
   // other receiver they call hostCall, which takes the step.
   public double charCodeAt(Activation f, Object fn, Object receiver, double x, int pc) {
     if (receiver instanceof Rope rope) receiver = rope.toString();
-    if (!(receiver instanceof String s)) return pass(hostCall(f, fn, receiver, (Object) x, pc));
+    if (!(receiver instanceof String s))
+      return Handover.pass(this, hostCall(f, fn, receiver, (Object) x, pc));
     Steps.hostStep(this, f, pc);
     int i = (int) x;
     return i >= 0 && i < s.length() ? s.charAt(i) : Double.NaN;
@@ -1713,13 +1712,13 @@ public final class RuntimeRealm {
   public double charCodeAt(Activation f, Object fn, Object receiver, Object arg, int pc) {
     return arg instanceof Double x
         ? charCodeAt(f, fn, receiver, (double) x, pc)
-        : pass(hostCall(f, fn, receiver, arg, pc));
+        : Handover.pass(this, hostCall(f, fn, receiver, arg, pc));
   }
 
   public double push(Activation f, Object fn, Object receiver, Object arg, int pc) {
     ArrayMap elements = plainArray(receiver);
     if (elements == null || !elements.packed() || arg instanceof Spread)
-      return pass(hostCall(f, fn, receiver, arg, pc));
+      return Handover.pass(this, hostCall(f, fn, receiver, arg, pc));
     Steps.hostStep(this, f, pc);
     elements.append(arg);
     return elements.count();
@@ -1748,13 +1747,8 @@ public final class RuntimeRealm {
     return HOSTED;
   }
 
-  private Object hosted;
-
-  public Object hosted() {
-    Object value = hosted;
-    hosted = null;
-    return value;
-  }
+  // The value of a built-in in tail position. See Handover.hosted.
+  Object hosted;
 
   // The built-ins that invoke and hostCall run with one argument without building an argument
   // array, or EMPTY for the rest.
@@ -1780,33 +1774,11 @@ public final class RuntimeRealm {
     private Marker() {}
   }
 
-  // A frameless entry that returns a double gives this NaN for any other value, which waits
-  // here for the caller to take. Nothing waiting means DECLINED, so a site that always
-  // declines stores nothing.
-  public static final long PASSED = 0x7ff8_0000_7061_7373L;
-  private static final Object PASSED_NULL = new Object();
-  private Object passed;
-
-  public double pass(Object value) {
-    if (value instanceof Double number) return TierSupport.number(number);
-    if (value != DECLINED) passed = value == null ? PASSED_NULL : value;
-    return Double.longBitsToDouble(PASSED);
-  }
-
-  public Object taken() {
-    Object value = passed;
-    if (value == null) return DECLINED;
-    passed = null;
-    return value == PASSED_NULL ? null : value;
-  }
-
-  // The result of such an entry for a caller that wants it boxed.
-  public Object boxed(double value) {
-    return Double.doubleToRawLongBits(value) == PASSED ? taken() : Values.boxedNumber(value);
-  }
+  // The value that waits for the caller of a typed entry. See Handover.pass.
+  Object passed;
 
   // The frame a frameless callee left for the trampoline, until its caller adopts it.
-  private Frame handed;
+  Frame handed;
 
   /** The code a frameless call to this function would run now, ignoring how deep the call is. */
   public OptimizedCode framelessTarget(Object fn) {
@@ -1919,94 +1891,6 @@ public final class RuntimeRealm {
   // from guest code, so they need no import.
   public Object framelessArguments(Closure callee, Object[] args) {
     return ArgumentsObject.create(this, callee, args, false, null, 0, null);
-  }
-
-  // The frame an ordinary call would have built, taking the activation's place among the
-  // callers. The caller stores the registers that are live at pc.
-  public Frame materialize(
-      OptimizedCode code, Activation called, Object receiver, int depth, int nesting, int pc) {
-    Closure c = called.callee;
-    Code body = c.code;
-    framedCalls++;
-    if (HandoverStats.ON) HandoverStats.count("materialize at " + HandoverStats.op(called, pc));
-    Frame f = new Frame(body, c.outer, Frame.DISCARD);
-    int base = CompiledBody.of(body).directBase(body), arity = CompiledBody.of(body).arity(body);
-    Object[] regs = f.regs;
-    for (int k = base; k < base + arity; k++) regs[k] = UNDEFINED;
-    Arrays.fill(regs, base + arity, regs.length, EMPTY);
-    if (body.arrow()) {
-      f.receiver = c.lexicalThis;
-      f.newTarget = c.lexicalTarget;
-    } else if (receiver instanceof Construction construction) {
-      f.receiver = construction.object;
-      f.newTarget = construction.target;
-      f.constructing = true;
-    } else {
-      f.receiver = receiver;
-      f.newTarget = UNDEFINED;
-    }
-    f.callee = c;
-    f.caller = called.caller;
-    f.opt = code;
-    f.depth = depth;
-    f.nesting = nesting + code.extraNesting;
-    f.program = CompiledBody.baseline(body);
-    f.pc = pc;
-    if (trace != null) {
-      int at = trace.top(c);
-      if (at >= 0) trace.entries[at] = f;
-    }
-    return f;
-  }
-
-  // The callers of f are frameless calls on the JVM stack, and an instruction needs their frames.
-  // The frame stops before the instruction, as for a child frame. Each frameless caller then
-  // makes its frame and adopts its callee, and the trampoline runs the instruction again. The
-  // instruction gives back its step, as it takes the step again then.
-  private void rerun(Frame f) {
-    f.pc--;
-    f.child = f;
-    if (exact) Steps.refund(this, 1);
-  }
-
-  // After the function's ordinary code ran in a frame built part way through a frameless call.
-  public Object finishFrameless(Frame f, boolean ran) {
-    if (f.child == f) f.child = null;
-    if (!ran) f.opt = null;
-    if (f.child != null || f.pc != f.code.instructions().size()) return suspend(f);
-    return f.result;
-  }
-
-  // The same at the exact level, with the step of the return.
-  public Object finishFramelessExact(Frame f, boolean ran) {
-    if (f.child == f) f.child = null;
-    if (!ran) f.opt = null;
-    if (f.child != null || f.pc != f.code.instructions().size()) return suspend(f);
-    Steps.charge(this, 1);
-    return f.result;
-  }
-
-  public Object suspend(Frame f) {
-    handed = f;
-    return SUSPENDED;
-  }
-
-  // A caller with a frame takes the frame its frameless callee left as its child.
-  public void adopt(Frame f, int dest) {
-    Frame child = handed;
-    handed = null;
-    child.caller = f;
-    child.dest = dest;
-    f.child = child;
-  }
-
-  public Object adoptFrameless(Frame f, int dest) {
-    if (HandoverStats.ON) {
-      HandoverStats.uncount("materialize at " + HandoverStats.op(f, f.pc));
-      HandoverStats.count("materialize to adopt after " + HandoverStats.op(f, f.pc - 1));
-    }
-    adopt(f, dest);
-    return suspend(f);
   }
 
   public boolean unwind(Frame f, Object returned, GuestException error) {
@@ -2810,7 +2694,7 @@ public final class RuntimeRealm {
             key.equals("caller")
                 ? LegacyFunctionReflection.caller(f, fn)
                 : LegacyFunctionReflection.arguments(this, f, fn);
-        if (value == LegacyFunctionReflection.PARTIAL) rerun(f);
+        if (value == LegacyFunctionReflection.PARTIAL) Handover.rerun(this, f);
         else r[d] = value;
         return;
       }

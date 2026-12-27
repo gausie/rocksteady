@@ -9,6 +9,7 @@ import ie.gaus.rocksteady.internal.bytecode.OptimizedCode;
 import ie.gaus.rocksteady.internal.objects.JsObject;
 import ie.gaus.rocksteady.internal.runtime.Frame;
 import ie.gaus.rocksteady.internal.runtime.Functions.Closure;
+import ie.gaus.rocksteady.internal.runtime.Handover;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
 import ie.gaus.rocksteady.internal.runtime.Values;
 
@@ -87,7 +88,7 @@ final class Callback {
         && arity <= 2
         && value instanceof Double x
         && (numbers = code.callbackNumbers()) != null)
-      return realm.boxed(realm.callbackTyped(numbers, closure, x, index));
+      return Handover.boxed(realm, realm.callbackTyped(numbers, closure, x, index));
     int passed = Math.min(arity, 3);
     return realm.callFrameless(
         code,
@@ -116,7 +117,7 @@ final class Callback {
         && accumulator instanceof Double x
         && value instanceof Double y
         && (numbers = code.callbackNumbers()) != null)
-      return realm.boxed(realm.callbackTyped(numbers, closure, x, y));
+      return Handover.boxed(realm, realm.callbackTyped(numbers, closure, x, y));
     int passed = Math.min(arity, 4);
     return realm.callFrameless(
         code,
@@ -149,7 +150,8 @@ final class Callback {
         && y instanceof Double b
         && (numbers = code.callbackNumbers()) != null) {
       order = realm.callbackTyped(numbers, closure, a, b);
-      if (Double.doubleToRawLongBits(order) == RuntimeRealm.PASSED) order = number(realm.taken());
+      if (Double.doubleToRawLongBits(order) == Handover.PASSED)
+        order = number(Handover.taken(realm));
     } else order = number(realm.callFrameless(code, closure, receiver, 2, x, y, null, null));
     return (int) Math.signum(order);
   }

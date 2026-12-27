@@ -7,7 +7,7 @@ import static java.lang.constant.ConstantDescs.*;
 
 import ie.gaus.rocksteady.internal.ir.Instructions.Op;
 import ie.gaus.rocksteady.internal.objects.SiteKind;
-import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
+import ie.gaus.rocksteady.internal.runtime.Handover;
 import java.lang.classfile.*;
 import java.lang.classfile.instruction.SwitchCase;
 import java.lang.constant.*;
@@ -342,7 +342,7 @@ final class FramedEmitter extends OpEmitter {
     Label passed = out.newLabel();
     out.dstore(tempD).dload(tempD);
     out.invokestatic(CD_Double, "doubleToRawLongBits", MethodTypeDesc.of(CD_long, CD_double));
-    out.loadConstant(RuntimeRealm.PASSED).lcmp().ifeq(passed);
+    out.loadConstant(Handover.PASSED).lcmp().ifeq(passed);
     out.dload(tempD).dstore(slot[d]).goto_(labels[pc + 1]).labelBinding(passed);
     out.aload(0);
     TAKEN.emit(out);

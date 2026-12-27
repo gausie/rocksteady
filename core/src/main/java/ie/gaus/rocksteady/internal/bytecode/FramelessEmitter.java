@@ -7,7 +7,7 @@ import static ie.gaus.rocksteady.internal.bytecode.CallProtocol.*;
 import static java.lang.constant.ConstantDescs.*;
 
 import ie.gaus.rocksteady.internal.ir.Instructions.Op;
-import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
+import ie.gaus.rocksteady.internal.runtime.Handover;
 import java.lang.classfile.*;
 import java.lang.classfile.instruction.*;
 import java.lang.constant.*;
@@ -890,7 +890,7 @@ final class FramelessEmitter extends OpEmitter {
               out.dup2()
                   .invokestatic(
                       CD_Double, "doubleToRawLongBits", MethodTypeDesc.of(CD_long, CD_double));
-              out.loadConstant(RuntimeRealm.PASSED).lcmp().ifeq(cold).dreturn();
+              out.loadConstant(Handover.PASSED).lcmp().ifeq(cold).dreturn();
             } else out.dup().instanceOf(MARKER).ifne(cold).areturn();
             continue;
           }
@@ -899,7 +899,7 @@ final class FramelessEmitter extends OpEmitter {
             out.dup2()
                 .invokestatic(
                     CD_Double, "doubleToRawLongBits", MethodTypeDesc.of(CD_long, CD_double));
-            out.loadConstant(RuntimeRealm.PASSED).lcmp();
+            out.loadConstant(Handover.PASSED).lcmp();
             out.ifeq(unexpected.computeIfAbsent(pc, k -> out.newLabel()));
             out.dstore(slot[d]);
             passed.set(pc);

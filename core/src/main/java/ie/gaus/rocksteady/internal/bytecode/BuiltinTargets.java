@@ -4,6 +4,7 @@ import static ie.gaus.rocksteady.internal.bytecode.SiteHandles.BUILTIN;
 
 import ie.gaus.rocksteady.internal.runtime.Activation;
 import ie.gaus.rocksteady.internal.runtime.Functions.Builtin;
+import ie.gaus.rocksteady.internal.runtime.Handover;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
 import ie.gaus.rocksteady.internal.runtime.Steps;
 import java.lang.invoke.MethodHandle;
@@ -141,7 +142,7 @@ final class BuiltinTargets {
       Object arg) {
     return arg instanceof Double x
         ? realm.callUnary(operation, caller, pc, x)
-        : realm.pass(realm.hostCall(caller, fn, receiver, arg, pc));
+        : Handover.pass(realm, realm.hostCall(caller, fn, receiver, arg, pc));
   }
 
   // The same in tail position. A built-in has no frame to take the caller's place, so the caller

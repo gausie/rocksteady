@@ -4,6 +4,7 @@ import ie.gaus.rocksteady.internal.ir.Instructions.Code;
 import ie.gaus.rocksteady.internal.runtime.Activation;
 import ie.gaus.rocksteady.internal.runtime.CallGuards;
 import ie.gaus.rocksteady.internal.runtime.Construction;
+import ie.gaus.rocksteady.internal.runtime.Handover;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
 import ie.gaus.rocksteady.internal.runtime.Steps;
 import java.lang.invoke.MethodHandle;
@@ -166,8 +167,10 @@ final class SiteHandles {
           lookup.findStatic(
               FramelessSite.class, "next", MethodType.methodType(int.class, int.class));
       BOXED =
-          lookup.findVirtual(
-              RuntimeRealm.class, "boxed", MethodType.methodType(Object.class, double.class));
+          lookup.findStatic(
+              Handover.class,
+              "boxed",
+              MethodType.methodType(Object.class, RuntimeRealm.class, double.class));
       CONSTRUCTIBLE = lookup.findStatic(CallGuards.class, "constructible", FRAMELESS.type());
       FRAMELESS_EXACT = lookup.findStatic(CallGuards.class, "framelessExact", FRAMELESS.type());
       CONSTRUCTIBLE_EXACT =

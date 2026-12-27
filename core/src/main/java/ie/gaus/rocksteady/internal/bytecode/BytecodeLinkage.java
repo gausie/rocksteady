@@ -9,6 +9,7 @@ import ie.gaus.rocksteady.internal.runtime.BindingCell;
 import ie.gaus.rocksteady.internal.runtime.Environment;
 import ie.gaus.rocksteady.internal.runtime.Frame;
 import ie.gaus.rocksteady.internal.runtime.Functions;
+import ie.gaus.rocksteady.internal.runtime.Handover;
 import ie.gaus.rocksteady.internal.runtime.LazyBinding;
 import ie.gaus.rocksteady.internal.runtime.NameHit;
 import ie.gaus.rocksteady.internal.runtime.Operators;
@@ -75,10 +76,11 @@ final class BytecodeLinkage {
     static final ClassDesc CLOSURE = descriptor(Functions.Closure.class);
     static final ClassDesc STEPS = descriptor(Steps.class);
     static final ClassDesc SCOPES = descriptor(Scopes.class);
+    static final ClassDesc HANDOVER = descriptor(Handover.class);
     static final Target CHARGE_BLOCK = steps("chargeBlock", CD_void, ACTIVATION, CD_int, CD_int);
-    static final Target PASS = realm("pass", CD_double, CD_Object);
-    static final Target TAKEN = realm("taken", CD_Object);
-    static final Target HOSTED = realm("hosted", CD_Object);
+    static final Target PASS = handover("pass", CD_double, CD_Object);
+    static final Target TAKEN = handover("taken", CD_Object);
+    static final Target HOSTED = handover("hosted", CD_Object);
     static final Target NUMBER = support("number", CD_double, CD_double);
     static final Target PAY_BLOCK =
         steps("payBlock", ACTIVATION, ACTIVATION, CLOSURE, ACTIVATION, CD_int, CD_int);
@@ -155,13 +157,14 @@ final class BytecodeLinkage {
         realm("framelessArguments", CD_Object, CLOSURE, CD_Object.arrayType());
     static final Target ARGUMENT = support("argument", CD_Object, CD_Object.arrayType(), CD_int);
     static final Target MATERIALIZE =
-        realm("materialize", FRAME, CODE, ACTIVATION, CD_Object, CD_int, CD_int, CD_int);
-    static final Target FINISH_FRAMELESS = realm("finishFrameless", CD_Object, FRAME, CD_boolean);
+        handover("materialize", FRAME, CODE, ACTIVATION, CD_Object, CD_int, CD_int, CD_int);
+    static final Target FINISH_FRAMELESS =
+        handover("finishFrameless", CD_Object, FRAME, CD_boolean);
     static final Target FINISH_FRAMELESS_EXACT =
-        realm("finishFramelessExact", CD_Object, FRAME, CD_boolean);
-    static final Target SUSPEND = realm("suspend", CD_Object, FRAME);
-    static final Target ADOPT = realm("adopt", CD_void, FRAME, CD_int);
-    static final Target ADOPT_FRAMELESS = realm("adoptFrameless", CD_Object, FRAME, CD_int);
+        handover("finishFramelessExact", CD_Object, FRAME, CD_boolean);
+    static final Target SUSPEND = handover("suspend", CD_Object, FRAME);
+    static final Target ADOPT = handover("adopt", CD_void, FRAME, CD_int);
+    static final Target ADOPT_FRAMELESS = handover("adoptFrameless", CD_Object, FRAME, CD_int);
     static final ClassDesc MARKER = descriptor(RuntimeRealm.Marker.class);
     static final DirectMethodHandleDesc LINK_FRAMELESS =
         MethodHandleDesc.ofMethod(
@@ -233,6 +236,10 @@ final class BytecodeLinkage {
 
     private static Target steps(String name, ClassDesc result, ClassDesc... params) {
       return withRealm(STEPS, name, result, params);
+    }
+
+    private static Target handover(String name, ClassDesc result, ClassDesc... params) {
+      return withRealm(HANDOVER, name, result, params);
     }
 
     private static Target scopes(String name, ClassDesc result, ClassDesc... params) {
