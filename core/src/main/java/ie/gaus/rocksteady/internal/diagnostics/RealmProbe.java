@@ -39,6 +39,7 @@ public final class RealmProbe {
 
   static final class Event {
     long count;
+    int shapes;
   }
 
   private final Map<Code, Map<Key, Event>> events = new IdentityHashMap<>();
@@ -84,6 +85,13 @@ public final class RealmProbe {
   ///
   /// @return the finding, or null if the realm does not record the kind or has too many findings
   Event record(Code code, DiagnosticKind kind, int pc, String reason) {
+    return record(code, kind, pc, reason, 0);
+  }
+
+  /// Adds one to the count of a finding, and keeps the largest number of shapes or functions.
+  ///
+  /// @return the finding, or null if the realm does not record the kind or has too many findings
+  Event record(Code code, DiagnosticKind kind, int pc, String reason, int shapes) {
     if (!kinds.contains(kind)) return null;
     var found = events.computeIfAbsent(code, k -> new HashMap<>());
     var key = new Key(kind, pc, reason);
@@ -94,6 +102,7 @@ public final class RealmProbe {
       size++;
     }
     event.count++;
+    event.shapes = Math.max(event.shapes, shapes);
     return event;
   }
 
@@ -113,19 +122,11 @@ public final class RealmProbe {
   public DiagnosticReport report() {
     long end = stopped < 0 ? System.nanoTime() : stopped;
     var names = registry.codes();
-    var found = new IdentityHashMap<Code, List<Finding>>();
+    // The events of the realm and the findings of the sites, merged by body, kind, pc and reason.
+    var merged = new IdentityHashMap<Code, Map<Key, Event>>();
     events.forEach(
-        (code, byKey) -> {
-          String name = registry.name(code, names);
-          byKey.forEach(
-              (key, event) -> {
-                if (event.count <= 0) return;
-                var position = registry.position(code, key.pc(), name);
-                found
-                    .computeIfAbsent(code, k -> new ArrayList<>())
-                    .add(new Finding(key.kind(), position, key.reason(), event.count, 0));
-              });
-        });
+        (code, byKey) ->
+            byKey.forEach((key, event) -> merge(merged, code, key, event.count, event.shapes)));
     var unattributed = new ArrayList<Finding>();
     var codes = Collections.newSetFromMap(new IdentityHashMap<Code, Boolean>());
     codes.addAll(names.keySet());
@@ -135,14 +136,22 @@ public final class RealmProbe {
         exact,
         kinds,
         (code, kind, pc, reason, count, shapes) -> {
-          if (code == null) {
-            unattributed.add(new Finding(kind, NOWHERE, reason, count, shapes));
-            return;
-          }
-          var position = registry.position(code, pc, registry.name(code, names));
-          found
-              .computeIfAbsent(code, k -> new ArrayList<>())
-              .add(new Finding(kind, position, reason, count, shapes));
+          if (code == null) unattributed.add(new Finding(kind, NOWHERE, reason, count, shapes));
+          else merge(merged, code, new Key(kind, pc, reason), count, shapes);
+        });
+    var found = new IdentityHashMap<Code, List<Finding>>();
+    merged.forEach(
+        (code, byKey) -> {
+          String name = registry.name(code, names);
+          byKey.forEach(
+              (key, event) -> {
+                if (event.count <= 0) return;
+                var position = registry.position(code, key.pc(), name);
+                found
+                    .computeIfAbsent(code, k -> new ArrayList<>())
+                    .add(
+                        new Finding(key.kind(), position, key.reason(), event.count, event.shapes));
+              });
         });
     if (baseline) {
       if (kinds.contains(DiagnosticKind.KEPT_IN_BASELINE))
@@ -188,6 +197,14 @@ public final class RealmProbe {
         0,
         reports.subList(0, Math.min(functions, reports.size())),
         unattributed);
+  }
+
+  private static void merge(
+      Map<Code, Map<Key, Event>> merged, Code code, Key key, long count, int shapes) {
+    var event =
+        merged.computeIfAbsent(code, k -> new HashMap<>()).computeIfAbsent(key, k -> new Event());
+    event.count += count;
+    event.shapes = Math.max(event.shapes, shapes);
   }
 
   // The code that the function runs now, for a person.

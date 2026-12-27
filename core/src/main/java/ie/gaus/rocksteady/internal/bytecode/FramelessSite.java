@@ -5,6 +5,7 @@ import static ie.gaus.rocksteady.internal.bytecode.SiteHandles.*;
 
 import ie.gaus.rocksteady.Engine;
 import ie.gaus.rocksteady.ExecutionMode;
+import ie.gaus.rocksteady.internal.diagnostics.Probes;
 import ie.gaus.rocksteady.internal.ir.Instructions.Code;
 import ie.gaus.rocksteady.internal.runtime.Activation;
 import ie.gaus.rocksteady.internal.runtime.CallGuards;
@@ -621,7 +622,19 @@ final class FramelessSite extends MutableCallSite {
     if (callee == null) {
       // Only an unusual callee passes the test in front of the miss and still has nothing to
       // link, for example a function of a different realm. Each such call pays for the miss.
-      if (++misses > TierPolicy.SITE_MISSES) close(false);
+      if (++misses > TierPolicy.SITE_MISSES) {
+        close(false);
+        if (realm.probe != null)
+          Probes.callClosed(
+              realm,
+              (Activation) site[CallProtocol.F_CALLER],
+              (Integer) site[CallProtocol.F_PC],
+              "the call site stopped linking after "
+                  + TierPolicy.SITE_MISSES
+                  + " calls that it cannot link: "
+                  + HandoverStats.callee(fn, realm),
+              0);
+      }
       return compiled;
     }
     // Two bodies with the same content share their code. One link with the test of the code
@@ -646,11 +659,39 @@ final class FramelessSite extends MutableCallSite {
     // linking at the callee after SITE_TARGETS, or after SITE_LINKS links, and keeps its callees.
     if (callees.size() == TierPolicy.SITE_TARGETS || ++links > TierPolicy.SITE_LINKS) {
       close(true);
+      if (realm.probe != null)
+        Probes.callClosed(
+            realm,
+            (Activation) site[CallProtocol.F_CALLER],
+            (Integer) site[CallProtocol.F_PC],
+            callees.size() == TierPolicy.SITE_TARGETS
+                ? "the call site found more than the "
+                    + TierPolicy.SITE_TARGETS
+                    + " functions that it links"
+                : "the call site made the " + TierPolicy.SITE_LINKS + " links that it can make",
+            callees.size() + (callees.size() == TierPolicy.SITE_TARGETS ? 1 : 0));
       return !tail && !construct || compiled;
     }
     callees.add(callee);
     setTarget(chain(miss));
+    if (realm.probe != null)
+      Probes.callLinked(
+          realm,
+          (Activation) site[CallProtocol.F_CALLER],
+          (Integer) site[CallProtocol.F_PC],
+          fn,
+          callees.size(),
+          callee instanceof LinkedCallee l ? boxes(l.code()) : 0);
     return true;
+  }
+
+  // Whether the site gives a number that the entry of the code takes only in a box: 0 if not, 1
+  // if the code has no typed entry, 2 if the site cannot call its typed entry.
+  private int boxes(OptimizedCode code) {
+    if (typed(code)) return 0;
+    for (int k = CallProtocol.PREFIX; k < type().parameterCount(); k++)
+      if (type().parameterType(k) == double.class) return code.typed == null ? 1 : 2;
+    return 0;
   }
 
   // The callee for the dispatch method, which calls the entry of the code itself when the site

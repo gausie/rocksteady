@@ -25,6 +25,7 @@ final class ProbeSiteChecks {
       Set.of(
           "ElementSites#readOther",
           "ElementSites#writeOther",
+          "FramelessSite#miss",
           "Handover#adoptFrameless",
           "Handover#materialize",
           "Handover#observe",

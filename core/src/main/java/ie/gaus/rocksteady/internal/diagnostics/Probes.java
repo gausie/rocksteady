@@ -7,6 +7,7 @@ import ie.gaus.rocksteady.internal.ir.Instructions.Instruction;
 import ie.gaus.rocksteady.internal.ir.Instructions.Op;
 import ie.gaus.rocksteady.internal.runtime.Activation;
 import ie.gaus.rocksteady.internal.runtime.Frame;
+import ie.gaus.rocksteady.internal.runtime.Functions.Closure;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
 import ie.gaus.rocksteady.internal.runtime.Values;
 import java.util.EnumSet;
@@ -155,6 +156,76 @@ public final class Probes {
     }
     Code code = f instanceof Frame frame ? frame.code : f.callee.code;
     probe.record(code, DiagnosticKind.ELEMENT_DECLINED, pc, reason);
+  }
+
+  /// Records a callee that a call site links for calls without a frame.
+  ///
+  /// @param realm the realm, which has a probe
+  /// @param caller the activation of the caller, or null if the caller has none
+  /// @param pc the call in the caller
+  /// @param fn the callee
+  /// @param functions the number of callees that the site links now
+  /// @param boxes 0 if the call gives its numbers without a box, 1 if the callee has no entry that
+  ///   takes numbers, or 2 if the call cannot use that entry
+  public static void callLinked(
+      RuntimeRealm realm, Activation caller, int pc, Object fn, int functions, int boxes) {
+    if (functions > 1)
+      call(
+          realm,
+          caller,
+          pc,
+          DiagnosticKind.POLYMORPHIC_CALL,
+          "the call site links more than one function",
+          functions);
+    if (boxes == 0 || !(fn instanceof Closure c)) return;
+    // Failed guards leave generic code, which takes boxes. SPECULATION_FAILED gives that cause.
+    var decisions = CompiledBody.of(c.code).level(realm.probe.exact).decisions(c.code);
+    if (!decisions.failedParameters().isEmpty() || !decisions.failedSites().isEmpty()) return;
+    call(
+        realm,
+        caller,
+        pc,
+        DiagnosticKind.BOXED_CALL,
+        boxes == 1
+            ? "the callee takes no numbers without a box, so the call puts the numbers in boxes"
+            : "the call does not give a number for each parameter that the callee takes as a"
+                + " number, so it puts the numbers in boxes",
+        0);
+    if (boxes != 1) return;
+    realm.probe.registry.callee(c.code, c);
+    realm.probe.record(
+        c.code,
+        DiagnosticKind.NO_TYPED_ENTRY,
+        -1,
+        "a call gives numbers, but the optimized code takes no numbers without a box");
+  }
+
+  /// Records that a call site for calls without a frame stops linking.
+  ///
+  /// @param realm the realm, which has a probe
+  /// @param caller the activation of the caller, or null if the caller has none
+  /// @param pc the call in the caller
+  /// @param reason why the site stops
+  /// @param functions the number of different callees that the site found
+  public static void callClosed(
+      RuntimeRealm realm, Activation caller, int pc, String reason, int functions) {
+    call(realm, caller, pc, DiagnosticKind.MEGAMORPHIC_CALL, reason, functions);
+  }
+
+  // A finding at a call. Optimized code without a frame gives no caller, so the class on the stack
+  // gives the function.
+  private static void call(
+      RuntimeRealm realm,
+      Activation caller,
+      int pc,
+      DiagnosticKind kind,
+      String reason,
+      int functions) {
+    var probe = realm.probe;
+    if (caller != null) {
+      Code code = caller instanceof Frame frame ? frame.code : caller.callee.code;
+      probe.record(code, kind, pc, reason, functions);
+    } else if (probe.kinds.contains(kind)) probe.sites.deferred(pc, kind, reason, functions);
   }
 
   // The ops whose data is an operator, which tells more than the op.

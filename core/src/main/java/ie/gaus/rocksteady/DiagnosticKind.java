@@ -3,6 +3,9 @@ package ie.gaus.rocksteady;
 /// A type of [Finding] in a [DiagnosticReport]. Each kind tells why the engine runs a part of a
 /// script more slowly than it can.
 ///
+/// A realm records only the events of its own code. All realms share the generated code and the
+/// caches of its sites. Thus a site that a different realm filled can give fewer findings.
+///
 /// @see Diagnostics#only(java.util.Set)
 public enum DiagnosticKind {
   /// Specialized code found a value of a type that it did not expect. The engine then removes the
@@ -18,9 +21,7 @@ public enum DiagnosticKind {
   KEPT_GENERIC,
   /// The function stays in baseline code. The optimizer does not compile it.
   KEPT_IN_BASELINE,
-  /// A property site found a small number of different object shapes. The realm counts only its own
-  /// misses. All realms share the generated sites, so a site that a different realm filled can show
-  /// fewer shapes.
+  /// A property site found a small number of different object shapes.
   POLYMORPHIC_PROPERTY,
   /// A property site found too many different object shapes for its cache.
   MEGAMORPHIC_PROPERTY,

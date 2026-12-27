@@ -22,7 +22,9 @@ final class SiteRecords {
   private static final StackWalker WALKER =
       StackWalker.getInstance(
           Set.of(StackWalker.Option.SHOW_HIDDEN_FRAMES, StackWalker.Option.RETAIN_CLASS_REFERENCE));
-  private static final String GENERATED = CompiledBody.class.getPackageName();
+  // The names of the classes of baseline and optimized code start with these.
+  private static final String BASELINE = CompiledBody.class.getPackageName() + ".Body/",
+      OPTIMIZED = CompiledBody.class.getPackageName() + ".Optimized/";
 
   // The shapes that a property site saw for one key, and its misses.
   private static final class Seen {
@@ -60,13 +62,35 @@ final class SiteRecords {
     if (owner != null && retired.size() < Limits.DIAGNOSTIC_FINDINGS) retired.put(owner, code);
   }
 
-  // The first generated class on the stack, which holds the site that calls the hook.
+  // A finding of a site in optimized code that has no activation.
+  private record Deferred(Class<?> owner, int pc, DiagnosticKind kind, String reason) {}
+
+  private final Map<Deferred, long[]> deferred = new HashMap<>();
+
+  /// Records a finding of a site in the code on the stack, at a pc of its optimized code.
+  void deferred(int pc, DiagnosticKind kind, String reason, int shapes) {
+    var key = new Deferred(caller(), pc, kind, reason);
+    long[] seen = deferred.get(key);
+    if (seen == null) {
+      if (deferred.size() >= Limits.DIAGNOSTIC_FINDINGS) return;
+      deferred.put(key, seen = new long[2]);
+    }
+    seen[0]++;
+    seen[1] = Math.max(seen[1], shapes);
+  }
+
+  // The first class of baseline or optimized code on the stack, which holds the site that calls
+  // the hook. Call sites and host entries have classes of their own, which this skips.
   private static Class<?> caller() {
     return WALKER.walk(
         frames ->
             frames
                 .map(StackWalker.StackFrame::getDeclaringClass)
-                .filter(c -> c.isHidden() && c.getPackageName().equals(GENERATED))
+                .filter(
+                    c ->
+                        c.isHidden()
+                            && (c.getName().startsWith(BASELINE)
+                                || c.getName().startsWith(OPTIMIZED)))
                 .findFirst()
                 .orElse(null));
   }
@@ -110,6 +134,17 @@ final class SiteRecords {
                 }
                 if (!found) merge(places, order, new Place(null, -1, site.write(), key), seen);
               });
+    deferred.forEach(
+        (key, seen) -> {
+          if (!kinds.contains(key.kind())) return;
+          boolean found = false;
+          for (Start start : starts.getOrDefault(key.owner(), List.of()))
+            if (start.pc() == 0) {
+              found = true;
+              sink.add(start.code(), key.kind(), key.pc(), key.reason(), seen[0], (int) seen[1]);
+            }
+          if (!found) sink.add(null, key.kind(), -1, key.reason(), seen[0], (int) seen[1]);
+        });
     for (Place place : order) {
       Seen seen = places.get(place);
       int shapes = seen.shapes.size();

@@ -370,4 +370,57 @@ final class DiagnosticsChecks {
     // The frame that the call makes tries the write again. That is not a second finding.
     if (mode == ExecutionMode.EAGER) assertThat(found.getFirst().count()).isEqualTo(3000);
   }
+
+  // All realms share the call sites, so each mode compiles its own functions.
+  private static DiagnosticReport calls(ExecutionMode mode) {
+    return report(
+        mode,
+        """
+        function a(x) { return x + 1; }
+        function b(x) { return x + 2; }
+        function c(x) { return x + 3; }
+        function d(x) { return x + 4; }
+        function e(x) { return x + 5; }
+        function g(x) { return x + 6; }
+        function call(f, x) { return f(x) + K; }
+        function many(f, x) { return f(x) * K; }
+        var some = [a, b, c], all = [a, b, c, d, e, g];
+        for (var i = 0; i < 3000; i++) { call(some[i % 3], i); many(all[i % 6], i); }
+        function keep(x) { return [x, K]; }
+        function run(n) { var t = 0; for (var i = 0; i < n; i++) t += keep(i + 0.5).length; return t; }
+        for (var i = 0; i < 200; i++) run(100);
+        """
+            .replace("K", String.valueOf(mode.ordinal() + 2)));
+  }
+
+  @ParameterizedTest
+  @EnumSource(
+      value = ExecutionMode.class,
+      names = {"TIERED", "EAGER"})
+  void callOfSeveralFunctionsIsPolymorphic(ExecutionMode mode) {
+    var report = calls(mode);
+    var found = findings(function(report, "call"), DiagnosticKind.POLYMORPHIC_CALL);
+    assertThat(found).hasSize(1);
+    assertThat(found.getFirst().position()).isEqualTo(new JsFrame("t.js", "call", 7, 31));
+    assertThat(found.getFirst().shapes()).isEqualTo(3);
+    assertThat(findings(function(report, "call"), DiagnosticKind.MEGAMORPHIC_CALL)).isEmpty();
+    var many = findings(function(report, "many"), DiagnosticKind.MEGAMORPHIC_CALL);
+    assertThat(many).hasSize(1);
+    assertThat(many.getFirst().shapes()).isEqualTo(5);
+    assertThat(many.getFirst().reason())
+        .isEqualTo("the call site found more than the 4 functions that it links");
+  }
+
+  @ParameterizedTest
+  @EnumSource(
+      value = ExecutionMode.class,
+      names = {"TIERED", "EAGER"})
+  void numberToAnUntypedCalleeIsBoxed(ExecutionMode mode) {
+    var report = calls(mode);
+    var boxed = findings(function(report, "run"), DiagnosticKind.BOXED_CALL);
+    assertThat(boxed).hasSize(1);
+    assertThat(boxed.getFirst().position().line()).isEqualTo(12);
+    assertThat(findings(function(report, "keep"), DiagnosticKind.NO_TYPED_ENTRY)).hasSize(1);
+    assertThat(findings(function(report, "call"), DiagnosticKind.BOXED_CALL)).isEmpty();
+  }
 }
