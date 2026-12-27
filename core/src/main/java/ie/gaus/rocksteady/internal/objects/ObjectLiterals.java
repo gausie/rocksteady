@@ -75,12 +75,13 @@ public final class ObjectLiterals {
   }
 
   public record Elements(Object[] items) {
+    // One charge for all of the elements gives the same steps as one charge for each, as with a
+    // layout. Each charge also looks for an interrupt, so one is less work.
     public Map<Object, Object> instantiate(RuntimeRealm realm) {
-      Object[] values = new Object[items.length];
-      for (int i = 0; i < items.length; i++) {
-        realm.charge(2);
-        values[i] = items[i] instanceof Layout fields ? fields.instantiate(realm) : items[i];
-      }
+      realm.charge(2 * items.length);
+      Object[] values = items.clone();
+      for (int i = 0; i < values.length; i++)
+        if (values[i] instanceof Layout fields) values[i] = fields.instantiate(realm);
       return new ArrayMap(values, values.length);
     }
   }

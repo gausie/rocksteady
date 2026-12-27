@@ -3308,6 +3308,32 @@ final class OptimizedChecks {
     }
   }
 
+  // A constant array literal takes its steps in one charge, as many as its elements and their
+  // objects take one at a time. The budget stops it at the same place in each mode.
+  @Test
+  void constantArraysTakeTheSameSteps() {
+    String source =
+        """
+        function make(i) {
+          return [i, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], [{a: 1, b: 2}, 1, 2, 3, 4, 5, 6, {c: 3}]];
+        }
+        function work() { for (let i = 0; ; i++) mark(make(i)[2][7].c + make(i)[1][9]); }
+        for (var k = 0; k < 200; k++) make(k);
+        """;
+    for (int budget = 30_000; budget < 30_040; budget++) {
+      int limit = budget;
+      each(
+          mode -> {
+            var marks = new ArrayList<Object>();
+            var realm = Realm.builder().stepCounting(level).budget(limit).execution(mode).build();
+            realm.function("mark", (context, args) -> marks.add(args.get(0)));
+            realm.run(Engine.compile(source));
+            fails("Cancelled", () -> realm.run(Engine.compile("work()")));
+            return marks;
+          });
+    }
+  }
+
   // A condition on a value of each kind gives the same truth in each mode, from the optimized
   // test of truth too.
   @Test
