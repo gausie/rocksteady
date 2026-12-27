@@ -4,12 +4,14 @@ import ie.gaus.rocksteady.DiagnosticKind;
 import ie.gaus.rocksteady.DiagnosticReport;
 import ie.gaus.rocksteady.Finding;
 import ie.gaus.rocksteady.FunctionReport;
+import ie.gaus.rocksteady.JsFrame;
 import ie.gaus.rocksteady.internal.bytecode.CompiledBody;
 import ie.gaus.rocksteady.internal.ir.Instructions.Code;
 import ie.gaus.rocksteady.internal.runtime.Frame;
 import ie.gaus.rocksteady.internal.runtime.Limits;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
@@ -100,34 +102,54 @@ public final class RealmProbe {
   public DiagnosticReport report() {
     long end = stopped < 0 ? System.nanoTime() : stopped;
     var names = registry.codes();
+    var found = new IdentityHashMap<Code, List<Finding>>();
+    events.forEach(
+        (code, byKey) -> {
+          String name = registry.name(code, names);
+          byKey.forEach(
+              (key, event) -> {
+                if (event.count <= 0) return;
+                var position = registry.position(code, key.pc(), name);
+                found
+                    .computeIfAbsent(code, k -> new ArrayList<>())
+                    .add(new Finding(key.kind(), position, key.reason(), event.count, 0));
+              });
+        });
+    var unattributed = new ArrayList<Finding>();
+    if (baseline) {
+      if (kinds.contains(DiagnosticKind.KEPT_IN_BASELINE))
+        unattributed.add(
+            new Finding(
+                DiagnosticKind.KEPT_IN_BASELINE,
+                new JsFrame("", "", 0, 0),
+                "the realm uses ExecutionMode.BASELINE",
+                1,
+                0));
+    } else {
+      var codes = Collections.newSetFromMap(new IdentityHashMap<Code, Boolean>());
+      codes.addAll(names.keySet());
+      codes.addAll(events.keySet());
+      for (Code code : codes) {
+        var finding = TierReasons.of(this, code, registry.name(code, names));
+        if (finding != null) found.computeIfAbsent(code, k -> new ArrayList<>()).add(finding);
+      }
+    }
     var reports = new ArrayList<FunctionReport>();
     var weights = new IdentityHashMap<FunctionReport, Long>();
-    events.forEach(
-        (code, found) -> {
-          String name = registry.name(code, names);
-          var findings = new ArrayList<Finding>();
-          long total = 0;
-          for (var entry : found.entrySet()) {
-            long count = entry.getValue().count;
-            if (count <= 0) continue;
-            Key key = entry.getKey();
-            findings.add(
-                new Finding(
-                    key.kind(), registry.position(code, key.pc(), name), key.reason(), count, 0));
-            total += count;
-          }
-          if (findings.isEmpty()) return;
+    found.forEach(
+        (code, findings) -> {
           findings.sort(
               Comparator.comparingLong(Finding::count)
                   .reversed()
                   .thenComparing(Finding::kind)
                   .thenComparing(f -> f.position().line())
                   .thenComparing(f -> f.position().column()));
+          String name = registry.name(code, names);
           var report =
               new FunctionReport(
                   registry.function(code, name), 0, 0, 0, tier(code), List.of(), findings);
           reports.add(report);
-          weights.put(report, total);
+          weights.put(report, findings.stream().mapToLong(Finding::count).sum());
         });
     reports.sort(
         Comparator.<FunctionReport>comparingLong(weights::get)
@@ -140,11 +162,15 @@ public final class RealmProbe {
         0,
         0,
         reports.subList(0, Math.min(functions, reports.size())),
-        List.of());
+        unattributed);
   }
 
+  // The code that the function runs now, for a person.
   private String tier(Code code) {
     if (baseline) return "baseline";
-    return CompiledBody.of(code).level(exact).state(code);
+    var decisions = CompiledBody.of(code).level(exact).decisions(code);
+    if (decisions.refused()) return "baseline";
+    if (decisions.specialized()) return "specialized";
+    return decisions.generic() ? "generic" : "baseline";
   }
 }

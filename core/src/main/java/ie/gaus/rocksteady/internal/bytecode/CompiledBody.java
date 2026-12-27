@@ -237,6 +237,48 @@ public final class CompiledBody extends BodyMethods {
     return speculative == null ? "warming" : "unpublished";
   }
 
+  /// What the tiers decided about a body, for a diagnostic report.
+  ///
+  /// @param refused true if the optimizer refused the body
+  /// @param analysisCost the registers of the body times its instructions
+  /// @param maxAnalysisCost the largest cost that the optimizer analyzes
+  /// @param attempts the number of specialized builds until now
+  /// @param attemptLimit the most specialized builds that the body can have
+  /// @param settled true if the body makes no more specialized builds
+  /// @param specialized true if the body has specialized code now
+  /// @param generic true if the body has generic code
+  /// @param failedParameters the parameters whose guards failed
+  /// @param failedSites the instructions whose guards failed, by pc
+  public record Decisions(
+      boolean refused,
+      long analysisCost,
+      long maxAnalysisCost,
+      int attempts,
+      int attemptLimit,
+      boolean settled,
+      boolean specialized,
+      boolean generic,
+      BitSet failedParameters,
+      BitSet failedSites) {}
+
+  /// Reads the decisions of the tiers. This method does not compile or change anything.
+  ///
+  /// @param code the body, with lowered instructions
+  /// @return a copy of the decisions
+  public synchronized Decisions decisions(Code code) {
+    return new Decisions(
+        unoptimizable,
+        (long) code.registers() * code.instructions().size(),
+        TierPolicy.MAX_ANALYSIS_COST,
+        attempts,
+        TierPolicy.speculationLimit(layout.split()),
+        settled,
+        speculative != null,
+        generic != null,
+        failed == null ? new BitSet() : failed.get(0, 64),
+        shifted());
+  }
+
   /** Whether a call in eager mode would compile something now. */
   public boolean cold() {
     return speculative == null && !settled && !unoptimizable;

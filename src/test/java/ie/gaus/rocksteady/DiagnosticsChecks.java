@@ -230,4 +230,57 @@ final class DiagnosticsChecks {
     assertThat(functions).hasSize(1);
     assertThat(functions.getFirst().function().function()).isEqualTo("b");
   }
+
+  @ParameterizedTest
+  @EnumSource(
+      value = ExecutionMode.class,
+      names = {"TIERED", "EAGER"})
+  void failedGuardsKeepGenericCode(ExecutionMode mode) {
+    var source =
+        new StringBuilder("function f(a, b, c, d, e, g) { return a + b + c + d + e + g; }\n");
+    String warm = "for (var i = 0; i < 3000; i++) f(i, i, i, i, i, i);\n";
+    String[] calls = {
+      "f('s', 1, 1, 1, 1, 1);", "f(1, 's', 1, 1, 1, 1);", "f(1, 1, 's', 1, 1, 1);",
+      "f(1, 1, 1, 's', 1, 1);", "f(1, 1, 1, 1, 's', 1);", "f(1, 1, 1, 1, 1, 's');"
+    };
+    for (String call : calls) source.append(warm).append(call).append('\n');
+    source.append(warm);
+    var f = function(report(mode, source.toString()), "f");
+    assertThat(f.tier()).isEqualTo("generic");
+    var kept = findings(f, DiagnosticKind.KEPT_GENERIC);
+    assertThat(kept).hasSize(1);
+    assertThat(kept.getFirst().position()).isEqualTo(new JsFrame("t.js", "f", 1, 1));
+    assertThat(kept.getFirst().reason())
+        .matches("the engine stopped after \\d+ specialized builds\\. Failed guards: .*")
+        .contains("parameter a", "parameter b");
+  }
+
+  @Test
+  void largeFunctionStaysInBaseline() {
+    var source = new StringBuilder("function big() {\n  var v0 = 0;\n");
+    for (int k = 1; k < 1200; k++)
+      source.append("  var v").append(k).append(" = v").append(k - 1).append(" + 1;\n");
+    source.append("  return v1199;\n}\nfor (var i = 0; i < 3; i++) big();\n");
+    var big = function(report(ExecutionMode.EAGER, source.toString()), "big");
+    assertThat(big.tier()).isEqualTo("baseline");
+    var kept = findings(big, DiagnosticKind.KEPT_IN_BASELINE);
+    assertThat(kept).hasSize(1);
+    assertThat(kept.getFirst().reason())
+        .matches("\\d+ registers x \\d+ instructions = \\d+, more than the analysis limit of \\d+");
+  }
+
+  @Test
+  void baselineModeIsOneFinding() {
+    var report =
+        report(
+            ExecutionMode.BASELINE,
+            """
+            function add(a, b) { return a + b; }
+            for (var i = 0; i < 3000; i++) add(i, 1);
+            """);
+    assertThat(report.functions()).isEmpty();
+    assertThat(report.unattributed())
+        .extracting(Finding::kind)
+        .containsExactly(DiagnosticKind.KEPT_IN_BASELINE);
+  }
 }

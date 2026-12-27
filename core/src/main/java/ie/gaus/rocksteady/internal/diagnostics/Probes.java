@@ -112,7 +112,7 @@ public final class Probes {
   // The ops whose data is an operator, which tells more than the op.
   private static final Set<Op> OPERATORS = EnumSet.of(Op.ADD, Op.BINARY, Op.UNARY, Op.UPDATE);
 
-  private static String describe(Code code, int pc) {
+  static String describe(Code code, int pc) {
     List<Instruction> body = code.instructions();
     if (pc < 0 || pc >= body.size()) return "the end of the function";
     Instruction i = body.get(pc);

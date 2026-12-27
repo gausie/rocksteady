@@ -161,7 +161,11 @@ public final class TierPolicy {
   }
 
   static boolean mayRespeculate(int attempts, boolean split) {
-    return attempts < (split ? SPLIT_SPECULATIONS : SPECULATIONS);
+    return attempts < speculationLimit(split);
+  }
+
+  static int speculationLimit(boolean split) {
+    return split ? SPLIT_SPECULATIONS : SPECULATIONS;
   }
 
   // Specialization needs a parameter or an instruction worth guarding.
