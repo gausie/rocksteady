@@ -188,6 +188,9 @@ public final class Probes {
     realm.probe.record(c.code, DiagnosticKind.NO_TYPED_ENTRY, -1, Messages.NO_TYPED);
   }
 
+  // The start of the key of a NAME_CACHE_MISS in a with statement until the report gives its text.
+  static final String WITH = "with ";
+
   // The key of a POLYMORPHIC_CALL finding until the report gives its text.
   static final String SEVERAL_FUNCTIONS = "several functions";
 
@@ -270,7 +273,8 @@ public final class Probes {
     } else
       reason =
           switch (why) {
-            case NAME_WITH -> Messages.nameWith(name);
+            // The report puts the names of one with statement in one finding.
+            case NAME_WITH -> WITH + name;
             case NAME_SPECIAL -> Messages.nameSpecial(name);
             case NAME_CONSTANT -> Messages.nameConstant(name);
             case NAME_GLOBAL -> Messages.nameGlobal(name);

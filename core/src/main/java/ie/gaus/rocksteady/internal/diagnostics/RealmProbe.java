@@ -25,6 +25,7 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 
 /// The records of the diagnostic mode of one realm. Only the thread of the realm uses it, so it has
 /// no locks.
@@ -238,6 +239,7 @@ public final class RealmProbe {
           if (code == null) unattributed.add(new Finding(kind, NOWHERE, reason, count, shapes));
           else merge(merged, code, new Key(kind, pc, reason), count, shapes);
         });
+    merged.forEach(RealmProbe::withStatements);
     var found = new IdentityHashMap<Code, List<Finding>>();
     var explained = new IdentityHashMap<Code, Explanation>();
     merged.forEach(
@@ -454,6 +456,34 @@ public final class RealmProbe {
       }
     }
     return reason;
+  }
+
+  // Puts the name lookups that each with statement makes slow in one finding at the statement.
+  private static void withStatements(Code code, Map<Key, Event> byKey) {
+    var names = new TreeMap<Integer, TreeMap<Integer, String>>();
+    var counts = new HashMap<Integer, Long>();
+    for (var it = byKey.entrySet().iterator(); it.hasNext(); ) {
+      var entry = it.next();
+      var key = entry.getKey();
+      if (key.kind() != DiagnosticKind.NAME_CACHE_MISS || !key.reason().startsWith(Probes.WITH))
+        continue;
+      it.remove();
+      int with = key.pc();
+      var body = code.instructions();
+      while (with >= 0 && !(body.get(with).op() == Op.ENTER && body.get(with).left() < 0)) with--;
+      names
+          .computeIfAbsent(with, k -> new TreeMap<>())
+          .put(key.pc(), key.reason().substring(Probes.WITH.length()));
+      counts.merge(with, entry.getValue().count, Math::max);
+    }
+    names.forEach(
+        (with, byPc) -> {
+          var event = new Event();
+          event.count = counts.get(with);
+          var unique = byPc.values().stream().distinct().toList();
+          byKey.put(
+              new Key(DiagnosticKind.NAME_CACHE_MISS, with, Messages.nameWith(unique)), event);
+        });
   }
 
   // Whether the code has a finding of a different kind at the pc of the key.

@@ -346,8 +346,13 @@ final class Messages {
 
   // ------------------------------------------------------------ name lookups
 
-  static String nameWith(String name) {
-    return "The `with` statement prevents fast lookup of `" + name + "`. Do not use `with`.";
+  static String nameWith(List<String> names) {
+    var quoted = names.stream().map(n -> "`" + n + "`").toList();
+    String list =
+        quoted.size() == 1
+            ? quoted.getFirst()
+            : String.join(", ", quoted.subList(0, quoted.size() - 1)) + " and " + quoted.getLast();
+    return "The `with` statement prevents fast lookup of " + list + ". Do not use `with`.";
   }
 
   static String nameSpecial(String name) {

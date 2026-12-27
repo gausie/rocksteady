@@ -616,6 +616,29 @@ final class DiagnosticsChecks {
                 + "` again. Do not delete variables.");
   }
 
+  @ParameterizedTest
+  @EnumSource(
+      value = ExecutionMode.class,
+      names = {"TIERED", "EAGER"})
+  void withStatementIsOneFinding(ExecutionMode mode) {
+    String a = "a" + mode.ordinal();
+    var report =
+        report(
+            mode,
+            """
+            var o = { A: 1, b: 2 };
+            function w(n) { var s = 0; with (o) { s = A + b + A; } return s; }
+            for (var i = 0; i < 3000; i++) w(i);
+            """
+                .replace("A", a));
+    var found = findings(function(report, "w"), DiagnosticKind.NAME_CACHE_MISS);
+    assertThat(found).hasSize(1);
+    assertThat(found.getFirst().position()).isEqualTo(new JsFrame("t.js", "w", 2, 37));
+    assertThat(found.getFirst().reason())
+        .isEqualTo(
+            "The `with` statement prevents fast lookup of `" + a + "` and `b`. Do not use `with`.");
+  }
+
   private static final String NAMES =
       """
       var g = 1;
