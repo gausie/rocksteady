@@ -21,8 +21,11 @@ public final class TierSupport {
     return Values.typeOf(value);
   }
 
+  // Not Values.boxedNumber. A merge of its cached box and a new box can crash the C2 escape
+  // analysis of JDK 23 to 26 (JDK-8383767) when a native call reads the value. Go back to
+  // Values.boxedNumber when the minimum JDK is 27 or later.
   public static Double box(double value) {
-    return Values.boxedNumber(value);
+    return Double.valueOf(value);
   }
 
   // A parameter of a call that passed its arguments in an array. A missing one is undefined.

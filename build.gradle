@@ -1,4 +1,5 @@
 import java.nio.file.Files
+import javax.inject.Inject
 
 plugins {
     id 'application'
@@ -475,6 +476,65 @@ tasks.register('verifyNativeLifetime', JavaExec) {
     maxHeapSize = '32m'
 }
 check.dependsOn verifyNativeLifetime
+
+// JDK 23 to 26 C2 can crash in escape analysis (JDK-8383767). The crash depends on compile
+// timing, so no test can show it each time. The stress flags change that timing in each run.
+// Delete this task when the minimum JDK is 27 or later.
+abstract class StressC2 extends DefaultTask {
+    @Inject abstract ExecOperations getExec()
+    @Classpath abstract ConfigurableFileCollection getClasspath()
+    @Nested abstract Property<JavaLauncher> getLauncher()
+    @Input abstract Property<Integer> getRuns()
+    @Internal abstract DirectoryProperty getWorkDir()
+    @Internal abstract Property<String> getCodeCache()
+
+    @TaskAction
+    void stress() {
+        def dir = workDir.get().asFile
+        project.delete(dir)
+        dir.mkdirs()
+        int crashes = 0, failures = 0
+        for (int i = 1; i <= runs.get(); i++) {
+            def log = new File(dir, "run-${i}.log")
+            def result = log.withOutputStream { out ->
+                exec.javaexec {
+                    executable = launcher.get().executablePath.asFile
+                    classpath = this.classpath
+                    mainClass = 'embedding.NativeLifetime'
+                    maxHeapSize = '32m'
+                    workingDir = dir
+                    systemProperty 'rocksteady.cacheDir', codeCache.get()
+                    jvmArgs '-XX:+UnlockDiagnosticVMOptions', '-XX:+StressIGVN', '-XX:+StressCCP',
+                            "-XX:ErrorFile=${dir}/hs_err_pid%p.log"
+                    standardOutput = out
+                    errorOutput = out
+                    ignoreExitValue = true
+                }
+            }
+            if (result.exitValue == 134) crashes++
+            else if (result.exitValue != 0) failures++
+            else log.delete()
+        }
+        def errors = dir.listFiles().count { it.name.startsWith('hs_err') }
+        // The retention check of NativeLifetime can fail in a small number of runs. That is not
+        // a crash, so it does not stop the task.
+        if (failures > 0) logger.warn("${failures} runs failed without a crash. See ${dir}.")
+        if (crashes > 0 || errors > 0)
+            throw new GradleException("${crashes} crashes and ${errors} hs_err files in " +
+                    "${runs.get()} runs. See ${dir}.")
+        logger.quiet("No crashes in ${runs.get()} runs")
+    }
+}
+
+tasks.register('stressC2', StressC2) {
+    group = 'verification'
+    description = 'Run NativeLifetime many times with C2 stress flags. Set the number with -Pruns.'
+    classpath.from(sourceSets.test.runtimeClasspath)
+    launcher = javaToolchains.launcherFor(java.toolchain)
+    runs = providers.gradleProperty('runs').map { it as Integer }.orElse(100)
+    workDir = layout.buildDirectory.dir('stress-c2')
+    codeCache = layout.buildDirectory.dir('code-cache').get().asFile.absolutePath
+}
 
 // Rotate all three implementations through each position in independent JVMs.
 def priorDateFork = null

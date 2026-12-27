@@ -47,6 +47,18 @@ exports.get("total"); // 10.5
 The [API reference](https://gausie.github.io/rocksteady/) gives full information about realms,
 modules, limits and the native API.
 
+### Known JVM problem
+
+On JDK 23 to 26, the C2 compiler can crash the JVM during escape analysis. The symptom is a
+SIGSEGV in `ConnectionGraph::specialize_castpp` on a C2 compiler thread. This is bug
+[JDK-8383767](https://bugs.openjdk.org/browse/JDK-8383767), and JDK 27 has the fix. Rocksteady
+avoids the code shape that we know causes the crash, but it cannot prevent all cases. If the
+crash occurs, start the JVM with these options:
+
+```
+-XX:+UnlockDiagnosticVMOptions -XX:-ReduceAllocationMerges
+```
+
 ## Compliance
 
 We test Rocksteady with [Test262](https://github.com/tc39/test262), the official ECMAScript

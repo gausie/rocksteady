@@ -81,6 +81,8 @@ fix a bug, write a test that fails.
 - Some checks need a different JVM configuration, so they are separate Gradle tasks that `check`
   runs: the installation and module path checks, `verifyBindings` and `verifyNativeLifetime`.
   The disk cache test starts its own JVMs.
+- `./gradlew stressC2 -Pruns=N` runs `NativeLifetime` N times with C2 stress flags. It finds the
+  C2 crash of JDK-8383767 that no test can show each time. `check` does not run it.
 - The Test262 runner `Suite`, `conformance` and the benchmarks are `main()` programs.
 
 Run all of these before you say that a change is complete:
