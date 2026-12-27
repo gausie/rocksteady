@@ -118,4 +118,9 @@ public final class Limits {
   // kind and a reason. A large program has some hundreds. Past this number, the realm continues to
   // count the findings that it has and ignores new findings. Thus a script cannot fill the memory.
   public static final int DIAGNOSTIC_FINDINGS = 4096;
+
+  // Scripts and modules that the diagnostic mode of a realm keeps, with their IDs. A host that
+  // runs a new command for each input can run a very large number of them. Past this number, a
+  // report gives the ID of a stack trace without an origin to the code of new scripts.
+  public static final int DIAGNOSTIC_SOURCES = 1024;
 }

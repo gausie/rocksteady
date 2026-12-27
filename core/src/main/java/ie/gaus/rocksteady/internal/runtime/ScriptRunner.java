@@ -5,6 +5,7 @@ import static ie.gaus.rocksteady.Engine.UNDEFINED;
 import ie.gaus.rocksteady.ModuleResolver;
 import ie.gaus.rocksteady.internal.bytecode.DiskCodeCache;
 import ie.gaus.rocksteady.internal.compiler.ScriptCompiler;
+import ie.gaus.rocksteady.internal.diagnostics.Probes;
 import ie.gaus.rocksteady.internal.ir.Instructions.Code;
 import ie.gaus.rocksteady.internal.ir.ModuleCode;
 import ie.gaus.rocksteady.internal.modules.CommonJS;
@@ -65,6 +66,7 @@ public final class ScriptRunner {
       Builtin require,
       JsObject module,
       String directory) {
+    if (realm.probe != null) Probes.root(realm, code, origin.id, origin.commonJS);
     var env = new Environment(realm.globals);
     env.cells.put("@origin", new BindingCell(true, origin));
     realm.invokeCallback(
@@ -180,6 +182,7 @@ public final class ScriptRunner {
   }
 
   private Object runScript(Code script, boolean dynamicImport, String id, ModuleResolver resolver) {
+    if (realm.probe != null) Probes.root(realm, script, id, false);
     try (var _ = new ScriptScope(id, resolver)) {
       if (!dynamicImport && realm.trace == null) return run(script);
       return realm.boundary(
@@ -207,6 +210,7 @@ public final class ScriptRunner {
     } catch (GuestException e) {
       throw e.inSource(id, source, false);
     }
+    if (realm.probe != null) Probes.root(realm, script, id, false);
     return realm.boundary(
         () -> {
           var env = new Environment(realm.globals);
@@ -218,6 +222,7 @@ public final class ScriptRunner {
   }
 
   public Object run(Code script) {
+    if (realm.probe != null) Probes.root(realm, script, "<script>", false);
     return realm.boundary(
         () -> {
           Frame scriptFrame = new Frame(script, realm.globals, Frame.SCRIPT);

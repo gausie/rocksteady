@@ -21,7 +21,13 @@ import org.junit.jupiter.api.Test;
 /// new place, for example a hot helper, needs a change of this list and a review.
 final class ProbeSiteChecks {
   // The methods that can read RuntimeRealm.probe or call Probes, as "class#method".
-  private static final Set<String> ALLOWED = Set.of();
+  private static final Set<String> ALLOWED =
+      Set.of(
+          "ModuleLoader#link",
+          "ScriptRunner#evaluateCommand",
+          "ScriptRunner#executeCommonJS",
+          "ScriptRunner#run",
+          "ScriptRunner#runScript");
 
   private static final String PROBES = "ie/gaus/rocksteady/internal/diagnostics/Probes";
   private static final String REALM = "ie/gaus/rocksteady/internal/runtime/RuntimeRealm";

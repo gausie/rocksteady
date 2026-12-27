@@ -5,6 +5,7 @@ import static ie.gaus.rocksteady.internal.runtime.ScriptRunner.isTypeScript;
 import ie.gaus.rocksteady.ModuleResolver.Request;
 import ie.gaus.rocksteady.ModuleResolver.Resolution;
 import ie.gaus.rocksteady.internal.builtins.JsPromise;
+import ie.gaus.rocksteady.internal.diagnostics.Probes;
 import ie.gaus.rocksteady.internal.ir.Dependency;
 import ie.gaus.rocksteady.internal.ir.ModuleCode;
 import ie.gaus.rocksteady.internal.modules.ModuleInstance.ImportRef;
@@ -102,6 +103,7 @@ public final class ModuleLoader {
           .capture(error.frames());
     }
     ModuleInstance instance = new ModuleInstance(realm, parsed);
+    if (realm.probe != null) Probes.root(realm, parsed.code(), input.id(), false);
     graph.put(input.id(), instance);
     instance.env.cells.put(
         "@origin", new BindingCell(true, new Origin(realm, context, input.id())));

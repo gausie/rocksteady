@@ -15,6 +15,7 @@ public final class RealmProbe {
   final Duration sampling;
   final Set<DiagnosticKind> kinds;
   final int functions;
+  final CodeRegistry registry = new CodeRegistry();
   private final long started = System.nanoTime();
   private long stopped = -1;
 

@@ -241,6 +241,15 @@ public final class Instructions {
       return lowered;
     }
 
+    /// The instructions of the body if the lowering is complete. This method does not start the
+    /// lowering, so a report can read code that never ran.
+    ///
+    /// @return the instructions, or null if the body waits for its lowering
+    public List<Instruction> loweredInstructions() {
+      var body = instructions;
+      return body instanceof PendingBody ? null : body;
+    }
+
     /// The body if its lowering waited for its first use.
     ///
     /// @return the pending body, or null
