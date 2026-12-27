@@ -30,7 +30,7 @@ public final class CachePolicy {
 
   // Shapes a property site keeps. Splay and Richards read one key from 2 to 4 shapes at a site.
   // More entries make each miss slower to find, and a site with more shapes is rare.
-  static final int SITE_ENTRIES = 4;
+  public static final int SITE_ENTRIES = 4;
 
   // The largest method, in bytes of bytecode, that C2 copies into a hot call site. This is the
   // default of the HotSpot flag FreqInlineSize. The method of a site that C2 must copy is at most

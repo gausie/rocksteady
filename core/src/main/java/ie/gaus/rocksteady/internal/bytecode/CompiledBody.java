@@ -13,6 +13,7 @@ import java.util.BitSet;
 import java.util.HexFormat;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Function;
+import java.util.function.ObjIntConsumer;
 
 /** JVM methods shared by all activations of one code body, including runs in other realms. */
 public final class CompiledBody extends BodyMethods {
@@ -277,6 +278,31 @@ public final class CompiledBody extends BodyMethods {
         generic != null,
         failed == null ? new BitSet() : failed.get(0, 64),
         shifted());
+  }
+
+  /// Gives each hidden class of the code that a body has now, with the pc of its first instruction.
+  /// This is each chunk of baseline code, and the optimized code of a step counting level, which
+  /// starts at pc 0. The diagnostic mode finds the function of a site from its class. This method
+  /// does not compile or change anything.
+  ///
+  /// @param code the body
+  /// @param exact true for the exact level
+  /// @param each takes a class and the pc of its first instruction
+  public static void owners(Code code, boolean exact, ObjIntConsumer<Class<?>> each) {
+    var body = of(code);
+    var made = body.baseline;
+    if (made != null) made.owners(each);
+    var level = body.level(exact);
+    for (OptimizedCode optimized : new OptimizedCode[] {level.generic, level.speculative})
+      if (optimized != null) each.accept(optimized.owner(), 0);
+  }
+
+  /// Gives the hidden class of the specialized code, which a failed guard removes.
+  ///
+  /// @return the class, or null if the body has no specialized code
+  public Class<?> speculativeOwner() {
+    var code = speculative;
+    return code == null ? null : code.owner();
   }
 
   /** Whether a call in eager mode would compile something now. */

@@ -123,4 +123,9 @@ public final class Limits {
   // runs a new command for each input can run a very large number of them. Past this number, a
   // report gives the ID of a stack trace without an origin to the code of new scripts.
   public static final int DIAGNOSTIC_SOURCES = 1024;
+
+  // Shapes that the diagnostic mode keeps for one key at one property site. A site keeps
+  // CachePolicy.SITE_ENTRIES shapes, so this number shows that a site has many more. A larger
+  // number tells a person nothing more.
+  public static final int DIAGNOSTIC_SHAPES = 64;
 }

@@ -283,4 +283,51 @@ final class DiagnosticsChecks {
         .extracting(Finding::kind)
         .containsExactly(DiagnosticKind.KEPT_IN_BASELINE);
   }
+
+  @ParameterizedTest
+  @EnumSource(ExecutionMode.class)
+  void readOfSeveralShapesIsPolymorphic(ExecutionMode mode) {
+    // All realms share the sites, so each mode reads its own key.
+    String x = "x" + mode.ordinal();
+    var report =
+        report(
+            mode,
+            """
+            function get(o) { return o.x; }
+            function one(o) { return o.z; }
+            var all = [{ x: 1 }, { a: 1, x: 2 }, { b: 1, x: 3 }];
+            for (var i = 0; i < 3000; i++) { get(all[i % 3]); one({ z: i }); }
+            """
+                .replace("x", x));
+    var found = findings(function(report, "get"), DiagnosticKind.POLYMORPHIC_PROPERTY);
+    assertThat(found).hasSize(1);
+    assertThat(found.getFirst().position()).isEqualTo(new JsFrame("t.js", "get", 1, 28));
+    assertThat(found.getFirst().shapes()).isEqualTo(3);
+    assertThat(found.getFirst().reason()).isEqualTo("the read of " + x + " saw 3 shapes");
+    // A shared baseline site does not give the finding to a function with a different key.
+    assertThat(report.functions()).noneMatch(f -> f.function().function().equals("one"));
+  }
+
+  @ParameterizedTest
+  @EnumSource(ExecutionMode.class)
+  void writeOfManyShapesIsMegamorphic(ExecutionMode mode) {
+    String y = "y" + mode.ordinal();
+    var report =
+        report(
+            mode,
+            """
+            function set(o) { o.y = 1; }
+            var all = [];
+            for (var k = 0; k < 8; k++) { var o = {}; o["p" + k] = k; o.y = 0; all.push(o); }
+            for (var i = 0; i < 3000; i++) set(all[i % 8]);
+            """
+                .replace("y", y));
+    var found = findings(function(report, "set"), DiagnosticKind.MEGAMORPHIC_PROPERTY);
+    assertThat(found).hasSize(1);
+    assertThat(found.getFirst().position().line()).isEqualTo(1);
+    assertThat(found.getFirst().shapes()).isEqualTo(8);
+    assertThat(found.getFirst().count()).isGreaterThan(8);
+    assertThat(found.getFirst().reason())
+        .isEqualTo("the write of " + y + " saw 8 shapes, more than the 4 that a site keeps");
+  }
 }

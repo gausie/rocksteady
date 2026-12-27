@@ -64,6 +64,12 @@ public final class OptimizedCode {
     return direct != null;
   }
 
+  // The hidden class of this code. The diagnostic mode finds the function of a site from the
+  // class that holds the site. Only a report calls this, so the class is not kept.
+  Class<?> owner() {
+    return MethodHandles.lookup().revealDirect(entry).getDeclaringClass();
+  }
+
   // The entries that sites with too many callees call, by the number of arguments they pass, and
   // last the one for a site that passes them in an array.
   // The second half is for a realm that records stacks.

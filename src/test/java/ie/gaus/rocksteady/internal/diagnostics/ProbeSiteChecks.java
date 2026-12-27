@@ -27,6 +27,8 @@ final class ProbeSiteChecks {
           "Handover#materialize",
           "Handover#observe",
           "ModuleLoader#link",
+          "PropertySites$ReadSite#remember",
+          "PropertySites$WriteSite#remember",
           "ScriptRunner#evaluateCommand",
           "ScriptRunner#executeCommonJS",
           "ScriptRunner#run",

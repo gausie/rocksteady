@@ -37,6 +37,13 @@ public enum SiteKind {
     return prefix + pc;
   }
 
+  // The pc of a site from its name: the digits at the end.
+  static int pc(String name) {
+    int end = name.length();
+    while (end > 0 && Character.isDigit(name.charAt(end - 1))) end--;
+    return Integer.parseInt(name, end, name.length(), 10);
+  }
+
   // The kind of a site from its name. The pc is the digits at the end.
   static SiteKind of(String name) {
     int end = name.length();

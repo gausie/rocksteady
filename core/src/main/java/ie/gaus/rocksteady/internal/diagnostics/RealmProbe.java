@@ -30,6 +30,7 @@ public final class RealmProbe {
   final int functions;
   final boolean exact, baseline;
   final CodeRegistry registry = new CodeRegistry();
+  final SiteRecords sites = new SiteRecords();
   private final long started = System.nanoTime();
   private long stopped = -1;
 
@@ -41,6 +42,9 @@ public final class RealmProbe {
   }
 
   private final Map<Code, Map<Key, Event>> events = new IdentityHashMap<>();
+
+  // The position of a finding that belongs to no function.
+  private static final JsFrame NOWHERE = new JsFrame("", "", 0, 0);
   private int size;
 
   // The last frame that a call without a frame made, and its finding. The next hook can find
@@ -116,19 +120,33 @@ public final class RealmProbe {
               });
         });
     var unattributed = new ArrayList<Finding>();
+    var codes = Collections.newSetFromMap(new IdentityHashMap<Code, Boolean>());
+    codes.addAll(names.keySet());
+    codes.addAll(events.keySet());
+    sites.report(
+        codes,
+        exact,
+        kinds,
+        (code, kind, pc, reason, count, shapes) -> {
+          if (code == null) {
+            unattributed.add(new Finding(kind, NOWHERE, reason, count, shapes));
+            return;
+          }
+          var position = registry.position(code, pc, registry.name(code, names));
+          found
+              .computeIfAbsent(code, k -> new ArrayList<>())
+              .add(new Finding(kind, position, reason, count, shapes));
+        });
     if (baseline) {
       if (kinds.contains(DiagnosticKind.KEPT_IN_BASELINE))
         unattributed.add(
             new Finding(
                 DiagnosticKind.KEPT_IN_BASELINE,
-                new JsFrame("", "", 0, 0),
+                NOWHERE,
                 "the realm uses ExecutionMode.BASELINE",
                 1,
                 0));
     } else {
-      var codes = Collections.newSetFromMap(new IdentityHashMap<Code, Boolean>());
-      codes.addAll(names.keySet());
-      codes.addAll(events.keySet());
       for (Code code : codes) {
         var finding = TierReasons.of(this, code, registry.name(code, names));
         if (finding != null) found.computeIfAbsent(code, k -> new ArrayList<>()).add(finding);

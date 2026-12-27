@@ -3,6 +3,7 @@ package ie.gaus.rocksteady.internal.objects;
 import ie.gaus.rocksteady.Engine;
 import ie.gaus.rocksteady.internal.binary.TypedArray;
 import ie.gaus.rocksteady.internal.builtins.JsProxy;
+import ie.gaus.rocksteady.internal.diagnostics.Probes;
 import ie.gaus.rocksteady.internal.modules.ModuleNamespace;
 import ie.gaus.rocksteady.internal.objects.ObjectLiterals.Literal;
 import ie.gaus.rocksteady.internal.regexp.RegExp;
@@ -193,6 +194,7 @@ public final class PropertySites {
       throws ReflectiveOperationException {
     var lookup = MethodHandles.lookup();
     SiteKind kind = SiteKind.of(name);
+    int pc = SiteKind.pc(name);
     // A site keeps its own entries, so each link binds a new site object.
     return new ConstantCallSite(
         switch (kind) {
@@ -201,9 +203,10 @@ public final class PropertySites {
           case INDEX -> lookup.findStatic(ElementSites.class, "read", type);
           case ASSIGN_AT -> lookup.findStatic(WriteSite.class, "assignAt", type);
           case ASSIGN ->
-              lookup.findVirtual(WriteSite.class, "assign", type).bindTo(new WriteSite());
-          case WRITE -> lookup.findVirtual(WriteSite.class, "write", type).bindTo(new WriteSite());
-          case READ -> lookup.findVirtual(ReadSite.class, "read", type).bindTo(new ReadSite());
+              lookup.findVirtual(WriteSite.class, "assign", type).bindTo(new WriteSite(pc));
+          case WRITE ->
+              lookup.findVirtual(WriteSite.class, "write", type).bindTo(new WriteSite(pc));
+          case READ -> lookup.findVirtual(ReadSite.class, "read", type).bindTo(new ReadSite(pc));
           // Reads from code that has no frame. The site keeps its own shape.
           case NAMED, METHOD, COMPUTED -> {
             String method =
@@ -213,7 +216,7 @@ public final class PropertySites {
                   default -> "named";
                 };
             if (HandoverStats.ON) method += "Counted";
-            yield lookup.findVirtual(ReadSite.class, method, type).bindTo(new ReadSite());
+            yield lookup.findVirtual(ReadSite.class, method, type).bindTo(new ReadSite(pc));
           }
         });
   }
@@ -222,6 +225,12 @@ public final class PropertySites {
   // a property to an ordinary object.
   private static final class WriteSite {
     private Entry entries;
+    // The pc in the name of the site. The diagnostic mode finds the instruction from it.
+    private final int pc;
+
+    WriteSite(int pc) {
+      this.pc = pc;
+    }
 
     // The assignment write makes without opPUT, on values in JVM locals. False if it did nothing.
     // C2 copies this method into each site, so it tests only the first entry for a write to an
@@ -308,6 +317,7 @@ public final class PropertySites {
     private Entry remember(
         RuntimeRealm realm, Shape shape, String key, int slot, Shape[] chain, Shape next) {
       realm.cacheMisses++;
+      if (realm.probe != null) Probes.propertyMiss(realm, this, pc, true, shape, key);
       Entry e = new Entry(shape, key, slot, chain, next, null).before(entries);
       entries = e;
       return e;
@@ -403,6 +413,12 @@ public final class PropertySites {
 
   private static final class ReadSite {
     private Entry entries;
+    // The pc in the name of the site. The diagnostic mode finds the instruction from it.
+    private final int pc;
+
+    ReadSite(int pc) {
+      this.pc = pc;
+    }
 
     // The reads below are the ones read answers without opPROPERTY, on values in JVM locals.
     // They take the same step at the same pc, or answer DECLINED having done nothing.
@@ -634,6 +650,7 @@ public final class PropertySites {
 
     private void remember(RuntimeRealm realm, Shape shape, String key, int slot, Shape[] chain) {
       realm.cacheMisses++;
+      if (realm.probe != null) Probes.propertyMiss(realm, this, pc, false, shape, key);
       entries = new Entry(shape, key, slot, chain, null, null).before(entries);
     }
 

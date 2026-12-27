@@ -15,6 +15,7 @@ import java.lang.classfile.instruction.SwitchCase;
 import java.lang.constant.*;
 import java.lang.invoke.*;
 import java.util.*;
+import java.util.function.ObjIntConsumer;
 
 /**
  * Link each operation to a runtime method once. A table at method entry supports resumption after
@@ -99,6 +100,15 @@ public final class BaselineCompiler {
         if (cache.size() > TierPolicy.BASELINE_CACHE) cache.pollFirstEntry();
       }
     }
+  }
+
+  // Gives the hidden class of each chunk with the pc of its first instruction. Other bodies can
+  // share a chunk. Only a report of the diagnostic mode calls this.
+  void owners(ObjIntConsumer<Class<?>> each) {
+    var lookup = MethodHandles.lookup();
+    for (int k = 0; k < chunks.length; k++)
+      each.accept(
+          lookup.revealDirect(chunks[k]).getDeclaringClass(), k * TierPolicy.BASELINE_CHUNK);
   }
 
   public void run(RuntimeRealm realm, Frame frame) {

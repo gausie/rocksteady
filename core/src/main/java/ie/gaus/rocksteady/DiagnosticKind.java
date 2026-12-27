@@ -18,7 +18,9 @@ public enum DiagnosticKind {
   KEPT_GENERIC,
   /// The function stays in baseline code. The optimizer does not compile it.
   KEPT_IN_BASELINE,
-  /// A property site found a small number of different object shapes.
+  /// A property site found a small number of different object shapes. The realm counts only its own
+  /// misses. All realms share the generated sites, so a site that a different realm filled can show
+  /// fewer shapes.
   POLYMORPHIC_PROPERTY,
   /// A property site found too many different object shapes for its cache.
   MEGAMORPHIC_PROPERTY,

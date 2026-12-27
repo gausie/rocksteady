@@ -1,6 +1,7 @@
 package ie.gaus.rocksteady.internal.diagnostics;
 
 import ie.gaus.rocksteady.DiagnosticKind;
+import ie.gaus.rocksteady.internal.bytecode.CompiledBody;
 import ie.gaus.rocksteady.internal.ir.Instructions.Code;
 import ie.gaus.rocksteady.internal.ir.Instructions.Instruction;
 import ie.gaus.rocksteady.internal.ir.Instructions.Op;
@@ -62,6 +63,8 @@ public final class Probes {
     }
     probe.registry.callee(f.code, f.callee);
     Code code = f.code;
+    // The sites in the specialized code stay in the records after the code goes.
+    probe.sites.retire(code, CompiledBody.of(code).level(probe.exact).speculativeOwner());
     String reason;
     int at;
     if (site < 0) {
@@ -107,6 +110,19 @@ public final class Probes {
     int call = f.pc - 1;
     String reason = "the callee of " + describe(f.code, call) + " left a frame";
     probe.record(f.code, DiagnosticKind.FRAME_HANDOVER, call, reason);
+  }
+
+  /// Records a miss of a property site. The site finds its function from its class later.
+  ///
+  /// @param realm the realm, which has a probe
+  /// @param site the property site
+  /// @param pc the pc in the name of the site
+  /// @param write true for an assignment, false for a read
+  /// @param shape the shape of the receiver
+  /// @param key the key of the access
+  public static void propertyMiss(
+      RuntimeRealm realm, Object site, int pc, boolean write, Object shape, String key) {
+    realm.probe.sites.propertyMiss(site, pc, write, shape, key);
   }
 
   // The ops whose data is an operator, which tells more than the op.

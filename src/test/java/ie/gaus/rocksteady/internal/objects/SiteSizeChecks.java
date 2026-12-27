@@ -34,6 +34,12 @@ final class SiteSizeChecks {
     assertThat(size(nested("ReadSite"), "named"))
         .isPositive()
         .isLessThanOrEqualTo(CachePolicy.INLINE_BYTES);
+    assertThat(size(nested("ReadSite"), "method"))
+        .isPositive()
+        .isLessThanOrEqualTo(CachePolicy.INLINE_BYTES);
+    assertThat(size(nested("ReadSite"), "computed"))
+        .isPositive()
+        .isLessThanOrEqualTo(CachePolicy.INLINE_BYTES);
     assertThat(size(nested("WriteSite"), "assign"))
         .isPositive()
         .isLessThanOrEqualTo(CachePolicy.INLINE_BYTES);
