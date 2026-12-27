@@ -3,40 +3,54 @@ package ie.gaus.rocksteady;
 /// A type of [Finding] in a [DiagnosticReport]. Each kind tells why the engine runs a part of a
 /// script more slowly than it can.
 ///
-/// A realm records only the events of its own code. All realms share the generated code and the
-/// caches of its sites. Thus a site that a different realm filled can give fewer findings.
+/// The engine first runs a function without optimization. When the function runs frequently, the
+/// engine optimizes it. It optimizes for the types of values that it saw, for example numbers.
+///
+/// A realm records only the events of its own code. All realms share the optimized code and what it
+/// remembers about objects and functions. Thus code that a different realm ran first can give fewer
+/// findings.
 ///
 /// @see Diagnostics#only(java.util.Set)
 public enum DiagnosticKind {
-  /// Specialized code found a value of a type that it did not expect. The engine then removes the
-  /// speculation and compiles the function again.
+  /// A value of a new type reached code that the engine optimized for numbers, for example a string
+  /// in a parameter that was always a number before. The engine then optimizes the function again
+  /// without that assumption.
   SPECULATION_FAILED,
-  /// Optimized code gave an instruction to baseline code, because the optimizer does not compile
-  /// that instruction.
+  /// The engine cannot optimize an expression, so the function continues in slower code from that
+  /// expression.
   OPTIMIZED_EXIT,
-  /// A call without a frame made a frame part of the way through the function, because an
-  /// instruction needs a frame.
+  /// A call to the function changes to slower code part of the way through the function, or each
+  /// call runs slower code. The reason tells which statement or expression causes it.
   FRAME_HANDOVER,
-  /// The function keeps its generic code, because the engine stopped its speculations.
+  /// Values of new types reached the function frequently, so the engine optimized it for all types
+  /// of values, not only for the types that it saw.
   KEPT_GENERIC,
-  /// The function stays in baseline code. The optimizer does not compile it.
+  /// The engine does not optimize the function, for example because it is too large.
   KEPT_IN_BASELINE,
-  /// A property site found a small number of different object shapes.
+  /// A property read or write sees objects of a small number of different shapes. Objects have
+  /// different shapes when they have different properties, or the same properties in a different
+  /// order.
   POLYMORPHIC_PROPERTY,
-  /// A property site found too many different object shapes for its cache.
+  /// A property read or write sees objects of many different shapes. This is much slower than a
+  /// read or write that sees objects of one shape.
   MEGAMORPHIC_PROPERTY,
-  /// An element read or write did not use the fast path for array elements.
+  /// A read or write of an array element is slow, for example because the array has holes or the
+  /// index is past the end of the array.
   ELEMENT_DECLINED,
-  /// A call site called a small number of different functions.
+  /// A call calls a small number of different functions.
   POLYMORPHIC_CALL,
-  /// A call site called too many different functions for its cache.
+  /// A call calls many different functions, so the engine stopped optimizing it.
   MEGAMORPHIC_CALL,
-  /// The optimized code of the function has no entry that takes numbers without a box.
+  /// Calls cannot pass numbers to the function, or get numbers from it, directly. Each call then
+  /// allocates an object for each number.
   NO_TYPED_ENTRY,
-  /// A call gave a number in a box, because the callee has no entry that takes numbers.
+  /// A call passes numbers to a function that cannot take them directly. Each call then allocates
+  /// an object for each number.
   BOXED_CALL,
-  /// The variables of the function stay in a scope object on the heap, not in registers.
+  /// The engine keeps the variables of the function in an object, for example because a closure can
+  /// see them. Access to the variables and calls to the function are slower.
   HEAP_SCOPE,
-  /// A name lookup did not find its binding in the cache of its site.
+  /// A lookup of a variable is slow, for example because of a `with` statement, or because the
+  /// variables of the program changed.
   NAME_CACHE_MISS
 }

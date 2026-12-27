@@ -25,14 +25,8 @@ final class TierReasons {
       if (!probe.kinds.contains(DiagnosticKind.KEPT_IN_BASELINE)) return null;
       String reason =
           decisions.analysisCost() > decisions.maxAnalysisCost()
-              ? code.registers()
-                  + " registers x "
-                  + code.instructions().size()
-                  + " instructions = "
-                  + decisions.analysisCost()
-                  + ", more than the analysis limit of "
-                  + decisions.maxAnalysisCost()
-              : "the optimized method was too large for the JVM";
+              ? Messages.tooLarge(decisions.analysisCost(), decisions.maxAnalysisCost())
+              : Messages.JVM_TOO_LARGE;
       return new Finding(DiagnosticKind.KEPT_IN_BASELINE, position, reason, 1, 0);
     }
     // A body that did not try to specialize had nothing to guard, which is not a problem.
@@ -41,25 +35,21 @@ final class TierReasons {
         || !decisions.generic()
         || decisions.attempts() == 0
         || !probe.kinds.contains(DiagnosticKind.KEPT_GENERIC)) return null;
-    String reason;
-    if (decisions.attempts() >= decisions.attemptLimit())
-      reason = "the engine stopped after " + decisions.attempts() + " specialized builds";
-    else if (!decisions.failedParameters().isEmpty() || !decisions.failedSites().isEmpty())
-      reason = "the guards that failed leave nothing to specialize";
-    else reason = "the specialized method was too large for the JVM";
     var guards = new ArrayList<String>();
     decisions.failedParameters().stream().forEach(k -> guards.add(parameter(code, k)));
-    decisions.failedSites().stream().forEach(pc -> guards.add(instruction(probe, code, pc)));
-    if (!guards.isEmpty()) reason += ". Failed guards: " + String.join(", ", guards);
+    decisions.failedSites().stream().forEach(pc -> guards.add(result(probe, code, pc)));
+    String reason =
+        Messages.keptGeneric(
+            decisions.attempts(), decisions.attempts() >= decisions.attemptLimit(), guards);
     return new Finding(DiagnosticKind.KEPT_GENERIC, position, reason, 1, 0);
   }
 
   private static String parameter(Code code, int k) {
-    return "parameter " + (k < code.params().size() ? code.params().get(k) : "#" + k);
+    return Messages.guardParameter(k < code.params().size() ? code.params().get(k) : "#" + k);
   }
 
-  private static String instruction(RealmProbe probe, Code code, int pc) {
+  private static String result(RealmProbe probe, Code code, int pc) {
     var at = probe.registry.position(code, pc, "");
-    return Probes.describe(code, pc) + " at " + at.line() + ":" + at.column();
+    return Messages.guardResult(code, pc, at.line() + ":" + at.column());
   }
 }

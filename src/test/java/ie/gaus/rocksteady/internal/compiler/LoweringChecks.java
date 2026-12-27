@@ -143,7 +143,7 @@ public final class LoweringChecks {
     // The cases above include both outcomes.
     assertThat(LocalLowering.keptReason(function(sources[0], "f"))).isNull();
     assertThat(LocalLowering.keptReason(function(sources[2], "f")).reason())
-        .isEqualTo("the parameters have default values or patterns");
+        .isEqualTo("the parameters have default values or destructuring patterns");
   }
 
   // The code and each function in it, at any depth.

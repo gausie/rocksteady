@@ -159,16 +159,7 @@ final class SiteRecords {
       boolean many = shapes > CachePolicy.SITE_ENTRIES;
       var kind = many ? DiagnosticKind.MEGAMORPHIC_PROPERTY : DiagnosticKind.POLYMORPHIC_PROPERTY;
       if (!kinds.contains(kind)) continue;
-      String reason =
-          "the "
-              + (place.write() ? "write" : "read")
-              + " of "
-              + place.key()
-              + " saw "
-              + (shapes == Limits.DIAGNOSTIC_SHAPES ? "at least " : "")
-              + shapes
-              + " shapes";
-      if (many) reason += ", more than the " + CachePolicy.SITE_ENTRIES + " that a site keeps";
+      String reason = Messages.property(place.write(), place.key(), shapes, many);
       sink.add(place.code(), kind, place.pc(), reason, seen.misses, shapes);
     }
   }

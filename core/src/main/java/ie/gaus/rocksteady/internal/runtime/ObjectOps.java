@@ -17,6 +17,7 @@ import ie.gaus.rocksteady.internal.builtins.ObjectBuiltins;
 import ie.gaus.rocksteady.internal.builtins.PromiseBuiltins;
 import ie.gaus.rocksteady.internal.builtins.StringBuiltins;
 import ie.gaus.rocksteady.internal.builtins.SymbolBuiltins;
+import ie.gaus.rocksteady.internal.diagnostics.Probes;
 import ie.gaus.rocksteady.internal.ir.ClassBody;
 import ie.gaus.rocksteady.internal.ir.Instructions.Code;
 import ie.gaus.rocksteady.internal.ir.Instructions.Instruction;
@@ -479,6 +480,8 @@ public final class ObjectOps {
     if (target == realm.globalObject) {
       realm.globals.cells.remove(key);
       Scopes.bindingsChanged(realm);
+      if (realm.probe != null && key instanceof String name)
+        Probes.variablesChanged(realm, Probes.CHANGE_DELETE, name);
     }
     target.remove(key);
     return true;

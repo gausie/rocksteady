@@ -4,16 +4,14 @@ import ie.gaus.rocksteady.DiagnosticKind;
 import ie.gaus.rocksteady.internal.bytecode.CompiledBody;
 import ie.gaus.rocksteady.internal.ir.Instructions.Code;
 import ie.gaus.rocksteady.internal.ir.Instructions.Instruction;
-import ie.gaus.rocksteady.internal.ir.Instructions.Op;
-import ie.gaus.rocksteady.internal.objects.CachePolicy;
 import ie.gaus.rocksteady.internal.runtime.Activation;
 import ie.gaus.rocksteady.internal.runtime.Frame;
 import ie.gaus.rocksteady.internal.runtime.Functions.Closure;
+import ie.gaus.rocksteady.internal.runtime.HandoverStats;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
+import ie.gaus.rocksteady.internal.runtime.Scopes;
 import ie.gaus.rocksteady.internal.runtime.Values;
-import java.util.EnumSet;
-import java.util.List;
-import java.util.Set;
+import java.util.Map;
 
 /// The hooks of the diagnostic mode. The engine calls them only from slow paths, and only after it
 /// finds a probe in the realm:
@@ -45,8 +43,7 @@ public final class Probes {
   public static void exit(RuntimeRealm realm, Frame f, int pc) {
     var probe = realm.probe;
     probe.registry.callee(f.code, f.callee);
-    String reason = "optimized code gave " + describe(f.code, pc) + " to baseline code";
-    probe.record(f.code, DiagnosticKind.OPTIMIZED_EXIT, pc, reason);
+    probe.record(f.code, DiagnosticKind.OPTIMIZED_EXIT, pc, Messages.exit(f.code, pc));
   }
 
   /// Records a guard of specialized code that failed. If the guard made the frame of a call without
@@ -74,12 +71,11 @@ public final class Probes {
       int k = -1 - site, base = code.parameterBase();
       String name = k < code.params().size() ? code.params().get(k) : "#" + k;
       Object value = base < 0 ? Values.EMPTY : f.regs[base + k];
-      reason = "parameter " + name + " had type " + type(value) + ", not number";
+      reason = Messages.parameterFailed(name, value);
       at = -1;
     } else {
       Instruction i = code.instructions().get(site);
-      reason = "the result of " + describe(code, site) + " had type " + type(f.regs[i.dest()]);
-      reason += ", not number";
+      reason = Messages.resultFailed(code, site, f.regs[i.dest()]);
       at = site;
     }
     probe.record(code, DiagnosticKind.SPECULATION_FAILED, at, reason);
@@ -94,13 +90,17 @@ public final class Probes {
     var probe = realm.probe;
     if (probe.declined != null) {
       if (probe.declinedPc == pc) {
-        probe.record(f.code, DiagnosticKind.ELEMENT_DECLINED, pc, probe.declined);
+        probe.record(
+            f.code,
+            DiagnosticKind.ELEMENT_DECLINED,
+            pc,
+            Messages.element(f.code, pc, probe.declined));
         probe.retried = f;
       }
       probe.declined = null;
     }
     probe.registry.callee(f.code, f.callee);
-    String reason = MADE_FRAME + describe(f.code, pc);
+    String reason = Messages.handover(f.code, pc, null, null);
     probe.handed = f;
     probe.handedPc = pc;
     probe.handedEvent = probe.record(f.code, DiagnosticKind.FRAME_HANDOVER, pc, reason);
@@ -118,8 +118,7 @@ public final class Probes {
       probe.handed = null;
     }
     int call = f.pc - 1;
-    String reason = "the callee of " + describe(f.code, call) + " left a frame";
-    probe.record(f.code, DiagnosticKind.FRAME_HANDOVER, call, reason);
+    probe.record(f.code, DiagnosticKind.FRAME_HANDOVER, call, Messages.calleeLeft());
   }
 
   /// Records a miss of a property site. The site finds its function from its class later.
@@ -156,7 +155,7 @@ public final class Probes {
       return;
     }
     Code code = f instanceof Frame frame ? frame.code : f.callee.code;
-    probe.record(code, DiagnosticKind.ELEMENT_DECLINED, pc, reason);
+    probe.record(code, DiagnosticKind.ELEMENT_DECLINED, pc, Messages.element(code, pc, reason));
   }
 
   /// Records a callee that a call site links for calls without a frame.
@@ -176,40 +175,43 @@ public final class Probes {
           caller,
           pc,
           DiagnosticKind.POLYMORPHIC_CALL,
-          "the call site links more than one function",
+          // The report gives the text, as the number of functions grows.
+          SEVERAL_FUNCTIONS,
           functions);
     if (boxes == 0 || !(fn instanceof Closure c)) return;
     // Failed guards leave generic code, which takes boxes. SPECULATION_FAILED gives that cause.
     var decisions = CompiledBody.of(c.code).level(realm.probe.exact).decisions(c.code);
     if (!decisions.failedParameters().isEmpty() || !decisions.failedSites().isEmpty()) return;
-    call(
-        realm,
-        caller,
-        pc,
-        DiagnosticKind.BOXED_CALL,
-        boxes == 1
-            ? "the callee takes no numbers without a box, so the call puts the numbers in boxes"
-            : "the call does not give a number for each parameter that the callee takes as a"
-                + " number, so it puts the numbers in boxes",
-        0);
+    call(realm, caller, pc, DiagnosticKind.BOXED_CALL, Messages.boxed(boxes), 0);
     if (boxes != 1) return;
     realm.probe.registry.callee(c.code, c);
-    realm.probe.record(
-        c.code,
-        DiagnosticKind.NO_TYPED_ENTRY,
-        -1,
-        "a call gives numbers, but the optimized code takes no numbers without a box");
+    realm.probe.record(c.code, DiagnosticKind.NO_TYPED_ENTRY, -1, Messages.NO_TYPED);
   }
+
+  // The key of a POLYMORPHIC_CALL finding until the report gives its text.
+  static final String SEVERAL_FUNCTIONS = "several functions";
+
+  /// A call site stops after too many calls that it cannot link.
+  public static final int CALL_MISSES = 0;
+
+  /// A call site stops after it found too many different functions.
+  public static final int CALL_TARGETS = 1;
+
+  /// A call site stops after too many links.
+  public static final int CALL_LINKS = 2;
 
   /// Records that a call site for calls without a frame stops linking.
   ///
   /// @param realm the realm, which has a probe
   /// @param caller the activation of the caller, or null if the caller has none
   /// @param pc the call in the caller
-  /// @param reason why the site stops
+  /// @param why why the site stops, one of the CALL constants
+  /// @param limit the limit that the site reached
+  /// @param fn the callee of the last call
   /// @param functions the number of different callees that the site found
   public static void callClosed(
-      RuntimeRealm realm, Activation caller, int pc, String reason, int functions) {
+      RuntimeRealm realm, Activation caller, int pc, int why, int limit, Object fn, int functions) {
+    String reason = Messages.callClosed(why, limit, HandoverStats.callee(fn, realm));
     call(realm, caller, pc, DiagnosticKind.MEGAMORPHIC_CALL, reason, functions);
   }
 
@@ -258,41 +260,61 @@ public final class Probes {
     int pc = probe.namePc(code, site);
     Object data = pc < 0 ? null : code.instructions().get(pc).data();
     String name = data instanceof String text ? text : "the name";
-    String reason =
-        switch (why) {
-          case NAME_WITH -> "a with statement can change the binding of " + name;
-          case NAME_SPECIAL -> name + " is a mapped parameter or a property of a with object";
-          case NAME_CONSTANT -> "the assignment to " + name + " is to a constant or an import";
-          case NAME_GLOBAL -> "no scope declares " + name + ", so it is a global property";
-          case NAME_STALE ->
-              "a scope got or lost a binding, so the binding of " + name + " is stale";
-          default ->
-              "the site stopped its cache of "
-                  + name
-                  + " after "
-                  + CachePolicy.NAME_MISSES
-                  + " misses";
-        };
+    String reason;
+    if (why == NAME_STALE) {
+      // Code that only adds declarations, for example a new script, is no problem of the code
+      // that looks for the name, so it gives no finding.
+      if (probe.changedEpoch != Scopes.bindingEpoch(realm) || probe.change == CHANGE_DECLARATION)
+        return;
+      reason = Messages.nameChanged(name, probe.change, probe.changeDetail);
+    } else
+      reason =
+          switch (why) {
+            case NAME_WITH -> Messages.nameWith(name);
+            case NAME_SPECIAL -> Messages.nameSpecial(name);
+            case NAME_CONSTANT -> Messages.nameConstant(name);
+            case NAME_GLOBAL -> Messages.nameGlobal(name);
+            default -> Messages.nameStopped(name);
+          };
     probe.record(code, DiagnosticKind.NAME_CACHE_MISS, pc, reason);
   }
 
-  // The start of the reason of a frame that a call without a frame makes at an instruction.
-  static final String MADE_FRAME = "a call without a frame made its frame at ";
+  /// The variables changed because of new declarations.
+  static final int CHANGE_DECLARATION = 0;
 
-  // The ops whose data is an operator, which tells more than the op.
-  private static final Set<Op> OPERATORS = EnumSet.of(Op.ADD, Op.BINARY, Op.UNARY, Op.UPDATE);
+  /// The variables changed because a call made a scope on the heap.
+  public static final int CHANGE_SCOPE = 1;
 
-  static String describe(Code code, int pc) {
-    List<Instruction> body = code.instructions();
-    if (pc < 0 || pc >= body.size()) return "the end of the function";
-    Instruction i = body.get(pc);
-    Object data = i.data();
-    boolean operator =
-        OPERATORS.contains(i.op()) && (data instanceof String || data instanceof Enum);
-    return operator ? i.op() + " " + data : i.op().name();
+  /// The variables changed because a delete removed a variable.
+  public static final int CHANGE_DELETE = 2;
+
+  /// The variables changed because a sloppy assignment made a global variable.
+  public static final int CHANGE_GLOBAL = 3;
+
+  /// The variables changed because a direct eval declared a variable.
+  public static final int CHANGE_EVAL = 4;
+
+  /// Records why the realm made all the name caches stale. Each change that has no record is a
+  /// change of declarations, which gives no finding.
+  ///
+  /// @param realm the realm, which has a probe
+  /// @param change the cause, one of the CHANGE constants
+  /// @param name the deleted or new variable, or null
+  public static void variablesChanged(RuntimeRealm realm, int change, String name) {
+    var probe = realm.probe;
+    probe.change = change;
+    probe.changeDetail = name;
+    probe.changedEpoch = Scopes.bindingEpoch(realm);
   }
 
-  private static String type(Object value) {
-    return value == null ? "null" : value == Values.EMPTY ? "none" : Values.typeOf(value);
+  /// Records that a call of a function with a scope on the heap made all the name caches stale.
+  ///
+  /// @param realm the realm, which has a probe
+  /// @param f the frame of the call. The code of a script or a module has no callee.
+  public static void scopeEntered(RuntimeRealm realm, Frame f) {
+    if (f.callee == null) return;
+    var probe = realm.probe;
+    probe.registry.callee(f.code, f.callee);
+    variablesChanged(realm, CHANGE_SCOPE, probe.registry.name(f.code, Map.of()));
   }
 }

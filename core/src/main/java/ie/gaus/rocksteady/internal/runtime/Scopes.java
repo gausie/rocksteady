@@ -82,7 +82,10 @@ public final class Scopes {
     // stay valid. A script, a module or eval code adds to a scope that other code can have
     // searched, and so does a call that runs in the scope of its closure.
     if (f.pc != 1) f.env = new Environment(f.env);
-    else if (f.callee == null || f.env == f.callee.outer) bindingsChanged(realm);
+    else if (f.callee == null || f.env == f.callee.outer) {
+      bindingsChanged(realm);
+      if (realm.probe != null) Probes.scopeEntered(realm, f);
+    }
     var globalObject = realm.globalObject;
     boolean global = f.env.cells == realm.globals.cells;
     for (var entry : bindings.entrySet()) {
@@ -299,6 +302,7 @@ public final class Scopes {
       cell.variable = cell.deletable = true;
       env.cells.put(name, cell);
       bindingsChanged(realm);
+      if (realm.probe != null) Probes.variablesChanged(realm, Probes.CHANGE_GLOBAL, name);
       return;
     }
     if (!env.imports.isEmpty() && env.imports.contains(name))
@@ -322,6 +326,7 @@ public final class Scopes {
     realm.globals.cells.put(name, cell);
     realm.globalObject.properties.put(name, cell);
     bindingsChanged(realm);
+    if (realm.probe != null) Probes.variablesChanged(realm, Probes.CHANGE_GLOBAL, name);
   }
 
   // The delete operator on an identifier, which only sloppy code has: whether the binding is gone.
@@ -338,6 +343,7 @@ public final class Scopes {
       if (cell.deletable) {
         env.cells.remove(name);
         bindingsChanged(realm);
+        if (realm.probe != null) Probes.variablesChanged(realm, Probes.CHANGE_DELETE, name);
       }
       return cell.deletable;
     }
@@ -347,6 +353,7 @@ public final class Scopes {
         || !globalObject.attributes(name).configurable()) return false;
     globals.cells.remove(name);
     bindingsChanged(realm);
+    if (realm.probe != null) Probes.variablesChanged(realm, Probes.CHANGE_DELETE, name);
     globalObject.remove(name);
     return true;
   }

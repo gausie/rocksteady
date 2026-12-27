@@ -4,6 +4,7 @@ import static ie.gaus.rocksteady.Engine.UNDEFINED;
 import static ie.gaus.rocksteady.internal.runtime.Values.EMPTY;
 
 import ie.gaus.rocksteady.internal.builtins.JsProxy;
+import ie.gaus.rocksteady.internal.diagnostics.Probes;
 import ie.gaus.rocksteady.internal.ir.Instructions.Binding;
 import ie.gaus.rocksteady.internal.ir.Instructions.Code;
 import ie.gaus.rocksteady.internal.ir.Instructions.Instruction;
@@ -67,7 +68,10 @@ public final class EvalScope {
           || !BlockFunctionVars.evalHoistable(realm, lexical.parent, variables, name)) continue;
       added |= global ? globalVar(realm, variables, name) : declare(variables, name, UNDEFINED);
     }
-    if (added) Scopes.bindingsChanged(realm);
+    if (added) {
+      Scopes.bindingsChanged(realm);
+      if (realm.probe != null) Probes.variablesChanged(realm, Probes.CHANGE_EVAL, null);
+    }
     return frame;
   }
 

@@ -35,7 +35,8 @@ public record DiagnosticReport(
   }
 
   /// Gives the report as text for a person. The text has a heading line, then a block for each
-  /// function and a block for the findings without a function. The format is not part of the API.
+  /// function and a block for the findings without a function. Each finding has its position, the
+  /// number of times that it occurred, and its reason. The format is not part of the API.
   ///
   /// @return the text of the report
   public String summary() {
@@ -48,24 +49,27 @@ public record DiagnosticReport(
           .append(" in JavaScript");
     text.append(". ").append(sampler).append(".\n");
     for (var function : functions) {
-      text.append('\n').append(function.function()).append(", ").append(function.tier());
-      if (guestSamples > 0)
-        text.append(": ")
+      text.append('\n').append(function.function()).append(": ").append(function.tier());
+      if (guestSamples > 0) {
+        text.append(". ")
             .append(function.selfSamples())
-            .append(" self samples (")
+            .append(function.selfSamples() == 1 ? " sample" : " samples")
+            .append(" in the function (")
             .append(Math.round(100.0 * function.selfSamples() / guestSamples))
             .append("%), ")
             .append(function.totalSamples())
-            .append(" total, ")
-            .append(Math.round(100 * function.baselineShare()))
-            .append("% in baseline code");
-      text.append('\n');
+            .append(" with the functions that it calls");
+        long slow = Math.round(100 * function.baselineShare());
+        if (slow > 0)
+          text.append(". ").append(slow).append("% of its samples are in code before optimization");
+      }
+      text.append(".\n");
       for (var line : function.hotLines())
         text.append("  ")
             .append(place(line.position()))
             .append(": ")
             .append(line.samples())
-            .append(" samples\n");
+            .append(line.samples() == 1 ? " sample\n" : " samples\n");
       for (var finding : function.findings()) line(text, finding, true);
     }
     if (!unattributed.isEmpty()) {
@@ -76,11 +80,15 @@ public record DiagnosticReport(
   }
 
   private static void line(StringBuilder text, Finding finding, boolean placed) {
-    text.append("  ").append(finding.kind());
-    if (placed) text.append(" at ").append(place(finding.position()));
-    text.append(" (").append(finding.count()).append(finding.count() == 1 ? " time" : " times");
-    if (finding.shapes() > 0) text.append(", ").append(finding.shapes()).append(" shapes");
-    text.append("): ").append(finding.reason()).append('\n');
+    text.append("  ");
+    if (placed) text.append(place(finding.position())).append(' ');
+    boolean call =
+        finding.kind() == DiagnosticKind.POLYMORPHIC_CALL
+            || finding.kind() == DiagnosticKind.MEGAMORPHIC_CALL;
+    if (call && finding.shapes() > 0)
+      text.append("(").append(finding.shapes()).append(" functions) ");
+    else if (finding.count() > 1) text.append("(").append(finding.count()).append(" times) ");
+    text.append(finding.reason()).append('\n');
   }
 
   private static String place(JsFrame position) {

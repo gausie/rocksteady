@@ -213,42 +213,33 @@ final class FramelessPlan {
     typedEntry = typedDoubles != 0 || typedReturn;
   }
 
-  // The reasons below are for the diagnostic mode. Each follows a decision above and changes
+  // The causes below are for the diagnostic mode. Each follows a decision above and changes
   // nothing, so that a change to a decision needs the same change here.
 
   // Why the body has no frameless entry, or null if it has one. This follows the constructor.
-  static String refusal(Body body) {
+  static Explanation.Refusal refusal(Body body) {
     var code = body.code;
-    if (!TierPolicy.SPECIALIZED) return "the engine makes only generic code";
-    if (body.base < 0) return "the function keeps its variables in a scope on the heap";
-    if (body.mapped) return "the arguments object of the function changes with its parameters";
-    if (code.async()) return "the function is async";
-    if (code.generator()) return "the function is a generator";
-    if (body.arity > TierPolicy.MAX_FRAMELESS_ARITY)
-      return "the function has more than " + TierPolicy.MAX_FRAMELESS_ARITY + " parameters";
-    if (body.base + body.arity > body.registers)
-      return "the parameters of the function are not all in registers";
+    if (!TierPolicy.SPECIALIZED) return Explanation.Refusal.NO_SPECIALIZATION;
+    if (body.base < 0) return Explanation.Refusal.HEAP_SCOPE;
+    if (body.mapped) return Explanation.Refusal.MAPPED_ARGUMENTS;
+    if (code.async()) return Explanation.Refusal.ASYNC;
+    if (code.generator()) return Explanation.Refusal.GENERATOR;
+    if (body.arity > TierPolicy.MAX_FRAMELESS_ARITY) return Explanation.Refusal.PARAMETERS;
+    if (body.base + body.arity > body.registers) return Explanation.Refusal.PARAMETER_STORAGE;
     return null;
   }
 
   // Why the frameless entry makes a frame at pc, or null if it does not.
-  String handover(int pc) {
+  Explanation.Handover handover(int pc) {
     if (frameless == null || handovers == null || !handovers.get(pc)) return null;
     if (!returnsFrameless) {
       int stop = firstStop();
-      return stop < 0
-          ? "no path of the function returns without a frame"
-          : "no path of the function returns without a frame. The first instruction that needs"
-              + " a frame is "
-              + body.ops.get(stop).op()
-              + " at pc "
-              + stop
-              + ": "
-              + opReason(stop);
+      return new Explanation.Handover(
+          stop < 0 ? Explanation.Cause.OTHER : opCause(stop), stop, true);
     }
-    if (!framelessOp(pc)) return opReason(pc);
-    if (declines(pc)) return "the code without a frame could not do " + body.ops.get(pc).op();
-    return "the code without a frame runs only a part of the function, to keep its class small";
+    if (!framelessOp(pc)) return new Explanation.Handover(opCause(pc), pc, false);
+    if (declines(pc)) return new Explanation.Handover(Explanation.Cause.DECLINED, pc, false);
+    return new Explanation.Handover(Explanation.Cause.PART, pc, false);
   }
 
   // The first instruction that a walk from the entry finds and that needs a frame, or -1. This
@@ -268,42 +259,52 @@ final class FramelessPlan {
   }
 
   // Why framelessOp is false at pc. This follows framelessOp.
-  private String opReason(int pc) {
-    var i = body.ops.get(pc);
-    if (flow.guards(pc) != null) return "the instruction is in a try statement";
+  private Explanation.Cause opCause(int pc) {
+    if (flow.guards(pc) != null) return Explanation.Cause.IN_TRY;
     return switch (flow.handling(pc)) {
-      case NATIVE -> i.op() + " changes the scope";
-      case EXIT -> "optimized code gives " + i.op() + " to baseline code";
+      case NATIVE -> Explanation.Cause.SCOPE;
+      case EXIT -> Explanation.Cause.EXIT;
       case HELPER ->
-          switch (i.op()) {
-            case SET, RESOLVE -> "the arguments object of a call without a frame is in no scope";
-            case THIS -> "an arrow function reads the receiver from its scope";
-            case PROPERTY, PUT -> "the key of " + i.op() + " is not a name or a register";
-            case TRY -> "a try statement needs a frame to unwind to";
-            case CALL -> "the call is not a direct call";
-            case CONSTRUCT -> "the construction is not a direct call";
-            default -> i.op() + " needs a frame";
+          switch (body.ops.get(pc).op()) {
+            case SET, RESOLVE -> Explanation.Cause.ARGUMENTS;
+            case THIS -> Explanation.Cause.ARROW_THIS;
+            case PROPERTY, PUT -> Explanation.Cause.KEY;
+            case TRY -> Explanation.Cause.TRY;
+            case CALL -> Explanation.Cause.CALL;
+            case CONSTRUCT -> Explanation.Cause.CONSTRUCT;
+            default -> Explanation.Cause.OTHER;
           };
     };
   }
 
-  // Why planTyped gives no typed entry, or null if it gives one. This follows planTyped.
-  String typedRefusal(StoragePlan plan) {
-    if (frameless == null) return refusal(body);
-    if (body.collects) return "the entry takes its arguments in an array";
+  // Why planTyped gives no typed entry, or null if it gives one. The parameter goes to name[0].
+  // This follows planTyped.
+  Explanation.Typed typedRefusal(StoragePlan plan, String[] name) {
+    if (body.collects) return Explanation.Typed.COLLECTS;
     if (typedEntry) return null;
     BitSet live = flow.live(0);
     int[] entry = flow.state(0);
     for (int r = live.nextSetBit(0); r >= 0; r = live.nextSetBit(r + 1)) {
       int s = entry[r];
       if (r >= body.registers || s != D && s != B) continue;
-      String name =
-          body.parameter(r) ? "parameter " + body.code.params().get(r - body.base) : "a local";
-      if (s != D) return name + " is a boolean at the entry";
-      if (plan.storage[r] != D)
-        return name + " is a number, but the framed entry keeps it in a box";
-      if (!body.parameter(r)) return "a local that is not a parameter is a number at the entry";
+      if (body.parameter(r)) name[0] = body.code.params().get(r - body.base);
+      if (s != D)
+        return body.parameter(r) ? Explanation.Typed.BOOLEAN_PARAMETER : Explanation.Typed.NOTHING;
+      if (plan.storage[r] != D) return Explanation.Typed.BOXED_PARAMETER;
+      if (!body.parameter(r)) return Explanation.Typed.NUMBER_LOCAL;
     }
-    return "no parameter is a number at the entry, and not all returns give a number";
+    return Explanation.Typed.NOTHING;
+  }
+
+  // Whether the typed entry returns a number on some paths and a different value on others.
+  boolean mixedReturn() {
+    if (!typedEntry || typedReturn) return false;
+    boolean number = false, other = false;
+    for (int pc = 0; pc < body.n; pc++) {
+      if (!flow.reached(pc) || body.ops.get(pc).op() != Op.RETURN || tailOnly.get(pc)) continue;
+      if (flow.state(pc)[body.ops.get(pc).left()] == D) number = true;
+      else other = true;
+    }
+    return number && (other || falls);
   }
 }

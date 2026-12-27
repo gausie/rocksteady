@@ -629,10 +629,9 @@ final class FramelessSite extends MutableCallSite {
               realm,
               (Activation) site[CallProtocol.F_CALLER],
               (Integer) site[CallProtocol.F_PC],
-              "the call site stopped linking after "
-                  + TierPolicy.SITE_MISSES
-                  + " calls that it cannot link: "
-                  + HandoverStats.callee(fn, realm),
+              Probes.CALL_MISSES,
+              TierPolicy.SITE_MISSES,
+              fn,
               0);
       }
       return compiled;
@@ -664,11 +663,11 @@ final class FramelessSite extends MutableCallSite {
             realm,
             (Activation) site[CallProtocol.F_CALLER],
             (Integer) site[CallProtocol.F_PC],
+            callees.size() == TierPolicy.SITE_TARGETS ? Probes.CALL_TARGETS : Probes.CALL_LINKS,
             callees.size() == TierPolicy.SITE_TARGETS
-                ? "the call site found more than the "
-                    + TierPolicy.SITE_TARGETS
-                    + " functions that it links"
-                : "the call site made the " + TierPolicy.SITE_LINKS + " links that it can make",
+                ? TierPolicy.SITE_TARGETS
+                : TierPolicy.SITE_LINKS,
+            fn,
             callees.size() + (callees.size() == TierPolicy.SITE_TARGETS ? 1 : 0));
       return !tail && !construct || compiled;
     }

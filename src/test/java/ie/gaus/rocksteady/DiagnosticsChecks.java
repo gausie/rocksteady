@@ -27,6 +27,10 @@ final class DiagnosticsChecks {
         .build();
   }
 
+  private static final String PARAMETER_A =
+      "Parameter `a` was a number on earlier calls and is now a string. The engine optimized the"
+          + " function for numbers and must do the work again.";
+
   // The report of a script that runs in a new realm.
   private static DiagnosticReport report(ExecutionMode mode, String source) {
     var realm = diagnosed(mode);
@@ -117,7 +121,7 @@ final class DiagnosticsChecks {
             new Finding(
                 DiagnosticKind.SPECULATION_FAILED,
                 new JsFrame("t.js", "add", 1, 1),
-                "parameter a had type string, not number",
+                PARAMETER_A,
                 1,
                 0));
   }
@@ -142,7 +146,10 @@ final class DiagnosticsChecks {
     // The caller has no frame, so it makes one when its callee leaves a frame.
     var handover = findings(function(report, "h"), DiagnosticKind.FRAME_HANDOVER);
     assertThat(handover).hasSize(1);
-    assertThat(handover.getFirst().reason()).isEqualTo("the callee of CALL left a frame");
+    assertThat(handover.getFirst().reason())
+        .isEqualTo(
+            "The function that this call calls changed to slower code, so this function also"
+                + " continues in slower code after the call.");
     assertThat(handover.getFirst().position()).isEqualTo(new JsFrame("t.js", "h", 2, 25));
   }
 
@@ -164,7 +171,10 @@ final class DiagnosticsChecks {
             """);
     var exits = findings(function(report, "make"), DiagnosticKind.OPTIMIZED_EXIT);
     assertThat(exits).hasSize(1);
-    assertThat(exits.getFirst().reason()).isEqualTo("optimized code gave CLASS to baseline code");
+    assertThat(exits.getFirst().reason())
+        .isEqualTo(
+            "The engine cannot optimize the class, so the function continues in slower code from"
+                + " here.");
     assertThat(exits.getFirst().position().line()).isEqualTo(3);
     assertThat(exits.getFirst().count()).isPositive();
   }
@@ -250,13 +260,15 @@ final class DiagnosticsChecks {
     for (String call : calls) source.append(warm).append(call).append('\n');
     source.append(warm);
     var f = function(report(mode, source.toString()), "f");
-    assertThat(f.tier()).isEqualTo("generic");
+    assertThat(f.tier()).isEqualTo("optimized for all types");
     var kept = findings(f, DiagnosticKind.KEPT_GENERIC);
     assertThat(kept).hasSize(1);
     assertThat(kept.getFirst().position()).isEqualTo(new JsFrame("t.js", "f", 1, 1));
     assertThat(kept.getFirst().reason())
-        .matches("the engine stopped after \\d+ specialized builds\\. Failed guards: .*")
-        .contains("parameter a", "parameter b");
+        .matches(
+            "Values of new types reached the function many times, so the engine stopped after"
+                + " \\d+ attempts and optimized it for all types\\. The values with new types: .*")
+        .contains("parameter `a`", "parameter `b`");
   }
 
   @Test
@@ -266,11 +278,13 @@ final class DiagnosticsChecks {
       source.append("  var v").append(k).append(" = v").append(k - 1).append(" + 1;\n");
     source.append("  return v1199;\n}\nfor (var i = 0; i < 3; i++) big();\n");
     var big = function(report(ExecutionMode.EAGER, source.toString()), "big");
-    assertThat(big.tier()).isEqualTo("baseline");
+    assertThat(big.tier()).isEqualTo("not optimized");
     var kept = findings(big, DiagnosticKind.KEPT_IN_BASELINE);
     assertThat(kept).hasSize(1);
     assertThat(kept.getFirst().reason())
-        .matches("\\d+ registers x \\d+ instructions = \\d+, more than the analysis limit of \\d+");
+        .matches(
+            "The engine does not optimize the function, because it is too large \\(\\d+ units of"
+                + " work, more than the limit of \\d+\\)\\. Split it into smaller functions\\.");
   }
 
   @Test
@@ -307,7 +321,12 @@ final class DiagnosticsChecks {
     assertThat(found).hasSize(1);
     assertThat(found.getFirst().position()).isEqualTo(new JsFrame("t.js", "get", 1, 28));
     assertThat(found.getFirst().shapes()).isEqualTo(3);
-    assertThat(found.getFirst().reason()).isEqualTo("the read of " + x + " saw 3 shapes");
+    assertThat(found.getFirst().reason())
+        .isEqualTo(
+            "The read of property `"
+                + x
+                + "` sees objects of 3 different shapes. Give these objects the same properties in"
+                + " the same order.");
     // A shared baseline site does not give the finding to a function with a different key.
     assertThat(report.functions()).noneMatch(f -> f.function().function().equals("one"));
   }
@@ -332,7 +351,11 @@ final class DiagnosticsChecks {
     assertThat(found.getFirst().shapes()).isEqualTo(8);
     assertThat(found.getFirst().count()).isGreaterThan(8);
     assertThat(found.getFirst().reason())
-        .isEqualTo("the write of " + y + " saw 8 shapes, more than the 4 that a site keeps");
+        .isEqualTo(
+            "The write to property `"
+                + y
+                + "` sees objects of 8 different shapes. More than 4 shapes make it much slower."
+                + " Give these objects the same properties in the same order.");
   }
 
   @ParameterizedTest
@@ -350,7 +373,10 @@ final class DiagnosticsChecks {
             """);
     var found = findings(function(report, "at"), DiagnosticKind.ELEMENT_DECLINED);
     assertThat(found).hasSize(1);
-    assertThat(found.getFirst().reason()).isEqualTo("the array has no element at the index");
+    assertThat(found.getFirst().reason())
+        .isEqualTo(
+            "The read of an element is slow: the index is past the end of the array, or the array"
+                + " has a hole there. Keep arrays without holes and stay within `length`.");
     assertThat(found.getFirst().position().line()).isEqualTo(1);
     assertThat(found.getFirst().count()).isPositive();
   }
@@ -369,7 +395,10 @@ final class DiagnosticsChecks {
             """);
     var found = findings(function(report, "put"), DiagnosticKind.ELEMENT_DECLINED);
     assertThat(found).hasSize(1);
-    assertThat(found.getFirst().reason()).isEqualTo("the write leaves a hole in the array");
+    assertThat(found.getFirst().reason())
+        .isEqualTo(
+            "The write to an element is slow: the write makes a hole in the array. Add elements in"
+                + " order, without gaps.");
     assertThat(found.getFirst().position().line()).isEqualTo(1);
     // The frame that the call makes tries the write again. That is not a second finding.
     if (mode == ExecutionMode.EAGER) assertThat(found.getFirst().count()).isEqualTo(3000);
@@ -418,7 +447,9 @@ final class DiagnosticsChecks {
     assertThat(many).hasSize(1);
     assertThat(many.getFirst().shapes()).isEqualTo(5);
     assertThat(many.getFirst().reason())
-        .isEqualTo("the call site found more than the 4 functions that it links");
+        .isEqualTo(
+            "The call calls more than 4 different functions, so the engine stopped optimizing it."
+                + " Call fewer different functions from one place.");
   }
 
   @ParameterizedTest
@@ -444,8 +475,9 @@ final class DiagnosticsChecks {
     assertThat(found).hasSize(1);
     assertThat(found.getFirst().reason())
         .isEqualTo(
-            "a call gives numbers, but the optimized code takes no numbers without a box: no"
-                + " parameter is a number at the entry, and not all returns give a number");
+            "Calls pass numbers to this function, but the function cannot take them directly. So"
+                + " each call allocates an object for each number. No parameter is always a"
+                + " number, and the function does not always return a number.");
   }
 
   @ParameterizedTest
@@ -465,10 +497,9 @@ final class DiagnosticsChecks {
     var found = findings(function(report, "t"), DiagnosticKind.FRAME_HANDOVER);
     assertThat(found).hasSize(1);
     assertThat(found.getFirst().reason())
-        .startsWith("a call without a frame made its frame at ")
-        .endsWith(
-            ": no path of the function returns without a frame. The first instruction that"
-                + " needs a frame is TRY at pc 1: a try statement needs a frame to unwind to");
+        .isEqualTo(
+            "Each call to the function runs slower code, because of the `try` statement at 1:21:"
+                + " a `try` statement needs slower code. Move hot code out of `try` blocks.");
   }
 
   @ParameterizedTest
@@ -477,16 +508,112 @@ final class DiagnosticsChecks {
       names = {"TIERED", "EAGER"})
   void functionWithoutAFramelessEntrySaysWhy(ExecutionMode mode) {
     var report = report(mode, NAMES);
-    var found = findings(function(report, "keep"), DiagnosticKind.FRAME_HANDOVER);
+    // HEAP_SCOPE gives the cause of a scope on the heap, so that is the only finding.
+    var keep = function(report, "keep");
+    assertThat(findings(keep, DiagnosticKind.FRAME_HANDOVER)).isEmpty();
+    assertThat(findings(keep, DiagnosticKind.HEAP_SCOPE)).hasSize(1);
+    var mapped =
+        report(
+            mode,
+            """
+            function m(a) { return arguments.length + a; }
+            for (var i = 0; i < 3000; i++) m(i + K);
+            """
+                .replace("K", String.valueOf(mode.ordinal() + 2)));
+    var found = findings(function(mapped, "m"), DiagnosticKind.FRAME_HANDOVER);
     assertThat(found).hasSize(1);
     assertThat(found.getFirst().reason())
         .isEqualTo(
-            "each call of the function makes a frame: the function keeps its variables in a"
-                + " scope on the heap");
+            "Each call to the function runs slower code, because the function uses `arguments` in"
+                + " sloppy mode, so `arguments` and the parameters stay linked. Use rest parameters"
+                + " (`...args`) or strict mode.");
     // Nothing calls the code of the script.
     assertThat(report.functions())
         .filteredOn(f -> f.function().function().isEmpty())
         .allMatch(f -> findings(f, DiagnosticKind.FRAME_HANDOVER).isEmpty());
+  }
+
+  @ParameterizedTest
+  @EnumSource(
+      value = ExecutionMode.class,
+      names = {"TIERED", "EAGER"})
+  void numberOrStringResultHasAFinding(ExecutionMode mode) {
+    var report =
+        report(
+            mode,
+            """
+            function scale(v) { if (v < 0) return "negative"; return v * K; }
+            function run(n) { var c = 0; for (var i = 0; i < n; i++) if (scale(i - 1) !== 0) c++; }
+            for (var i = 0; i < 300; i++) run(100);
+            """
+                .replace("K", String.valueOf(mode.ordinal() + 2)));
+    var found = findings(function(report, "scale"), DiagnosticKind.NO_TYPED_ENTRY);
+    assertThat(found).hasSize(1);
+    assertThat(found.getFirst().position()).isEqualTo(new JsFrame("t.js", "scale", 1, 1));
+    assertThat(found.getFirst().reason())
+        .isEqualTo(
+            "The function returns a number on some paths and a value of a different type on"
+                + " others, so its callers cannot get the number directly. Return values of one"
+                + " type.");
+  }
+
+  @ParameterizedTest
+  @EnumSource(
+      value = ExecutionMode.class,
+      names = {"TIERED", "EAGER"})
+  void callFindingsCountFunctions(ExecutionMode mode) {
+    var report = calls(mode, mode.ordinal() + 22);
+    // A site that found too many functions has no second finding for its first few.
+    assertThat(findings(function(report, "many"), DiagnosticKind.POLYMORPHIC_CALL)).isEmpty();
+    assertThat(report.summary().lines())
+        .contains(
+            "  t.js:7:31 (3 functions) The call calls 3 different functions, which makes it"
+                + " slower.",
+            "  t.js:8:31 (5 functions) The call calls more than 4 different functions, so the"
+                + " engine stopped optimizing it. Call fewer different functions from one place.");
+  }
+
+  @ParameterizedTest
+  @EnumSource(
+      value = ExecutionMode.class,
+      names = {"TIERED", "EAGER"})
+  void newDeclarationsGiveNoNameMiss(ExecutionMode mode) {
+    var realm = diagnosed(mode);
+    String g = "g" + mode.ordinal();
+    realm.run(
+        Engine.compile(
+            "var G = 1;\nfunction reader() { return G; }\nfor (var i = 0; i < 3000; i++) reader();"
+                .replace("G", g),
+            "t.js"));
+    // A new script declares new variables, which makes the engine look for each name again.
+    realm.run(Engine.compile("var other = 2;\nfor (var j = 0; j < 3000; j++) reader();", "u.js"));
+    var report = realm.stopDiagnostics();
+    assertThat(report.functions())
+        .filteredOn(f -> f.function().function().equals("reader"))
+        .allMatch(f -> findings(f, DiagnosticKind.NAME_CACHE_MISS).isEmpty());
+  }
+
+  @ParameterizedTest
+  @EnumSource(
+      value = ExecutionMode.class,
+      names = {"TIERED", "EAGER"})
+  void deleteOfAVariableNamesIt(ExecutionMode mode) {
+    String g = "h" + mode.ordinal();
+    var report =
+        report(
+            mode,
+            """
+            var G = 1;
+            function reader() { return G; }
+            for (var i = 0; i < 3000; i++) { reader(); t = i; delete t; }
+            """
+                .replace("G", g));
+    assertThat(findings(function(report, "reader"), DiagnosticKind.NAME_CACHE_MISS))
+        .extracting(Finding::reason)
+        .contains(
+            "A `delete` of the variable `t` makes the engine look for `"
+                + g
+                + "` again. Do not delete variables.");
   }
 
   private static final String NAMES =
@@ -507,7 +634,10 @@ final class DiagnosticsChecks {
     var kept = findings(function(report, "keep"), DiagnosticKind.HEAP_SCOPE);
     assertThat(kept).hasSize(1);
     assertThat(kept.getFirst().reason())
-        .isEqualTo("a closure can see the variables of the function");
+        .isEqualTo(
+            "The engine keeps the variables of the function in an object, because a closure can"
+                + " see the variables of the function. Access to the variables and calls to the"
+                + " function are slower.");
     assertThat(kept.getFirst().position().line()).isEqualTo(3);
     // A function with register locals and the code of the script have no such finding.
     assertThat(report.functions())
@@ -522,12 +652,15 @@ final class DiagnosticsChecks {
       names = {"TIERED", "EAGER"})
   void nameCacheMissNamesTheCause(ExecutionMode mode) {
     var report = report(mode, NAMES);
-    assertThat(findings(function(report, "reader"), DiagnosticKind.NAME_CACHE_MISS))
-        .extracting(Finding::reason)
-        .contains("a scope got or lost a binding, so the binding of g is stale");
+    // A call of `keep` adds its variables to a new scope, so the lookup of `g` stays cached.
+    assertThat(report.functions())
+        .filteredOn(f -> f.function().function().equals("reader"))
+        .flatMap(f -> f.findings())
+        .noneMatch(f -> f.kind() == DiagnosticKind.NAME_CACHE_MISS);
     var with = findings(function(report, "<anonymous>"), DiagnosticKind.NAME_CACHE_MISS);
     assertThat(with).hasSize(1);
-    assertThat(with.getFirst().reason()).isEqualTo("a with statement can change the binding of q");
+    assertThat(with.getFirst().reason())
+        .isEqualTo("The `with` statement prevents fast lookup of `q`. Do not use `with`.");
     assertThat(with.getFirst().position().line()).isEqualTo(5);
   }
 
@@ -614,16 +747,14 @@ final class DiagnosticsChecks {
     var report = realm.stopDiagnostics();
     var lines = report.summary().lines().toList();
     assertThat(lines.getFirst()).startsWith("Diagnostic report: ").endsWith("sampling is off.");
-    assertThat(lines).anyMatch(l -> l.startsWith("add (t.js:1:1), "));
-    assertThat(lines)
-        .contains(
-            "  SPECULATION_FAILED at t.js:1:1 (1 time): parameter a had type string, not number");
+    assertThat(lines).anyMatch(l -> l.startsWith("add (t.js:1:1): "));
+    assertThat(lines).contains("  t.js:1:1 " + PARAMETER_A);
     var baseline =
         report(ExecutionMode.BASELINE, "function f() {}\nf();").summary().lines().toList();
     assertThat(baseline)
         .containsSequence(
             "Findings without a function:",
-            "  KEPT_IN_BASELINE (1 time): " + "the realm uses ExecutionMode.BASELINE");
+            "  The realm does not optimize code, because it uses ExecutionMode.BASELINE.");
   }
 
   @Test
@@ -660,7 +791,7 @@ final class DiagnosticsChecks {
           expected.add(finding.kind() + " " + finding.position().line() + " " + finding.reason());
       assertThat(received)
           .containsExactlyElementsOf(expected)
-          .contains("SPECULATION_FAILED 1 parameter a had type string, not number");
+          .contains("SPECULATION_FAILED 1 " + PARAMETER_A);
     }
   }
 }

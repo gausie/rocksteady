@@ -303,23 +303,21 @@ final class OptimizingCompiler {
   static Explanation explain(
       Code code, long params, BitSet sites, boolean exact, OptimizedCode built) {
     var compiler = new OptimizingCompiler(code, params, sites, exact);
-    String refusal = FramelessPlan.refusal(new Body(code, compiler.params, sites));
-    if (refusal != null) return new Explanation(refusal, refusal, Map.of());
+    var refusal = FramelessPlan.refusal(new Body(code, compiler.params, sites));
+    if (refusal != null) return new Explanation(refusal, null, null, false, Map.of());
     compiler.analyze();
     var frameless = compiler.frameless;
-    var handovers = new TreeMap<Integer, String>();
+    var handovers = new TreeMap<Integer, Explanation.Handover>();
     for (int pc = 0; pc < compiler.body.n; pc++) {
-      String reason = frameless.handover(pc);
-      if (reason != null) handovers.put(pc, reason);
+      var handover = frameless.handover(pc);
+      if (handover != null) handovers.put(pc, handover);
     }
-    String typed = frameless.typedRefusal(compiler.plan);
-    if (typed == null && built != null && built.typed == null)
-      typed = "the engine removed the typed entry to keep the class small";
-    String none =
-        built != null && !built.frameless()
-            ? "the engine removed the entry without a frame to keep the class small"
-            : null;
-    return new Explanation(none, typed, handovers);
+    var name = new String[1];
+    var typed = frameless.typedRefusal(compiler.plan, name);
+    if (typed == null && built != null && built.typed == null) typed = Explanation.Typed.CLASS_SIZE;
+    var none = built != null && !built.frameless() ? Explanation.Refusal.CLASS_SIZE : null;
+    boolean mixed = typed == null && frameless.mixedReturn();
+    return new Explanation(none, typed, name[0], mixed, handovers);
   }
 
   private void analyze() {

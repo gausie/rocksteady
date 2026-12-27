@@ -123,13 +123,13 @@ public final class ElementSites {
   // step budget stops the step. This follows readOther.
   private static String readDeclined(Object receiver, double key) {
     int index = (int) key;
-    if (index != key || index < 0) return "the key is not an array index";
+    if (index != key || index < 0) return "the index is not a whole number of 0 or more.";
     if (receiver instanceof TypedArray typed)
-      return index >= typed.count() ? "the index is past the end of the typed array" : null;
+      return index >= typed.count() ? "the index is past the end of the typed array." : null;
     if (receiver instanceof Rope rope) receiver = rope.toString();
     if (receiver instanceof String text)
-      return index >= text.length() ? "the index is past the end of the string" : null;
-    if (!(receiver instanceof JsObject obj)) return "the receiver is " + type(receiver);
+      return index >= text.length() ? "the index is past the end of the string." : null;
+    if (!(receiver instanceof JsObject obj)) return "the value is " + type(receiver) + ".";
     Object item = null;
     boolean own = false;
     if (PropertySites.elementsOf(obj) instanceof ArrayMap elements) {
@@ -144,37 +144,46 @@ public final class ElementSites {
     }
     if (!own)
       return ordinary || obj instanceof ArgumentsObject || obj instanceof ObjectLiterals.Literal
-          ? "the " + (obj.array ? "array" : "object") + " has no element at the index"
-          : "the receiver is not an ordinary array";
-    return PropertySites.plain(item) ? null : "the element is an accessor";
+          ? obj.array
+              ? "the index is past the end of the array, or the array has a hole there. Keep"
+                  + " arrays without holes and stay within `length`."
+              : "the object has no element at the index."
+          : "the object is not a plain array.";
+    return PropertySites.plain(item) ? null : "the element has a getter or a setter.";
   }
 
   // Why target gives null, for the diagnostic mode. This follows target.
   private static String writeDeclined(Object receiver, double key, Object value) {
     int index = (int) key;
-    if (index != key || index < 0) return "the key is not an array index";
+    if (index != key || index < 0) return "the index is not a whole number of 0 or more.";
     if (receiver instanceof TypedArray typed) {
-      if (!(value instanceof Double)) return "the value for the typed array is not a number";
-      if (!typed.numeric()) return "the typed array holds big integers";
-      if (index >= typed.count()) return "the index is past the end of the typed array";
-      return "the typed array is read-only";
+      if (!(value instanceof Double)) return "the value for the typed array is not a number.";
+      if (!typed.numeric()) return "the typed array holds BigInt values.";
+      if (index >= typed.count()) return "the index is past the end of the typed array.";
+      return "the typed array cannot change.";
     }
-    if (!(receiver instanceof JsObject obj)) return "the receiver is " + type(receiver);
-    if (obj.flags != null) return "a property of the array has attributes";
+    if (!(receiver instanceof JsObject obj)) return "the value is " + type(receiver) + ".";
+    if (obj.flags != null)
+      return "a property of the array has special attributes, for example from"
+          + " `Object.defineProperty` or `Object.freeze`.";
     if (!obj.array
         || obj.getClass() != JsObject.class
         || !(obj.properties instanceof ArrayMap elements))
-      return "the receiver is not an ordinary array";
-    if (elements.at(index) != null) return "the element is an accessor";
-    if (index < elements.count()) return "the write fills a hole in the array";
-    if (index != elements.count()) return "the write leaves a hole in the array";
-    if (!elements.packed()) return "the array has holes";
-    if (!obj.extensible) return "the array is not extensible";
-    return "a prototype of the array has the index or can change the write";
+      return "the object is not a plain array.";
+    if (elements.at(index) != null) return "the element has a getter or a setter.";
+    if (index < elements.count()) return "the write fills a hole in the array.";
+    if (index != elements.count())
+      return "the write makes a hole in the array. Add elements in order, without gaps.";
+    if (!elements.packed()) return "the array has holes. Keep arrays without holes.";
+    if (!obj.extensible)
+      return "the array cannot get new elements, for example after `Object.freeze`.";
+    return "a prototype of the array has the index or a setter for it.";
   }
 
   private static String type(Object value) {
-    return value == null ? "null" : Values.typeOf(value);
+    if (value == null) return "null";
+    String type = Values.typeOf(value);
+    return type.equals("undefined") ? type : type.equals("object") ? "an object" : "a " + type;
   }
 
   /// Finds what an assignment of the value at the key can write without opPUT, before the step of

@@ -20,6 +20,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
@@ -68,6 +69,11 @@ public final class RealmProbe {
   Frame handed;
   int handedPc;
   Event handedEvent;
+  // The last change of the variables that has a cause other than new declarations, its variable
+  // or function, and the binding epoch after it.
+  int change;
+  String changeDetail;
+  long changedEpoch = -1;
 
   // The reason of an element access that a call without an activation declined, and its pc. The
   // frame that the call makes next gives the function.
@@ -237,43 +243,61 @@ public final class RealmProbe {
     merged.forEach(
         (code, byKey) -> {
           String name = registry.name(code, names);
+          // A site that went from a few shapes or functions to too many gives one finding.
+          var many = new HashSet<Integer>();
+          byKey.forEach(
+              (key, event) -> {
+                if (event.count > 0
+                    && (key.kind() == DiagnosticKind.MEGAMORPHIC_CALL
+                        || key.kind() == DiagnosticKind.MEGAMORPHIC_PROPERTY)) many.add(key.pc());
+              });
           byKey.forEach(
               (key, event) -> {
                 if (event.count <= 0) return;
+                if ((key.kind() == DiagnosticKind.POLYMORPHIC_CALL
+                        || key.kind() == DiagnosticKind.POLYMORPHIC_PROPERTY)
+                    && many.contains(key.pc())) return;
                 var position = registry.position(code, key.pc(), name);
-                String reason = explained(code, key, explained);
+                String reason = explained(code, key, event, name, explained);
+                if (reason == null) return;
                 found
                     .computeIfAbsent(code, k -> new ArrayList<>())
                     .add(new Finding(key.kind(), position, reason, event.count, event.shapes));
               });
         });
-    if (!baseline && kinds.contains(DiagnosticKind.FRAME_HANDOVER))
+    if (!baseline)
       for (Code code : names.keySet()) {
         String name = registry.name(code, names);
         // Nothing calls the code of a script or a module.
         if (name.isEmpty()) continue;
         var explanation = explain(code, explained);
-        if (explanation == null || explanation.frameless() == null) continue;
+        if (explanation == null) continue;
         var position = registry.position(code, -1, name);
-        found
-            .computeIfAbsent(code, k -> new ArrayList<>())
-            .add(
-                new Finding(
-                    DiagnosticKind.FRAME_HANDOVER,
-                    position,
-                    "each call of the function makes a frame: " + explanation.frameless(),
-                    1,
-                    0));
+        var list = found.computeIfAbsent(code, k -> new ArrayList<>());
+        // HEAP_SCOPE tells the cause of a scope on the heap better.
+        if (explanation.frameless() != null
+            && kinds.contains(DiagnosticKind.FRAME_HANDOVER)
+            && !(explanation.frameless() == Explanation.Refusal.HEAP_SCOPE
+                && kinds.contains(DiagnosticKind.HEAP_SCOPE)
+                && LocalLowering.keptReason(code) != null))
+          list.add(
+              new Finding(
+                  DiagnosticKind.FRAME_HANDOVER,
+                  position,
+                  Messages.frameless(explanation.frameless()),
+                  1,
+                  0));
+        if (explanation.mixedReturn()
+            && kinds.contains(DiagnosticKind.NO_TYPED_ENTRY)
+            && list.stream().noneMatch(f -> f.kind() == DiagnosticKind.NO_TYPED_ENTRY))
+          list.add(
+              new Finding(DiagnosticKind.NO_TYPED_ENTRY, position, Messages.MIXED_RETURN, 1, 0));
+        if (list.isEmpty()) found.remove(code);
       }
     if (baseline) {
       if (kinds.contains(DiagnosticKind.KEPT_IN_BASELINE))
         unattributed.add(
-            new Finding(
-                DiagnosticKind.KEPT_IN_BASELINE,
-                NOWHERE,
-                "the realm uses ExecutionMode.BASELINE",
-                1,
-                0));
+            new Finding(DiagnosticKind.KEPT_IN_BASELINE, NOWHERE, Messages.BASELINE_MODE, 1, 0));
     }
     if (kinds.contains(DiagnosticKind.HEAP_SCOPE))
       for (Code code : names.keySet()) {
@@ -283,7 +307,9 @@ public final class RealmProbe {
         var position = registry.position(code, kept.pc(), registry.name(code, names));
         found
             .computeIfAbsent(code, k -> new ArrayList<>())
-            .add(new Finding(DiagnosticKind.HEAP_SCOPE, position, kept.reason(), 1, 0));
+            .add(
+                new Finding(
+                    DiagnosticKind.HEAP_SCOPE, position, Messages.heapScope(kept.reason()), 1, 0));
       }
     if (!baseline) {
       for (Code code : codes) {
@@ -299,16 +325,23 @@ public final class RealmProbe {
     functionCodes.addAll(time.keySet());
     for (Code code : functionCodes) {
       var findings = found.getOrDefault(code, new ArrayList<>());
+      String name = registry.name(code, names);
+      var t = time.getOrDefault(code, new Time());
+      var lines = new ArrayList<LineTime>();
+      var byLine = new HashMap<Integer, Long>();
+      t.lines.forEach(
+          (pc, n) -> {
+            var position = registry.position(code, pc, name);
+            lines.add(new LineTime(position, n));
+            byLine.merge(position.line(), n, Long::sum);
+          });
       findings.sort(
-          Comparator.comparingLong(Finding::count)
+          Comparator.comparingLong((Finding f) -> byLine.getOrDefault(f.position().line(), 0L))
+              .thenComparingLong(Finding::count)
               .reversed()
               .thenComparing(Finding::kind)
               .thenComparing(f -> f.position().line())
               .thenComparing(f -> f.position().column()));
-      String name = registry.name(code, names);
-      var t = time.getOrDefault(code, new Time());
-      var lines = new ArrayList<LineTime>();
-      t.lines.forEach((pc, n) -> lines.add(new LineTime(registry.position(code, pc, name), n)));
       lines.sort(
           Comparator.comparingLong(LineTime::samples)
               .reversed()
@@ -397,20 +430,41 @@ public final class RealmProbe {
     }
   }
 
-  // The reason of a finding, with the cause that the optimizer gives for it if there is one.
-  private String explained(Code code, Key key, Map<Code, Explanation> explained) {
+  // The text of a finding. The optimizer gives the cause of some findings, and the count of the
+  // functions of a call site is known only now.
+  private String explained(
+      Code code, Key key, Event event, String name, Map<Code, Explanation> explained) {
     String reason = key.reason();
-    if (key.kind() == DiagnosticKind.NO_TYPED_ENTRY) {
+    if (key.kind() == DiagnosticKind.POLYMORPHIC_CALL && reason.equals(Probes.SEVERAL_FUNCTIONS))
+      return Messages.polymorphicCall(event.shapes);
+    if (key.kind() == DiagnosticKind.NO_TYPED_ENTRY && reason.equals(Messages.NO_TYPED)) {
       var explanation = explain(code, explained);
       if (explanation != null && explanation.typed() != null)
-        return reason + ": " + explanation.typed();
+        return reason + " " + Messages.typed(explanation.typed(), explanation.parameter());
     }
-    if (key.kind() == DiagnosticKind.FRAME_HANDOVER && reason.startsWith(Probes.MADE_FRAME)) {
+    if (key.kind() == DiagnosticKind.FRAME_HANDOVER
+        && reason.equals(Messages.handover(code, key.pc(), null, null))) {
       var explanation = explain(code, explained);
-      String cause = explanation == null ? null : explanation.handovers().get(key.pc());
-      if (cause != null) return reason + ": " + cause;
+      var why = explanation == null ? null : explanation.handovers().get(key.pc());
+      if (why != null) {
+        // A different finding at the same place, for example ELEMENT_DECLINED, tells more.
+        if (why.cause() == Explanation.Cause.DECLINED && others(code, key)) return null;
+        var at = registry.position(code, why.at(), name);
+        return Messages.handover(code, key.pc(), why, at.line() + ":" + at.column());
+      }
     }
     return reason;
+  }
+
+  // Whether the code has a finding of a different kind at the pc of the key.
+  private boolean others(Code code, Key key) {
+    var byKey = events.get(code);
+    if (byKey == null) return false;
+    for (var other : byKey.entrySet())
+      if (other.getKey().pc() == key.pc()
+          && other.getKey().kind() != key.kind()
+          && other.getValue().count > 0) return true;
+    return false;
   }
 
   // What the optimizer decided about the code that a function runs now, or null. A report asks
@@ -433,10 +487,8 @@ public final class RealmProbe {
 
   // The code that the function runs now, for a person.
   private String tier(Code code) {
-    if (baseline) return "baseline";
+    if (baseline) return Messages.tier(true, false, false);
     var decisions = CompiledBody.of(code).level(exact).decisions(code);
-    if (decisions.refused()) return "baseline";
-    if (decisions.specialized()) return "specialized";
-    return decisions.generic() ? "generic" : "baseline";
+    return Messages.tier(decisions.refused(), decisions.specialized(), decisions.generic());
   }
 }

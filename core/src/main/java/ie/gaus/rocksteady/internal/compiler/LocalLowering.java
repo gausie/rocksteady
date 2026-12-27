@@ -198,7 +198,8 @@ public final class LocalLowering {
   public static Kept keptReason(Code code) {
     var body = code.instructions();
     if (!body.isEmpty() && body.getFirst().op() == Op.LOCALS) return null;
-    if (code.pending() == null) return new Kept("only the body of a function gets registers", -1);
+    if (code.pending() == null)
+      return new Kept("only the body of a function can keep its variables in fast storage", -1);
     return keptReason(
         body,
         code.params(),
@@ -219,14 +220,15 @@ public final class LocalLowering {
       boolean usesArguments,
       boolean arrow,
       Set<String> vars) {
-    if (nonSimple) return new Kept("the parameters have default values or patterns", -1);
-    if (usesArguments && arrow) return new Kept("the arrow function uses arguments", -1);
+    if (nonSimple)
+      return new Kept("the parameters have default values or destructuring patterns", -1);
+    if (usesArguments && arrow) return new Kept("the arrow function uses `arguments`", -1);
     if (!vars.isEmpty() && !SPECIALIZE)
-      return new Kept("the function has vars and the engine makes only generic code", -1);
+      return new Kept("the engine does not optimize for the types of values", -1);
     var bindings = (Map<String, Binding>) code.getFirst().data();
     for (var binding : bindings.values())
       if (binding.function() != null)
-        return new Kept("a function declaration in the body can see the variables", -1);
+        return new Kept("a function declaration in the function can see its variables", -1);
     int depth = 0, function = -1;
     boolean nested = false;
     for (int i = 1; i < code.size(); i++) {
@@ -234,11 +236,15 @@ public final class LocalLowering {
       switch (ins.op()) {
         case ENTER -> {
           if (ins.left() != 0 || ins.right() != 0)
-            return new Kept("a block has a scope of a different kind", i);
+            return new Kept(
+                ins.left() < 0
+                    ? "the function has a `with` statement"
+                    : "the parameters have default values",
+                i);
           var block = (Map<String, Binding>) ins.data();
           if (!block.isEmpty()) {
             if (!SPECIALIZE)
-              return new Kept("a block has bindings and the engine makes only generic code", i);
+              return new Kept("the engine does not optimize for the types of values", i);
             for (var binding : block.values())
               if (binding.function() != null)
                 return new Kept("a function declaration in a block can see the variables", i);
@@ -247,7 +253,8 @@ public final class LocalLowering {
           }
         }
         case LEAVE -> {
-          if (--depth < 0) return new Kept("a block exit has no block entry", i);
+          if (--depth < 0)
+            return new Kept("the blocks of the function have an unusual structure", i);
         }
         case FUNCTION -> {
           if (!SPECIALIZE
@@ -260,26 +267,28 @@ public final class LocalLowering {
           if (function < 0) function = i;
         }
         case COERCE -> {
-          return new Kept("a destructuring pattern reads its source from the scope", i);
+          return new Kept("a destructuring pattern reads its value from the variables", i);
         }
         case EVAL -> {
-          return new Kept("a direct eval can see the variables of the function", i);
+          return new Kept("a direct `eval` can see the variables of the function", i);
         }
         case CLASS -> {
-          return new Kept("a class can see the variables of the function", i);
+          return new Kept("a class in the function can see its variables", i);
         }
         // A delete of a name searches the scope, so it must find the bindings there. A delete of
         // a property does not read the scope.
         case DELETE -> {
-          if (ins.left() < 0) return new Kept("a delete of a name searches the scope", i);
+          if (ins.left() < 0)
+            return new Kept("a `delete` of a variable name searches the variables", i);
         }
         default -> {}
       }
     }
     // A for-in body can exit its environment by jumping instead of a matching LEAVE.
-    if (depth != 0) return new Kept("a loop leaves a block with a jump", -1);
+    if (depth != 0) return new Kept("a `for`-`in` loop leaves a block early", -1);
     if (function >= 0 && nested)
-      return new Kept("a closure and a block with bindings are in the same function", function);
+      return new Kept(
+          "the function has a closure and a block with `let` or `const` variables", function);
     return null;
   }
 
