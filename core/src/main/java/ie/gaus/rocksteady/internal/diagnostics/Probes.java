@@ -1,7 +1,15 @@
 package ie.gaus.rocksteady.internal.diagnostics;
 
+import ie.gaus.rocksteady.DiagnosticKind;
 import ie.gaus.rocksteady.internal.ir.Instructions.Code;
+import ie.gaus.rocksteady.internal.ir.Instructions.Instruction;
+import ie.gaus.rocksteady.internal.ir.Instructions.Op;
+import ie.gaus.rocksteady.internal.runtime.Frame;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
+import ie.gaus.rocksteady.internal.runtime.Values;
+import java.util.EnumSet;
+import java.util.List;
+import java.util.Set;
 
 /// The hooks of the diagnostic mode. The engine calls them only from slow paths, and only after it
 /// finds a probe in the realm:
@@ -23,5 +31,98 @@ public final class Probes {
   /// @param wrapped true for a CommonJS module, whose code has one line more at the start
   public static void root(RuntimeRealm realm, Code code, String id, boolean wrapped) {
     realm.probe.registry.root(code, id, wrapped);
+  }
+
+  /// Records that optimized code gave an instruction to baseline code.
+  ///
+  /// @param realm the realm, which has a probe
+  /// @param f the frame that continues in baseline code
+  /// @param pc the instruction
+  public static void exit(RuntimeRealm realm, Frame f, int pc) {
+    var probe = realm.probe;
+    probe.registry.callee(f.code, f.callee);
+    String reason = "optimized code gave " + describe(f.code, pc) + " to baseline code";
+    probe.record(f.code, DiagnosticKind.OPTIMIZED_EXIT, pc, reason);
+  }
+
+  /// Records a guard of specialized code that failed. If the guard made the frame of a call without
+  /// a frame, the frame does not count as a separate finding.
+  ///
+  /// @param realm the realm, which has a probe
+  /// @param f the frame that continues in baseline code
+  /// @param pc the instruction where baseline code continues
+  /// @param site the guard: -1 to -64 for a parameter, or the pc of the instruction whose result
+  ///   was not a number. Integer.MIN_VALUE is a resume, which is not a failed guard.
+  public static void deoptimized(RuntimeRealm realm, Frame f, int pc, int site) {
+    if (site == Integer.MIN_VALUE) return;
+    var probe = realm.probe;
+    if (probe.handed == f && probe.handedPc == pc) {
+      probe.uncount(probe.handedEvent);
+      probe.handed = null;
+    }
+    probe.registry.callee(f.code, f.callee);
+    Code code = f.code;
+    String reason;
+    int at;
+    if (site < 0) {
+      int k = -1 - site, base = code.parameterBase();
+      String name = k < code.params().size() ? code.params().get(k) : "#" + k;
+      Object value = base < 0 ? Values.EMPTY : f.regs[base + k];
+      reason = "parameter " + name + " had type " + type(value) + ", not number";
+      at = -1;
+    } else {
+      Instruction i = code.instructions().get(site);
+      reason = "the result of " + describe(code, site) + " had type " + type(f.regs[i.dest()]);
+      reason += ", not number";
+      at = site;
+    }
+    probe.record(code, DiagnosticKind.SPECULATION_FAILED, at, reason);
+  }
+
+  /// Records that a call without a frame made a frame part of the way through the function.
+  ///
+  /// @param realm the realm, which has a probe
+  /// @param f the new frame
+  /// @param pc the instruction where the frame continues
+  public static void materialized(RuntimeRealm realm, Frame f, int pc) {
+    var probe = realm.probe;
+    probe.registry.callee(f.code, f.callee);
+    String reason = "a call without a frame made its frame at " + describe(f.code, pc);
+    probe.handed = f;
+    probe.handedPc = pc;
+    probe.handedEvent = probe.record(f.code, DiagnosticKind.FRAME_HANDOVER, pc, reason);
+  }
+
+  /// Records that a call without a frame made its frame because its callee left a frame. The cause
+  /// is the call, not the instruction after it.
+  ///
+  /// @param realm the realm, which has a probe
+  /// @param f the frame of the caller, which continues after the call
+  public static void adopted(RuntimeRealm realm, Frame f) {
+    var probe = realm.probe;
+    if (probe.handed == f && probe.handedPc == f.pc) {
+      probe.uncount(probe.handedEvent);
+      probe.handed = null;
+    }
+    int call = f.pc - 1;
+    String reason = "the callee of " + describe(f.code, call) + " left a frame";
+    probe.record(f.code, DiagnosticKind.FRAME_HANDOVER, call, reason);
+  }
+
+  // The ops whose data is an operator, which tells more than the op.
+  private static final Set<Op> OPERATORS = EnumSet.of(Op.ADD, Op.BINARY, Op.UNARY, Op.UPDATE);
+
+  private static String describe(Code code, int pc) {
+    List<Instruction> body = code.instructions();
+    if (pc < 0 || pc >= body.size()) return "the end of the function";
+    Instruction i = body.get(pc);
+    Object data = i.data();
+    boolean operator =
+        OPERATORS.contains(i.op()) && (data instanceof String || data instanceof Enum);
+    return operator ? i.op() + " " + data : i.op().name();
+  }
+
+  private static String type(Object value) {
+    return value == null ? "null" : value == Values.EMPTY ? "none" : Values.typeOf(value);
   }
 }

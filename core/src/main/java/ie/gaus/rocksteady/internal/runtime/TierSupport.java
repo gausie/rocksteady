@@ -2,6 +2,8 @@ package ie.gaus.rocksteady.internal.runtime;
 
 import static ie.gaus.rocksteady.Engine.UNDEFINED;
 
+import ie.gaus.rocksteady.internal.diagnostics.Probes;
+
 /**
  * Operations called by optimized code. Each one has exactly the semantics of the matching baseline
  * operation, minus instruction decoding and register traffic.
@@ -139,6 +141,7 @@ public final class TierSupport {
   // The activation continues in baseline code. Every live register is already in the frame.
   public static void exit(RuntimeRealm realm, Frame f, int pc) {
     realm.exits++;
+    if (realm.probe != null) Probes.exit(realm, f, pc);
     f.opt = null;
     f.pc = pc;
   }
@@ -146,6 +149,7 @@ public final class TierSupport {
   public static void deoptimize(RuntimeRealm realm, Frame f, int pc, int site) {
     // A resume that finds a register of the wrong type is not a failed guard.
     if (site != Integer.MIN_VALUE) realm.deoptimizations++;
+    if (realm.probe != null) Probes.deoptimized(realm, f, pc, site);
     realm.methods(f.code).deoptimized(site);
     f.opt = null;
     f.pc = pc;

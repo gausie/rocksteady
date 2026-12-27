@@ -71,6 +71,17 @@ final class CodeRegistry {
     return names;
   }
 
+  /// The name of a body in a report.
+  ///
+  /// @param code the body
+  /// @param walked the names that [#codes()] gave
+  /// @return the name
+  String name(Code code, Map<Code, String> walked) {
+    String name = walked.get(code);
+    if (name != null) return name;
+    return called.getOrDefault(code, "<anonymous>");
+  }
+
   private String name(Code code, String declared) {
     String seen = called.get(code);
     if (seen != null) return seen;

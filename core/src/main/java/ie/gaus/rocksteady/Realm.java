@@ -317,7 +317,12 @@ public final class Realm {
     probe =
         settings == null
             ? null
-            : new RealmProbe(settings.sampling, settings.kinds, settings.functions);
+            : new RealmProbe(
+                settings.sampling,
+                settings.kinds,
+                settings.functions,
+                builder.stepCounting == StepCounting.EXACT,
+                builder.execution == ExecutionMode.BASELINE);
     runtime.probe = probe;
   }
 

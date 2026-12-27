@@ -7,6 +7,7 @@ import static ie.gaus.rocksteady.internal.runtime.Values.EMPTY;
 
 import ie.gaus.rocksteady.internal.bytecode.CompiledBody;
 import ie.gaus.rocksteady.internal.bytecode.OptimizedCode;
+import ie.gaus.rocksteady.internal.diagnostics.Probes;
 import ie.gaus.rocksteady.internal.ir.Instructions.Code;
 import ie.gaus.rocksteady.internal.runtime.Functions.Closure;
 import java.util.Arrays;
@@ -75,11 +76,17 @@ public final class Handover {
     f.nesting = nesting + code.extraNesting;
     f.program = CompiledBody.baseline(body);
     f.pc = pc;
+    if (realm.trace != null || realm.probe != null) observe(realm, f, pc);
+    return f;
+  }
+
+  // Out of line, so that materialize stays small enough for C2 to copy it into its callers.
+  private static void observe(RuntimeRealm realm, Frame f, int pc) {
     if (realm.trace != null) {
-      int at = realm.trace.top(c);
+      int at = realm.trace.top(f.callee);
       if (at >= 0) realm.trace.entries[at] = f;
     }
-    return f;
+    if (realm.probe != null) Probes.materialized(realm, f, pc);
   }
 
   // The callers of f are frameless calls on the JVM stack, and an instruction needs their frames.
@@ -135,6 +142,7 @@ public final class Handover {
       HandoverStats.uncount("materialize at " + HandoverStats.op(f, f.pc));
       HandoverStats.count("materialize to adopt after " + HandoverStats.op(f, f.pc - 1));
     }
+    if (realm.probe != null) Probes.adopted(realm, f);
     adopt(realm, f, dest);
     return suspend(realm, f);
   }

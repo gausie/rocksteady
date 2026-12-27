@@ -23,11 +23,16 @@ final class ProbeSiteChecks {
   // The methods that can read RuntimeRealm.probe or call Probes, as "class#method".
   private static final Set<String> ALLOWED =
       Set.of(
+          "Handover#adoptFrameless",
+          "Handover#materialize",
+          "Handover#observe",
           "ModuleLoader#link",
           "ScriptRunner#evaluateCommand",
           "ScriptRunner#executeCommonJS",
           "ScriptRunner#run",
-          "ScriptRunner#runScript");
+          "ScriptRunner#runScript",
+          "TierSupport#deoptimize",
+          "TierSupport#exit");
 
   private static final String PROBES = "ie/gaus/rocksteady/internal/diagnostics/Probes";
   private static final String REALM = "ie/gaus/rocksteady/internal/runtime/RuntimeRealm";

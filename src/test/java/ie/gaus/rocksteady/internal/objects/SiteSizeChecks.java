@@ -2,6 +2,7 @@ package ie.gaus.rocksteady.internal.objects;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import ie.gaus.rocksteady.internal.runtime.Handover;
 import java.io.IOException;
 import java.lang.classfile.Attributes;
 import java.lang.classfile.ClassFile;
@@ -42,5 +43,13 @@ final class SiteSizeChecks {
   void otherCasesAreCalled() throws Exception {
     assertThat(size(nested("ReadSite"), "find")).isGreaterThan(CachePolicy.INLINE_BYTES);
     assertThat(size(nested("WriteSite"), "entry")).isGreaterThan(CachePolicy.INLINE_BYTES);
+  }
+
+  // A frame handover runs at each call of a function that needs a frame, so C2 must copy it.
+  @Test
+  void handoverIsCopied() throws Exception {
+    assertThat(size(Handover.class, "materialize"))
+        .isPositive()
+        .isLessThanOrEqualTo(CachePolicy.INLINE_BYTES);
   }
 }

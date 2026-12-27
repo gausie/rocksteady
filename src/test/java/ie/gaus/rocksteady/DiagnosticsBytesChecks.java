@@ -135,7 +135,7 @@ final class DiagnosticsBytesChecks {
       }
       assertThat(written).isNotEmpty();
       assertThat(files(plain.resolve(CONFIGS.getFirst()))).isNotEmpty();
-      assertThat(diagnosed.resolve("findings")).exists();
+      assertThat(Long.parseLong(Files.readString(diagnosed.resolve("findings")))).isPositive();
     } finally {
       try (var paths = Files.walk(dir)) {
         for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) Files.delete(path);
