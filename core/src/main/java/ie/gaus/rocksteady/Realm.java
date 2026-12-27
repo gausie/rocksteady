@@ -324,6 +324,7 @@ public final class Realm {
                 builder.stepCounting == StepCounting.EXACT,
                 builder.execution == ExecutionMode.BASELINE);
     runtime.probe = probe;
+    if (probe != null) probe.watch(this);
   }
 
   /// Creates a realm with the default settings: no step budget, [StepCounting#COARSE],

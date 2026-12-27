@@ -1,5 +1,7 @@
 /** Complete distribution. Use separately from the component modules. */
 module ie.gaus.rocksteady {
+  requires static jdk.jfr;
+
   exports ie.gaus.rocksteady;
   exports ie.gaus.rocksteady.nativeapi;
 

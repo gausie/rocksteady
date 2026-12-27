@@ -3,6 +3,7 @@ package ie.gaus.rocksteady;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import java.util.Set;
@@ -464,5 +465,74 @@ final class DiagnosticsChecks {
     assertThat(with).hasSize(1);
     assertThat(with.getFirst().reason()).isEqualTo("a with statement can change the binding of q");
     assertThat(with.getFirst().position().line()).isEqualTo(5);
+  }
+
+  private static final String HOT =
+      """
+      function hot(n) {
+        var s = 0;
+        for (var i = 0; i < n; i++) s += i % 7;
+        return s;
+      }
+      function cold(n) { return n + 1; }
+      var start = Date.now();
+      while (Date.now() - start < 1000) { hot(10000); cold(1); }
+      """;
+
+  @Test
+  void samplerRanksTheHotFunction() {
+    var realm = Realm.builder().diagnostics(Diagnostics.defaults()).build();
+    realm.run(Engine.compile(HOT, "t.js"));
+    var report = realm.stopDiagnostics();
+    assertThat(report.sampler()).startsWith("JFR takes a sample");
+    assertThat(report.guestSamples()).isPositive().isLessThanOrEqualTo(report.samples());
+    var hot = report.functions().getFirst();
+    assertThat(hot.function().function()).isEqualTo("hot");
+    assertThat(hot.selfSamples() * 2).isGreaterThan(report.guestSamples());
+    assertThat(hot.totalSamples()).isGreaterThanOrEqualTo(hot.selfSamples());
+    assertThat(hot.baselineShare()).isBetween(0.0, 1.0);
+    assertThat(hot.hotLines()).isNotEmpty();
+    assertThat(hot.hotLines().getFirst().position().line()).isEqualTo(3);
+  }
+
+  @Test
+  void reportWithoutSamplerSaysWhy() {
+    var realm = diagnosed();
+    realm.run(Engine.compile("1 + 2"));
+    var report = realm.stopDiagnostics();
+    assertThat(report.sampler()).isEqualTo("sampling is off");
+    assertThat(report.samples()).isZero();
+  }
+
+  // A JVM without the module jdk.jfr runs the diagnostic mode without samples.
+  @Test
+  void reportWithoutJfrSaysWhy() throws Exception {
+    var process =
+        new ProcessBuilder(
+                Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                "--limit-modules",
+                "java.base",
+                "-cp",
+                System.getProperty("java.class.path"),
+                WithoutJfr.class.getName())
+            .redirectErrorStream(true)
+            .start();
+    String output = new String(process.getInputStream().readAllBytes());
+    assertThat(process.waitFor()).as(output).isZero();
+    assertThat(output).contains("sampling is not available", "jdk.jfr").contains("findings 1");
+  }
+
+  static final class WithoutJfr {
+    public static void main(String[] args) {
+      var realm = Realm.builder().diagnostics(Diagnostics.defaults()).build();
+      realm.run(
+          Engine.compile(
+              "function f(n) { var t = 0; for (var i = 0; i < n; i++) { class A {} t++; } }\n"
+                  + "for (var i = 0; i < 300; i++) f(3);",
+              "t.js"));
+      var report = realm.stopDiagnostics();
+      System.out.println(report.sampler());
+      System.out.println("findings " + report.functions().size());
+    }
   }
 }

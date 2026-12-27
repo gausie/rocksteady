@@ -1,5 +1,7 @@
 /** JavaScript execution and the native binding API. */
 module ie.gaus.rocksteady.core {
+  requires static jdk.jfr;
+
   exports ie.gaus.rocksteady;
   exports ie.gaus.rocksteady.nativeapi;
   exports ie.gaus.rocksteady.internal.runtime to

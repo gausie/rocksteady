@@ -128,4 +128,8 @@ public final class Limits {
   // CachePolicy.SITE_ENTRIES shapes, so this number shows that a site has many more. A larger
   // number tells a person nothing more.
   public static final int DIAGNOSTIC_SHAPES = 64;
+
+  // Positions with the most samples that a diagnostic report gives for each function. Most of the
+  // time of a function is in one loop, which has few positions.
+  public static final int DIAGNOSTIC_LINES = 5;
 }

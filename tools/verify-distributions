@@ -128,8 +128,10 @@ def inspect():
                         'Missing or stale resource ' + str(source))
     for name, members in {**profiles, 'time': ['rocksteady-time'], 'bindings': ['rocksteady-bindings']}.items():
         files = [str(jars[n]) for n in members]
-        result = subprocess.check_output(['jdeps', '--missing-deps', '--module-path', os.pathsep.join(files),
-                                          *files], text=True)
+        # The diagnostic mode uses jdk.jfr only if the module is present (requires static), and
+        # jdeps does not resolve a static dependency without this option.
+        result = subprocess.check_output(['jdeps', '--missing-deps', '--add-modules', 'jdk.jfr',
+                                          '--module-path', os.pathsep.join(files), *files], text=True)
         require(not result.strip(), name + ' has unresolved dependencies\n' + result)
     print('JAR contents, notices, dependencies and installed sizes verified', flush=True)
 

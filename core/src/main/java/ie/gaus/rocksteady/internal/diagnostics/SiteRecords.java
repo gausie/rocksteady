@@ -100,15 +100,16 @@ final class SiteRecords {
     void add(Code code, DiagnosticKind kind, int pc, String reason, long count, int shapes);
   }
 
-  // A body and the pc of its first instruction in a class.
-  private record Start(Code code, int pc) {}
+  /// A body and the pc of its first instruction in a class.
+  record Start(Code code, int pc) {}
 
   // A property finding at one instruction of a body.
   private record Place(Code code, int pc, boolean write, String key) {}
 
-  /// Gives the findings of the sites to the sink. A site whose function is not known goes to the
-  /// sink with a null body.
-  void report(Iterable<Code> codes, boolean exact, Set<DiagnosticKind> kinds, Sink sink) {
+  /// Gives the bodies that use each class of generated code, with the pc of the first instruction
+  /// of the class in each body. The classes of specialized code that failed guards removed are also
+  /// in the result.
+  Map<Class<?>, List<Start>> starts(Iterable<Code> codes, boolean exact) {
     var starts = new IdentityHashMap<Class<?>, List<Start>>();
     for (Code code : codes)
       CompiledBody.owners(
@@ -119,6 +120,12 @@ final class SiteRecords {
     retired.forEach(
         (owner, code) ->
             starts.computeIfAbsent(owner, k -> new ArrayList<>()).add(new Start(code, 0)));
+    return starts;
+  }
+
+  /// Gives the findings of the sites to the sink. A site whose function is not known goes to the
+  /// sink with a null body.
+  void report(Map<Class<?>, List<Start>> starts, Set<DiagnosticKind> kinds, Sink sink) {
     var places = new HashMap<Place, Seen>();
     var order = new ArrayList<Place>();
     for (var site : properties.values())

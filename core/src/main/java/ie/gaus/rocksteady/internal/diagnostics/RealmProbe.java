@@ -5,12 +5,14 @@ import ie.gaus.rocksteady.DiagnosticReport;
 import ie.gaus.rocksteady.Finding;
 import ie.gaus.rocksteady.FunctionReport;
 import ie.gaus.rocksteady.JsFrame;
+import ie.gaus.rocksteady.LineTime;
 import ie.gaus.rocksteady.internal.bytecode.CompiledBody;
 import ie.gaus.rocksteady.internal.compiler.LocalLowering;
 import ie.gaus.rocksteady.internal.ir.Instructions.Code;
 import ie.gaus.rocksteady.internal.ir.Instructions.Op;
 import ie.gaus.rocksteady.internal.runtime.Frame;
 import ie.gaus.rocksteady.internal.runtime.Limits;
+import java.lang.ref.Cleaner;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -35,6 +37,13 @@ public final class RealmProbe {
   final CodeRegistry registry = new CodeRegistry();
   final SiteRecords sites = new SiteRecords();
   private final long started = System.nanoTime();
+  // The sampler stops on a thread of the cleaner if the host does not stop it.
+  private static final Cleaner CLEANER = Cleaner.create();
+  // The samples, the action that stops the sampler, and the state of the sampler for a person. The
+  // counts and the action are null without a sampler.
+  private final SampleCounts counts;
+  private final Runnable sampler;
+  private final String state;
   private long stopped = -1;
 
   // The findings of each body, by kind, pc and reason.
@@ -82,6 +91,42 @@ public final class RealmProbe {
     this.functions = functions;
     this.exact = exact;
     this.baseline = baseline;
+    if (sampling.isZero()) {
+      counts = null;
+      sampler = null;
+      state = "sampling is off";
+      return;
+    }
+    var jfr = ModuleLayer.boot().findModule("jdk.jfr");
+    if (jfr.isEmpty() || !RealmProbe.class.getModule().canRead(jfr.get())) {
+      counts = null;
+      sampler = null;
+      state =
+          "sampling is not available: the module jdk.jfr is not in the module graph. Add"
+              + " --add-modules jdk.jfr";
+      return;
+    }
+    var samples = new SampleCounts();
+    Runnable started;
+    String result;
+    try {
+      started = JfrSampler.start(sampling, Thread.currentThread(), samples);
+      result = "JFR takes a sample each " + sampling.toMillis() + " ms";
+    } catch (RuntimeException | Error e) {
+      started = null;
+      result = "sampling is not available: JFR did not start: " + e.getMessage();
+    }
+    counts = started == null ? null : samples;
+    sampler = started;
+    state = result;
+  }
+
+  /// Stops the sampler when the realm becomes unreachable, if the host does not stop the diagnostic
+  /// mode first.
+  ///
+  /// @param realm the realm that has this probe
+  public void watch(Object realm) {
+    if (sampler != null) CLEANER.register(realm, sampler);
   }
 
   /// Adds one to the count of a finding.
@@ -136,9 +181,11 @@ public final class RealmProbe {
     return site < pcs.length ? pcs[site] : -1;
   }
 
-  /// Stops the records. A later report gives the same window.
+  /// Stops the records and the sampler. A later report gives the same window.
   public void stop() {
-    if (stopped < 0) stopped = System.nanoTime();
+    if (stopped >= 0) return;
+    stopped = System.nanoTime();
+    if (sampler != null) sampler.run();
   }
 
   /// Makes a report from the records.
@@ -156,9 +203,9 @@ public final class RealmProbe {
     var codes = Collections.newSetFromMap(new IdentityHashMap<Code, Boolean>());
     codes.addAll(names.keySet());
     codes.addAll(events.keySet());
+    var starts = sites.starts(codes, exact);
     sites.report(
-        codes,
-        exact,
+        starts,
         kinds,
         (code, kind, pc, reason, count, shapes) -> {
           if (code == null) unattributed.add(new Finding(kind, NOWHERE, reason, count, shapes));
@@ -204,35 +251,110 @@ public final class RealmProbe {
         if (finding != null) found.computeIfAbsent(code, k -> new ArrayList<>()).add(finding);
       }
     }
+    var time = times(starts);
     var reports = new ArrayList<FunctionReport>();
     var weights = new IdentityHashMap<FunctionReport, Long>();
-    found.forEach(
-        (code, findings) -> {
-          findings.sort(
-              Comparator.comparingLong(Finding::count)
-                  .reversed()
-                  .thenComparing(Finding::kind)
-                  .thenComparing(f -> f.position().line())
-                  .thenComparing(f -> f.position().column()));
-          String name = registry.name(code, names);
-          var report =
-              new FunctionReport(
-                  registry.function(code, name), 0, 0, 0, tier(code), List.of(), findings);
-          reports.add(report);
-          weights.put(report, findings.stream().mapToLong(Finding::count).sum());
-        });
+    var functionCodes = Collections.newSetFromMap(new IdentityHashMap<Code, Boolean>());
+    functionCodes.addAll(found.keySet());
+    functionCodes.addAll(time.keySet());
+    for (Code code : functionCodes) {
+      var findings = found.getOrDefault(code, new ArrayList<>());
+      findings.sort(
+          Comparator.comparingLong(Finding::count)
+              .reversed()
+              .thenComparing(Finding::kind)
+              .thenComparing(f -> f.position().line())
+              .thenComparing(f -> f.position().column()));
+      String name = registry.name(code, names);
+      var t = time.getOrDefault(code, new Time());
+      var lines = new ArrayList<LineTime>();
+      t.lines.forEach((pc, n) -> lines.add(new LineTime(registry.position(code, pc, name), n)));
+      lines.sort(
+          Comparator.comparingLong(LineTime::samples)
+              .reversed()
+              .thenComparing(l -> l.position().line())
+              .thenComparing(l -> l.position().column()));
+      var report =
+          new FunctionReport(
+              registry.function(code, name),
+              t.self,
+              t.total,
+              t.self == 0 ? 0 : (double) t.baseline / t.self,
+              tier(code),
+              lines.subList(0, Math.min(Limits.DIAGNOSTIC_LINES, lines.size())),
+              findings);
+      reports.add(report);
+      weights.put(report, findings.stream().mapToLong(Finding::count).sum());
+    }
     reports.sort(
-        Comparator.<FunctionReport>comparingLong(weights::get)
+        Comparator.comparingLong(FunctionReport::selfSamples)
+            .thenComparingLong(FunctionReport::totalSamples)
+            .thenComparingLong(weights::get)
             .reversed()
             .thenComparing(r -> r.function().source())
             .thenComparing(r -> r.function().line())
             .thenComparing(r -> r.function().column()));
     return new DiagnosticReport(
         Duration.ofNanos(end - started),
-        0,
-        0,
+        counts == null ? 0 : counts.samples.sum(),
+        counts == null ? 0 : counts.guestSamples.sum(),
+        state,
         reports.subList(0, Math.min(functions, reports.size())),
         unattributed);
+  }
+
+  // The samples of one function.
+  private static final class Time {
+    long self, total, baseline;
+    final Map<Integer, Long> lines = new HashMap<>();
+  }
+
+  // The samples of each function. A class of baseline code can serve more than one function. Then
+  // the functions share its samples in equal parts.
+  private Map<Code, Time> times(Map<Class<?>, List<SiteRecords.Start>> starts) {
+    var time = new IdentityHashMap<Code, Time>();
+    if (counts == null) return time;
+    var byName = new HashMap<String, List<SiteRecords.Start>>();
+    starts.forEach((owner, list) -> byName.put(owner.getName(), list));
+    counts.self.forEach(
+        (owner, n) ->
+            share(
+                byName.get(owner),
+                n.sum(),
+                time,
+                (t, part) -> {
+                  t.self += part;
+                  if (SampleCounts.baseline(owner)) t.baseline += part;
+                }));
+    counts.total.forEach(
+        (owner, n) -> share(byName.get(owner), n.sum(), time, (t, part) -> t.total += part));
+    counts.lines.forEach(
+        (line, n) -> {
+          var list = byName.get(line.owner());
+          if (list == null || SampleCounts.baseline(line.owner())) return;
+          for (var start : list)
+            time.computeIfAbsent(start.code(), k -> new Time())
+                .lines
+                .merge(start.pc() + line.pc(), n.sum(), Long::sum);
+        });
+    return time;
+  }
+
+  private interface Part {
+    void add(Time time, long part);
+  }
+
+  private static void share(
+      List<SiteRecords.Start> list, long samples, Map<Code, Time> time, Part part) {
+    if (list == null) return;
+    // A body can have more than one start in a class that it shares with itself.
+    var seen = Collections.newSetFromMap(new IdentityHashMap<Code, Boolean>());
+    var bodies = new ArrayList<Code>();
+    for (var start : list) if (seen.add(start.code())) bodies.add(start.code());
+    for (int k = 0; k < bodies.size(); k++) {
+      long each = samples / bodies.size() + (k < samples % bodies.size() ? 1 : 0);
+      if (each > 0) part.add(time.computeIfAbsent(bodies.get(k), c -> new Time()), each);
+    }
   }
 
   private static void merge(
