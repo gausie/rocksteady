@@ -4,6 +4,7 @@ import static ie.gaus.rocksteady.internal.bytecode.Body.*;
 
 import ie.gaus.rocksteady.Engine;
 import ie.gaus.rocksteady.internal.ir.Instructions.Op;
+import ie.gaus.rocksteady.internal.ir.Operator;
 import java.util.*;
 
 /**
@@ -95,7 +96,7 @@ final class TypeFlow {
   boolean strictEquality(int pc, int[] st) {
     var i = body.ops.get(pc);
     return i.op() == Op.BINARY
-        && ("===".equals(i.data()) || "!==".equals(i.data()))
+        && (i.data() == Operator.STRICT_EQUALS || i.data() == Operator.STRICT_NOT_EQUALS)
         && !nativeBinary(pc, st)
         && !body.spec.get(pc);
   }
@@ -125,9 +126,9 @@ final class TypeFlow {
       case UPDATE -> st[i.left()] == D ? Handling.NATIVE : Handling.HELPER;
       // typeof cannot throw or run guest code.
       case UNARY ->
-          "!".equals(i.data())
-                  || "typeof".equals(i.data())
-                  || "-".equals(i.data()) && st[i.left()] == D
+          i.data() == Operator.NOT
+                  || i.data() == Operator.TYPEOF
+                  || i.data() == Operator.NEGATE && st[i.left()] == D
               ? Handling.NATIVE
               : Handling.HELPER;
       case ENTER -> body.trivialEnter(pc) ? Handling.NATIVE : Handling.HELPER;
@@ -143,7 +144,7 @@ final class TypeFlow {
       case HELPER -> SPECULABLE.contains(i.op());
       case NATIVE ->
           (i.op() == Op.ADD || i.op() == Op.BINARY)
-              && Set.of("+", "-", "*", "/", "%").contains(i.data())
+              && SPECULATED_ARITHMETIC.contains(i.data())
               && !nativeBinary(pc, st);
       case EXIT -> false;
     };
@@ -266,7 +267,7 @@ final class TypeFlow {
         out[b] = D;
         out[d] = D;
       }
-      case UNARY -> out[d] = "!".equals(i.data()) ? B : "typeof".equals(i.data()) ? O : D;
+      case UNARY -> out[d] = i.data() == Operator.NOT ? B : i.data() == Operator.TYPEOF ? O : D;
       case TRUE, FALSE, PRESENT -> {
         edge.to(pc + 1, out);
         edge.to(target(i), out);

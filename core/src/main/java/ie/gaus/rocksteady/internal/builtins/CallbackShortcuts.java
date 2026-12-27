@@ -6,6 +6,7 @@ import ie.gaus.rocksteady.ExecutionMode;
 import ie.gaus.rocksteady.internal.bytecode.CompiledBody;
 import ie.gaus.rocksteady.internal.ir.Instructions.Code;
 import ie.gaus.rocksteady.internal.ir.Instructions.Op;
+import ie.gaus.rocksteady.internal.ir.Operator;
 import ie.gaus.rocksteady.internal.runtime.Functions.Builtin;
 import ie.gaus.rocksteady.internal.runtime.Functions.Closure;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
@@ -46,7 +47,7 @@ final class CallbackShortcuts {
         || code.get(1).op() != Op.MOVE
         || code.get(2).op() != Op.MOVE
         || code.get(3).op() != Op.BINARY
-        || !"-".equals(code.get(3).data())
+        || code.get(3).data() != Operator.SUBTRACT
         || code.get(4).op() != Op.RETURN) return 0;
     int base = code.get(0).left();
     var first = code.get(1);

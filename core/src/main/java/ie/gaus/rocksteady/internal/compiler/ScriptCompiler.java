@@ -21,6 +21,7 @@ import ie.gaus.rocksteady.internal.ir.Instructions.ParameterShape;
 import ie.gaus.rocksteady.internal.ir.Instructions.SourceSpan;
 import ie.gaus.rocksteady.internal.ir.ModuleCode;
 import ie.gaus.rocksteady.internal.ir.NamedFunction;
+import ie.gaus.rocksteady.internal.ir.Operator;
 import ie.gaus.rocksteady.internal.ir.PrivateName;
 import ie.gaus.rocksteady.internal.ir.SourceText;
 import ie.gaus.rocksteady.internal.ir.Template;
@@ -183,9 +184,9 @@ public final class ScriptCompiler extends Lexer {
     if (op == Op.FUNCTION || op == Op.CLASS || op == Op.EVAL) captureSites++;
     if (SPECIALIZE && op == Op.BINARY)
       op =
-          switch ((String) data) {
-            case "+" -> Op.ADD;
-            case "<" -> Op.LESS;
+          switch ((Operator) data) {
+            case ADD -> Op.ADD;
+            case LESS -> Op.LESS;
             default -> op;
           };
     if (op == Op.SET && strict() && ("eval".equals(data) || "arguments".equals(data)))
@@ -1298,7 +1299,7 @@ public final class ScriptCompiler extends Lexer {
           if (mismatch >= 0) patch(mismatch, mark());
           int candidate = sequence();
           need(":");
-          int equal = emit(Op.BINARY, builder.alloc(), input, candidate, "===");
+          int equal = emit(Op.BINARY, builder.alloc(), input, candidate, Operator.STRICT_EQUALS);
           mismatch = mark();
           emit(Op.FALSE, 0, equal, 0, null);
         } else {
@@ -1725,7 +1726,7 @@ public final class ScriptCompiler extends Lexer {
         continue;
       }
       int right = expression(op.equals("**") ? p : p + 1);
-      r = emitAt(operator, Op.BINARY, builder.alloc(), r, right, op);
+      r = emitAt(operator, Op.BINARY, builder.alloc(), r, right, Operator.binary(op));
     }
     if (min == 1 && take("?")) {
       int branch = mark();
@@ -1842,7 +1843,7 @@ public final class ScriptCompiler extends Lexer {
     }
     int rhs = infer && branch != null ? named((String) key) : expression(1);
     if (branch != null) emit(Op.MOVE, result, rhs, 0, null);
-    else emitAt(operator, Op.BINARY, result, old, rhs, op);
+    else emitAt(operator, Op.BINARY, result, old, rhs, Operator.binary(op));
     if (receiver < 0) emitAt(operator, Op.SET, 0, result, reference + 1, key);
     else emitAt(operator, Op.PUT, 0, receiver, result, key);
     if (branch != null) patch(jump, mark());
@@ -1884,7 +1885,7 @@ public final class ScriptCompiler extends Lexer {
     if (ref.op() == Op.PROPERTY && ref.data() instanceof Integer) ref = normalizeKey();
     int reference = ref.op() == Op.GET ? resolveOnce(value, (String) ref.data()) : -1;
     int old = builder.alloc(), next = builder.alloc();
-    emit(Op.UPDATE, next, value, old, op);
+    emit(Op.UPDATE, next, value, old, Operator.update(op));
     if (ref.op() == Op.GET) emit(Op.SET, 0, next, reference + 1, ref.data());
     else emit(Op.PUT, ref.right(), ref.left(), next, ref.data());
     return prefix ? next : old;
@@ -1974,7 +1975,7 @@ public final class ScriptCompiler extends Lexer {
       end--;
       String text = scanString((char) 96);
       int literal = value(text);
-      result = result < 0 ? literal : emit(Op.ADD, builder.alloc(), result, literal, "+");
+      result = result < 0 ? literal : emit(Op.ADD, builder.alloc(), result, literal, Operator.ADD);
       if (source.charAt(end - 1) == 96) {
         advance();
         return result;
@@ -1982,8 +1983,8 @@ public final class ScriptCompiler extends Lexer {
       advance();
       int part = expression(1);
       if (!token.equals("}")) throw syntax("Unclosed interpolation");
-      part = emit(Op.UNARY, builder.alloc(), part, 0, "string");
-      result = emit(Op.ADD, builder.alloc(), result, part, "+");
+      part = emit(Op.UNARY, builder.alloc(), part, 0, Operator.STRING);
+      result = emit(Op.ADD, builder.alloc(), result, part, Operator.ADD);
     }
   }
 
@@ -2342,7 +2343,7 @@ public final class ScriptCompiler extends Lexer {
       // instruction stays at the same position, so the steps do not change.
       if (op.equals("void"))
         return emitAt(operator, Op.VALUE, builder.alloc(), 0, 0, Engine.UNDEFINED);
-      return emitAt(operator, Op.UNARY, builder.alloc(), arg, 0, op);
+      return emitAt(operator, Op.UNARY, builder.alloc(), arg, 0, Operator.unary(op));
     } else if (token.equals("/") || token.equals("/=")) r = regex();
     else if (token.equals("`")) r = template();
     else if (take("true")) r = value(true);

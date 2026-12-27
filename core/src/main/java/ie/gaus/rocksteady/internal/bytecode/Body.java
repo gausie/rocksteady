@@ -4,6 +4,7 @@ import ie.gaus.rocksteady.Engine;
 import ie.gaus.rocksteady.internal.ir.Instructions.Code;
 import ie.gaus.rocksteady.internal.ir.Instructions.Instruction;
 import ie.gaus.rocksteady.internal.ir.Instructions.Op;
+import ie.gaus.rocksteady.internal.ir.Operator;
 import java.util.*;
 
 /**
@@ -126,9 +127,12 @@ final class Body {
           Op.REGEXP,
           Op.NEW_TARGET,
           Op.VALUE);
-  static final Set<String> ARITHMETIC =
-      Set.of("+", "-", "*", "/", "%", "**", "&", "|", "^", "<<", ">>", ">>>");
-  static final Set<String> COMPARISON = Set.of("<", "<=", ">", ">=", "==", "!=", "===", "!==");
+  static final Set<Operator> ARITHMETIC =
+      EnumSet.range(Operator.ADD, Operator.SHIFT_RIGHT_UNSIGNED);
+  static final Set<Operator> COMPARISON = EnumSet.range(Operator.LESS, Operator.STRICT_NOT_EQUALS);
+  static final Set<Operator> SPECULATED_ARITHMETIC =
+      EnumSet.of(
+          Operator.ADD, Operator.SUBTRACT, Operator.MULTIPLY, Operator.DIVIDE, Operator.REMAINDER);
   static final Set<Op> SPECULABLE = EnumSet.of(Op.GET, Op.PROPERTY, Op.CALL);
 
   final Code code;

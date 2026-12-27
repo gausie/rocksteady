@@ -7,6 +7,7 @@ import static ie.gaus.rocksteady.internal.bytecode.CallProtocol.*;
 import static java.lang.constant.ConstantDescs.*;
 
 import ie.gaus.rocksteady.internal.ir.Instructions.Op;
+import ie.gaus.rocksteady.internal.ir.Operator;
 import ie.gaus.rocksteady.internal.runtime.Handover;
 import java.lang.classfile.*;
 import java.lang.classfile.instruction.*;
@@ -853,7 +854,7 @@ final class FramelessEmitter extends OpEmitter {
           out.dup2().dstore(tempD);
           storeDouble(i.right());
           out.dload(tempD).dconst_1();
-          if ("++".equals(i.data())) out.dadd();
+          if (i.data() == Operator.INCREMENT) out.dadd();
           else out.dsub();
           storeDouble(d);
           continue;

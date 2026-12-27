@@ -6,6 +6,7 @@ import static ie.gaus.rocksteady.internal.runtime.Values.number;
 import static ie.gaus.rocksteady.internal.runtime.Values.primitive;
 
 import ie.gaus.rocksteady.internal.builtins.BigInt;
+import ie.gaus.rocksteady.internal.ir.Operator;
 import ie.gaus.rocksteady.internal.objects.JsObject;
 import ie.gaus.rocksteady.internal.objects.Symbol;
 import ie.gaus.rocksteady.internal.runtime.Functions.Closure;
@@ -19,36 +20,36 @@ import java.util.function.DoubleBinaryOperator;
 public final class Operators {
   private Operators() {}
 
-  /// The operator with the given token, for code that keeps the token.
+  /// The given operator, for code that keeps the operator.
   ///
-  /// @param op the token of the operator
+  /// @param op the operator
   /// @param x the left operand
   /// @param y the right operand
   /// @return the result
-  public static Object binary(String op, Object x, Object y) {
+  public static Object binary(Operator op, Object x, Object y) {
     return switch (op) {
-      case "+" -> add(x, y);
-      case "-" -> subtract(x, y);
-      case "*" -> multiply(x, y);
-      case "/" -> divide(x, y);
-      case "%" -> remainder(x, y);
-      case "**" -> power(x, y);
-      case "&" -> and(x, y);
-      case "|" -> or(x, y);
-      case "^" -> xor(x, y);
-      case "<<" -> shiftLeft(x, y);
-      case ">>" -> shiftRight(x, y);
-      case ">>>" -> shiftRightUnsigned(x, y);
-      case "<" -> less(x, y);
-      case "<=" -> lessEqual(x, y);
-      case ">" -> greater(x, y);
-      case ">=" -> greaterEqual(x, y);
-      case "==" -> looseEquals(x, y);
-      case "!=" -> looseNotEquals(x, y);
-      case "===" -> strictEquals(x, y);
-      case "!==" -> strictNotEquals(x, y);
-      case "in" -> in(x, y);
-      case "instanceof" -> instanceOf(x, y);
+      case ADD -> add(x, y);
+      case SUBTRACT -> subtract(x, y);
+      case MULTIPLY -> multiply(x, y);
+      case DIVIDE -> divide(x, y);
+      case REMAINDER -> remainder(x, y);
+      case POWER -> power(x, y);
+      case AND -> and(x, y);
+      case OR -> or(x, y);
+      case XOR -> xor(x, y);
+      case SHIFT_LEFT -> shiftLeft(x, y);
+      case SHIFT_RIGHT -> shiftRight(x, y);
+      case SHIFT_RIGHT_UNSIGNED -> shiftRightUnsigned(x, y);
+      case LESS -> less(x, y);
+      case LESS_EQUAL -> lessEqual(x, y);
+      case GREATER -> greater(x, y);
+      case GREATER_EQUAL -> greaterEqual(x, y);
+      case LOOSE_EQUALS -> looseEquals(x, y);
+      case LOOSE_NOT_EQUALS -> looseNotEquals(x, y);
+      case STRICT_EQUALS -> strictEquals(x, y);
+      case STRICT_NOT_EQUALS -> strictNotEquals(x, y);
+      case IN -> in(x, y);
+      case INSTANCEOF -> instanceOf(x, y);
       default -> throw new AssertionError(op);
     };
   }
@@ -65,7 +66,8 @@ public final class Operators {
     if (y instanceof JsObject o) y = primitive(o, "default");
     if (x instanceof String || y instanceof String || x instanceof Rope || y instanceof Rope)
       return Rope.concat(stringOperand(x), stringOperand(y));
-    if (x instanceof BigInteger || y instanceof BigInteger) return BigInt.binary("+", x, y);
+    if (x instanceof BigInteger || y instanceof BigInteger)
+      return BigInt.binary(Operator.ADD, x, y);
     return boxedNumber(number(x) + number(y));
   }
 
@@ -81,7 +83,7 @@ public final class Operators {
   /// @return the result
   public static Object subtract(Object x, Object y) {
     if (x instanceof Double a && y instanceof Double b) return boxedNumber(a - b);
-    return numeric("-", x, y, (a, b) -> a - b);
+    return numeric(Operator.SUBTRACT, x, y, (a, b) -> a - b);
   }
 
   /// `x * y`.
@@ -91,7 +93,7 @@ public final class Operators {
   /// @return the result
   public static Object multiply(Object x, Object y) {
     if (x instanceof Double a && y instanceof Double b) return boxedNumber(a * b);
-    return numeric("*", x, y, (a, b) -> a * b);
+    return numeric(Operator.MULTIPLY, x, y, (a, b) -> a * b);
   }
 
   /// `x / y`.
@@ -101,7 +103,7 @@ public final class Operators {
   /// @return the result
   public static Object divide(Object x, Object y) {
     if (x instanceof Double a && y instanceof Double b) return boxedNumber(a / b);
-    return numeric("/", x, y, (a, b) -> a / b);
+    return numeric(Operator.DIVIDE, x, y, (a, b) -> a / b);
   }
 
   /// `x % y`.
@@ -112,7 +114,7 @@ public final class Operators {
   public static Object remainder(Object x, Object y) {
     if (x instanceof Double a && y instanceof Double b)
       return boxedNumber(TierSupport.remainder(a, b));
-    return numeric("%", x, y, TierSupport::remainder);
+    return numeric(Operator.REMAINDER, x, y, TierSupport::remainder);
   }
 
   /// `x ** y`.
@@ -122,7 +124,7 @@ public final class Operators {
   /// @return the result
   public static Object power(Object x, Object y) {
     if (x instanceof Double a && y instanceof Double b) return boxedNumber(Math.pow(a, b));
-    return numeric("**", x, y, Math::pow);
+    return numeric(Operator.POWER, x, y, Math::pow);
   }
 
   /// `x & y`.
@@ -133,7 +135,7 @@ public final class Operators {
   public static Object and(Object x, Object y) {
     if (x instanceof Double a && y instanceof Double b)
       return boxedNumber(RuntimeRealm.int32(a) & RuntimeRealm.int32(b));
-    return numeric("&", x, y, (a, b) -> RuntimeRealm.int32(a) & RuntimeRealm.int32(b));
+    return numeric(Operator.AND, x, y, (a, b) -> RuntimeRealm.int32(a) & RuntimeRealm.int32(b));
   }
 
   /// `x | y`.
@@ -144,7 +146,7 @@ public final class Operators {
   public static Object or(Object x, Object y) {
     if (x instanceof Double a && y instanceof Double b)
       return boxedNumber(RuntimeRealm.int32(a) | RuntimeRealm.int32(b));
-    return numeric("|", x, y, (a, b) -> RuntimeRealm.int32(a) | RuntimeRealm.int32(b));
+    return numeric(Operator.OR, x, y, (a, b) -> RuntimeRealm.int32(a) | RuntimeRealm.int32(b));
   }
 
   /// `x ^ y`.
@@ -155,7 +157,7 @@ public final class Operators {
   public static Object xor(Object x, Object y) {
     if (x instanceof Double a && y instanceof Double b)
       return boxedNumber(RuntimeRealm.int32(a) ^ RuntimeRealm.int32(b));
-    return numeric("^", x, y, (a, b) -> RuntimeRealm.int32(a) ^ RuntimeRealm.int32(b));
+    return numeric(Operator.XOR, x, y, (a, b) -> RuntimeRealm.int32(a) ^ RuntimeRealm.int32(b));
   }
 
   /// `x << y`.
@@ -166,7 +168,8 @@ public final class Operators {
   public static Object shiftLeft(Object x, Object y) {
     if (x instanceof Double a && y instanceof Double b)
       return boxedNumber(RuntimeRealm.int32(a) << RuntimeRealm.int32(b));
-    return numeric("<<", x, y, (a, b) -> RuntimeRealm.int32(a) << RuntimeRealm.int32(b));
+    return numeric(
+        Operator.SHIFT_LEFT, x, y, (a, b) -> RuntimeRealm.int32(a) << RuntimeRealm.int32(b));
   }
 
   /// `x >> y`.
@@ -177,7 +180,8 @@ public final class Operators {
   public static Object shiftRight(Object x, Object y) {
     if (x instanceof Double a && y instanceof Double b)
       return boxedNumber(RuntimeRealm.int32(a) >> RuntimeRealm.int32(b));
-    return numeric(">>", x, y, (a, b) -> RuntimeRealm.int32(a) >> RuntimeRealm.int32(b));
+    return numeric(
+        Operator.SHIFT_RIGHT, x, y, (a, b) -> RuntimeRealm.int32(a) >> RuntimeRealm.int32(b));
   }
 
   /// `x >>> y`.
@@ -187,7 +191,7 @@ public final class Operators {
   /// @return the result
   public static Object shiftRightUnsigned(Object x, Object y) {
     if (x instanceof Double a && y instanceof Double b) return boxedNumber(unsigned(a, b));
-    return numeric(">>>", x, y, Operators::unsigned);
+    return numeric(Operator.SHIFT_RIGHT_UNSIGNED, x, y, Operators::unsigned);
   }
 
   private static double unsigned(double a, double b) {
@@ -195,7 +199,7 @@ public final class Operators {
   }
 
   // Arithmetic converts the left operand to a numeric value before it converts the right one.
-  private static Object numeric(String op, Object x, Object y, DoubleBinaryOperator numbers) {
+  private static Object numeric(Operator op, Object x, Object y, DoubleBinaryOperator numbers) {
     if (x instanceof JsObject o) x = primitive(o, "number");
     if (x instanceof Symbol)
       throw new GuestException("TypeError", "Cannot implicitly convert symbol to number");
@@ -212,7 +216,7 @@ public final class Operators {
   /// @return the result
   public static Object less(Object x, Object y) {
     if (x instanceof Double a && y instanceof Double b) return a < b;
-    return relational("<", x, y);
+    return relational(Operator.LESS, x, y);
   }
 
   /// `x <= y`.
@@ -222,7 +226,7 @@ public final class Operators {
   /// @return the result
   public static Object lessEqual(Object x, Object y) {
     if (x instanceof Double a && y instanceof Double b) return a <= b;
-    return relational("<=", x, y);
+    return relational(Operator.LESS_EQUAL, x, y);
   }
 
   /// `x > y`.
@@ -232,7 +236,7 @@ public final class Operators {
   /// @return the result
   public static Object greater(Object x, Object y) {
     if (x instanceof Double a && y instanceof Double b) return a > b;
-    return relational(">", x, y);
+    return relational(Operator.GREATER, x, y);
   }
 
   /// `x >= y`.
@@ -242,11 +246,11 @@ public final class Operators {
   /// @return the result
   public static Object greaterEqual(Object x, Object y) {
     if (x instanceof Double a && y instanceof Double b) return a >= b;
-    return relational(">=", x, y);
+    return relational(Operator.GREATER_EQUAL, x, y);
   }
 
   // Relational operators first obtain both primitives. Two strings compare by code units.
-  private static Object relational(String op, Object x, Object y) {
+  private static Object relational(Operator op, Object x, Object y) {
     if (x instanceof JsObject o) x = primitive(o, "number");
     if (y instanceof JsObject o) y = primitive(o, "number");
     if (x instanceof BigInteger || y instanceof BigInteger) return BigInt.binary(op, x, y);
@@ -259,9 +263,9 @@ public final class Operators {
       b = number(y);
     }
     return switch (op) {
-      case "<" -> a < b;
-      case "<=" -> a <= b;
-      case ">" -> a > b;
+      case LESS -> a < b;
+      case LESS_EQUAL -> a <= b;
+      case GREATER -> a > b;
       default -> a >= b;
     };
   }

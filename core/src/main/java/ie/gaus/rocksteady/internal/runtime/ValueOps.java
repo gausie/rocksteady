@@ -9,6 +9,7 @@ import static ie.gaus.rocksteady.internal.runtime.Values.truth;
 import static ie.gaus.rocksteady.internal.runtime.Values.typeOf;
 
 import ie.gaus.rocksteady.internal.ir.Instructions.Instruction;
+import ie.gaus.rocksteady.internal.ir.Operator;
 import java.math.BigInteger;
 import java.util.Arrays;
 
@@ -121,7 +122,7 @@ public final class ValueOps {
     var d = i.dest();
     var data = i.data();
     var r = f.regs;
-    r[d] = Operators.binary((String) data, r[a], r[b]);
+    r[d] = Operators.binary((Operator) data, r[a], r[b]);
   }
 
   public static void opUPDATE(RuntimeRealm realm, Frame f) {
@@ -133,7 +134,7 @@ public final class ValueOps {
     var r = f.regs;
 
     Object primitive = numericPrimitive(r[a]);
-    boolean increment = data.equals("++");
+    boolean increment = data == Operator.INCREMENT;
     if (primitive instanceof BigInteger n) {
       r[b] = n;
       r[d] = increment ? n.add(BigInteger.ONE) : n.subtract(BigInteger.ONE);
@@ -151,13 +152,13 @@ public final class ValueOps {
     var data = i.data();
     var r = f.regs;
     r[d] =
-        switch ((String) data) {
-          case "~" -> Values.bitNot(numericPrimitive(r[a]));
-          case "!" -> !truth(r[a]);
-          case "-" -> Values.negate(numericPrimitive(r[a]));
-          case "string" -> string(r[a]);
-          case "typeof" -> typeOf(r[a]);
-          case "void" -> UNDEFINED;
+        switch ((Operator) data) {
+          case BIT_NOT -> Values.bitNot(numericPrimitive(r[a]));
+          case NOT -> !truth(r[a]);
+          case NEGATE -> Values.negate(numericPrimitive(r[a]));
+          case STRING -> string(r[a]);
+          case TYPEOF -> typeOf(r[a]);
+          case VOID -> UNDEFINED;
           default -> number(r[a]);
         };
   }

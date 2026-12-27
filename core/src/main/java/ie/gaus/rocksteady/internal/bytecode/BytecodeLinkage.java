@@ -3,6 +3,7 @@ package ie.gaus.rocksteady.internal.bytecode;
 import static java.lang.constant.ConstantDescs.*;
 
 import ie.gaus.rocksteady.internal.ir.Instructions.Op;
+import ie.gaus.rocksteady.internal.ir.Operator;
 import ie.gaus.rocksteady.internal.objects.PropertySites;
 import ie.gaus.rocksteady.internal.runtime.Activation;
 import ie.gaus.rocksteady.internal.runtime.BindingCell;
@@ -295,31 +296,31 @@ final class BytecodeLinkage {
     static final Target SHR = support("shr", CD_double, CD_double, CD_double);
 
     // The method of a binary operator on any values.
-    static Target operator(String op) {
+    static Target operator(Operator op) {
       String name =
           switch (op) {
-            case "+" -> "add";
-            case "-" -> "subtract";
-            case "*" -> "multiply";
-            case "/" -> "divide";
-            case "%" -> "remainder";
-            case "**" -> "power";
-            case "&" -> "and";
-            case "|" -> "or";
-            case "^" -> "xor";
-            case "<<" -> "shiftLeft";
-            case ">>" -> "shiftRight";
-            case ">>>" -> "shiftRightUnsigned";
-            case "<" -> "less";
-            case "<=" -> "lessEqual";
-            case ">" -> "greater";
-            case ">=" -> "greaterEqual";
-            case "==" -> "looseEquals";
-            case "!=" -> "looseNotEquals";
-            case "===" -> "strictEquals";
-            case "!==" -> "strictNotEquals";
-            case "in" -> "in";
-            case "instanceof" -> "instanceOf";
+            case ADD -> "add";
+            case SUBTRACT -> "subtract";
+            case MULTIPLY -> "multiply";
+            case DIVIDE -> "divide";
+            case REMAINDER -> "remainder";
+            case POWER -> "power";
+            case AND -> "and";
+            case OR -> "or";
+            case XOR -> "xor";
+            case SHIFT_LEFT -> "shiftLeft";
+            case SHIFT_RIGHT -> "shiftRight";
+            case SHIFT_RIGHT_UNSIGNED -> "shiftRightUnsigned";
+            case LESS -> "less";
+            case LESS_EQUAL -> "lessEqual";
+            case GREATER -> "greater";
+            case GREATER_EQUAL -> "greaterEqual";
+            case LOOSE_EQUALS -> "looseEquals";
+            case LOOSE_NOT_EQUALS -> "looseNotEquals";
+            case STRICT_EQUALS -> "strictEquals";
+            case STRICT_NOT_EQUALS -> "strictNotEquals";
+            case IN -> "in";
+            case INSTANCEOF -> "instanceOf";
             default -> throw new AssertionError(op);
           };
       return new Target(

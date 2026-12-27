@@ -6,6 +6,7 @@ import static ie.gaus.rocksteady.internal.bytecode.BytecodeLinkage.Optimized.*;
 import static java.lang.constant.ConstantDescs.*;
 
 import ie.gaus.rocksteady.internal.ir.Instructions.Op;
+import ie.gaus.rocksteady.internal.ir.Operator;
 import ie.gaus.rocksteady.internal.objects.SiteKind;
 import java.lang.classfile.*;
 import java.lang.constant.*;
@@ -311,16 +312,16 @@ abstract sealed class OpEmitter permits FramedEmitter, FramelessEmitter {
         out.dup2().dstore(tempD);
         storeDouble(b);
         out.dload(tempD).dconst_1();
-        if ("++".equals(i.data())) out.dadd();
+        if (i.data() == Operator.INCREMENT) out.dadd();
         else out.dsub();
         storeDouble(d);
       }
       case UNARY -> {
-        if ("-".equals(i.data())) {
+        if (i.data() == Operator.NEGATE) {
           loadDouble(a);
           out.dneg();
           storeDouble(d);
-        } else if ("typeof".equals(i.data())) {
+        } else if (i.data() == Operator.TYPEOF) {
           loadObject(a, st[a]);
           TYPE_OF.emit(out);
           storeObject(d);
@@ -392,30 +393,30 @@ abstract sealed class OpEmitter permits FramedEmitter, FramelessEmitter {
     var i = body.ops.get(pc);
     int[] st = flow.state(pc);
     int a = i.left(), b = i.right(), d = i.dest();
-    String op = (String) i.data();
+    var op = (Operator) i.data();
     if (flow.nativeBinary(pc, st)) {
       loadDouble(a);
       loadDouble(b);
       if (COMPARISON.contains(op)) {
         Opcode branch =
             switch (op) {
-              case "<" -> {
+              case LESS -> {
                 out.dcmpg();
                 yield Opcode.IFLT;
               }
-              case "<=" -> {
+              case LESS_EQUAL -> {
                 out.dcmpg();
                 yield Opcode.IFLE;
               }
-              case ">" -> {
+              case GREATER -> {
                 out.dcmpl();
                 yield Opcode.IFGT;
               }
-              case ">=" -> {
+              case GREATER_EQUAL -> {
                 out.dcmpl();
                 yield Opcode.IFGE;
               }
-              case "==", "===" -> {
+              case LOOSE_EQUALS, STRICT_EQUALS -> {
                 out.dcmpl();
                 yield Opcode.IFEQ;
               }
@@ -429,20 +430,20 @@ abstract sealed class OpEmitter permits FramedEmitter, FramelessEmitter {
         return;
       }
       switch (op) {
-        case "+" -> out.dadd();
-        case "-" -> out.dsub();
-        case "*" -> out.dmul();
-        case "/" -> out.ddiv();
-        case "%" -> REMAINDER.emit(out);
+        case ADD -> out.dadd();
+        case SUBTRACT -> out.dsub();
+        case MULTIPLY -> out.dmul();
+        case DIVIDE -> out.ddiv();
+        case REMAINDER -> REMAINDER.emit(out);
         default -> {
           Target target =
               switch (op) {
-                case "**" -> POW;
-                case "&" -> AND;
-                case "|" -> OR;
-                case "^" -> XOR;
-                case "<<" -> SHL;
-                case ">>" -> SAR;
+                case POWER -> POW;
+                case AND -> AND;
+                case OR -> OR;
+                case XOR -> XOR;
+                case SHIFT_LEFT -> SHL;
+                case SHIFT_RIGHT -> SAR;
                 default -> SHR;
               };
           target.emit(out);
@@ -455,7 +456,7 @@ abstract sealed class OpEmitter permits FramedEmitter, FramelessEmitter {
     loadObject(b, st[b]);
     if (flow.strictEquality(pc, st)) {
       STRICT_EQUALS.emit(out);
-      if ("!==".equals(op)) out.iconst_1().ixor();
+      if (op == Operator.STRICT_NOT_EQUALS) out.iconst_1().ixor();
       storeBoolean(d);
       return;
     }

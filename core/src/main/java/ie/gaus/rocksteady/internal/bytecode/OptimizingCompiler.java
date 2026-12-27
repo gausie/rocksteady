@@ -9,6 +9,7 @@ import ie.gaus.rocksteady.internal.bytecode.CallProtocol.ClassHeader;
 import ie.gaus.rocksteady.internal.ir.Instructions.Code;
 import ie.gaus.rocksteady.internal.ir.Instructions.Handler;
 import ie.gaus.rocksteady.internal.ir.Instructions.Op;
+import ie.gaus.rocksteady.internal.ir.Operator;
 import ie.gaus.rocksteady.internal.runtime.Frame;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
 import java.lang.invoke.*;
@@ -69,7 +70,7 @@ final class OptimizingCompiler {
           int left = kind(known, block, i.left()), right = kind(known, block, i.right());
           if (EQUALITY.contains(op)
               ? left == NUMBER || right == NUMBER
-              : "+".equals(op)
+              : op == Operator.ADD
                   ? left != STRING && right != STRING
                   : ARITHMETIC.contains(op) || COMPARISON.contains(op)) {
             wanted.set(i.left());
@@ -78,7 +79,7 @@ final class OptimizingCompiler {
         }
         case UPDATE -> wanted.set(i.left());
         case UNARY -> {
-          if ("-".equals(op)) wanted.set(i.left());
+          if (op == Operator.NEGATE) wanted.set(i.left());
         }
         default -> {}
       }
@@ -120,8 +121,9 @@ final class OptimizingCompiler {
     return wanted;
   }
 
-  private static final Set<String> EQUALITY = Set.of("==", "!=", "===", "!=="),
-      NUMERIC_UNARY = Set.of("-", "+", "~");
+  private static final Set<Operator>
+      EQUALITY = EnumSet.range(Operator.LOOSE_EQUALS, Operator.STRICT_NOT_EQUALS),
+      NUMERIC_UNARY = EnumSet.of(Operator.NEGATE, Operator.PLUS, Operator.BIT_NOT);
   private static final Set<Op> JUMPS =
       EnumSet.of(Op.JUMP, Op.TRUE, Op.FALSE, Op.OPTIONAL, Op.PRESENT, Op.NEXT, Op.EXIT_LOOP);
 
@@ -144,8 +146,8 @@ final class OptimizingCompiler {
       var i = ops.get(pc);
       if (!wanted.get(i.dest())) continue;
       if (SPECULABLE.contains(i.op())
-          || (i.op() == Op.ADD || i.op() == Op.BINARY)
-              && Set.of("+", "-", "*", "/", "%").contains(i.data())) sites.set(pc);
+          || (i.op() == Op.ADD || i.op() == Op.BINARY) && SPECULATED_ARITHMETIC.contains(i.data()))
+        sites.set(pc);
     }
     return sites;
   }
@@ -272,6 +274,7 @@ final class OptimizingCompiler {
       switch (data) {
         case null -> key.append('n');
         case String s -> key.append('s').append(s.length()).append(':').append(s);
+        case Operator o -> key.append('p').append(o.name());
         case Double x -> key.append('d').append(Double.doubleToRawLongBits(x));
         case Integer x -> key.append('i').append(x);
         case Boolean x -> key.append('b').append(x);

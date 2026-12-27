@@ -2,6 +2,7 @@ package ie.gaus.rocksteady.internal.builtins;
 
 import ie.gaus.rocksteady.Engine;
 import ie.gaus.rocksteady.JsException;
+import ie.gaus.rocksteady.internal.ir.Operator;
 import ie.gaus.rocksteady.internal.runtime.GuestException;
 import ie.gaus.rocksteady.internal.runtime.Rope;
 import java.math.BigDecimal;
@@ -91,16 +92,19 @@ public final class BigInt {
     return n;
   }
 
-  public static Object binary(String op, Object x, Object y) {
-    if (op.equals("<") || op.equals(">") || op.equals("<=") || op.equals(">=")) {
+  public static Object binary(Operator op, Object x, Object y) {
+    if (op == Operator.LESS
+        || op == Operator.GREATER
+        || op == Operator.LESS_EQUAL
+        || op == Operator.GREATER_EQUAL) {
       boolean reverse = !(x instanceof BigInteger);
       Integer cmp = reverse ? compare((BigInteger) y, x) : compare((BigInteger) x, y);
       if (cmp == null) return false;
       int order = reverse ? -cmp : cmp;
       return switch (op) {
-        case "<" -> order < 0;
-        case ">" -> order > 0;
-        case "<=" -> order <= 0;
+        case LESS -> order < 0;
+        case GREATER -> order > 0;
+        case LESS_EQUAL -> order <= 0;
         default -> order >= 0;
       };
     }
@@ -108,9 +112,9 @@ public final class BigInt {
       throw new GuestException("TypeError", "Mixed numeric types");
     return checked(
         switch (op) {
-          case "+" -> a.add(b);
-          case "-" -> a.subtract(b);
-          case "**" -> {
+          case ADD -> a.add(b);
+          case SUBTRACT -> a.subtract(b);
+          case POWER -> {
             if (b.signum() < 0) throw range();
             if (b.signum() == 0) yield BigInteger.ONE;
             if (a.signum() == 0 || a.equals(BigInteger.ONE)) yield a;
@@ -119,19 +123,19 @@ public final class BigInt {
               throw range();
             yield a.pow(b.intValueExact());
           }
-          case "*" -> {
+          case MULTIPLY -> {
             if ((long) a.bitLength() + b.bitLength() > MAX_BITS + 1) throw range();
             yield a.multiply(b);
           }
-          case "/", "%" -> {
+          case DIVIDE, REMAINDER -> {
             if (b.signum() == 0) throw range();
-            yield op.equals("/") ? a.divide(b) : a.remainder(b);
+            yield op == Operator.DIVIDE ? a.divide(b) : a.remainder(b);
           }
-          case "&" -> a.and(b);
-          case "|" -> a.or(b);
-          case "^" -> a.xor(b);
-          case "<<", ">>" -> {
-            BigInteger shift = op.equals("<<") ? b : b.negate();
+          case AND -> a.and(b);
+          case OR -> a.or(b);
+          case XOR -> a.xor(b);
+          case SHIFT_LEFT, SHIFT_RIGHT -> {
+            BigInteger shift = op == Operator.SHIFT_LEFT ? b : b.negate();
             if (a.signum() == 0) yield a;
             if (shift.compareTo(BigInteger.valueOf(-MAX_BITS)) <= 0)
               yield BigInteger.valueOf(a.signum() < 0 ? -1 : 0);

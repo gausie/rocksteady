@@ -4,6 +4,7 @@ import ie.gaus.rocksteady.Engine;
 import ie.gaus.rocksteady.internal.ir.Instructions.Binding;
 import ie.gaus.rocksteady.internal.ir.Instructions.Instruction;
 import ie.gaus.rocksteady.internal.ir.Instructions.Op;
+import ie.gaus.rocksteady.internal.ir.Operator;
 import java.util.*;
 
 /// Parses destructuring patterns for [ScriptCompiler] and emits the bindings of their names.
@@ -13,7 +14,11 @@ final class PatternSyntax {
     int result = parser.emit(Op.MOVE, parser.builder.alloc(), input, 0, null);
     int absent =
         parser.emit(
-            Op.BINARY, parser.builder.alloc(), input, parser.value(Engine.UNDEFINED), "===");
+            Op.BINARY,
+            parser.builder.alloc(),
+            input,
+            parser.value(Engine.UNDEFINED),
+            Operator.STRICT_EQUALS);
     int skip = parser.mark();
     parser.emit(Op.FALSE, 0, absent, 0, null);
     parser.emit(Op.MOVE, result, parser.named(id), 0, null);

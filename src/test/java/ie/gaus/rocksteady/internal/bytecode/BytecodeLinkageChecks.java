@@ -3,6 +3,7 @@ package ie.gaus.rocksteady.internal.bytecode;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import ie.gaus.rocksteady.internal.ir.Instructions.Op;
+import ie.gaus.rocksteady.internal.ir.Operator;
 import java.lang.classfile.Opcode;
 import java.lang.invoke.MethodHandles;
 import java.util.List;
@@ -25,8 +26,8 @@ public final class BytecodeLinkageChecks {
       resolve(lookup, child);
     var operators = new java.util.ArrayList<>(Body.ARITHMETIC);
     operators.addAll(Body.COMPARISON);
-    operators.addAll(List.of("in", "instanceof"));
-    for (String op : operators) {
+    operators.addAll(List.of(Operator.IN, Operator.INSTANCEOF));
+    for (Operator op : operators) {
       var target = BytecodeLinkage.Optimized.operator(op);
       lookup.findStatic(
           target.owner().resolveConstantDesc(lookup),

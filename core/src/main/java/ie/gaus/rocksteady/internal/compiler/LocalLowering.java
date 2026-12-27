@@ -10,6 +10,7 @@ import ie.gaus.rocksteady.internal.ir.Instructions.Code;
 import ie.gaus.rocksteady.internal.ir.Instructions.Handler;
 import ie.gaus.rocksteady.internal.ir.Instructions.Instruction;
 import ie.gaus.rocksteady.internal.ir.Instructions.Op;
+import ie.gaus.rocksteady.internal.ir.Operator;
 import ie.gaus.rocksteady.internal.ir.PendingBody;
 import java.util.*;
 
@@ -358,7 +359,7 @@ final class LocalLowering {
   // become the UNARY form, which optimized code does without a helper or a frame.
   private static Instruction typeOf(Instruction ins, int slot, boolean initialized) {
     return initialized
-        ? new Instruction(Op.UNARY, ins.dest(), slot, 0, "typeof", ins.offset())
+        ? new Instruction(Op.UNARY, ins.dest(), slot, 0, Operator.TYPEOF, ins.offset())
         : new Instruction(Op.TYPE_NAME, ins.dest(), slot, 1, ins.data(), ins.offset());
   }
 
