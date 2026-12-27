@@ -43,6 +43,37 @@ public final class ObjectLiterals {
     }
   }
 
+  /// The keys of a literal whose values the code computes. Each key is a string that a shape can
+  /// hold, and no key comes twice. The object starts with all of the keys, so that each definition
+  /// only sets a slot. Nothing can see the object before the last definition.
+  public static final class Keys {
+    private final List<String> keys;
+    private Shape shape;
+    private boolean unshaped;
+
+    public Keys(List<String> keys) {
+      this.keys = keys;
+    }
+
+    public List<String> keys() {
+      return keys;
+    }
+
+    // Racing threads compute the same shape.
+    private Shape shape() {
+      Shape s = shape;
+      if (s != null || unshaped) return s;
+      s = Shape.of(keys);
+      if (s == null) unshaped = true;
+      return shape = s;
+    }
+
+    public Literal instantiate(RuntimeRealm realm) {
+      Shape s = shape();
+      return s == null ? new Literal(realm) : new Literal(realm, s);
+    }
+  }
+
   public record Elements(Object[] items) {
     public Map<Object, Object> instantiate(RuntimeRealm realm) {
       Object[] values = new Object[items.length];
@@ -139,6 +170,10 @@ public final class ObjectLiterals {
 
     public Literal(RuntimeRealm owner) {
       super(owner, owner.objectPrototype, new ShapedMap());
+    }
+
+    private Literal(RuntimeRealm owner, Shape shape) {
+      super(owner, owner.objectPrototype, ShapedMap.unset(shape));
     }
 
     private Literal(RuntimeRealm owner, Layout initial) {

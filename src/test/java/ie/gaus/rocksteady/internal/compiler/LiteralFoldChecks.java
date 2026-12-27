@@ -6,6 +6,7 @@ import ie.gaus.rocksteady.internal.ir.Instructions.Code;
 import ie.gaus.rocksteady.internal.ir.Instructions.Instruction;
 import ie.gaus.rocksteady.internal.ir.Instructions.Op;
 import ie.gaus.rocksteady.internal.objects.ObjectLiterals.Elements;
+import ie.gaus.rocksteady.internal.objects.ObjectLiterals.Keys;
 import ie.gaus.rocksteady.internal.objects.ObjectLiterals.Layout;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -34,8 +35,32 @@ public final class LiteralFoldChecks {
   @Test
   void objectsOutsideArraysKeepTheirDefinitions() {
     var ops = function("(function () { var p = {x: 1, y: 2}; return p.x + p.y; })");
-    assertThat(ops).anyMatch(i -> i.op() == Op.OBJECT && i.data() == null);
+    assertThat(ops).anyMatch(i -> i.op() == Op.OBJECT && keys(i).equals(List.of("x", "y")));
     assertThat(ops).filteredOn(i -> i.op() == Op.DEFINE).hasSize(2);
+  }
+
+  // A literal with plain keys starts with its keys. Each other kind of property, a computed key
+  // and a key that comes twice keep the literal empty at the start.
+  @Test
+  void literalsWithPlainKeysStartWithTheirKeys() {
+    var plain = function("(function (a, b) { return {p: a, q: b(), m() {}, a}; })");
+    assertThat(plain)
+        .anyMatch(i -> i.op() == Op.OBJECT && keys(i).equals(List.of("p", "q", "m", "a")));
+    for (String other :
+        List.of(
+            "{p: a, ...b}",
+            "{p: a, __proto__: b}",
+            "{p: a, [b]: 1}",
+            "{p: a, p: b}",
+            "{p: a, get q() { return 1; }}",
+            "{p: a, set q(v) {}}"))
+      assertThat(function("(function (a, b) { return " + other + "; })"))
+          .as(other)
+          .anyMatch(i -> i.op() == Op.OBJECT && i.data() == null);
+  }
+
+  private static List<String> keys(Instruction i) {
+    return i.data() instanceof Keys keys ? keys.keys() : List.of();
   }
 
   @Test

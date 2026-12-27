@@ -25,6 +25,7 @@ import ie.gaus.rocksteady.internal.ir.Operator;
 import ie.gaus.rocksteady.internal.ir.PrivateName;
 import ie.gaus.rocksteady.internal.ir.SourceText;
 import ie.gaus.rocksteady.internal.ir.Template;
+import ie.gaus.rocksteady.internal.objects.ObjectLiterals.Keys;
 import ie.gaus.rocksteady.internal.regexp.RegExp;
 import ie.gaus.rocksteady.internal.runtime.GuestException;
 import java.util.*;
@@ -2044,8 +2045,11 @@ public final class ScriptCompiler extends Lexer {
     int start = mark();
     int r = emit(Op.OBJECT, builder.alloc(), 0, 0, null);
     boolean proto = false;
+    // The keys of the definitions, or null after any other kind of property.
+    List<String> keys = new ArrayList<>();
     while (!take("}")) {
       if (take("...")) {
+        keys = null;
         emit(Op.COPY, r, expression(1), 1, List.of());
         if (!take(",")) {
           need("}");
@@ -2100,8 +2104,13 @@ public final class ScriptCompiler extends Lexer {
       if (colon && key.equals("__proto__")) {
         if (proto) throw early("Duplicate prototype");
         proto = true;
+        keys = null;
         emit(Op.PROTO, 0, r, v, null);
-      } else emit(define, 0, r, v, key);
+      } else {
+        if (keys != null && define == Op.DEFINE && key instanceof String name) keys.add(name);
+        else keys = null;
+        emit(define, 0, r, v, key);
+      }
       if (!take(",")) {
         if (token.equals(";") || token.equals("++") || token.equals("--"))
           throw early("Invalid object separator");
@@ -2111,6 +2120,15 @@ public final class ScriptCompiler extends Lexer {
     }
     // In a function, the optimizer can keep an object in locals only if it sees each definition.
     if (SPECIALIZE && builder == root) builder.literal(start, r);
+    var first = builder.instructions.get(start);
+    if (keys != null
+        && !keys.isEmpty()
+        && first.data() == null
+        && new HashSet<>(keys).size() == keys.size())
+      builder.instructions.set(
+          start,
+          new Instruction(
+              Op.OBJECT, r, 0, 0, new Keys(List.copyOf(keys)), first.offset(), first.strict()));
     lastObject = r;
     lastObjectStart = start;
     lastObjectBuilder = builder;

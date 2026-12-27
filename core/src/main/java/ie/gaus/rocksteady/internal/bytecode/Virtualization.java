@@ -3,6 +3,7 @@ package ie.gaus.rocksteady.internal.bytecode;
 import static ie.gaus.rocksteady.internal.bytecode.Body.*;
 
 import ie.gaus.rocksteady.internal.ir.Instructions.Op;
+import ie.gaus.rocksteady.internal.objects.ObjectLiterals.Keys;
 import java.util.*;
 
 /**
@@ -35,6 +36,11 @@ final class Virtualization {
     return new Finder(body, flow).find();
   }
 
+  // An OBJECT that starts empty, or with the keys that its definitions set.
+  private static boolean plain(Object data) {
+    return data == null || data instanceof Keys;
+  }
+
   private static final class Finder {
     private final Body body;
     private final TypeFlow flow;
@@ -53,7 +59,7 @@ final class Virtualization {
       for (int pc = 0; pc < n; pc++)
         if (flow.reached(pc)
             && body.ops.get(pc).op() == Op.OBJECT
-            && body.ops.get(pc).data() == null) sites.set(pc);
+            && plain(body.ops.get(pc).data())) sites.set(pc);
       if (sites.isEmpty()) return null;
       // A run starts wherever control can arrive other than by falling through.
       int[] preds = new int[n + 1];
@@ -127,7 +133,7 @@ final class Virtualization {
         switch (i.op()) {
           case OBJECT -> {
             alias.remove(d);
-            if (i.data() == null && !escaped.get(pc) && body.register(d)) {
+            if (plain(i.data()) && !escaped.get(pc) && body.register(d)) {
               alias.put(d, pc);
               shapes.put(pc, new HashMap<>());
               kinds[pc] = V_OBJECT;

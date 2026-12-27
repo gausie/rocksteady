@@ -3333,6 +3333,48 @@ final class OptimizedChecks {
         });
   }
 
+  // A literal with plain keys starts with all of its keys. Each key must still get its value in
+  // order, as if each definition added it, and no step of the literal may show the object early.
+  @Test
+  void literalsWithPlainKeys() {
+    String source =
+        """
+        var seen = [];
+        Object.defineProperty(Object.prototype, 'b', {
+          set: function (v) { seen.push('setter'); }, configurable: true });
+        function make(x, f) {
+          return { a: x, b: f(x), c: x + 1, m() { return this.a; }, x };
+        }
+        function twice(x) { return { d: x, e: x, d: x * 2 }; }
+        function partial(f) {
+          var o;
+          try { o = { p: 1, q: f(), r: 3 }; } catch (e) { return 'thrown ' + (o === undefined); }
+          return Object.keys(o).join();
+        }
+        function* gen() { var o = { s: 1, t: yield 'y', u: 3 }; return JSON.stringify(o); }
+        var out;
+        for (var k = 0; k < 300; k++) {
+          var o = make(k, function (v) { return v * 3; });
+          var g = gen();
+          g.next();
+          out = [Object.keys(o).join(), JSON.stringify(o), o.m(), o.b,
+            Object.getOwnPropertyDescriptor(o, 'c').writable, partial(function () { return 2; }),
+            partial(function () { throw 1; }), g.next(9).value, seen.length,
+            JSON.stringify(twice(k))].join('|');
+        }
+        out;
+        """;
+    each(
+        mode -> {
+          Object result = realm(mode).run(Engine.compile(source));
+          assertThat(result)
+              .isEqualTo(
+                  "a,b,c,m,x|{\"a\":299,\"b\":897,\"c\":300,\"x\":299}|299|897|true|p,q,r"
+                      + "|thrown true|{\"s\":1,\"t\":9,\"u\":3}|0|{\"d\":598,\"e\":299}");
+          return result;
+        });
+  }
+
   // The pop shortcut removes the last element of a packed array without a general delete. The
   // length, the keys and later pushes and index writes must see the same array as the built-in.
   @Test

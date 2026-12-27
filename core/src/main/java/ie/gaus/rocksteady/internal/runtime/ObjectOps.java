@@ -31,6 +31,7 @@ import ie.gaus.rocksteady.internal.objects.ArrayMap;
 import ie.gaus.rocksteady.internal.objects.ElementSites;
 import ie.gaus.rocksteady.internal.objects.JsObject;
 import ie.gaus.rocksteady.internal.objects.ObjectLiterals.Elements;
+import ie.gaus.rocksteady.internal.objects.ObjectLiterals.Keys;
 import ie.gaus.rocksteady.internal.objects.ObjectLiterals.Layout;
 import ie.gaus.rocksteady.internal.objects.ObjectLiterals.Literal;
 import ie.gaus.rocksteady.internal.objects.PropertyAccessor;
@@ -111,7 +112,9 @@ public final class ObjectOps {
   private static JsObject literal(RuntimeRealm realm, Instruction i) {
     var data = i.data();
     if (i.op() == Op.OBJECT)
-      return data instanceof Layout initial ? initial.instantiate(realm) : new Literal(realm);
+      return data instanceof Layout initial
+          ? initial.instantiate(realm)
+          : data instanceof Keys keys ? keys.instantiate(realm) : new Literal(realm);
     if (data instanceof Elements initial) {
       if (realm.arrayConstructor == null) ArrayBuiltins.arrays(realm);
       var result = new JsObject(realm, realm.arrayPrototype, initial.instantiate(realm));
