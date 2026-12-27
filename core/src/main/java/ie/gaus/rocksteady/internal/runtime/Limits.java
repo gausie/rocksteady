@@ -104,4 +104,18 @@ public final class Limits {
   // Elements that a built-in keeps in the dense part of an array when it moves them at once. A
   // JVM array cannot be much longer than this, and an ArrayMap keeps its dense part below it too.
   public static final int MAX_DENSE_ELEMENTS = Integer.MAX_VALUE - 8;
+
+  // Time between two samples of the diagnostic mode by default, in milliseconds. JFR samples Java
+  // threads each 10 or 20 milliseconds in its own configurations. At this period, a run of one
+  // second gives 100 samples, and the sampler uses almost no time.
+  public static final int DIAGNOSTIC_PERIOD_MILLIS = 10;
+
+  // Functions in a diagnostic report by default. Most of the time of a program is in a small
+  // number of functions, and a person reads this many in one view.
+  public static final int DIAGNOSTIC_FUNCTIONS = 25;
+
+  // Different findings that the diagnostic mode of a realm keeps. Each finding is a position, a
+  // kind and a reason. A large program has some hundreds. Past this number, the realm continues to
+  // count the findings that it has and ignores new findings. Thus a script cannot fill the memory.
+  public static final int DIAGNOSTIC_FINDINGS = 4096;
 }

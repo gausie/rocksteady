@@ -1,0 +1,73 @@
+package ie.gaus.rocksteady;
+
+import ie.gaus.rocksteady.internal.runtime.Limits;
+import java.time.Duration;
+import java.util.EnumSet;
+import java.util.Set;
+
+/// The settings of the diagnostic mode of a realm. The diagnostic mode tells which functions use
+/// the most time, and why the engine runs them more slowly than it can.
+///
+/// The diagnostic mode does not change the code that the engine compiles. Thus the results apply to
+/// the same realm without the diagnostic mode.
+///
+/// {@snippet :
+/// var realm = Realm.builder().diagnostics(Diagnostics.defaults()).build();
+/// realm.run(script);
+/// DiagnosticReport report = realm.stopDiagnostics();
+/// }
+///
+/// The settings are immutable. Each method returns new settings.
+///
+/// @see Realm.Builder#diagnostics(Diagnostics)
+public final class Diagnostics {
+  final Duration sampling;
+  final Set<DiagnosticKind> kinds;
+  final int functions;
+
+  private Diagnostics(Duration sampling, Set<DiagnosticKind> kinds, int functions) {
+    this.sampling = sampling;
+    this.kinds = kinds;
+    this.functions = functions;
+  }
+
+  /// Gives the default settings: a sample each 10 milliseconds, all the kinds of findings, and a
+  /// maximum of 25 functions in a report.
+  ///
+  /// @return the default settings
+  public static Diagnostics defaults() {
+    return new Diagnostics(
+        Duration.ofMillis(Limits.DIAGNOSTIC_PERIOD_MILLIS),
+        Set.copyOf(EnumSet.allOf(DiagnosticKind.class)),
+        Limits.DIAGNOSTIC_FUNCTIONS);
+  }
+
+  /// Sets the time between two samples of the thread of the realm.
+  ///
+  /// @param period the time between samples. With [Duration#ZERO], the realm takes no samples. Then
+  ///   a report puts the functions in sequence by the number of their findings.
+  /// @return new settings with this period
+  /// @throws IllegalArgumentException if the period is negative
+  public Diagnostics sampling(Duration period) {
+    if (period.isNegative()) throw new IllegalArgumentException("Negative sampling period");
+    return new Diagnostics(period, kinds, functions);
+  }
+
+  /// Sets the kinds of findings that the realm records. The realm does not record other kinds.
+  ///
+  /// @param kinds the kinds to record
+  /// @return new settings with these kinds
+  public Diagnostics only(Set<DiagnosticKind> kinds) {
+    return new Diagnostics(sampling, Set.copyOf(kinds), functions);
+  }
+
+  /// Sets the maximum number of functions in a report.
+  ///
+  /// @param limit the maximum number of functions. This value must be 1 or more.
+  /// @return new settings with this limit
+  /// @throws IllegalArgumentException if the limit is less than 1
+  public Diagnostics functions(int limit) {
+    if (limit < 1) throw new IllegalArgumentException("Function limit below 1");
+    return new Diagnostics(sampling, kinds, limit);
+  }
+}

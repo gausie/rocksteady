@@ -47,6 +47,7 @@ import ie.gaus.rocksteady.internal.bytecode.HostNumbers;
 import ie.gaus.rocksteady.internal.bytecode.OptimizedCode;
 import ie.gaus.rocksteady.internal.bytecode.TierPolicy;
 import ie.gaus.rocksteady.internal.compiler.ScriptCompiler;
+import ie.gaus.rocksteady.internal.diagnostics.RealmProbe;
 import ie.gaus.rocksteady.internal.ir.Instructions.Code;
 import ie.gaus.rocksteady.internal.ir.Instructions.Instruction;
 import ie.gaus.rocksteady.internal.ir.Template;
@@ -542,6 +543,10 @@ public final class RuntimeRealm {
   public Builtin intrinsicFunction, defaultHasInstance;
   // Set once by the host before any code runs, and inherited by related and shadow realms.
   public boolean forceStrict;
+
+  // The records of the diagnostic mode, or null. Only slow paths read it, so that hot helpers
+  // keep their size and a realm without the diagnostic mode does not pay for it.
+  public RealmProbe probe;
 
   public Builtin dynamicConstructor(boolean generator, boolean async) {
     Builtin functionConstructor =

@@ -2,6 +2,7 @@ package ie.gaus.rocksteady;
 
 import static ie.gaus.rocksteady.internal.runtime.Values.flat;
 
+import ie.gaus.rocksteady.internal.diagnostics.RealmProbe;
 import ie.gaus.rocksteady.internal.objects.JsObject;
 import ie.gaus.rocksteady.internal.runtime.Limits;
 import ie.gaus.rocksteady.internal.runtime.RealmAccess;
@@ -72,6 +73,8 @@ import java.util.function.*;
 /// [#drainJobs()] or [#await(Object)] at the points where your host is ready to run them.
 public final class Realm {
   final RuntimeRealm runtime;
+  // The records of the diagnostic mode. They stay after the stop, for the final report.
+  private final RealmProbe probe;
 
   static {
     RealmAccess.install(realm -> realm.runtime);
@@ -109,6 +112,7 @@ public final class Realm {
     private boolean captureStack;
     private BooleanSupplier interrupted;
     private Consumer<Object> unhandledRejection;
+    private Diagnostics diagnostics;
 
     private Builder() {}
 
@@ -270,6 +274,20 @@ public final class Realm {
       return this;
     }
 
+    /// Enables the diagnostic mode. The realm then records why it runs functions more slowly than
+    /// it can, and which functions use the most time. To read the results, call
+    /// [Realm#diagnosticReport()] or [Realm#stopDiagnostics()].
+    ///
+    /// The diagnostic mode does not change the code that the realm compiles or the steps that it
+    /// counts. Slow operations, for example a failed speculation, take more time while it records.
+    ///
+    /// @param settings the settings of the diagnostic mode
+    /// @return this builder
+    public Builder diagnostics(Diagnostics settings) {
+      diagnostics = Objects.requireNonNull(settings);
+      return this;
+    }
+
     /// Creates the realm. The realm belongs to the thread that calls this method.
     ///
     /// @return a new realm
@@ -295,6 +313,12 @@ public final class Realm {
         rejection == null ? null : reason -> rejection.accept(flat(reason));
     if (builder.captureStack) runtime.enableStack();
     runtime.interrupted = builder.interrupted;
+    Diagnostics settings = builder.diagnostics;
+    probe =
+        settings == null
+            ? null
+            : new RealmProbe(settings.sampling, settings.kinds, settings.functions);
+    runtime.probe = probe;
   }
 
   /// Creates a realm with the default settings: no step budget, [StepCounting#COARSE],
@@ -302,6 +326,7 @@ public final class Realm {
   /// this constructor. For other settings, use [#builder()].
   public Realm() {
     runtime = new RuntimeRealm();
+    probe = null;
   }
 
   /// Runs a compiled script. The top-level declarations of the script become globals of this realm.
@@ -704,5 +729,30 @@ public final class Realm {
   ///   is created.
   public Map<String, Long> diagnostics() {
     return runtime.diagnostics();
+  }
+
+  /// Gives what the diagnostic mode found until now. The diagnostic mode continues.
+  ///
+  /// @return a report of the diagnostic mode
+  /// @throws IllegalStateException if the realm does not have the diagnostic mode. Refer to
+  ///   [Builder#diagnostics(Diagnostics)].
+  public DiagnosticReport diagnosticReport() {
+    runtime.check();
+    if (probe == null) throw new IllegalStateException("Diagnostics are off");
+    return probe.report();
+  }
+
+  /// Stops the diagnostic mode and gives the final report. After the stop, the realm runs as a
+  /// realm without the diagnostic mode, and [#diagnosticReport()] gives the final report again.
+  ///
+  /// @return the final report of the diagnostic mode
+  /// @throws IllegalStateException if the realm does not have the diagnostic mode. Refer to
+  ///   [Builder#diagnostics(Diagnostics)].
+  public DiagnosticReport stopDiagnostics() {
+    runtime.check();
+    if (probe == null) throw new IllegalStateException("Diagnostics are off");
+    runtime.probe = null;
+    probe.stop();
+    return probe.report();
   }
 }
