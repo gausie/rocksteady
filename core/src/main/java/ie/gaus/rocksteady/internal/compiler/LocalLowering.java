@@ -87,9 +87,16 @@ final class LocalLowering {
     }
 
     void allocate(InstructionBuilder builder, Map<String, Binding> bindings) {
-      for (var entry : bindings.entrySet())
-        put(entry.getKey(), new Local(builder.alloc(), entry.getValue(), true));
+      for (String name : ordered(bindings.keySet()))
+        put(name, new Local(builder.alloc(), bindings.get(name), true));
     }
+  }
+
+  // The compiler keeps names in Set.copyOf and Map.copyOf, which have a different order in each
+  // JVM. Registers in a fixed order give the same body in each JVM, so the disk cache finds the
+  // classes of an earlier run.
+  private static Collection<String> ordered(Set<String> names) {
+    return names.size() < 2 ? names : new TreeSet<>(names);
   }
 
   // An inner callback can skip a parameter-only scope if it cannot observe any of the
@@ -257,7 +264,7 @@ final class LocalLowering {
     int fromVar = 0, toVar = 0;
     if (!builder.vars.isEmpty()) {
       fromVar = builder.registers;
-      for (String id : builder.vars) {
+      for (String id : ordered(builder.vars)) {
         Local prior = scope.get(id);
         scope.put(
             id,
