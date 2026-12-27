@@ -12,6 +12,7 @@ import ie.gaus.rocksteady.internal.runtime.Frame;
 import ie.gaus.rocksteady.internal.runtime.Functions.Builtin;
 import ie.gaus.rocksteady.internal.runtime.Functions.Closure;
 import ie.gaus.rocksteady.internal.runtime.HandoverStats;
+import ie.gaus.rocksteady.internal.runtime.ObjectOps;
 import ie.gaus.rocksteady.internal.runtime.Rope;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
 import ie.gaus.rocksteady.internal.runtime.Steps;
@@ -381,7 +382,7 @@ public final class PropertySites {
           return;
         }
       }
-      realm.opPUT(f);
+      ObjectOps.opPUT(realm, f);
     }
   }
 
@@ -689,7 +690,7 @@ public final class PropertySites {
           return;
         }
       }
-      realm.opPROPERTY(f);
+      ObjectOps.opPROPERTY(realm, f);
     }
   }
 }

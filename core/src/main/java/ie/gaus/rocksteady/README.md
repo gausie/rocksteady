@@ -41,7 +41,7 @@ One [CompiledScript](CompiledScript.java) can run in more than one realm.
 
 To follow the `.price` in `order.price`, start with `Op.PROPERTY` in the compiler. The baseline
 compiler can link the read to `ReadSite.read` in [PropertySites](internal/objects/PropertySites.java).
-If a read needs the full JavaScript property semantics, it uses `RuntimeRealm.opPROPERTY` instead.
+If a read needs the full JavaScript property semantics, it uses `ObjectOps.opPROPERTY` instead.
 
 ## What belongs to a realm
 
@@ -128,8 +128,11 @@ of parsing, instruction dispatch and the mutable realm. Refer to
 ## Changes to generated calls
 
 [BytecodeLinkage](internal/bytecode/BytecodeLinkage.java) defines the JVM targets that the emitters
-share. To describe a runtime type, use a class literal. The default target for an opcode is
-`RuntimeRealm.opNAME(Frame)`. Put all exceptions to this rule in `operation`. Add calls from the
+share. To describe a runtime type, use a class literal. `operation` gives the target of each
+opcode: a static `opNAME(RuntimeRealm, Frame)` method of
+[ObjectOps](internal/runtime/ObjectOps.java), [IterationOps](internal/runtime/IterationOps.java),
+[ControlOps](internal/runtime/ControlOps.java) or [ValueOps](internal/runtime/ValueOps.java), or a
+method of [Scopes](internal/runtime/Scopes.java) for names. Add calls from the
 optimizing tier as `Optimized` targets, so that the
 [linkage checks](../../../../../../../src/test/java/ie/gaus/rocksteady/internal/bytecode/BytecodeLinkageChecks.java)
 resolve them during `./gradlew check`. The installation checks make sure that provider discovery

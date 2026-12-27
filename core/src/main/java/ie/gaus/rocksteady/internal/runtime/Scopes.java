@@ -151,8 +151,12 @@ public final class Scopes {
 
   // ------------------------------------------------------------ lookups and assignments
 
-  // GET of the instruction at f.pc.
-  static void get(RuntimeRealm realm, Frame f) {
+  /// Reads a name into a register. Generated code calls this method for the GET instruction at
+  /// `f.pc`.
+  ///
+  /// @param realm the realm of the frame
+  /// @param f the frame of the instruction
+  public static void get(RuntimeRealm realm, Frame f) {
     var i = realm.next(f);
     var d = i.dest();
     var data = i.data();
@@ -167,8 +171,12 @@ public final class Scopes {
           GuestException.Origin.UNBOUND_READ);
   }
 
-  // RESOLVE of the instruction at f.pc.
-  static void resolve(RuntimeRealm realm, Frame f) {
+  /// Finds the environment or object that holds a name, for a later read or call. Generated code
+  /// calls this method for the RESOLVE instruction at `f.pc`.
+  ///
+  /// @param realm the realm of the frame
+  /// @param f the frame of the instruction
+  public static void resolve(RuntimeRealm realm, Frame f) {
     var i = realm.next(f);
     f.regs[i.dest()] = resolve(realm, f.env, (String) i.data());
   }
@@ -183,8 +191,12 @@ public final class Scopes {
     return realm.globalObject.has(name) ? realm.globals : Boolean.FALSE;
   }
 
-  // GET_RESOLVED of the instruction at f.pc.
-  static void getResolved(RuntimeRealm realm, Frame f) {
+  /// Reads a name through the reference that RESOLVE made. Generated code calls this method for the
+  /// GET_RESOLVED instruction at `f.pc`.
+  ///
+  /// @param realm the realm of the frame
+  /// @param f the frame of the instruction
+  public static void getResolved(RuntimeRealm realm, Frame f) {
     var i = realm.next(f);
     String name = (String) i.data();
     Object ref = i.left() < 0 ? resolve(realm, f.env, name) : f.regs[i.left()];
@@ -219,8 +231,12 @@ public final class Scopes {
         GuestException.Origin.UNBOUND_READ);
   }
 
-  // SET of the instruction at f.pc.
-  static void set(RuntimeRealm realm, Frame f) {
+  /// Assigns a register to a name. Generated code calls this method for the SET instruction at
+  /// `f.pc`.
+  ///
+  /// @param realm the realm of the frame
+  /// @param f the frame of the instruction
+  public static void set(RuntimeRealm realm, Frame f) {
     var i = realm.next(f);
     var a = i.left();
     var data = i.data();

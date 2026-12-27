@@ -23,7 +23,7 @@ import ie.gaus.rocksteady.internal.runtime.Functions.Builtin;
 import ie.gaus.rocksteady.internal.runtime.Functions.Closure;
 import ie.gaus.rocksteady.internal.runtime.Functions.NativeBody;
 import ie.gaus.rocksteady.internal.runtime.Functions.NumericUnary;
-import ie.gaus.rocksteady.internal.runtime.RuntimeRealm.Spread;
+import ie.gaus.rocksteady.internal.runtime.IterationOps.Spread;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -165,7 +165,7 @@ public final class Calls {
         || called.code.generator()
         || called.code.async())
       throw new GuestException("TypeError", "Generator is not constructible");
-    realm.prepareConstruction(called, args, called.callee);
+    ObjectOps.prepareConstruction(realm, called, args, called.callee);
     called.caller = f;
     f.child = called;
   }

@@ -24,7 +24,8 @@ bytecode. Read this file before you change the code.
   a framed `run`, a frameless `call` and a typed `callTyped` entry. `FramelessSite` links calls
   with `invokedynamic`. The passes are `TypeFlow`, `Virtualization`, `FramelessPlan` and
   `StoragePlan`. `FramedEmitter` and `FramelessEmitter` write the methods and share `OpEmitter`.
-- `internal/runtime/RuntimeRealm` holds realm state and the instruction helpers.
+- `internal/runtime/RuntimeRealm` holds realm state. The instruction helpers are static methods
+  that take the realm first, in `ObjectOps`, `IterationOps`, `ControlOps`, `ValueOps` and `Scopes`.
 - Put tier and size numbers in `bytecode/TierPolicy` and runtime limits in `runtime/Limits`. Give
   each number a doc comment that tells why it has that value. Do not put numbers in other places.
 - Do not add an older or simpler second compiler for one case. Make the main tiers handle it.

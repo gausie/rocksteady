@@ -155,10 +155,11 @@ public final class BaselineCompiler {
       else {
         var target = targets.get(op);
         if (target == null) {
-          target = out.constantPool().methodRefEntry(REALM, operation(op), OP);
+          var helper = operation(op);
+          target = out.constantPool().methodRefEntry(helper.owner(), helper.name(), helper.type());
           targets.put(op, target);
         }
-        out.invokevirtual(target);
+        out.invokestatic(target);
       }
       switch (op) {
         // Accessors and guest calls can push a new frame. Direct

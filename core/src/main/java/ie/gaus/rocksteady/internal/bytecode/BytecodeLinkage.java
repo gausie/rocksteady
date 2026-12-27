@@ -6,12 +6,15 @@ import ie.gaus.rocksteady.internal.ir.Instructions.Op;
 import ie.gaus.rocksteady.internal.objects.PropertySites;
 import ie.gaus.rocksteady.internal.runtime.Activation;
 import ie.gaus.rocksteady.internal.runtime.BindingCell;
+import ie.gaus.rocksteady.internal.runtime.ControlOps;
 import ie.gaus.rocksteady.internal.runtime.Environment;
 import ie.gaus.rocksteady.internal.runtime.Frame;
 import ie.gaus.rocksteady.internal.runtime.Functions;
 import ie.gaus.rocksteady.internal.runtime.Handover;
+import ie.gaus.rocksteady.internal.runtime.IterationOps;
 import ie.gaus.rocksteady.internal.runtime.LazyBinding;
 import ie.gaus.rocksteady.internal.runtime.NameHit;
+import ie.gaus.rocksteady.internal.runtime.ObjectOps;
 import ie.gaus.rocksteady.internal.runtime.Operators;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
 import ie.gaus.rocksteady.internal.runtime.Scopes;
@@ -19,6 +22,7 @@ import ie.gaus.rocksteady.internal.runtime.Steps;
 import ie.gaus.rocksteady.internal.runtime.TierSupport;
 import ie.gaus.rocksteady.internal.runtime.Tiers;
 import ie.gaus.rocksteady.internal.runtime.Trampoline;
+import ie.gaus.rocksteady.internal.runtime.ValueOps;
 import java.lang.classfile.CodeBuilder;
 import java.lang.classfile.Opcode;
 import java.lang.constant.*;
@@ -34,7 +38,12 @@ final class BytecodeLinkage {
   static final ClassDesc FRAME = descriptor(Frame.class);
   static final String ENTRY_NAME = "run";
   static final ClassDesc BODY = generatedClass("Body");
-  static final MethodTypeDesc OP = MethodTypeDesc.of(CD_void, FRAME);
+  static final MethodTypeDesc OP = MethodTypeDesc.of(CD_void, REALM, FRAME);
+  static final ClassDesc OBJECT_OPS = descriptor(ObjectOps.class);
+  static final ClassDesc ITERATION_OPS = descriptor(IterationOps.class);
+  static final ClassDesc CONTROL_OPS = descriptor(ControlOps.class);
+  static final ClassDesc VALUE_OPS = descriptor(ValueOps.class);
+  static final ClassDesc SCOPES = descriptor(Scopes.class);
   static final Target HAS_CHILD =
       new Target(Opcode.INVOKEVIRTUAL, FRAME, "hasChild", MethodTypeDesc.of(CD_boolean));
   static final Target LOOP =
@@ -59,12 +68,85 @@ final class BytecodeLinkage {
     return ClassDesc.of(BytecodeLinkage.class.getPackageName(), name);
   }
 
-  static String operation(Op op) {
+  // The helper of each instruction in baseline code. The switch has no default, so a new
+  // instruction does not compile until it has an owner.
+  static Target operation(Op op) {
     return switch (op) {
-      case SETTER -> "opGETTER";
-      case CALL, CONSTRUCT -> "opEVAL";
-      default -> "op" + op.name();
+      case TEMPLATE,
+          REGEXP,
+          ARRAY,
+          OBJECT,
+          DEFINE,
+          APPEND,
+          GETTER,
+          PUT,
+          PROTO,
+          PROPERTY_KEY,
+          PROPERTY,
+          DELETE,
+          COERCE,
+          COPY,
+          FUNCTION,
+          NAME,
+          CLASS,
+          THIS,
+          NEW_TARGET,
+          SUPER,
+          PRIVATE_IN ->
+          op(OBJECT_OPS, op);
+      case SETTER -> op(OBJECT_OPS, Op.GETTER);
+      case ITER, PULL, SPREAD, STEP, REST, ITER_READY, CLOSE, KEYS, NEXT, YIELD ->
+          op(ITERATION_OPS, op);
+      case JUMP,
+          TRUE,
+          FALSE,
+          OPTIONAL,
+          PRESENT,
+          EXIT_LOOP,
+          TRY,
+          THROW,
+          RESOURCE,
+          DISPOSE,
+          COMPLETE,
+          RESUME,
+          RESULT,
+          RETURN,
+          EVAL,
+          IMPORT,
+          ENTER,
+          LEAVE,
+          REBIND,
+          HOIST,
+          INIT,
+          SAVE_ENV ->
+          op(CONTROL_OPS, op);
+      case CALL, CONSTRUCT -> op(CONTROL_OPS, Op.EVAL);
+      case VALUE,
+          MOVE,
+          LOCALS,
+          RESET_LOCALS,
+          READ_LOCAL,
+          WRITE_LOCAL,
+          TYPE_NAME,
+          ADD,
+          LESS,
+          BINARY,
+          UPDATE,
+          UNARY ->
+          op(VALUE_OPS, op);
+      case GET -> helper(SCOPES, "get");
+      case RESOLVE -> helper(SCOPES, "resolve");
+      case GET_RESOLVED -> helper(SCOPES, "getResolved");
+      case SET -> helper(SCOPES, "set");
     };
+  }
+
+  private static Target op(ClassDesc owner, Op op) {
+    return helper(owner, "op" + op.name());
+  }
+
+  private static Target helper(ClassDesc owner, String name) {
+    return new Target(Opcode.INVOKESTATIC, owner, name, OP);
   }
 
   record Target(Opcode opcode, ClassDesc owner, String name, MethodTypeDesc type) {
@@ -81,7 +163,6 @@ final class BytecodeLinkage {
     static final ClassDesc ACTIVATION = descriptor(Activation.class);
     static final ClassDesc CLOSURE = descriptor(Functions.Closure.class);
     static final ClassDesc STEPS = descriptor(Steps.class);
-    static final ClassDesc SCOPES = descriptor(Scopes.class);
     static final ClassDesc HANDOVER = descriptor(Handover.class);
     static final Target CHARGE_BLOCK = steps("chargeBlock", CD_void, ACTIVATION, CD_int, CD_int);
     static final Target PASS = handover("pass", CD_double, CD_Object);
@@ -155,11 +236,19 @@ final class BytecodeLinkage {
     static final Target FRAMELESS_THIS_COARSE =
         realm("framelessThisCoarse", CD_Object, CD_Object, CD_boolean);
     static final Target FRAMELESS_LITERAL =
-        realm("framelessLiteral", CD_Object, ACTIVATION, CD_int);
+        withRealm(OBJECT_OPS, "framelessLiteral", CD_Object, ACTIVATION, CD_int);
     static final Target FRAMELESS_DEFINE =
-        realm("framelessDefine", CD_void, ACTIVATION, CD_Object, CD_Object, CD_Object, CD_int);
+        withRealm(
+            OBJECT_OPS,
+            "framelessDefine",
+            CD_void,
+            ACTIVATION,
+            CD_Object,
+            CD_Object,
+            CD_Object,
+            CD_int);
     static final Target FRAMELESS_APPEND =
-        realm("framelessAppend", CD_void, ACTIVATION, CD_Object, CD_Object, CD_int);
+        withRealm(OBJECT_OPS, "framelessAppend", CD_void, ACTIVATION, CD_Object, CD_Object, CD_int);
     static final Target ARGUMENTS_OBJECT =
         realm("framelessArguments", CD_Object, CLOSURE, CD_Object.arrayType());
     static final Target ARGUMENT = support("argument", CD_Object, CD_Object.arrayType(), CD_int);

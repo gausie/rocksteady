@@ -52,7 +52,7 @@ final class WithScope {
 
   /** DeleteBinding. */
   boolean delete(String name) {
-    return realm.deleteProperty(object, name);
+    return ObjectOps.deleteProperty(realm, object, name);
   }
 
   private final class Binding extends BindingCell {

@@ -498,7 +498,7 @@ final class FramedEmitter extends OpEmitter {
     else if (TierPolicy.SPECIALIZED && i.op() == Op.GET)
       CACHED_GET.emit(
           out.aload(0).aload(1).loadConstant(plan.nameSites[pc]).loadConstant(plan.names));
-    else out.aload(0).aload(1).invokevirtual(REALM, operation(i.op()), BytecodeLinkage.OP);
+    else operation(i.op()).emit(out.aload(0).aload(1));
     if (i.op() == Op.THROW) {
       out.iconst_1().ireturn();
       return;

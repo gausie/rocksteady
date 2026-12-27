@@ -1,6 +1,9 @@
 package ie.gaus.rocksteady.internal.bytecode;
 
+import static org.assertj.core.api.Assertions.assertThat;
+
 import ie.gaus.rocksteady.internal.ir.Instructions.Op;
+import java.lang.classfile.Opcode;
 import java.lang.invoke.MethodHandles;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -10,10 +13,12 @@ public final class BytecodeLinkageChecks {
   @Test
   void everyTargetResolves() throws ReflectiveOperationException {
     var lookup = MethodHandles.lookup();
-    var owner = BytecodeLinkage.REALM.resolveConstantDesc(lookup);
-    var signature = BytecodeLinkage.OP.resolveConstantDesc(lookup);
+    // Baseline code calls each helper with invokestatic, the realm and the frame.
     for (Op op : Op.values()) {
-      lookup.findVirtual(owner, BytecodeLinkage.operation(op), signature);
+      var target = BytecodeLinkage.operation(op);
+      assertThat(target.opcode()).as(op.name()).isEqualTo(Opcode.INVOKESTATIC);
+      assertThat(target.type()).as(op.name()).isEqualTo(BytecodeLinkage.OP);
+      resolve(lookup, target);
     }
     BytecodeLinkage.LINK.resolveConstantDesc(lookup);
     for (var child : List.of(BytecodeLinkage.HAS_CHILD, BytecodeLinkage.LOOP))
