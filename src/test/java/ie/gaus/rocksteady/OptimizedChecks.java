@@ -3281,6 +3281,33 @@ final class OptimizedChecks {
         });
   }
 
+  // Reads that the first entry of a site answers, of an own slot and of a method on the first
+  // prototype, take their step at the same place as other reads. In a realm that pays each step,
+  // such reads skip the short test and go to the full lookup of the site.
+  @Test
+  void firstEntryReadsTakeTheSameSteps() {
+    String source =
+        """
+        function P(v) { this.v = v; this.w = v * 2; }
+        P.prototype.get = function () { return this.v + this.w; };
+        function sum(p) { return p.v + p.w + p.get(); }
+        function work() { var p = new P(1); for (let i = 0; ; i++) { p.v = i; mark(sum(p)); } }
+        for (var k = 0; k < 200; k++) sum(new P(k));
+        """;
+    for (int budget = 30_000; budget < 30_040; budget++) {
+      int limit = budget;
+      each(
+          mode -> {
+            var marks = new ArrayList<Object>();
+            var realm = Realm.builder().stepCounting(level).budget(limit).execution(mode).build();
+            realm.function("mark", (context, args) -> marks.add(args.get(0)));
+            realm.run(Engine.compile(source));
+            fails("Cancelled", () -> realm.run(Engine.compile("work()")));
+            return marks;
+          });
+    }
+  }
+
   // A call site runs charCodeAt, push and pop itself for a string or a plain array, and calls
   // the built-in for all other receivers. It also calls a built-in with up to 5 arguments without
   // a frame. Steps and frames stay the same.

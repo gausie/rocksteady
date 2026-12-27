@@ -456,48 +456,49 @@ public final class PropertySites {
     }
 
     // A read the entries answer. C2 copies this method into each site, so it tests only the first
-    // entry for an own slot, with the shape and slots that the receiver keeps in its fields. The
-    // other cases are in find, which is too large for C2 to copy. A test of the prototypes here
+    // entry for an own slot, with the shape and slots that the receiver keeps in its fields. All
+    // other reads, and all reads of a realm that pays each step, go to find in one call. find is
+    // too large for C2 to copy, so each site gets only this test. A test of the prototypes here
     // made Box2D and RayTrace slower on the 4-core VM.
     Object named(RuntimeRealm realm, Activation f, Object receiver, String key, int pc) {
       Entry e = entries;
-      Object value = MISS;
       if (receiver instanceof JsObject obj
           && e != null
           && obj.shape == e.shape
           && e.chain == null
-          && e.key == key) {
-        value = obj.slots[e.slot];
-        if (value instanceof PropertyAccessor || value instanceof BindingCell) value = MISS;
-        else realm.cacheHits++;
+          && e.key == key
+          && !realm.exact) {
+        Object value = obj.slots[e.slot];
+        if (!(value instanceof PropertyAccessor || value instanceof BindingCell)) {
+          realm.cacheHits++;
+          return value;
+        }
       }
-      if (value == MISS) value = find(realm, receiver, key);
-      return value != RuntimeRealm.DECLINED && (!realm.exact || Steps.payAt(realm, f, pc))
-          ? value
-          : RuntimeRealm.DECLINED;
+      return find(realm, f, receiver, key, pc);
     }
 
     // A read whose value is the callee of a call on the same receiver. Such a read mostly finds
-    // a method on the first prototype, so this tests that case first. C2 copies this method into
-    // each site, so it stays small: other cases go to named. The test is apart from named,
-    // because a larger test there made Box2D and RayTrace slower.
+    // a method on the first prototype, so this tests only that case. C2 copies this method into
+    // each site, and the JIT time of a body grows with that code. A call of named here gave
+    // Esprima 25% more C2 time, so the other cases go to find.
     Object method(RuntimeRealm realm, Activation f, Object receiver, String key, int pc) {
       Entry e = entries;
       if (receiver instanceof JsObject obj
           && e != null
           && e.proto != null
           && obj.shape == e.shape
-          && e.key == key) {
+          && e.key == key
+          && !realm.exact) {
         JsObject next = obj.prototype;
         if (next != null && next.shape == e.proto) {
           Object value = next.slots[e.slot];
           if (!(value instanceof PropertyAccessor || value instanceof BindingCell)) {
             realm.cacheHits++;
-            return !realm.exact || Steps.payAt(realm, f, pc) ? value : RuntimeRealm.DECLINED;
+            return value;
           }
         }
       }
-      return named(realm, f, receiver, key, pc);
+      return find(realm, f, receiver, key, pc);
     }
 
     // The value an entry gives for a string or an array receiver, or MISS. A string has no own
@@ -522,10 +523,12 @@ public final class PropertySites {
       return MISS;
     }
 
-    // What opPROPERTY finds, or DECLINED if finding it could run anything. Takes no step. The
-    // entries answer first. Else a receiver gets an entry if a shape proves its own keys and each
-    // object on the way to the holder is shaped.
-    private Object find(RuntimeRealm realm, Object receiver, String key) {
+    // What opPROPERTY finds, or DECLINED if finding it could run anything. The entries answer
+    // first. Else a receiver gets an entry if a shape proves its own keys and each object on the
+    // way to the holder is shaped. In a realm that pays each step, it takes the step at pc. A
+    // negative pc takes no step. The payment is in this method and not in a small one around it,
+    // because C2 copies a small method into each site that calls it.
+    private Object find(RuntimeRealm realm, Activation f, Object receiver, String key, int pc) {
       Object hit;
       if (receiver instanceof JsObject obj && obj.properties instanceof ShapedMap map) {
         hit = MISS;
@@ -538,15 +541,15 @@ public final class PropertySites {
       } else hit = cachedOther(realm, receiver, key);
       if (hit != MISS) {
         realm.cacheHits++;
-        return hit;
+        return paid(realm, f, pc, hit);
       }
       if (receiver instanceof JsObject obj && obj.array && obj.getClass() == JsObject.class) {
         Object item = obj.properties.get(key);
-        if (item != null && plain(item)) return item;
+        if (item != null && plain(item)) return paid(realm, f, pc, item);
       }
       if (receiver instanceof CharSequence text
           && (text instanceof String || text instanceof Rope)
-          && "length".equals(key)) return Values.boxedNumber(text.length());
+          && "length".equals(key)) return paid(realm, f, pc, Values.boxedNumber(text.length()));
       // The shape that proves the own keys of the receiver, for an entry. Null if none does.
       Shape shape = null;
       // The first object to search. For a receiver with a shape, the receiver lacks the key, so
@@ -563,7 +566,7 @@ public final class PropertySites {
           Object value = map.slots[slot];
           if (!plain(value)) return RuntimeRealm.DECLINED;
           remember(realm, map.shape, key, slot, null);
-          return value;
+          return paid(realm, f, pc, value);
         }
         shape = map.shape;
         start = obj.prototype;
@@ -593,11 +596,11 @@ public final class PropertySites {
       } else if (receiver instanceof ArgumentsObject arguments) {
         // Only its own data properties. A mapped index is a cell, which plain refuses.
         Object item = arguments.properties.get(key);
-        return item == null || !plain(item) ? RuntimeRealm.DECLINED : item;
+        return paid(realm, f, pc, item == null || !plain(item) ? RuntimeRealm.DECLINED : item);
       } else if (receiver instanceof TypedArray typed
           && key.equals("length")
           && ElementSites.typedLength(typed) instanceof Double length) {
-        return length;
+        return paid(realm, f, pc, length);
       } else return RuntimeRealm.DECLINED;
       // What opPROPERTY finds along the prototypes, unless finding it could run anything.
       Shape[] chain = shape != null ? new Shape[CachePolicy.PROTOTYPE_HOPS] : null;
@@ -619,7 +622,14 @@ public final class PropertySites {
         break;
       }
       if (chain != null) remember(realm, shape, key, slot, Arrays.copyOf(chain, hops));
-      return found;
+      return paid(realm, f, pc, found);
+    }
+
+    // The value that find gives, after the step at pc. DECLINED if the step budget refuses it.
+    private static Object paid(RuntimeRealm realm, Activation f, int pc, Object value) {
+      return value == RuntimeRealm.DECLINED || pc < 0 || !realm.exact || Steps.payAt(realm, f, pc)
+          ? value
+          : RuntimeRealm.DECLINED;
     }
 
     private void remember(RuntimeRealm realm, Shape shape, String key, int slot, Shape[] chain) {
@@ -683,7 +693,7 @@ public final class PropertySites {
         return;
       }
       if (i.data() instanceof String key && i.right() == 0) {
-        Object value = find(realm, receiver, key);
+        Object value = find(realm, null, receiver, key, -1);
         if (value != RuntimeRealm.DECLINED) {
           realm.next(f);
           f.regs[i.dest()] = value;
