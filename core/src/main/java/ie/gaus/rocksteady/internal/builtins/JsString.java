@@ -126,6 +126,13 @@ public final class JsString {
         || Character.getType(c) == Character.SPACE_SEPARATOR;
   }
 
+  // The part of substr after the conversion of the arguments, which a call site also runs with
+  // the numbers unboxed.
+  public static String substr(String s, double first, double second) {
+    int start = relative(first, s.length());
+    return s.substring(start, start + Math.clamp(integer(second), 0, s.length() - start));
+  }
+
   public static String trim(String s, boolean left, boolean right) {
     int start = 0, end = s.length();
     if (left) while (start < end && space(s.charAt(start))) start++;
@@ -255,15 +262,7 @@ public final class JsString {
                 yield (double)
                     s.lastIndexOf(needle, Double.isNaN(pos) ? n : Math.clamp((int) pos, 0, n));
               }
-              case "substr" -> {
-                int start = relative(first, n);
-                yield s.substring(
-                    start,
-                    start
-                        + (second == UNDEFINED
-                            ? n - start
-                            : Math.clamp(integer(second), 0, n - start)));
-              }
+              case "substr" -> substr(s, number(first), second == UNDEFINED ? n : number(second));
               case "split" -> split(r, s, first, second);
               case "replace", "replaceAll" ->
                   replace(r, s, string(first), second, name.equals("replaceAll"));

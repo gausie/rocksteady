@@ -156,13 +156,14 @@ final class FramelessSite extends MutableCallSite {
 
   // What a site can link besides a function with frameless code, for the test below. A site of
   // new links only a function that new can call so, and only a plain call links a built-in.
-  // A site in tail position links only call: the callee of call takes the place of the caller,
-  // as the trampoline does for it. Apply copies its list first, so it keeps the general path.
+  // A site in tail position links call: the callee of call takes the place of the caller, as the
+  // trampoline does for it. Apply copies its list first, so it keeps the general path. Of the
+  // built-ins, a site in tail position links only the shortcuts that save boxes of numbers.
   private static final int CONSTRUCTS = 1,
       CALLS_THROUGH = 2,
       UNARY_BUILTIN = 4,
       SHORTCUTS = 8,
-      TAIL_CALLS_THROUGH = 128;
+      TAIL_CALLS_THROUGH = 1 << 12;
 
   // True if a miss can possibly link this callee: a function with code that runs without a frame,
   // or a built-in that the site can call itself. The test lets every other call decline at once,
@@ -187,6 +188,10 @@ final class FramelessSite extends MutableCallSite {
       case Builtin.CHAR_CODE_AT -> passed == 1 ? CHAR_CODE_AT : null;
       case Builtin.PUSH -> passed == 1 ? PUSH_ONE : null;
       case Builtin.POP -> passed == 0 ? POP_LAST : null;
+      case Builtin.SLICE -> passed == 2 ? SLICE : null;
+      case Builtin.SUBSTRING -> passed == 2 ? SUBSTRING : null;
+      case Builtin.SUBSTR -> passed == 2 ? SUBSTR : null;
+      case Builtin.FROM_CHAR_CODE -> passed == 1 ? FROM_CHAR_CODE_ONE : null;
       default -> null;
     };
   }
@@ -195,15 +200,26 @@ final class FramelessSite extends MutableCallSite {
     return type().parameterCount() - CallProtocol.PREFIX;
   }
 
+  // Whether the site passes this argument as an unboxed number.
+  private boolean number(int k) {
+    return passed() > k && type().parameterType(CallProtocol.PREFIX + k) == double.class;
+  }
+
   private int accepts() {
     int passed = passed();
     if (construct) return CONSTRUCTS;
     if (spread) return 0;
-    if (tail) return TAIL_CALLS_THROUGH;
-    int accepts = CALLS_THROUGH;
-    if (passed == 1)
+    int accepts = tail ? TAIL_CALLS_THROUGH : CALLS_THROUGH;
+    if (passed == 1 && !tail)
       accepts |= UNARY_BUILTIN | SHORTCUTS << Builtin.CHAR_CODE_AT | SHORTCUTS << Builtin.PUSH;
-    if (passed == 0) accepts |= SHORTCUTS << Builtin.POP;
+    if (passed == 0 && !tail) accepts |= SHORTCUTS << Builtin.POP;
+    // These shortcuts only save the boxes of numbers. With boxed arguments the general path costs
+    // as much, and a link would make the JIT compile the caller again. In tail position they give
+    // the value as tailHostCall does.
+    if (passed == 1 && number(0)) accepts |= SHORTCUTS << Builtin.FROM_CHAR_CODE;
+    if (passed == 2 && (number(0) || number(1)))
+      accepts |=
+          SHORTCUTS << Builtin.SLICE | SHORTCUTS << Builtin.SUBSTRING | SHORTCUTS << Builtin.SUBSTR;
     return accepts;
   }
 
@@ -297,21 +313,38 @@ final class FramelessSite extends MutableCallSite {
 
     @Override
     public MethodHandle target(FramelessSite site) {
-      return site.adapt(
+      boolean number = site.number(0);
+      MethodHandle target =
           switch (kind) {
-            case Builtin.CHAR_CODE_AT ->
-                site.type().parameterType(CallProtocol.PREFIX) == double.class
-                    ? CHAR_CODE
-                    : CHAR_CODE_BOXED;
+            case Builtin.CHAR_CODE_AT -> number ? CHAR_CODE : CHAR_CODE_BOXED;
             case Builtin.PUSH -> PUSH;
-            default -> POP;
-          });
+            case Builtin.POP -> POP;
+            case Builtin.FROM_CHAR_CODE -> FROM_CHAR_CODE;
+            default ->
+                MethodHandles.insertArguments(
+                    !number ? TEXT_BOXED_START : site.number(1) ? TEXT : TEXT_BOXED_END, 0, kind);
+          };
+      return site.adapt(site.tail ? hosted(target) : target);
+    }
+
+    // The value for a caller in tail position, which goes on to its return with it.
+    private static MethodHandle hosted(MethodHandle target) {
+      int count = target.type().parameterCount();
+      int[] order = new int[count + 1];
+      for (int k = 0; k < count; k++) order[k] = k;
+      order[count] = CallProtocol.F_REALM;
+      return MethodHandles.permuteArguments(
+          MethodHandles.collectArguments(HOSTED_VALUE, 0, target), target.type(), order);
     }
   }
 
   private static final ShortcutCallee CHAR_CODE_AT = new ShortcutCallee(Builtin.CHAR_CODE_AT),
       PUSH_ONE = new ShortcutCallee(Builtin.PUSH),
-      POP_LAST = new ShortcutCallee(Builtin.POP);
+      POP_LAST = new ShortcutCallee(Builtin.POP),
+      SLICE = new ShortcutCallee(Builtin.SLICE),
+      SUBSTRING = new ShortcutCallee(Builtin.SUBSTRING),
+      SUBSTR = new ShortcutCallee(Builtin.SUBSTR),
+      FROM_CHAR_CODE_ONE = new ShortcutCallee(Builtin.FROM_CHAR_CODE);
 
   // A built-in of one number: the site calls its operation with the number unboxed.
   private record UnaryCallee(DoubleUnaryOperator operation) implements Callee {

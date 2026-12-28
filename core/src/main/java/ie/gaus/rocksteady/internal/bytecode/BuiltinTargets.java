@@ -58,6 +58,61 @@ final class BuiltinTargets {
     return Calls.charCodeAt(realm, caller, fn, receiver, arg, pc);
   }
 
+  // slice, substring or substr with the numbers that the site passes unboxed.
+  static Object text(
+      byte kind,
+      Object fn,
+      RuntimeRealm realm,
+      Activation caller,
+      int pc,
+      int depth,
+      int nesting,
+      Object receiver,
+      double x,
+      double y) {
+    return Calls.text(realm, caller, fn, kind, receiver, x, y, pc);
+  }
+
+  static Object text(
+      byte kind,
+      Object fn,
+      RuntimeRealm realm,
+      Activation caller,
+      int pc,
+      int depth,
+      int nesting,
+      Object receiver,
+      double x,
+      Object y) {
+    return Calls.text(realm, caller, fn, kind, receiver, x, y, pc);
+  }
+
+  static Object text(
+      byte kind,
+      Object fn,
+      RuntimeRealm realm,
+      Activation caller,
+      int pc,
+      int depth,
+      int nesting,
+      Object receiver,
+      Object x,
+      double y) {
+    return Calls.text(realm, caller, fn, kind, receiver, x, y, pc);
+  }
+
+  static Object fromCharCode(
+      Object fn,
+      RuntimeRealm realm,
+      Activation caller,
+      int pc,
+      int depth,
+      int nesting,
+      Object receiver,
+      double x) {
+    return Calls.fromCharCode(realm, caller, x, pc);
+  }
+
   static double push(
       Object fn,
       RuntimeRealm realm,

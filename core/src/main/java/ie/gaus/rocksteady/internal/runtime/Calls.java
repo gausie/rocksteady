@@ -10,8 +10,10 @@ import static ie.gaus.rocksteady.internal.runtime.Values.flat;
 
 import ie.gaus.rocksteady.internal.builtins.GeneratorBuiltins;
 import ie.gaus.rocksteady.internal.builtins.JsProxy;
+import ie.gaus.rocksteady.internal.builtins.JsString;
 import ie.gaus.rocksteady.internal.builtins.ObjectBuiltins;
 import ie.gaus.rocksteady.internal.builtins.PromiseBuiltins;
+import ie.gaus.rocksteady.internal.builtins.StringBuiltins;
 import ie.gaus.rocksteady.internal.builtins.StringPadding;
 import ie.gaus.rocksteady.internal.ir.Instructions.Instruction;
 import ie.gaus.rocksteady.internal.ir.Instructions.Op;
@@ -328,15 +330,16 @@ public final class Calls {
   // in hosted, as a built-in leaves the caller's frame in place.
   public static Object tailHostCall(
       RuntimeRealm realm, Activation f, Object fn, Object receiver, Object arg, int pc) {
-    Object value = hostCall(realm, f, fn, receiver, arg, pc);
-    if (value == DECLINED) return DECLINED;
-    realm.hosted = value;
-    return HOSTED;
+    return hosted(hostCall(realm, f, fn, receiver, arg, pc), realm);
   }
 
   public static Object tailHostCall(
       RuntimeRealm realm, Activation f, Object fn, Object receiver, Object[] args, int pc) {
-    Object value = hostCall(realm, f, fn, receiver, args, pc);
+    return hosted(hostCall(realm, f, fn, receiver, args, pc), realm);
+  }
+
+  // The result of a built-in for a caller in tail position.
+  public static Object hosted(Object value, RuntimeRealm realm) {
     if (value == DECLINED) return DECLINED;
     realm.hosted = value;
     return HOSTED;
@@ -387,6 +390,67 @@ public final class Calls {
     return arg instanceof Double x
         ? charCodeAt(realm, f, fn, receiver, (double) x, pc)
         : Handover.pass(realm, hostCall(realm, f, fn, receiver, arg, pc));
+  }
+
+  // slice, substring or substr of a string, with numbers that the site passes unboxed. Any other
+  // receiver gets the built-in, with the numbers boxed as the general path boxes them.
+  public static Object text(
+      RuntimeRealm realm,
+      Activation f,
+      Object fn,
+      byte kind,
+      Object receiver,
+      double x,
+      double y,
+      int pc) {
+    if (receiver instanceof Rope rope) receiver = rope.toString();
+    if (!(receiver instanceof String s))
+      return hostCall(realm, f, fn, receiver, new Object[] {x, y}, pc);
+    Steps.hostStep(realm, f, pc);
+    return switch (kind) {
+      case Builtin.SLICE -> StringBuiltins.slice(s, x, y);
+      case Builtin.SUBSTRING -> StringBuiltins.substring(s, x, y);
+      default -> JsString.substr(s, x, y);
+    };
+  }
+
+  // The same with a boxed second argument. Undefined is the end of the string, which infinity
+  // also gives.
+  public static Object text(
+      RuntimeRealm realm,
+      Activation f,
+      Object fn,
+      byte kind,
+      Object receiver,
+      double x,
+      Object y,
+      int pc) {
+    if (y instanceof Double n) return text(realm, f, fn, kind, receiver, x, (double) n, pc);
+    return y == UNDEFINED
+        ? text(realm, f, fn, kind, receiver, x, Double.POSITIVE_INFINITY, pc)
+        : hostCall(realm, f, fn, receiver, new Object[] {x, y}, pc);
+  }
+
+  // The same with a boxed first argument. Undefined is the start of the string, as 0 is.
+  public static Object text(
+      RuntimeRealm realm,
+      Activation f,
+      Object fn,
+      byte kind,
+      Object receiver,
+      Object x,
+      double y,
+      int pc) {
+    if (x instanceof Double n) return text(realm, f, fn, kind, receiver, (double) n, y, pc);
+    return x == UNDEFINED
+        ? text(realm, f, fn, kind, receiver, 0, y, pc)
+        : hostCall(realm, f, fn, receiver, new Object[] {x, y}, pc);
+  }
+
+  // String.fromCharCode of one number, which does not read its receiver.
+  public static Object fromCharCode(RuntimeRealm realm, Activation f, double x, int pc) {
+    Steps.hostStep(realm, f, pc);
+    return String.valueOf(Values.character(x));
   }
 
   public static double push(

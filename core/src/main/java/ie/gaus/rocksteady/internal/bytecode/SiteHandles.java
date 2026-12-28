@@ -3,6 +3,7 @@ package ie.gaus.rocksteady.internal.bytecode;
 import ie.gaus.rocksteady.internal.ir.Instructions.Code;
 import ie.gaus.rocksteady.internal.runtime.Activation;
 import ie.gaus.rocksteady.internal.runtime.CallGuards;
+import ie.gaus.rocksteady.internal.runtime.Calls;
 import ie.gaus.rocksteady.internal.runtime.Construction;
 import ie.gaus.rocksteady.internal.runtime.Handover;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
@@ -28,6 +29,11 @@ final class SiteHandles {
       CHAR_CODE_BOXED,
       PUSH,
       POP,
+      TEXT,
+      TEXT_BOXED_END,
+      TEXT_BOXED_START,
+      FROM_CHAR_CODE,
+      HOSTED_VALUE,
       HOST,
       UNARY,
       UNARY_CALL,
@@ -152,6 +158,27 @@ final class SiteHandles {
               BuiltinTargets.class, "charCodeAt", HOST.type().changeReturnType(double.class));
       PUSH = lookup.findStatic(BuiltinTargets.class, "push", CHAR_CODE_BOXED.type());
       POP = lookup.findStatic(BuiltinTargets.class, "pop", HOST.type().dropParameterTypes(7, 8));
+      MethodType text =
+          HOST.type().appendParameterTypes(double.class).insertParameterTypes(0, byte.class);
+      TEXT =
+          lookup.findStatic(
+              BuiltinTargets.class, "text", text.changeParameterType(8, double.class));
+      TEXT_BOXED_END =
+          lookup.findStatic(
+              BuiltinTargets.class,
+              "text",
+              text.changeParameterType(8, double.class).changeParameterType(9, Object.class));
+      TEXT_BOXED_START = lookup.findStatic(BuiltinTargets.class, "text", text);
+      FROM_CHAR_CODE =
+          lookup.findStatic(
+              BuiltinTargets.class,
+              "fromCharCode",
+              HOST.type().changeParameterType(7, double.class));
+      HOSTED_VALUE =
+          lookup.findStatic(
+              Calls.class,
+              "hosted",
+              MethodType.methodType(Object.class, Object.class, RuntimeRealm.class));
       HOSTS =
           lookup.findStatic(
               BuiltinTargets.class, "hosts", HOST.type().changeParameterType(7, Object[].class));

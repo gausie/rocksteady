@@ -43,7 +43,10 @@ public final class Values {
   }
 
   public static int integer(Object value) {
-    double n = number(value);
+    return integer(number(value));
+  }
+
+  public static int integer(double n) {
     return Double.isNaN(n) ? 0 : (int) n;
   }
 
@@ -53,6 +56,10 @@ public final class Values {
   }
 
   public static int relative(Object value, int size) {
+    return relative(number(value), size);
+  }
+
+  public static int relative(double value, int size) {
     int index = integer(value);
     return index < 0 ? Math.max(0, size + index) : Math.min(size, index);
   }
@@ -65,9 +72,14 @@ public final class Values {
         if (n != (int) n || !Character.isValidCodePoint((int) n))
           throw new GuestException("RangeError", "Invalid code point");
         result.appendCodePoint((int) n);
-      } else result.append((char) (int) (n % 65536));
+      } else result.append(character(n));
     }
     return result.toString();
+  }
+
+  // ToUint16 of a char code, as String.fromCharCode takes it.
+  public static char character(double n) {
+    return (char) (int) (n % 65536);
   }
 
   static String functionName(Object key) {

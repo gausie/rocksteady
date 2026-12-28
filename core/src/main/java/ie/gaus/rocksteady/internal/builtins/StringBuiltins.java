@@ -4,6 +4,7 @@ import static ie.gaus.rocksteady.Engine.UNDEFINED;
 import static ie.gaus.rocksteady.Engine.display;
 import static ie.gaus.rocksteady.internal.runtime.Values.arg;
 import static ie.gaus.rocksteady.internal.runtime.Values.integer;
+import static ie.gaus.rocksteady.internal.runtime.Values.number;
 import static ie.gaus.rocksteady.internal.runtime.Values.relative;
 import static ie.gaus.rocksteady.internal.runtime.Values.string;
 
@@ -23,6 +24,19 @@ public final class StringBuiltins {
 
   private static void define(RuntimeRealm realm, String name, int arity, TextMethod body) {
     realm.method(realm.stringPrototype, name, arity, body);
+  }
+
+  // The parts of slice and substring after the conversion of the arguments, which a call site
+  // also runs with the numbers unboxed.
+  public static String slice(String s, double first, double second) {
+    int start = relative(first, s.length()), end = relative(second, s.length());
+    return s.substring(start, Math.max(start, end));
+  }
+
+  public static String substring(String s, double first, double second) {
+    int start = Math.clamp(integer(first), 0, s.length()),
+        end = Math.clamp(integer(second), 0, s.length());
+    return s.substring(Math.min(start, end), Math.max(start, end));
   }
 
   private static boolean search(String name) {
@@ -122,16 +136,9 @@ public final class StringBuiltins {
                   default -> String.valueOf(s.charAt(i));
                 };
               }
-              case "slice" -> {
-                int start = relative(first, size),
-                    end = second == UNDEFINED ? size : relative(second, size);
-                yield s.substring(start, Math.max(start, end));
-              }
-              case "substring" -> {
-                int start = Math.clamp(integer(first), 0, size),
-                    end = second == UNDEFINED ? size : Math.clamp(integer(second), 0, size);
-                yield s.substring(Math.min(start, end), Math.max(start, end));
-              }
+              case "slice" -> slice(s, number(first), second == UNDEFINED ? size : number(second));
+              case "substring" ->
+                  substring(s, number(first), second == UNDEFINED ? size : number(second));
               case "indexOf" ->
                   (double) s.indexOf(string(first), Math.clamp(integer(second), 0, size));
               case "includes" ->
@@ -154,5 +161,9 @@ public final class StringBuiltins {
           });
     }
     ((Builtin) realm.stringPrototype.properties.get("charCodeAt")).shortcut = Builtin.CHAR_CODE_AT;
+    ((Builtin) realm.stringPrototype.properties.get("slice")).shortcut = Builtin.SLICE;
+    ((Builtin) realm.stringPrototype.properties.get("substring")).shortcut = Builtin.SUBSTRING;
+    ((Builtin) realm.stringPrototype.properties.get("substr")).shortcut = Builtin.SUBSTR;
+    ((Builtin) ctor.properties.get("fromCharCode")).shortcut = Builtin.FROM_CHAR_CODE;
   }
 }

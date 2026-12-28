@@ -3509,6 +3509,84 @@ final class OptimizedChecks {
     }
   }
 
+  // A call site that passes numbers runs slice, substring, substr and String.fromCharCode itself
+  // for a string, and calls the built-in for all other receivers and arguments. Results, steps
+  // and frames stay the same.
+  @Test
+  void textShortcuts() {
+    String source =
+        """
+        function dd(s, a, b) { a = +a; b = +b; return s.slice(a, b) + '/' + s.substring(a, b) + '/' + s.substr(a, b); }
+        function dx(s, a, b) { a = +a; return s.slice(a, b) + '/' + s.substring(a, b) + '/' + s.substr(a, b); }
+        function xd(s, a, b) { b = +b; return s.slice(a, b) + '/' + s.substring(a, b) + '/' + s.substr(a, b); }
+        function chr(c) { c = +c; return String.fromCharCode(c); }
+        function on(f, s, a, b) { a = +a; b = +b; return f.call(s, a, b); }
+        function tail(s, a, b) { a = +a; return a < 0 ? s.substr(a, b) : a > 2 ? s.substring(b, a) : s.slice(a, b); }
+        function scan(s) {
+          var t = 0;
+          for (var i = 0; i < s.length; i++) t += s.slice(i, i + 2).length + s.substr(i, 2).length + s.substring(i + 1, i).length + chr(65 + i).charCodeAt(0);
+          return t;
+        }
+        function work() { for (let i = 0; ; i++) mark(i, scan('abcdef') + dd('hello', i % 4, 3).length); }
+        for (var k = 0; k < 300; k++) { dd('hello', k % 7 - 2, 3); dx('hello', 1, k % 2 ? 3 : undefined); xd('hello', k % 3, 2); chr(k); scan('abc'); on(''.slice, 'abc', 1, 2); tail('hello', k % 5 - 1, k % 3); }
+        """;
+    String probes =
+        """
+        var rope = 'abc'; for (var i = 0; i < 40; i++) rope += 'xy';
+        var other = { slice: String.prototype.slice, substr: String.prototype.substr,
+          substring: String.prototype.substring, toString() { return 'wxyz'; } };
+        var seen = [];
+        var tricky = { valueOf() { seen.push('v'); return 1; } };
+        var nums = [0, -0, 1, 1.7, -0.5, -1, -2.5, 3, 5, 9, NaN, Infinity, -Infinity,
+          2147483648, -2147483649, 4294967297];
+        var out = [];
+        for (var a of nums) for (var b of nums) out.push(dd('hello', a, b));
+        for (var a of nums) out.push(tail('hello', a, 2), tail('hello', a), tail(rope, a, '1'));
+        for (var a of nums) out.push(dx('hello', a, undefined), dx('hello', a, null), dx('hello', a, '2'),
+          xd('hello', undefined, a), xd('hello', null, a), xd('hello', '1', a));
+        out.push(dd(rope, 40, 44), dx(rope, -3), xd(rope, 2, 5), dd(new String('hello'), 1, 3),
+          dx(other, 1, tricky), xd(other, tricky, 2), seen.join(''),
+          on(''.slice, 12345, 1, 3), on(''.substr, true, 1, 3), on(''.substring, 'abc', 2, 0));
+        for (var c of [65, 65.9, -1, 65601, NaN, Infinity, -0, 1e10, 0x10041]) out.push(chr(c));
+        try { on(''.substring, undefined, 1, 2); } catch (e) { out.push(e.name); }
+        String.prototype.slice = function (a, b) { return 'own' + a + b; };
+        out.push(dd('hello', 1, 2), dx('hello', 1), xd('hello', 1, 2));
+        out.join('|');
+        """;
+    var results =
+        each(
+            mode -> {
+              var realm = realm(mode);
+              realm.function("mark", (context, args) -> null);
+              realm.run(Engine.compile(source));
+              return realm.run(Engine.compile(probes));
+            });
+    assertThat((String) results.getFirst())
+        .startsWith("//|//|h/h/h|h/h/h|//|hell//|")
+        .contains("|yxyx/yxyx/yxyx", "|cxy/cxy/cxyxy|el/el/ell|")
+        .endsWith("|own12/e/el|own1undefined/ello/ello|own12/e/el");
+    for (int budget = 1_000_000; budget < 1_000_040; budget++) {
+      int limit = budget;
+      each(
+          mode -> {
+            var marks = new ArrayList<Object>();
+            var builder = Realm.builder().budget(limit, 5).execution(mode);
+            if (limit % 2 == 0) builder.captureStack();
+            var realm = builder.build();
+            realm.function("mark", (context, args) -> marks.add(args.get(0) + ":" + args.get(1)));
+            realm.run(Engine.compile(source, "text.js"));
+            assertThatThrownBy(() -> realm.run(Engine.compile("work()")))
+                .isInstanceOfSatisfying(
+                    JsException.class,
+                    e -> {
+                      assertThat(e.kind().jsName()).isEqualTo("Cancelled");
+                      marks.add(e.frames());
+                    });
+            return marks;
+          });
+    }
+  }
+
   // Optimized code calls numeric functions through the frameless call site, with numbers unboxed,
   // as invoke would call them: same step, same position, same fallbacks.
   @Test
