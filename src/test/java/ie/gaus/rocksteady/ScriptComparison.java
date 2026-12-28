@@ -596,6 +596,49 @@ public final class ScriptComparison {
       System.out.println();
       for (var note : notes) System.out.println("- " + note);
     }
+    String bmf = System.getProperty("bmf", "");
+    if (!bmf.isBlank()) Files.writeString(Path.of(bmf), metrics(programs, engines, runs));
+  }
+
+  /// Gives the results in the Bencher Metric Format, so that CI can keep them over time. A program
+  /// without a result on an engine has no entry. The benchmark name tells the engine only for
+  /// engines other than Rocksteady, so that the names stay the same when CI adds an engine.
+  static String metrics(
+      List<Program> programs, List<String> engines, Map<String, List<Fork>> runs) {
+    var entries = new ArrayList<String>();
+    for (var program : programs)
+      for (var engine : engines) {
+        var forkRuns = runs.get(program.name() + " " + engine);
+        if (forkRuns.stream().anyMatch(r -> r.unsupported() != null)) continue;
+        var measures = new ArrayList<String>();
+        measures.add(times("warm-ms", forkRuns.stream().map(Fork::median).toList()));
+        measures.add(times("cold-ms", forkRuns.stream().map(Fork::cold).toList()));
+        if (forkRuns.stream().noneMatch(r -> r.diag().isEmpty())) {
+          ToDoubleFunction<String> med =
+              key -> median(forkRuns.stream().map(r -> r.diag().getOrDefault(key, 0.0)).toList());
+          measures.add(value("metaspace-mib", med.applyAsDouble("mem.metaspace") / (1 << 20)));
+          measures.add(value("allocated-kib", med.applyAsDouble("mem.allocated") / 1024));
+        }
+        String name =
+            engine.equals("Rocksteady") ? program.name() : program.name() + " on " + engine;
+        entries.add("  \"" + name + "\": [{\"measures\": {" + String.join(", ", measures) + "}}]");
+      }
+    return "{\n" + String.join(",\n", entries) + "\n}\n";
+  }
+
+  static String times(String measure, List<Double> values) {
+    var sorted = values.stream().sorted().toList();
+    return String.format(
+        Locale.ROOT,
+        "\"%s\": {\"median\": %.4f, \"min\": %.4f, \"max\": %.4f}",
+        measure,
+        median(values),
+        sorted.getFirst(),
+        sorted.getLast());
+  }
+
+  static String value(String measure, double value) {
+    return String.format(Locale.ROOT, "\"%s\": {\"value\": %.4f}", measure, value);
   }
 
   static <T> List<T> select(List<T> all, Function<T, String> name, String wanted) {

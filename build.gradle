@@ -333,6 +333,8 @@ tasks.register('compareScripts', JavaExec) {
     systemProperty 'timeout', providers.gradleProperty('timeout').getOrElse('300')
     systemProperty 'steps', providers.gradleProperty('steps').getOrElse('coarse')
     systemProperty 'jvmArgs', providers.gradleProperty('jvmArgs').getOrElse('')
+    // A path for the results in the Bencher Metric Format; the bench workflow uploads it.
+    systemProperty 'bmf', providers.gradleProperty('bmf').map { file(it).path }.getOrElse('')
     def neonjs = configurations.neonjs
     inputs.files(neonjs)
     doFirst { systemProperty 'neonjsClasspath', neonjs.asPath }
