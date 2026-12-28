@@ -1,0 +1,106 @@
+#!/usr/bin/env python3
+"""Make the pinned plots of the Bencher project agree with the list below.
+
+The script creates each plot that is missing and updates each plot that has the same title, so
+its URL stays the same. It does not change plots with other titles. It reads the project key from
+BENCHER_API_KEY. The bench workflow keeps that key as a secret, so run this script there.
+"""
+
+import json
+import os
+import sys
+import urllib.parse
+import urllib.request
+
+API = "https://api.bencher.dev/v0/projects/rocksteady"
+
+# Half a year, in seconds. The trend of the shared runner is only useful over many reports.
+WINDOW = 183 * 24 * 3600
+
+# Each plot shows each program on Rocksteady next to the same program on Rhino, so a change of
+# the runner shows as a move of both lines. Bencher shows at most 8 benchmarks in one plot.
+PAIRS = " on Rhino"
+PLOTS = [
+    ("Warm: Richards, DeltaBlue, Splay, CodeLoad", "warm-ms",
+     ["Richards", "DeltaBlue", "Splay", "CodeLoad"], PAIRS, "auto"),
+    ("Warm: RayTrace, NavierStokes, Crypto, EarleyBoyer", "warm-ms",
+     ["RayTrace", "NavierStokes", "Crypto", "EarleyBoyer"], PAIRS, "auto"),
+    ("Warm: RegExp, Box2D, Gameboy, PdfJS", "warm-ms",
+     ["RegExp", "Box2D", "Gameboy", "PdfJS"], PAIRS, "log"),
+    ("Warm: Acorn, Esprima, marked, Typescript", "warm-ms",
+     ["Acorn", "Esprima", "marked", "Typescript"], PAIRS, "log"),
+    ("Cold: Typescript, PdfJS, Box2D, Esprima", "cold-ms",
+     ["Typescript", "PdfJS", "Box2D", "Esprima"], PAIRS, "log"),
+    ("Rocksteady only: Mandreel and zlib", "warm-ms", ["Mandreel", "zlib"], None, "auto"),
+    ("Metaspace of the largest programs", "metaspace-mib",
+     ["Typescript", "PdfJS", "Mandreel", "Box2D", "Gameboy", "Esprima", "Acorn", "zlib"],
+     None, "auto"),
+    ("Allocation of the largest programs", "allocated-kib",
+     ["Typescript", "PdfJS", "Mandreel", "Box2D", "Gameboy", "Esprima", "Acorn", "zlib"],
+     None, "log"),
+]
+
+
+def call(method, path, body=None):
+    request = urllib.request.Request(
+        API + path,
+        method=method,
+        data=None if body is None else json.dumps(body).encode(),
+        headers={
+            "Authorization": "Bearer " + os.environ["BENCHER_API_KEY"],
+            "Content-Type": "application/json",
+        },
+    )
+    with urllib.request.urlopen(request) as response:
+        text = response.read()
+        return json.loads(text) if text else None
+
+
+def uuids(kind):
+    found, page = {}, 1
+    while True:
+        items = call("GET", f"/{kind}?per_page=255&page={page}")
+        found.update({item["name"]: item["uuid"] for item in items})
+        if len(items) < 255:
+            return found
+        page += 1
+
+
+def main():
+    if "BENCHER_API_KEY" not in os.environ:
+        sys.exit("Set BENCHER_API_KEY to the project key")
+    benchmarks, measures = uuids("benchmarks"), uuids("measures")
+    branch, testbed = uuids("branches")["main"], uuids("testbeds")["ubuntu-latest"]
+    existing = {plot.get("title"): plot["uuid"] for plot in call("GET", "/plots?per_page=64")}
+    for index, (title, measure, programs, pair, scale) in enumerate(PLOTS):
+        names = [n for p in programs for n in ([p, p + pair] if pair else [p])]
+        missing = [n for n in names if n not in benchmarks]
+        if missing:
+            print(f"skip {title}: no results yet for {', '.join(missing)}")
+            continue
+        plot = {
+            "title": title,
+            "index": index,
+            "branches": [branch],
+            "testbeds": [testbed],
+            "benchmarks": [benchmarks[n] for n in names],
+            "measures": [measures[measure]],
+            "x_axis": "version",
+            "y_axis": scale,
+            "points": "median",
+            "window": WINDOW,
+            "lower_value": False,
+            "upper_value": False,
+            "lower_boundary": False,
+            "upper_boundary": measure in ("warm-ms", "cold-ms"),
+        }
+        if title in existing:
+            call("PATCH", "/plots/" + urllib.parse.quote(existing[title]), plot)
+            print("updated", title)
+        else:
+            call("POST", "/plots", plot)
+            print("created", title)
+
+
+if __name__ == "__main__":
+    main()

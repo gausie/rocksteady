@@ -1,0 +1,25 @@
+name: Bencher plots
+
+# Makes the pinned plots of the Bencher project agree with tools/bencher-plots. The project key
+# is a secret, so the plots change only here.
+on:
+  push:
+    branches: [main]
+    paths: [tools/bencher-plots, .github/workflows/bencher-plots.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  plots:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Update the plots
+        env:
+          BENCHER_API_KEY: ${{ secrets.BENCHER_API_KEY }}
+        run: python3 tools/bencher-plots
