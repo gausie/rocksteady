@@ -18,6 +18,8 @@ import java.util.Collections;
  * the same program counter. Code is shared by every closure and realm that runs the same body.
  */
 public final class OptimizedCode {
+  // The key of this code in the cache of the optimizing compiler.
+  final String key;
   private final MethodHandle entry;
   private final BitSet entries;
   final boolean speculative;
@@ -42,6 +44,7 @@ public final class OptimizedCode {
   boolean exact;
 
   OptimizedCode(
+      String key,
       MethodHandle entry,
       MethodHandle direct,
       MethodHandle typed,
@@ -50,6 +53,7 @@ public final class OptimizedCode {
       boolean hostable,
       boolean collects,
       boolean split) {
+    this.key = key;
     this.entry = entry;
     this.direct = direct;
     this.typed = typed;

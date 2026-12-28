@@ -483,6 +483,8 @@ public final class CompiledBody extends BodyMethods {
     if (failed == null) failed = new BitSet();
     failed.set(k);
     if (guarded == null || !guarded.get(k)) return;
+    // No body takes this code again, because its key has the guard that failed.
+    OptimizingCompiler.release(speculative);
     speculative = null;
     publish();
   }

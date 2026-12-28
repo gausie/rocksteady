@@ -191,6 +191,7 @@ final class OptimizingCompiler {
     }
     var result =
         new OptimizedCode(
+            key,
             entry,
             direct,
             typed,
@@ -204,6 +205,17 @@ final class OptimizingCompiler {
       if (compiled.size() > TierPolicy.OPTIMIZED_CACHE) compiled.pollFirstEntry();
     }
     return result;
+  }
+
+  /// Removes code that its body no longer runs from the cache, so that the JVM can unload its
+  /// class. A body in another script with the same content keeps the code while it runs it.
+  ///
+  /// @param code the code, or null
+  static void release(OptimizedCode code) {
+    if (code == null) return;
+    synchronized (compiled) {
+      compiled.remove(code.key, code);
+    }
   }
 
   private byte[] payload() {
