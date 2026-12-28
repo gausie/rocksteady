@@ -218,6 +218,11 @@ final class OptimizingCompiler {
     }
   }
 
+  // The class as the compiler builds it, without either cache, for tests.
+  byte[] classBytes() {
+    return ClassHeader.classBytes(payload());
+  }
+
   private byte[] payload() {
     analyze();
     var layout = new EntryLayout(code, body, flow, frameless, plan, exact);
@@ -239,7 +244,7 @@ final class OptimizingCompiler {
   // so a hit cannot capture another script's globals. The body's part is a digest that its
   // CompiledBody keeps, so each build hashes only what it speculates on.
   private String key() {
-    return "optimized/55/"
+    return "optimized/57/"
         + TierPolicy.CODE_KEY
         + "/"
         + TierPolicy.SPECIALIZED

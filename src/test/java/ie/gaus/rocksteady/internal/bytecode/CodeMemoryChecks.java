@@ -6,7 +6,11 @@ import ie.gaus.rocksteady.Engine;
 import ie.gaus.rocksteady.ExecutionMode;
 import ie.gaus.rocksteady.Realm;
 import ie.gaus.rocksteady.internal.runtime.Functions.Closure;
+import java.lang.classfile.ClassFile;
+import java.lang.classfile.attribute.StackMapFrameInfo;
+import java.lang.classfile.attribute.StackMapTableAttribute;
 import java.lang.ref.WeakReference;
+import java.util.BitSet;
 import org.junit.jupiter.api.Test;
 
 /// Generated classes live in metaspace, which the program does not see. These checks keep the
@@ -49,5 +53,44 @@ final class CodeMemoryChecks {
     assertThat(body.ready()).isNotSameAs(specialized.get());
     assertThat(collected(specialized)).isTrue();
     assertThat(realm.call(f, 3, 2)).isEqualTo(6.0);
+  }
+
+  // A body with many locals that it sets in the middle, and calls, property reads and branches,
+  // as in the large programs. Its frameless entry has a stack map frame at each jump.
+  private static final String MANY_LOCALS =
+      """
+      function g(o, n) {
+        var a = 0, b = 1, s = '';
+        for (var i = 0; i < n; i++) {
+          var c = o.x + i, d = o.y * c;
+          if (c > d) { var e = o.f(c); a += e; } else { var h = o.g(d); b -= h; }
+          var k = a * b, m = o.z, p = m ? k : d;
+          if (p > 10) s += o.name; else if (p < 0) s = o.f(s); else a = o.g(a, b, c);
+          var q = o.w + p, r = q - k, t = r * 2;
+          b += t > 0 ? t : -t;
+        }
+        return a + b + s;
+      }
+      g
+      """;
+
+  // The JVM keeps each stack map frame in metaspace. Most frames must be the one byte form that
+  // repeats the locals of the frame before (see LocalDefaults), and not the full form.
+  @Test
+  void stackMapFramesAreSmall() {
+    var realm = Realm.builder().execution(ExecutionMode.TIERED).build();
+    Object g = realm.run(Engine.compile(MANY_LOCALS));
+    var code = ((Closure) g).code;
+    byte[] bytes = new OptimizingCompiler(code, 0, new BitSet(), false).classBytes();
+    int frames = 0, full = 0;
+    for (var method : ClassFile.of().parse(bytes).methods())
+      for (var attribute : method.code().orElseThrow().attributes())
+        if (attribute instanceof StackMapTableAttribute table)
+          for (StackMapFrameInfo frame : table.entries()) {
+            frames++;
+            if (frame.frameType() == 255) full++;
+          }
+    assertThat(frames).isGreaterThan(20);
+    assertThat(full).isLessThan(frames / 10);
   }
 }

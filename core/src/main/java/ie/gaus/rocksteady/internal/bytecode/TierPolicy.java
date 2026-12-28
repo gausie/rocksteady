@@ -118,6 +118,12 @@ public final class TierPolicy {
   // The disk cache keeps one entry per slot and skips keys or classes larger than this.
   static final int DISK_SLOTS = 4096, DISK_ENTRY_BYTES = 65536;
 
+  // Bytes of code from which a generated method gives its locals values at the start (see
+  // LocalDefaults). A smaller method has few stack map frames. HotSpot inlines a hot callee of
+  // up to 325 bytes of bytecode, and the stores must not make such an entry too large for it.
+  // An A/B run with the stores in each method found Box2D 8% slower.
+  static final int LOCAL_DEFAULTS = 1000;
+
   // The fewest instructions that a frameless entry runs itself when the whole body is too large
   // for one method. Each smaller attempt halves the count. Below this count, the stubs where the
   // entry hands over take most of its code, and the entry only hands over.
@@ -146,7 +152,9 @@ public final class TierPolicy {
           + ","
           + MIN_FRAMELESS_REGION
           + ","
-          + FRAMELESS_PART_BYTES;
+          + FRAMELESS_PART_BYTES
+          + ","
+          + LOCAL_DEFAULTS;
 
   static int smallerPart(int bytes) {
     return Math.max(MIN_PART_BYTES, bytes * 3 / 4);

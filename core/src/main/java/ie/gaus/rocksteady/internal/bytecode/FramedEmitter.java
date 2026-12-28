@@ -84,12 +84,19 @@ final class FramedEmitter extends OpEmitter {
     Arrays.setAll(labels, k -> out.newLabel());
     line(-1);
     out.aload(1).getfield(FRAME, "regs", CD_Object.arrayType()).astore(2);
+    // Each local has a value of its type from the start, so that most stack map frames are the
+    // same as the frame before them (see LocalDefaults).
     out.iconst_0().istore(tempL);
-    for (int r = 0; r < flow.width; r++) {
-      if (storage[r] == D) out.dconst_0().dstore(slot[r]);
-      else if (storage[r] == B) out.iconst_0().istore(slot[r]);
-      else if (storage[r] == LOCAL) out.aconst_null().astore(slot[r]);
-    }
+    out.dconst_0();
+    for (int r = 0; r < flow.width; r++) if (storage[r] == D) out.dup2().dstore(slot[r]);
+    out.dstore(tempD);
+    out.iconst_0();
+    for (int r = 0; r < flow.width; r++) if (storage[r] == B) out.dup().istore(slot[r]);
+    out.pop();
+    out.aconst_null().checkcast(CD_Object);
+    for (int r = 0; r < flow.width; r++) if (storage[r] == LOCAL) out.dup().astore(slot[r]);
+    out.astore(tempO);
+    out.aconst_null().checkcast(JS_EXCEPTION).astore(tempX);
     Label refuse = out.newLabel();
     List<SwitchCase> cases = new ArrayList<>();
     Map<Integer, Label> resumes = new TreeMap<>();

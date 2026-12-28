@@ -517,48 +517,60 @@ final class FramelessEmitter extends OpEmitter {
         name,
         type,
         flags,
-        b ->
+        method ->
             // A line number takes effect only at the next instruction, so that each line covers
             // some code and the last one does not start at the end of the method.
-            b.transforming(
-                new CodeTransform() {
-                  private LineNumber pending;
+            method.transforming(
+                defaults(type, part),
+                b ->
+                    b.transforming(
+                        new CodeTransform() {
+                          private LineNumber pending;
 
-                  @Override
-                  public void accept(CodeBuilder c, CodeElement e) {
-                    if (e instanceof LineNumber line) pending = line;
-                    else {
-                      if (pending != null && e instanceof Instruction) {
-                        c.with(pending);
-                        pending = null;
-                      }
-                      c.with(e);
-                    }
-                  }
-                },
-                inner -> {
-                  if (part <= 0) {
-                    out = inner;
-                    body(part);
-                    return;
-                  }
-                  // A later part has the locals of the whole entry in other slots.
-                  int[] map = partSlots(part);
-                  inner.transforming(
-                      (t, e) -> {
-                        if (e instanceof LoadInstruction l)
-                          t.loadLocal(l.typeKind(), mapped(map, l.slot()));
-                        else if (e instanceof StoreInstruction st)
-                          t.storeLocal(st.typeKind(), mapped(map, st.slot()));
-                        else if (e instanceof IncrementInstruction i)
-                          t.iinc(mapped(map, i.slot()), i.constant());
-                        else t.with(e);
-                      },
-                      partBuilder -> {
-                        out = partBuilder;
-                        body(part);
-                      });
-                }));
+                          @Override
+                          public void accept(CodeBuilder c, CodeElement e) {
+                            if (e instanceof LineNumber line) pending = line;
+                            else {
+                              if (pending != null && e instanceof Instruction) {
+                                c.with(pending);
+                                pending = null;
+                              }
+                              c.with(e);
+                            }
+                          }
+                        },
+                        inner -> {
+                          if (part <= 0) {
+                            out = inner;
+                            body(part);
+                            return;
+                          }
+                          // A later part has the locals of the whole entry in other slots.
+                          int[] map = partSlots(part);
+                          inner.transforming(
+                              (t, e) -> {
+                                if (e instanceof LoadInstruction l)
+                                  t.loadLocal(l.typeKind(), mapped(map, l.slot()));
+                                else if (e instanceof StoreInstruction st)
+                                  t.storeLocal(st.typeKind(), mapped(map, st.slot()));
+                                else if (e instanceof IncrementInstruction i)
+                                  t.iinc(mapped(map, i.slot()), i.constant());
+                                else t.with(e);
+                              },
+                              partBuilder -> {
+                                out = partBuilder;
+                                body(part);
+                              });
+                        })));
+  }
+
+  // Values for the locals of a method of the entry, in the slots of that method.
+  private LocalDefaults defaults(MethodTypeDesc type, int part) {
+    if (part <= 0) return new LocalDefaults(LocalDefaults.first(type), slotTypes);
+    int[] map = partSlots(part);
+    var types = new ClassDesc[slotTypes.length + 2];
+    for (int s = 0; s < map.length; s++) if (map[s] >= 0) types[map[s]] = slotTypes[s];
+    return new LocalDefaults(LocalDefaults.first(type), types);
   }
 
   // The registers that a later part takes, other than parameters of the entry.
