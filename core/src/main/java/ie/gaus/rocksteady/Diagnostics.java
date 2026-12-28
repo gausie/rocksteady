@@ -6,10 +6,13 @@ import java.util.EnumSet;
 import java.util.Set;
 
 /// The settings of the diagnostic mode of a realm. The diagnostic mode tells which functions use
-/// the most time, and why the engine runs them more slowly than it can.
+/// the most time, and why the engine runs them more slowly than it can. For example, it finds
+/// failed speculations, property reads that see many object shapes and functions that stay in
+/// baseline code.
 ///
 /// The diagnostic mode does not change the code that the engine compiles. Thus the results apply to
-/// the same realm without the diagnostic mode.
+/// the same realm without the diagnostic mode. A realm without the diagnostic mode does not pay for
+/// it, because the checks for the mode are only on slow paths.
 ///
 /// {@snippet :
 /// var realm = Realm.builder().diagnostics(Diagnostics.defaults()).build();
@@ -17,9 +20,12 @@ import java.util.Set;
 /// DiagnosticReport report = realm.stopDiagnostics();
 /// }
 ///
-/// [DiagnosticReport#summary()] gives the report as text. The realm samples its thread with JFR.
-/// Without the module jdk.jfr, the report has findings but no samples, and it tells why. On the
-/// module path, add `--add-modules jdk.jfr`.
+/// The report gives a block for each function, with its samples, its hot lines and its findings.
+/// Each finding has a position in the source and a reason. [DiagnosticReport#summary()] gives the
+/// report as text. With [#jfrEvents(boolean)], the realm also writes the findings as JFR events.
+///
+/// The realm samples its thread with JFR. Without the module jdk.jfr, the report has findings but
+/// no samples, and it tells why. On the module path, add `--add-modules jdk.jfr`.
 ///
 /// The settings are immutable. Each method returns new settings.
 ///

@@ -10,6 +10,10 @@ ES2025 with `Intl` and `Temporal`. Scripts can get access only to the Java that 
 - You can expose Java functions and classes with a small builder API, or generate the bindings
   from annotations.
 - Step budgets and interrupts stop scripts that run for too long.
+- An optional [diagnostic mode][diagnostics] finds the code patterns that make your hot functions
+  slow, for example property reads that see many object shapes.
+
+[diagnostics]: https://gausie.github.io/rocksteady/ie/gaus/rocksteady/Diagnostics.html
 
 ## Usage
 
@@ -46,29 +50,6 @@ exports.get("total"); // 10.5
 
 The [API reference](https://gausie.github.io/rocksteady/) gives full information about realms,
 modules, limits and the native API.
-
-### Diagnostic mode
-
-The diagnostic mode tells which functions use the most time, and why the engine runs them more
-slowly than it can. For example, it finds failed speculations, property reads that see many
-shapes and functions that stay in baseline code.
-
-```java
-var realm = Realm.builder().diagnostics(Diagnostics.defaults()).build();
-realm.run(script);
-System.out.println(realm.stopDiagnostics().summary());
-```
-
-The report gives a block for each function, with its samples, its hot lines and its findings. Each
-finding has a position in the source and a reason. With `Diagnostics.jfrEvents(true)`, the realm
-also writes the findings as JFR events.
-
-A realm without the diagnostic mode does not pay for it. The generated code is the same with and
-without the diagnostic mode, and the checks for the mode are only on slow paths.
-
-The realm uses JFR to sample its thread. If your application uses the module path, add
-`--add-modules jdk.jfr`. Without the module, the report has findings but no samples, and it tells
-why.
 
 ### Known JVM problem
 
