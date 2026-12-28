@@ -37,6 +37,8 @@ final class FramelessEmitter extends OpEmitter {
   private final BitSet paidReturns = new BitSet();
   // The methods of the entry, or null if it is one method.
   private final FramelessParts parts;
+  // Whether cold paths that take the same locals share a method.
+  private final boolean groupColdPaths;
   // The locals that each part takes as they are: the fixed parameters and those of the entry.
   private int prefix;
   // The local that holds the entry of a part that has more than one.
@@ -48,10 +50,14 @@ final class FramelessEmitter extends OpEmitter {
       StoragePlan plan,
       FramelessPlan frameless,
       boolean typed,
-      FramelessParts parts) {
+      FramelessParts parts,
+      boolean groupColdPaths) {
     super(body, flow, plan, frameless);
     this.typed = typed;
     this.parts = parts;
+    // The call of a shared cold path passes its index, which makes a small entry larger. The JIT
+    // inlines a callee only if its bytecode is small, and a small entry has few cold paths.
+    this.groupColdPaths = groupColdPaths && body.n >= TierPolicy.GROUPED_COLD_PATHS;
   }
 
   // The JVM slot of a parameter of the entry being emitted. A body that collects its arguments
@@ -157,7 +163,12 @@ final class FramelessEmitter extends OpEmitter {
   void speculatedResult(int pc) {
     Label ok = out.newLabel();
     out.dup().instanceOf(CD_Double).ifne(ok);
-    callStub("result" + pc, true, deoptimizeReads(pc), () -> deoptimizeAfter(pc));
+    callStub(
+        "result" + pc,
+        true,
+        deoptimizeReads(pc),
+        flow.live(pc + 1).cardinality(),
+        () -> deoptimizeAfter(pc));
     out.labelBinding(ok);
     out.checkcast(CD_Double).invokevirtual(CD_Double, "doubleValue", MethodTypeDesc.of(CD_double));
     storeDouble(body.ops.get(pc).dest());
@@ -274,23 +285,46 @@ final class FramelessEmitter extends OpEmitter {
   //
   // HotSpot inlines a hot callee only if its bytecode is small, so what a frameless entry does
   // when its guesses fail lives in private static methods of the same class. Each takes the
-  // locals it reads, in order of their slots, after the value on the stack if it takes one, and
-  // returns what the entry returns.
+  // locals it reads, in order of their slots, after the value on the stack if it takes one, then
+  // which cold path to take, and returns what the entry returns. Cold paths that take the same
+  // locals share a method, because each method costs metaspace besides its code.
 
   private record Stub(
-      String name, MethodTypeDesc type, int[] inputs, int[] map, boolean onStack, Runnable body) {}
+      String name,
+      MethodTypeDesc type,
+      int[] inputs,
+      int[] map,
+      boolean onStack,
+      Runnable body,
+      int index,
+      int selector) {}
+
+  // The cold paths of one method, and an estimate of their bytes of code.
+  private static final class StubGroup {
+    final String name;
+    final List<Stub> stubs = new ArrayList<>();
+    int bytes;
+
+    StubGroup(String name) {
+      this.name = name;
+    }
+  }
 
   private final Map<String, Stub> stubs = new LinkedHashMap<>();
+  // The open method for each type of cold path, and all methods in order.
+  private final Map<MethodTypeDesc, StubGroup> openGroups = new HashMap<>();
+  private final List<StubGroup> groups = new ArrayList<>();
   // The JVM type of each slot of the entry being emitted.
   private ClassDesc[] slotTypes;
   // A slot past the entry's locals, standing for the value on the stack.
   private int stacked;
 
   // Finish the call on the cold path with the given key.
-  private void callStub(String key, boolean onStack, BitSet reads, Runnable body) {
+  private void callStub(String key, boolean onStack, BitSet reads, int registers, Runnable body) {
     String name = (typed ? CallProtocol.TYPED_STUB : CallProtocol.FRAMELESS_NAME + "$") + key;
-    Stub stub = stubs.computeIfAbsent(name, k -> stub(k, onStack, reads, body));
+    Stub stub = stubs.computeIfAbsent(name, k -> stub(onStack, reads, registers, body));
     for (int s : stub.inputs()) out.loadLocal(TypeKind.from(slotTypes[s]), s);
+    if (groupColdPaths) out.loadConstant(stub.index());
     line(FramelessLines.STUB + linePc);
     out.invokestatic(OPTIMIZED, stub.name(), stub.type());
     if (entryResult() == CD_double) out.dreturn();
@@ -312,8 +346,8 @@ final class FramelessEmitter extends OpEmitter {
     line(before ? FramelessLines.TAIL + pc : pc + 1);
   }
 
-  // A stub takes the locals its body reads, then has the temporaries it writes.
-  private Stub stub(String name, boolean onStack, BitSet reads, Runnable body) {
+  // A stub takes the locals its body reads and its index, then has the temporaries it writes.
+  private Stub stub(boolean onStack, BitSet reads, int registers, Runnable body) {
     List<ClassDesc> params = new ArrayList<>();
     int[] map = new int[stacked + 1];
     Arrays.fill(map, -1);
@@ -328,8 +362,28 @@ final class FramelessEmitter extends OpEmitter {
       map[s] = next;
       next += TypeKind.from(slotTypes[s]).slotSize();
     }
+    int selector = -1;
+    if (groupColdPaths) {
+      params.add(CD_int);
+      selector = next++;
+    }
     for (int s : new int[] {tempO, tempF, tempR}) if (map[s] < 0) map[s] = next++;
-    return new Stub(name, MethodTypeDesc.of(entryResult(), params), inputs, map, onStack, body);
+    var type = MethodTypeDesc.of(entryResult(), params);
+    // Most of the code of a cold path stores registers in the frame.
+    int bytes = TierPolicy.STUB_BYTES + TierPolicy.STUB_REGISTER_BYTES * registers;
+    var group = openGroups.get(type);
+    if (group == null || !groupColdPaths || group.bytes + bytes > TierPolicy.STUB_GROUP_BYTES) {
+      group =
+          new StubGroup(
+              (typed ? CallProtocol.TYPED_STUB + "cold" : FRAMELESS_NAME + COLD_MARK)
+                  + groups.size());
+      openGroups.put(type, group);
+      groups.add(group);
+    }
+    var stub = new Stub(group.name, type, inputs, map, onStack, body, group.stubs.size(), selector);
+    group.stubs.add(stub);
+    group.bytes += bytes;
+    return stub;
   }
 
   // The entry's locals that materialize reads for these registers in these states, and those
@@ -376,6 +430,15 @@ final class FramelessEmitter extends OpEmitter {
     return reads;
   }
 
+  // The registers that the cold path of unexpected stores in frames, for its estimate of size.
+  private int unexpectedRegisters(int pc) {
+    int registers = flow.live(pc).cardinality();
+    var op = body.ops.get(pc).op();
+    if (op == Op.CALL || op == Op.CONSTRUCT) registers += flow.suspended(pc).cardinality();
+    if (flow.speculated(pc, flow.state(pc))) registers += flow.live(pc + 1).cardinality();
+    return registers;
+  }
+
   private static int mapped(int[] map, int slot) {
     if (slot >= map.length || map[slot] < 0)
       throw new AssertionError("Stub reads an unplanned local");
@@ -386,6 +449,22 @@ final class FramelessEmitter extends OpEmitter {
     out = b;
     if (onStack) out.aload(stacked).astore(tempO);
     body.run();
+  }
+
+  // The cold paths of one method, each at its index.
+  private void emitStubs(CodeBuilder b, List<Stub> group) {
+    if (group.size() == 1) {
+      emitStub(b, group.getFirst());
+      return;
+    }
+    var cases = new ArrayList<SwitchCase>();
+    for (int k = 0; k < group.size(); k++) cases.add(SwitchCase.of(k, b.newLabel()));
+    b.iload(group.getFirst().selector())
+        .tableswitch(0, group.size() - 1, cases.getLast().target(), cases);
+    for (int k = 0; k < group.size(); k++) {
+      b.labelBinding(cases.get(k).target());
+      emitStub(b, group.get(k));
+    }
   }
 
   private void emitStub(CodeBuilder b, Stub stub) {
@@ -460,12 +539,12 @@ final class FramelessEmitter extends OpEmitter {
           method(
               c, partName(typed, k), partType(k), ClassFile.ACC_PRIVATE | ClassFile.ACC_STATIC, k);
       }
-    for (var stub : stubs.values())
+    for (var group : groups)
       c.withMethodBody(
-          stub.name(),
-          stub.type(),
+          group.name,
+          group.stubs.getFirst().type(),
           ClassFile.ACC_PRIVATE | ClassFile.ACC_STATIC,
-          b -> emitStub(b, stub));
+          b -> emitStubs(b, group.stubs));
     if (readsNames)
       c.withMethodBody(
           nameGetName(),
@@ -744,7 +823,12 @@ final class FramelessEmitter extends OpEmitter {
       Label ok = out.newLabel();
       out.aload(argument(r)).instanceOf(type).ifne(ok);
       int guarded = r;
-      callStub("entry" + r, false, entryReads(), () -> deoptimizeEntry(guarded));
+      callStub(
+          "entry" + r,
+          false,
+          entryReads(),
+          flow.live(0).cardinality(),
+          () -> deoptimizeEntry(guarded));
       out.labelBinding(ok);
       if (storage[r] == D)
         out.aload(argument(r))
@@ -957,7 +1041,12 @@ final class FramelessEmitter extends OpEmitter {
           at(pc);
           boolean typedCall = passed.get(pc);
           if (typedCall) out.pop2();
-          callStub("result" + pc, !typedCall, unexpectedReads(pc), () -> unexpected(pc, typedCall));
+          callStub(
+              "result" + pc,
+              !typedCall,
+              unexpectedReads(pc),
+              unexpectedRegisters(pc),
+              () -> unexpected(pc, typedCall));
         });
   }
 
@@ -1016,6 +1105,6 @@ final class FramelessEmitter extends OpEmitter {
   }
 
   private void handOverStub(int pc) {
-    callStub("at" + pc, false, handOverReads(pc), () -> handOver(pc));
+    callStub("at" + pc, false, handOverReads(pc), flow.live(pc).cardinality(), () -> handOver(pc));
   }
 }

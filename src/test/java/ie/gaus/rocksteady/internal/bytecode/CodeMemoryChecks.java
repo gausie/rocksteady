@@ -93,4 +93,19 @@ final class CodeMemoryChecks {
     assertThat(frames).isGreaterThan(20);
     assertThat(full).isLessThan(frames / 10);
   }
+
+  // Each method of a class costs metaspace besides its code. The cold paths of a frameless entry
+  // that take the same locals share a method. Each call below has a cold path for a result that
+  // it cannot use without a frame, and each takes the same locals.
+  @Test
+  void coldPathsShareMethods() {
+    var source = new StringBuilder("function h(o) {\n");
+    for (int k = 0; k < 40; k++) source.append("  o.f").append(k).append("(o);\n");
+    source.append("  return o;\n}\nh\n");
+    var realm = Realm.builder().execution(ExecutionMode.TIERED).build();
+    Object h = realm.run(Engine.compile(source.toString()));
+    byte[] bytes = new OptimizingCompiler(((Closure) h).code, 0, new BitSet(), false).classBytes();
+    // With a method for each cold path, the class had 85 methods.
+    assertThat(ClassFile.of().parse(bytes).methods()).hasSizeLessThanOrEqualTo(8);
+  }
 }

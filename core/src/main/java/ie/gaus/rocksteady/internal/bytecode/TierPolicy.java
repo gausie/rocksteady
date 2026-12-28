@@ -118,11 +118,23 @@ public final class TierPolicy {
   // The disk cache keeps one entry per slot and skips keys or classes larger than this.
   static final int DISK_SLOTS = 4096, DISK_ENTRY_BYTES = 65536;
 
+  // Cold paths of a frameless entry that take the same locals share one method, up to about this
+  // many bytes of code, because each method costs some hundred bytes of metaspace. The estimate
+  // of a cold path is its fixed code and the stores to the frame of each register that it puts
+  // there. The limit keeps the method under MAX_METHOD_BYTES while the estimate is more than 38%
+  // of the true size. In tests it was 46% to 97%. If a method is too large after all, the class is
+  // built again with a method for each cold path.
+  static final int STUB_GROUP_BYTES = 3000, STUB_BYTES = 40, STUB_REGISTER_BYTES = 8;
+
   // Bytes of code from which a generated method gives its locals values at the start (see
   // LocalDefaults). A smaller method has few stack map frames. HotSpot inlines a hot callee of
   // up to 325 bytes of bytecode, and the stores must not make such an entry too large for it.
   // An A/B run with the stores in each method found Box2D 8% slower.
   static final int LOCAL_DEFAULTS = 1000;
+
+  // Instructions from which the cold paths of a frameless entry share methods. A smaller entry
+  // has few cold paths, and the index that each call of one passes makes the entry larger.
+  static final int GROUPED_COLD_PATHS = 100;
 
   // The fewest instructions that a frameless entry runs itself when the whole body is too large
   // for one method. Each smaller attempt halves the count. Below this count, the stubs where the
@@ -154,7 +166,15 @@ public final class TierPolicy {
           + ","
           + FRAMELESS_PART_BYTES
           + ","
-          + LOCAL_DEFAULTS;
+          + STUB_GROUP_BYTES
+          + ","
+          + STUB_BYTES
+          + ","
+          + STUB_REGISTER_BYTES
+          + ","
+          + LOCAL_DEFAULTS
+          + ","
+          + GROUPED_COLD_PATHS;
 
   static int smallerPart(int bytes) {
     return Math.max(MIN_PART_BYTES, bytes * 3 / 4);

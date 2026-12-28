@@ -45,6 +45,9 @@ final class CallProtocol {
   static final String TYPED_NAME = "callTyped";
   // Each part of an entry after the first is a method with this after the name of the entry.
   static final String PART_MARK = "$part";
+  // A method that holds cold paths of a frameless entry has this in its name. The names of the
+  // cold paths of the typed entry also start with TYPED_STUB.
+  static final String COLD_MARK = "$cold";
   // The cold paths of the typed entry are methods whose names start with this.
   static final String TYPED_STUB = "typed$";
 

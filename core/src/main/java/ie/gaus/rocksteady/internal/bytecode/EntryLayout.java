@@ -39,6 +39,9 @@ final class EntryLayout {
   // from the sizes of an earlier build.
   private FramelessParts parts;
   private boolean framelessEstimated;
+  // Whether cold paths of the frameless entries share methods. A shared method that is too large
+  // costs less to undo than the frameless entry.
+  private boolean groupedColdPaths = true;
 
   EntryLayout(
       Code code,
@@ -115,6 +118,12 @@ final class EntryLayout {
   // Makes the entries smaller if some of their methods are too large. All changes for one build
   // happen at once, so the parts are planned for the frameless plan that the next build uses.
   private boolean reduce(Set<Kind> kinds) {
+    if (kinds.contains(Kind.COLD) && groupedColdPaths) {
+      groupedColdPaths = false;
+      if (kinds.size() == 1) return true;
+      kinds = EnumSet.copyOf(kinds);
+      kinds.remove(Kind.COLD);
+    }
     // Sizes from an earlier build can give a part that is too large. Measure them again first.
     if (parts != null && framelessEstimated && kinds.contains(Kind.FRAMELESS_PART)) {
       var methods = CompiledBody.of(code);
@@ -311,9 +320,9 @@ final class EntryLayout {
 
   private void framelessEntries(ClassBuilder c) {
     if (frameless.frameless != null)
-      new FramelessEmitter(body, flow, plan, frameless, false, parts).emit(c);
+      new FramelessEmitter(body, flow, plan, frameless, false, parts, groupedColdPaths).emit(c);
     if (frameless.typedEntry)
-      new FramelessEmitter(body, flow, plan, frameless, true, parts).emit(c);
+      new FramelessEmitter(body, flow, plan, frameless, true, parts, groupedColdPaths).emit(c);
   }
 
   private byte[] framelessAlone() {
@@ -321,7 +330,9 @@ final class EntryLayout {
       return ClassFile.of()
           .build(
               OPTIMIZED,
-              c -> new FramelessEmitter(body, flow, plan, frameless, false, null).emit(c));
+              c ->
+                  new FramelessEmitter(body, flow, plan, frameless, false, null, groupedColdPaths)
+                      .emit(c));
     } catch (IllegalArgumentException e) {
       return null;
     }
@@ -409,9 +420,12 @@ final class EntryLayout {
     FRAMED_PART,
     FRAMELESS,
     TYPED,
-    FRAMELESS_PART;
+    FRAMELESS_PART,
+    // A method that holds cold paths of a frameless entry.
+    COLD;
 
     static Set<Kind> of(String method) {
+      if (method.contains(CallProtocol.COLD_MARK)) return EnumSet.of(COLD);
       Kind entry =
           method.startsWith(CallProtocol.TYPED_NAME) || method.startsWith(CallProtocol.TYPED_STUB)
               ? TYPED
