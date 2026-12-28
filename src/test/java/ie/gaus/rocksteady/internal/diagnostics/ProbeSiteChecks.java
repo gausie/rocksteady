@@ -43,7 +43,6 @@ final class ProbeSiteChecks {
           "Scopes#delete",
           "Scopes#enter",
           "Scopes#fill",
-          "Scopes#implicitGlobal",
           "Scopes#observed",
           "TierSupport#deoptimize",
           "TierSupport#exit");

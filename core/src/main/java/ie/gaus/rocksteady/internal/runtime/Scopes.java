@@ -22,7 +22,9 @@ import java.util.Map;
 /// A name cache keeps a [NameHit] for each name site. A hit is valid while the binding epoch of the
 /// realm and the environment that the search started from stay the same. Each change that adds a
 /// binding to an environment that code can already have searched, or removes a binding, calls
-/// [#bindingsChanged], which makes all hits of the realm stale.
+/// [#bindingsChanged], which makes all hits of the realm stale. A new binding in the global scope
+/// does not change the epoch: the global scope has no outer scope, so the binding cannot shadow a
+/// cell that a hit keeps. A binding that replaces a cell of the global scope changes the epoch.
 ///
 /// A closure keeps the hits from its own outer scope. A frame keeps the hits from a scope of its
 /// call, so that the scope and its data become free when the call returns. The caches live on the
@@ -79,10 +81,11 @@ public final class Scopes {
     // Bindings added to an environment that already exists can shadow cached lookups. The first
     // instruction of a call whose variables are not in registers adds them to the scope that
     // Calls.buildFrame made for this call. No lookup went through that scope yet, so the caches
-    // stay valid. A script, a module or eval code adds to a scope that other code can have
-    // searched, and so does a call that runs in the scope of its closure.
+    // stay valid. A module or eval code adds to a scope that other code can have searched, and so
+    // does a call that runs in the scope of its closure. A script adds to the global scope, which
+    // has no outer scope to shadow. Only a binding that replaces a cell makes the caches stale.
     if (f.pc != 1) f.env = new Environment(f.env);
-    else if (f.callee == null || f.env == f.callee.outer) {
+    else if (f.env.cells != realm.globals.cells && (f.callee == null || f.env == f.callee.outer)) {
       bindingsChanged(realm);
       if (realm.probe != null) Probes.scopeEntered(realm, f);
     }
@@ -148,7 +151,7 @@ public final class Scopes {
         fn.properties.put("name", entry.getKey().equals("*default*") ? "default" : entry.getKey());
       var cell = new BindingCell(binding.constant(), v);
       cell.variable = binding.function() != null;
-      f.env.cells.put(entry.getKey(), cell);
+      if (f.env.cells.put(entry.getKey(), cell) != null && global) bindingsChanged(realm);
       if (global && cell.variable) {
         globalObject.properties.put(entry.getKey(), cell);
         globalObject.setAttributes(entry.getKey(), new PropertyAttributes(true, true, false));
@@ -323,10 +326,9 @@ public final class Scopes {
     if (!realm.globalObject.extensible) return;
     BindingCell cell = new BindingCell(false, value);
     cell.intrinsic = cell.variable = true;
+    // The name had no binding, so the name caches stay valid.
     realm.globals.cells.put(name, cell);
     realm.globalObject.properties.put(name, cell);
-    bindingsChanged(realm);
-    if (realm.probe != null) Probes.variablesChanged(realm, Probes.CHANGE_GLOBAL, name);
   }
 
   // The delete operator on an identifier, which only sloppy code has: whether the binding is gone.

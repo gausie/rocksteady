@@ -723,7 +723,7 @@ public final class Realm {
   ///   occurs on a first visit, or after the site saw a different shape.
   /// - `baselineCalls`: framed calls that found no optimized code.
   /// - `bindingChanges`: changes of the variables that made all cached name lookups of the realm
-  ///   find their variables again, for example a new global declaration or a `delete`.
+  ///   find their variables again, for example a `delete` or a declaration in a direct `eval`.
   ///
   /// These counters are for the whole process, because realms share compiled code:
   ///

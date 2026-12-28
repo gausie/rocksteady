@@ -721,6 +721,50 @@ final class SloppyChecks {
         });
   }
 
+  // The global scope has no outer scope, so a new global variable cannot hide a variable that a
+  // cached lookup found. Later scripts and host globals that only add variables must not make the
+  // name caches of the realm stale. One stale lookup in hot code makes C2 compile a slow path.
+  @Test
+  void newGlobalsKeepNameCaches() {
+    each(
+        mode -> {
+          var realm = realm(mode);
+          realm.run(sloppy("var g = 1; function reader() { return g; } reader();"));
+          long before = realm.diagnostics().get("bindingChanges");
+          realm.run(sloppy("var a = 1; let b = 2; const c = 3; function d() {} class E {}"));
+          realm.run(sloppy("{ function blockFunction() {} }"));
+          realm.run(sloppy("made = 1;"));
+          realm.function("hostFunction", (context, args) -> 1.0);
+          assertThat(realm.diagnostics().get("bindingChanges")).as("%s", mode).isEqualTo(before);
+          return realm.run(sloppy("reader() + a + b + c + made + hostFunction()"));
+        });
+  }
+
+  // A later script that declares a function again replaces the variable that cached lookups found,
+  // so each lookup after it must find the new function.
+  @Test
+  void globalsDeclaredAgainReachCachedLookups() {
+    script(
+        "old,new",
+        """
+        function f() { return "old"; }
+        function r() { return f(); }
+        var before;
+        for (var i = 0; i < 300; i++) before = r();
+        """,
+        "function f() { return 'new'; }",
+        "before + ',' + r()");
+    script(
+        "object,number",
+        """
+        function r() { return typeof Math; }
+        var before;
+        for (var i = 0; i < 300; i++) before = r();
+        """,
+        "let Math = 1;",
+        "before + ',' + r()");
+  }
+
   // These changes add or remove a variable in a scope that a cached lookup can go through, so
   // each lookup after them must find the new variable.
   @Test

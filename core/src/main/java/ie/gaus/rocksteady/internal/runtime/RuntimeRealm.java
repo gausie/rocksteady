@@ -864,7 +864,6 @@ public final class RuntimeRealm {
     BindingCell evalCell = new BindingCell(false, evalFunction);
     evalCell.intrinsic = evalCell.variable = true;
     globals.cells.put("eval", evalCell);
-    Scopes.bindingsChanged(this);
     globalObject.properties.put("eval", evalCell);
     globalObject.setAttributes("eval", PropertyAttributes.METHOD);
     bind("globalThis", globalObject);
@@ -1073,7 +1072,6 @@ public final class RuntimeRealm {
     cell.intrinsic = cell.variable = intrinsic;
     if (intrinsic) globalObject.setAttributes(name, PropertyAttributes.METHOD);
     if (globals.cells.putIfAbsent(name, cell) != null) throw new IllegalArgumentException(name);
-    Scopes.bindingsChanged(this);
     globalObject.properties.put(name, globals.cells.get(name));
   }
 

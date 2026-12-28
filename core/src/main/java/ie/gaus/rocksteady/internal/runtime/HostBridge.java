@@ -104,7 +104,6 @@ public final class HostBridge {
   private void installGlobal(String name, Object value) {
     var binding = new BindingCell(true, value);
     realm.globals.cells.put(name, binding);
-    Scopes.bindingsChanged(realm);
     realm.globalObject.putOwn(name, binding);
     realm.globalObject.setAttributes(name, PropertyAttributes.FIXED);
   }
@@ -119,7 +118,6 @@ public final class HostBridge {
     cell.variable = true;
     if (realm.globals.cells.putIfAbsent(name, cell) != null)
       throw new IllegalArgumentException(name);
-    Scopes.bindingsChanged(realm);
     realm.globalObject.properties.put(name, cell);
   }
 
