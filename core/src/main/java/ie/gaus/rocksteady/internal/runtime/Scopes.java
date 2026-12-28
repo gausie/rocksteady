@@ -151,7 +151,11 @@ public final class Scopes {
         fn.properties.put("name", entry.getKey().equals("*default*") ? "default" : entry.getKey());
       var cell = new BindingCell(binding.constant(), v);
       cell.variable = binding.function() != null;
-      if (f.env.cells.put(entry.getKey(), cell) != null && global) bindingsChanged(realm);
+      if (f.env.cells.put(entry.getKey(), cell) != null && global) {
+        bindingsChanged(realm);
+        if (realm.probe != null)
+          Probes.variablesChanged(realm, Probes.CHANGE_REDECLARE, entry.getKey());
+      }
       if (global && cell.variable) {
         globalObject.properties.put(entry.getKey(), cell);
         globalObject.setAttributes(entry.getKey(), new PropertyAttributes(true, true, false));

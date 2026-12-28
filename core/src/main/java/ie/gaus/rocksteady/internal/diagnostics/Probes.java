@@ -298,6 +298,9 @@ public final class Probes {
   /// The variables changed because a direct eval declared a variable.
   public static final int CHANGE_EVAL = 4;
 
+  /// The variables changed because a script declared a global variable again.
+  public static final int CHANGE_REDECLARE = 5;
+
   /// Records why the realm made all the name caches stale. Each change that has no record is a
   /// change of declarations, which gives no finding.
   ///

@@ -620,6 +620,34 @@ final class DiagnosticsChecks {
   @EnumSource(
       value = ExecutionMode.class,
       names = {"TIERED", "EAGER"})
+  void globalDeclaredAgainNamesIt(ExecutionMode mode) {
+    var realm = diagnosed(mode);
+    String g = "k" + mode.ordinal();
+    realm.run(
+        Engine.compile(
+            "function G() { return 1; }\nfunction reader() { return G(); }\n".replace("G", g)
+                + "for (var i = 0; i < 3000; i++) reader();",
+            "t.js"));
+    realm.run(
+        Engine.compile(
+            "function G() { return 2; }\n".replace("G", g)
+                + "for (var j = 0; j < 3000; j++) reader();",
+            "u.js"));
+    var report = realm.stopDiagnostics();
+    assertThat(findings(function(report, "reader"), DiagnosticKind.NAME_CACHE_MISS))
+        .extracting(Finding::reason)
+        .contains(
+            "A script declared the global variable `"
+                + g
+                + "` again, so the engine must look for `"
+                + g
+                + "` again. Declare each global variable in one script only.");
+  }
+
+  @ParameterizedTest
+  @EnumSource(
+      value = ExecutionMode.class,
+      names = {"TIERED", "EAGER"})
   void withStatementIsOneFinding(ExecutionMode mode) {
     String a = "a" + mode.ordinal();
     var report =

@@ -413,6 +413,12 @@ final class Messages {
               + "` again. Declare `"
               + detail
               + "` with `var`, `let` or `const`.";
+      case Probes.CHANGE_REDECLARE ->
+          "A script declared the global variable `"
+              + detail
+              + "` again, so the engine must look for `"
+              + name
+              + "` again. Declare each global variable in one script only.";
       default ->
           "A direct `eval` declared a variable, so the engine must look for `"
               + name
