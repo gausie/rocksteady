@@ -60,14 +60,9 @@ public final class CallGuards {
   // body, and a realm of the usual form must own it. The guest and JVM stacks must have room. The
   // site does not link a class constructor, an arrow function for new or a body that runs other
   // code (see CompiledBody.linked). Thus the test does not examine those.
-  public static boolean lean(
-      Code expected,
-      Object fn,
-      RuntimeRealm realm,
-      Activation caller,
-      int pc,
-      int depth,
-      int nesting) {
+  // The test does not read the caller or the pc, so it does not take them. This makes each
+  // callee of a dispatch method 2 bytes smaller (see SiteDispatch).
+  public static boolean lean(Code expected, Object fn, RuntimeRealm realm, int depth, int nesting) {
     return fn instanceof Closure c
         && c.code == expected
         && c.owner == realm.leanSelf

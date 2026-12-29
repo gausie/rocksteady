@@ -78,8 +78,6 @@ final class SiteDispatch {
           CODE,
           ConstantDescs.CD_Object,
           REALM,
-          ACTIVATION,
-          ConstantDescs.CD_int,
           ConstantDescs.CD_int,
           ConstantDescs.CD_int);
   private static final MethodTypeDesc STEP =
@@ -195,7 +193,10 @@ final class SiteDispatch {
       data(m, DATA * n, ConstantDescs.CD_MethodHandle).if_acmpne(next);
       // The callee is the linked body, its owner is the realm and the call nests.
       data(m, DATA * k, CODE);
-      for (int p = 0; p < F_RECEIVER; p++) load(m, type, p);
+      load(m, type, F_CALLEE);
+      load(m, type, F_REALM);
+      load(m, type, F_DEPTH);
+      load(m, type, F_NESTING);
       m.invokestatic(GUARDS, "lean", LEAN).ifeq(next);
       m.aload(F_REALM).aload(F_CALLER).iload(F_PC);
       m.invokestatic(STEPS, callee.exact() ? "callStepExact" : "callStep", STEP);

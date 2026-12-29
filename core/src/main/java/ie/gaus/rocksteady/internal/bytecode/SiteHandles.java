@@ -268,9 +268,19 @@ final class SiteHandles {
               MethodType.methodType(void.class, RuntimeRealm.class, Activation.class, int.class));
       CALL_STEP_EXACT = lookup.findStatic(Steps.class, "callStepExact", CALL_STEP.type());
       TAIL_CALLER_EXACT = lookup.findStatic(Steps.class, "tailCallerExact", TAIL_CALLER.type());
+      // The test takes no caller and no pc, so the guard drops them.
       LEAN =
-          lookup.findStatic(
-              CallGuards.class, "lean", FRAMELESS.type().changeParameterType(0, Code.class));
+          MethodHandles.dropArguments(
+              lookup.findStatic(
+                  CallGuards.class,
+                  "lean",
+                  FRAMELESS
+                      .type()
+                      .changeParameterType(0, Code.class)
+                      .dropParameterTypes(CallProtocol.F_CALLER + 1, CallProtocol.F_PC + 2)),
+              CallProtocol.F_CALLER + 1,
+              Activation.class,
+              int.class);
       LEAN_CONSTRUCT =
           lookup.findStatic(
               CallGuards.class,
