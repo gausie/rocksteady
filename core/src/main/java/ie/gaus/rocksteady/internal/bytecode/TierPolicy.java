@@ -53,10 +53,15 @@ public final class TierPolicy {
   // of either value exists.
   public static final int SCRIPT_LOOPS = 64, FUNCTION_LOOPS = 16;
 
-  // Bodies above this many registers times instructions stay in baseline. The analysis grows
-  // with both and would cost more than the code saves. Such large bodies need a split framed
-  // entry. With it, the Gameboy bodies up to this cost run faster than in baseline.
-  static final long MAX_ANALYSIS_COST = 1_000_000;
+  // Bodies above this many registers times instructions stay in baseline. The analysis and each
+  // build of the class read the state of each register at each instruction, so the time of a
+  // compile grows with this product. Such large bodies need a split framed entry. At this cost,
+  // the bodies of the Octane programs took 10 ms to 180 ms to compile. The worst known shape keeps
+  // many numbers live across many calls, and the layout builds its class again until it fits. It
+  // takes about 1 s at this cost, and 0.3 s at 1 million, which was the limit before the analysis
+  // kept its states per block. Box2D, marked, RegExp and Typescript have hot bodies between the
+  // two limits.
+  static final long MAX_ANALYSIS_COST = 4_000_000;
 
   // The optimizer keeps the abstract state of the registers only at the start of each block, and
   // makes the state of an instruction again from there. A block start at least each this many
@@ -67,7 +72,7 @@ public final class TierPolicy {
   // Integers in the states of instructions that the optimizer keeps at one time. A pass that asks
   // for a state that it does not keep makes it again from the start of its block. The layout can
   // build a large class many times, and each build reads all states, so all states of each body
-  // under MAX_ANALYSIS_COST fit, at 4 bytes for each unit of that cost.
+  // under MAX_ANALYSIS_COST fit. That is 16 MB at most.
   static final long STATE_CACHE = MAX_ANALYSIS_COST;
 
   // Instructions after a property read that the compiler searches for the call that takes the

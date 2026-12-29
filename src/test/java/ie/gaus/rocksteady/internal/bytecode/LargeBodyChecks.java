@@ -10,9 +10,15 @@ import ie.gaus.rocksteady.StepCounting;
 import ie.gaus.rocksteady.internal.runtime.Functions.Closure;
 import java.time.Duration;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
-/// The optimizer must refuse or compile each large body in a bounded time.
+/// The optimizer must accept large bodies with many temporaries, as in the hot loops of Box2D, and
+/// must refuse or compile each body in a bounded time.
 final class LargeBodyChecks {
+  // The analysis kept all registers at all instructions, and refused a body above this cost.
+  private static final long EARLIER_LIMIT = 1_000_000;
+
   // A numeric loop with a new temporary for each operation, as in compiled Box2D code.
   static String arithmetic(int statements) {
     var source = new StringBuilder("function big(o, n) {\n  var a = o.a, b = o.b, s = 0;\n");
@@ -62,6 +68,26 @@ final class LargeBodyChecks {
     var code = ((Closure) big).code;
     var body = CompiledBody.of(code).level(level == StepCounting.EXACT);
     return new Run(result, body.decisions(code));
+  }
+
+  private static String arithmeticBody() {
+    // Box2D's SolveVelocityConstraints has 1,002 registers and 1,160 instructions.
+    return arithmetic(70);
+  }
+
+  @ParameterizedTest
+  @EnumSource(StepCounting.class)
+  void bodyOverTheEarlierLimitIsOptimized(StepCounting level) {
+    String source = arithmeticBody();
+    var baseline = run(source, ExecutionMode.BASELINE, level, 1);
+    var tiered = run(source, ExecutionMode.TIERED, level, TierPolicy.WARM + TierPolicy.HOT + 8);
+    assertThat(tiered.decisions().analysisCost())
+        .isGreaterThan(EARLIER_LIMIT)
+        .isLessThanOrEqualTo(TierPolicy.MAX_ANALYSIS_COST);
+    assertThat(tiered.decisions().refused()).isFalse();
+    assertThat(tiered.decisions().generic() || tiered.decisions().specialized()).isTrue();
+    assertThat(tiered.result()).isEqualTo(baseline.result());
+    assertThat(run(source, ExecutionMode.EAGER, level, 2).result()).isEqualTo(baseline.result());
   }
 
   // A body above the limit stays in baseline at once, without the analysis.

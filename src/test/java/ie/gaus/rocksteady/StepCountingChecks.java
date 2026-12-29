@@ -119,6 +119,27 @@ final class StepCountingChecks {
     }
   }
 
+  // A body with more registers times instructions than the optimizer once accepted. Tiered and
+  // eager modes run it optimized, and it takes the same steps as in baseline.
+  @ParameterizedTest
+  @EnumSource(StepCounting.class)
+  void sameStepsInEachModeForALargeBody(StepCounting level) {
+    var source = new StringBuilder("function big(a, b, n) {\n  var s = 0;\n");
+    source.append("  for (var i = 0; i < n; i++) {\n");
+    for (int k = 0; k < 70; k++)
+      source
+          .append("    s = s + (a * ")
+          .append(k)
+          .append(" + b) * (i - ")
+          .append(k)
+          .append(") / (a + ")
+          .append(k + 1)
+          .append(");\n");
+    source.append("  }\n  return s;\n}\n");
+    source.append("var t = 0; for (var r = 0; r < 80; r++) t += big(1.5, 2, r % 4); t;");
+    assertThat(new HashSet<>(needed(level, source.toString()))).hasSize(1);
+  }
+
   // The step budget becomes empty at the same loop iteration or call in each mode, with the same
   // stack.
   @Test
