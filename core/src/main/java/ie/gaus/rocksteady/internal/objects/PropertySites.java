@@ -218,7 +218,7 @@ public final class PropertySites {
     var lookup = MethodHandles.lookup();
     SiteKind kind = SiteKind.of(name);
     int pc = SiteKind.pc(name);
-    if (kind == SiteKind.ASSIGN) return new WriteSite(pc).link(lookup, type);
+    if (kind == SiteKind.ASSIGN) return new WriteSite(pc).link();
     // A site keeps its own entries, so each link binds a new site object.
     return new ConstantCallSite(
         switch (kind) {
@@ -248,9 +248,8 @@ public final class PropertySites {
   // a property to an ordinary object.
   private static final class WriteSite {
     private Entry entries;
-    // The site methods, and the call site until the first entry selects one of them. A race
-    // can select a method twice. Each method is correct for all receivers, so that is harmless.
-    private MethodHandle writes, adds;
+    // The call site until the first entry selects a site method. A race can select a method
+    // twice. Each method is correct for all receivers, so that is harmless.
     private MutableCallSite unlinked;
     // The pc in the name of the site. The diagnostic mode finds the instruction from it.
     private final int pc;
@@ -271,7 +270,7 @@ public final class PropertySites {
       Entry e = entries;
       if (site != null && e != null) {
         unlinked = null;
-        site.setTarget(e.next == null ? writes : adds);
+        site.setTarget((e.next == null ? Methods.SLOT : Methods.ADD).bindTo(this));
       }
       return done;
     }
@@ -318,13 +317,35 @@ public final class PropertySites {
     }
 
     // The call site of this site. It starts at assign.
-    CallSite link(MethodHandles.Lookup lookup, MethodType type)
-        throws ReflectiveOperationException {
-      writes = lookup.findVirtual(WriteSite.class, "assignSlot", type).bindTo(this);
-      adds = lookup.findVirtual(WriteSite.class, "assignAdd", type).bindTo(this);
-      unlinked =
-          new MutableCallSite(lookup.findVirtual(WriteSite.class, "assign", type).bindTo(this));
+    CallSite link() {
+      unlinked = new MutableCallSite(Methods.ASSIGN.bindTo(this));
       return unlinked;
+    }
+
+    // The site methods, found one time. Each link of a large program only binds them, which
+    // keeps the start of the program fast.
+    private static final class Methods {
+      static final MethodHandle ASSIGN, SLOT, ADD;
+
+      static {
+        var lookup = MethodHandles.lookup();
+        var type =
+            MethodType.methodType(
+                boolean.class,
+                RuntimeRealm.class,
+                Activation.class,
+                Object.class,
+                String.class,
+                Object.class,
+                int.class);
+        try {
+          ASSIGN = lookup.findVirtual(WriteSite.class, "assign", type);
+          SLOT = lookup.findVirtual(WriteSite.class, "assignSlot", type);
+          ADD = lookup.findVirtual(WriteSite.class, "assignAdd", type);
+        } catch (ReflectiveOperationException e) {
+          throw new ExceptionInInitializerError(e);
+        }
+      }
     }
 
     // An assignment that no entry can make.
