@@ -92,16 +92,11 @@ final class StoragePlan {
     // Storage: a register is unboxed if every value that it holds is a number (or boolean) or a
     // constant that the code can rematerialize. Also, the state must be exact wherever the frame
     // needs it.
-    int[] union = new int[width];
-    for (int pc = 0; pc <= n; pc++)
-      if (flow.reached(pc)) {
-        int[] st = flow.state(pc);
-        for (int r = 0; r < width; r++) union[r] |= st[r];
-      }
     storage = new byte[width];
     for (int r = 0; r < width; r++) {
-      if ((union[r] & ~(INIT | D | E | U)) == 0 && (union[r] & D) != 0) storage[r] = D;
-      else if ((union[r] & ~(INIT | B | E | U)) == 0 && (union[r] & B) != 0) storage[r] = B;
+      int union = flow.union(r);
+      if ((union & ~(INIT | D | E | U)) == 0 && (union & D) != 0) storage[r] = D;
+      else if ((union & ~(INIT | B | E | U)) == 0 && (union & B) != 0) storage[r] = B;
     }
     visitFrameUses(
         (r, s) -> {

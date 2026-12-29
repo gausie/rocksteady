@@ -58,6 +58,18 @@ public final class TierPolicy {
   // entry. With it, the Gameboy bodies up to this cost run faster than in baseline.
   static final long MAX_ANALYSIS_COST = 1_000_000;
 
+  // The optimizer keeps the abstract state of the registers only at the start of each block, and
+  // makes the state of an instruction again from there. A block start at least each this many
+  // instructions bounds that work for one instruction. Each extra start costs one stored state of
+  // the registers that pass between blocks, which is small.
+  static final int STATE_BLOCK = 16;
+
+  // Integers in the states of instructions that the optimizer keeps at one time. A pass that asks
+  // for a state that it does not keep makes it again from the start of its block. The layout can
+  // build a large class many times, and each build reads all states, so all states of each body
+  // under MAX_ANALYSIS_COST fit, at 4 bytes for each unit of that cost.
+  static final long STATE_CACHE = MAX_ANALYSIS_COST;
+
   // Instructions after a property read that the compiler searches for the call that takes the
   // value as its callee. The arguments come between, and most calls have few of them.
   static final int METHOD_READ_SCAN = 32;
