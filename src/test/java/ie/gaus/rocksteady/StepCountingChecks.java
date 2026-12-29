@@ -100,6 +100,20 @@ final class StepCountingChecks {
             for (var k in { a: 1, b: 2, c: 3 }) t += k.length;
             for (var y of [1, 2, 3]) t += y;
             t;
+            """,
+            """
+            var o = { valueOf() { return 2; } };
+            function count(list, v) {
+              var n = 0;
+              for (var k = 0; k < list.length; k++) {
+                var x = list[k];
+                if (x != null && x == v) n++;
+                if (x == undefined) n += 2;
+              }
+              return n;
+            }
+            var list = [1, null, '2', o, undefined, 2, 'a'];
+            var t = 0; for (var r = 0; r < 300; r++) t += count(list, 2) + count(list, o); t;
             """)) {
       assertThat(new HashSet<>(needed(level, source))).hasSize(1);
     }

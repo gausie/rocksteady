@@ -800,6 +800,64 @@ final class OptimizedChecks {
         });
   }
 
+  // Loose equality with null or undefined, or of two values that need no conversion, runs inline.
+  // A comparison that converts an object still calls valueOf or toString, and an error from it
+  // has the same stack in each mode.
+  @Test
+  void looseEquality() {
+    String source =
+        """
+        var calls = 0;
+        var o = { valueOf() { calls++; return 1; } };
+        var s = { toString() { calls++; return 'a'; } };
+        var values = [null, undefined, 0, -0, 1, NaN, '', '0', '1', 'a', true, false,
+          o, s, [], {}, 1n, Symbol.iterator];
+        function isNull(x) { return x == null; }
+        function notUndefined(x) { return x != undefined; }
+        function nullLeft(x) { return null == x ? 1 : 0; }
+        function eq(a, b) { return a == b; }
+        function ne(a, b) { return a != b; }
+        function branch(a, b) { if (a == b) return 1; return 0; }
+        function run() {
+          var out = '';
+          for (var i = 0; i < values.length; i++) {
+            var x = values[i];
+            out += (isNull(x) ? 1 : 0) + '' + (notUndefined(x) ? 1 : 0) + nullLeft(x);
+            for (var j = 0; j < values.length; j++) {
+              var y = values[j];
+              out += (eq(x, y) ? 1 : 0) + '' + (ne(x, y) ? 1 : 0) + branch(x, y);
+            }
+          }
+          return out + ':' + calls;
+        }
+        """;
+    var answers =
+        each(
+            mode -> {
+              var realm = realm(mode);
+              realm.run(Engine.compile(source));
+              Object run = realm.run(Engine.compile("run"));
+              for (int i = 0; i < 20; i++) realm.call(run);
+              return realm.call(run);
+            });
+    // Baseline code calls the same helper as before, so the other modes compare with it.
+    assertThat(answers.getFirst().toString()).startsWith("101101").doesNotEndWith(":0");
+    each(
+        mode -> {
+          var realm = Realm.builder().stepCounting(level).execution(mode).captureStack().build();
+          return realm.run(
+              Engine.compile(
+                  """
+                  var bad = { valueOf() { throw new Error('bad'); } };
+                  function eq(a, b) { return a == b; }
+                  function run(a, b) { try { return eq(a, b); } catch (e) { return e.stack; } }
+                  for (var i = 0; i < 200; i++) run(i, i % 3 ? null : 'x');
+                  [run(bad, 1), run('1', bad), run(bad, null), run(bad, bad)].join('|');
+                  """,
+                  "loose.js"));
+        });
+  }
+
   private static Realm realm(ExecutionMode mode) {
     return Realm.builder().stepCounting(level).budget(10_000_000).execution(mode).build();
   }

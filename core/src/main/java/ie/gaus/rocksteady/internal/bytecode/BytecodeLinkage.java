@@ -286,6 +286,9 @@ final class BytecodeLinkage {
     static final Target TYPE_OF = support("typeOf", CD_String, CD_Object);
     static final Target TRUTH_NUMBER = support("truth", CD_boolean, CD_double);
     static final Target STRICT_EQUALS = support("strictEquals", CD_boolean, CD_Object, CD_Object);
+    static final Target LOOSE_EQUALITY = support("looseEquality", CD_int, CD_Object, CD_Object);
+    static final Target LOOSE_EQUALS = support("looseEquals", CD_boolean, CD_Object, CD_Object);
+    static final Target NULLISH = support("nullish", CD_boolean, CD_Object);
     static final ClassDesc OPERATORS = descriptor(Operators.class);
     static final Target POW = support("pow", CD_double, CD_double, CD_double);
     static final Target REMAINDER = support("remainder", CD_double, CD_double, CD_double);

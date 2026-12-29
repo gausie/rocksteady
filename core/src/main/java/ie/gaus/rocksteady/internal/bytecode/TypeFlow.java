@@ -132,6 +132,46 @@ final class TypeFlow {
         && !body.spec.get(pc);
   }
 
+  // Loose equality of values that are not both numbers. The result is a boolean. Only a comparison
+  // of an object with a primitive converts the object, which can run guest code.
+  boolean looseEquality(int pc, int[] st) {
+    var i = body.ops.get(pc);
+    return i.op() == Op.BINARY
+        && (i.data() == Operator.LOOSE_EQUALS || i.data() == Operator.LOOSE_NOT_EQUALS)
+        && !nativeBinary(pc, st)
+        && !body.spec.get(pc);
+  }
+
+  /**
+   * For a loose equality where one operand is surely null or undefined, the other operand, else -1.
+   * Such a comparison only checks the other operand for null, undefined or an undetectable object,
+   * so it cannot throw or run guest code. Valid only once the states settle.
+   */
+  int nullishComparand(int pc, int[] st) {
+    if (!looseEquality(pc, st)) return -1;
+    var i = body.ops.get(pc);
+    int a = i.left(), b = i.right();
+    if (nullish(pc, a, st)) return b;
+    if (nullish(pc, b, st)) return a;
+    return -1;
+  }
+
+  // A literal null leaves no mark in the state, so look for its instruction a little before. Only
+  // fallthrough within one block may lead from there, and only simple reads may come between.
+  private boolean nullish(int pc, int r, int[] st) {
+    if (st[r] == U) return true;
+    for (int k = pc - 1; k >= 0 && k >= pc - TierPolicy.NULL_LITERAL_SCAN; k--) {
+      if (leaders.get(k + 1)) return false;
+      var i = body.ops.get(k);
+      if (i.op() == Op.VALUE && i.dest() == r) return i.data() == null;
+      if (!NULL_LITERAL_GAP.contains(i.op()) || body.writes(k).get(r)) return false;
+    }
+    return false;
+  }
+
+  private static final Set<Op> NULL_LITERAL_GAP =
+      EnumSet.of(Op.VALUE, Op.MOVE, Op.READ_LOCAL, Op.GET, Op.PROPERTY, Op.THIS);
+
   Handling handle(int pc, int[] st) {
     var i = body.ops.get(pc);
     if (virtual(pc) != 0) return Handling.NATIVE;
@@ -188,7 +228,8 @@ final class TypeFlow {
     return switch (i.op()) {
       case READ_LOCAL -> maybeEmpty(st[i.left()]);
       case WRITE_LOCAL -> i.right() != 0 || maybeEmpty(st[i.dest()]);
-      case ADD, LESS, BINARY -> !nativeBinary(pc, st) && !strictEquality(pc, st);
+      case ADD, LESS, BINARY ->
+          !nativeBinary(pc, st) && !strictEquality(pc, st) && nullishComparand(pc, st) < 0;
       default -> false;
     };
   }
@@ -301,7 +342,7 @@ final class TypeFlow {
       }
       case ADD, LESS, BINARY -> {
         if (nativeBinary(pc, st)) out[d] = ARITHMETIC.contains(i.data()) ? D : B;
-        else if (strictEquality(pc, st)) out[d] = B;
+        else if (strictEquality(pc, st) || looseEquality(pc, st)) out[d] = B;
         else out[d] = speculated ? D : O;
       }
       case UPDATE -> {

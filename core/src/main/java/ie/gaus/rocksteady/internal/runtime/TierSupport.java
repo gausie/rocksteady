@@ -3,6 +3,7 @@ package ie.gaus.rocksteady.internal.runtime;
 import static ie.gaus.rocksteady.Engine.UNDEFINED;
 
 import ie.gaus.rocksteady.internal.diagnostics.Probes;
+import ie.gaus.rocksteady.internal.objects.JsObject;
 
 /**
  * Operations called by optimized code. Each one has exactly the semantics of the matching baseline
@@ -38,6 +39,29 @@ public final class TierSupport {
   // A boxed number for a call that wants a double, or PASSED for anything else.
   public static boolean strictEquals(Object x, Object y) {
     return Values.strictEqual(x, y);
+  }
+
+  // 1 if x == y, 0 if not, or 2 if the comparison must convert an object to a primitive, which can
+  // run guest code. Other pairs that need a conversion also give 2, since they are rare.
+  public static int looseEquality(Object x, Object y) {
+    if (x == null || x == UNDEFINED) return nullish(y) ? 1 : 0;
+    if (y == null || y == UNDEFINED) return Values.htmlDda(x) ? 1 : 0;
+    if (x instanceof Double a) {
+      if (y instanceof Double b) return a.doubleValue() == b.doubleValue() ? 1 : 0;
+    } else if (x instanceof JsObject) return y instanceof JsObject ? (x == y ? 1 : 0) : 2;
+    if (y instanceof JsObject) return 2;
+    if (Values.isString(x) && Values.isString(y) || x instanceof Boolean && y instanceof Boolean)
+      return Values.strictEqual(x, y) ? 1 : 0;
+    return 2;
+  }
+
+  public static boolean looseEquals(Object x, Object y) {
+    return Operators.looseEqual(x, y);
+  }
+
+  // Whether the value is loosely equal to null.
+  public static boolean nullish(Object value) {
+    return value == null || value == UNDEFINED || Values.htmlDda(value);
   }
 
   public static boolean truth(Object value) {

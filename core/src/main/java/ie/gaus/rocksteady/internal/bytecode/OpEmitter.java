@@ -246,7 +246,8 @@ abstract sealed class OpEmitter permits FramedEmitter, FramelessEmitter {
       else if (kind == Virtualization.V_FIELD_READ) copy(flow.field(pc), d, st[flow.field(pc)]);
       return;
     }
-    if (flow.impure(pc)) setPc(pc + 1);
+    // A loose equality records its position only on the path that can run guest code.
+    if (flow.impure(pc) && !flow.looseEquality(pc, st)) setPc(pc + 1);
     switch (i.op()) {
       case LOCALS -> {
         if (b != 0) for (int r = d; r < b; r++) storeConstant(r, U);
@@ -452,6 +453,12 @@ abstract sealed class OpEmitter permits FramedEmitter, FramelessEmitter {
       storeDouble(d);
       return;
     }
+    if (flow.looseEquality(pc, st)) {
+      looseEquality(pc, st);
+      if (op == Operator.LOOSE_NOT_EQUALS) out.iconst_1().ixor();
+      storeBoolean(d);
+      return;
+    }
     loadObject(a, st[a]);
     loadObject(b, st[b]);
     if (flow.strictEquality(pc, st)) {
@@ -466,6 +473,34 @@ abstract sealed class OpEmitter permits FramedEmitter, FramelessEmitter {
       return;
     }
     speculatedResult(pc);
+  }
+
+  // Leaves 1 on the stack if the operands are loosely equal. Most comparisons cannot run guest
+  // code, so the Activation and the position are only made when one must convert an object.
+  private void looseEquality(int pc, int[] st) {
+    var i = body.ops.get(pc);
+    int a = i.left(), b = i.right();
+    int other = flow.nullishComparand(pc, st);
+    if (other >= 0) {
+      int s = st[other];
+      if (s == U) out.iconst_1();
+      else if ((s & ~(D | B)) == 0) out.iconst_0();
+      else {
+        loadObject(other, s);
+        NULLISH.emit(out);
+      }
+      return;
+    }
+    loadObject(a, st[a]);
+    loadObject(b, st[b]);
+    LOOSE_EQUALITY.emit(out);
+    Label done = out.newLabel();
+    out.dup().iconst_2().if_icmpne(done).pop();
+    setPc(pc + 1);
+    loadObject(a, st[a]);
+    loadObject(b, st[b]);
+    LOOSE_EQUALS.emit(out);
+    out.labelBinding(done);
   }
 
   // Pushes the key of a property site and returns its type. A number key goes as a double, so

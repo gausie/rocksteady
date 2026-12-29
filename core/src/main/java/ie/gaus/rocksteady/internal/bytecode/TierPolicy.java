@@ -74,6 +74,10 @@ public final class TierPolicy {
   // value as its callee. The arguments come between, and most calls have few of them.
   static final int METHOD_READ_SCAN = 32;
 
+  // Instructions before a loose equality that the compiler searches for a literal null operand.
+  // In `null == x` only the read of x comes between, and a property read can add one more.
+  static final int NULL_LITERAL_SCAN = 4;
+
   // HotSpot will not JIT a method over 8000 bytes, and such code runs slower interpreted than
   // baseline chunks. Leave room under the limit.
   static final int MAX_METHOD_BYTES = 7900;
