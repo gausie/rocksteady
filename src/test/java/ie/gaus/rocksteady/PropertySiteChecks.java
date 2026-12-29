@@ -334,4 +334,47 @@ public class PropertySiteChecks {
                     """)))
         .isEqualTo("abc|abc|012|012|ac|0|abcp|xtoString|0|013|y|abcpq|13|s|s");
   }
+
+  // A read site tests only its first entry inline. That entry can be for a key on a prototype,
+  // can change to an own key of the same shape, or can become a getter. Each read must still find
+  // the value that the key has now.
+  @ParameterizedTest
+  @EnumSource(ExecutionMode.class)
+  void firstEntryOfReadSite(ExecutionMode mode) {
+    var realm = realm(mode);
+    realm.run(
+        Engine.compile(
+            """
+            function P() {}
+            P.prototype.x = 'proto';
+            P.prototype.m = function () { return 'pm'; };
+            function Q() { this.x = 'own'; }
+            Q.prototype.m = function () { return 'qm'; };
+            var read = function (o) { return o.x; };
+            var call = function (o) { return o.m(); };
+            var p = new P(), q = new Q();
+            """));
+    for (int k = 0; k < 40; k++) {
+      realm.run(Engine.compile("read(p); call(p);"));
+    }
+    assertThat(
+            realm.run(
+                Engine.compile(
+                    """
+                    const results = [];
+                    for (let k = 0; k < 40; k++) results.push(read(p) + read(q) + call(p) + call(q));
+                    const first = results[0], same = results.every(r => r === first);
+                    const before = [read(p), read(q), call(p), call(q)];
+                    Object.defineProperty(q, 'x', { get() { return 'getter'; } });
+                    Q.prototype.m = function () { return 'changed'; };
+                    const g = new Q();
+                    Object.defineProperty(g, 'x', { get() { return 'g'; } });
+                    const plain = new Q();
+                    const after = [read(p), read(q), read(plain), read(g), call(p), call(q)];
+                    P.prototype.x = 'moved';
+                    after.push(read(p), read(new P()));
+                    [first, same, before.join(), after.join()].join('|');
+                    """)))
+        .isEqualTo("protoownpmqm|true|proto,own,pm,qm|proto,getter,own,g,pm,changed,moved,moved");
+  }
 }

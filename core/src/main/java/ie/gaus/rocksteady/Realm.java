@@ -718,7 +718,9 @@ public final class Realm {
   /// - `optimizedExits`: handovers to baseline at an instruction that the optimizer does not
   ///   support.
   /// - `moduleCodeHits`: module loads that used compiled code again and did not compile.
-  /// - `propertyCacheHits`: property reads that inline caches answered.
+  /// - `propertyCacheHits`: property reads that inline caches answered. The engine counts them only
+  ///   if the system property `rocksteady.counters` is `true`, because a count on each read makes
+  ///   reads slower.
   /// - `propertyCacheMisses`: shaped lookups that the cache of the site could not answer. This
   ///   occurs on a first visit, or after the site saw a different shape.
   /// - `baselineCalls`: framed calls that found no optimized code.

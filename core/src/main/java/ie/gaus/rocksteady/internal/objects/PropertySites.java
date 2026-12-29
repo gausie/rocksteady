@@ -287,7 +287,7 @@ public final class PropertySites {
           && !realm.exact) {
         Object old = obj.slots[e.slot];
         if (!(old instanceof PropertyAccessor) && !(old instanceof BindingCell)) {
-          realm.cacheHits++;
+          if (RuntimeRealm.COUNTERS) realm.cacheHits++;
           ((ShapedMap) obj.properties).setSlot(e.slot, value);
           return true;
         }
@@ -310,7 +310,7 @@ public final class PropertySites {
           && obj.extensible
           && e.addsFast(obj.prototype)
           && ((ShapedMap) obj.properties).appendInPlace(e.next, value)) {
-        realm.cacheHits++;
+        if (RuntimeRealm.COUNTERS) realm.cacheHits++;
         return true;
       }
       return store(realm, f, receiver, key, value, pc, false);
@@ -383,7 +383,7 @@ public final class PropertySites {
             if (c.next == null
                 ? plain(map.slots[c.slot])
                 : obj.extensible && c.adds(obj.prototype)) {
-              realm.cacheHits++;
+              if (RuntimeRealm.COUNTERS) realm.cacheHits++;
               e = c;
             }
             break;
@@ -484,7 +484,7 @@ public final class PropertySites {
         if (!plain(found) || !proto.attributes(key).writable()) return false;
         break;
       }
-      if (known) realm.cacheHits++;
+      if (known && RuntimeRealm.COUNTERS) realm.cacheHits++;
       if (realm.exact && !Steps.payAt(realm, f, pc)) return false;
       map.put(key, value);
       return true;
@@ -516,6 +516,11 @@ public final class PropertySites {
 
   private static final class ReadSite {
     private Entry entries;
+    // The first entry if it reads an own slot, else null. The first entry if it reads a slot of
+    // the first prototype, else null. Only named and method read these. Their site has one
+    // constant key, so a match of the shape alone proves the slot. Each field holds a whole
+    // entry, so a thread that reads an old value still gets a correct entry.
+    private Entry own, proto;
     // The pc in the name of the site. The diagnostic mode finds the instruction from it.
     private final int pc;
 
@@ -580,16 +585,11 @@ public final class PropertySites {
     // too large for C2 to copy, so each site gets only this test. A test of the prototypes here
     // made Box2D and RayTrace slower on the 4-core VM.
     Object named(RuntimeRealm realm, Activation f, Object receiver, String key, int pc) {
-      Entry e = entries;
-      if (receiver instanceof JsObject obj
-          && e != null
-          && obj.shape == e.shape
-          && e.chain == null
-          && e.key == key
-          && !realm.exact) {
+      Entry e = own;
+      if (e != null && receiver instanceof JsObject obj && obj.shape == e.shape && !realm.exact) {
         Object value = obj.slots[e.slot];
         if (!(value instanceof PropertyAccessor || value instanceof BindingCell)) {
-          realm.cacheHits++;
+          if (RuntimeRealm.COUNTERS) realm.cacheHits++;
           return value;
         }
       }
@@ -601,18 +601,13 @@ public final class PropertySites {
     // each site, and the JIT time of a body grows with that code. A call of named here gave
     // Esprima 25% more C2 time, so the other cases go to find.
     Object method(RuntimeRealm realm, Activation f, Object receiver, String key, int pc) {
-      Entry e = entries;
-      if (receiver instanceof JsObject obj
-          && e != null
-          && e.proto != null
-          && obj.shape == e.shape
-          && e.key == key
-          && !realm.exact) {
+      Entry e = proto;
+      if (e != null && receiver instanceof JsObject obj && obj.shape == e.shape && !realm.exact) {
         JsObject next = obj.prototype;
         if (next != null && next.shape == e.proto) {
           Object value = next.slots[e.slot];
           if (!(value instanceof PropertyAccessor || value instanceof BindingCell)) {
-            realm.cacheHits++;
+            if (RuntimeRealm.COUNTERS) realm.cacheHits++;
             return value;
           }
         }
@@ -659,7 +654,7 @@ public final class PropertySites {
           }
       } else hit = cachedOther(realm, receiver, key);
       if (hit != MISS) {
-        realm.cacheHits++;
+        if (RuntimeRealm.COUNTERS) realm.cacheHits++;
         return paid(realm, f, pc, hit);
       }
       if (receiver instanceof JsObject obj && obj.array && obj.getClass() == JsObject.class) {
@@ -754,7 +749,10 @@ public final class PropertySites {
     private void remember(RuntimeRealm realm, Shape shape, String key, int slot, Shape[] chain) {
       realm.cacheMisses++;
       if (realm.probe != null) Probes.propertyMiss(realm, this, pc, false, shape, key);
-      entries = new Entry(shape, key, slot, chain, null, null).before(entries);
+      Entry e = new Entry(shape, key, slot, chain, null, null).before(entries);
+      entries = e;
+      own = chain == null ? e : null;
+      proto = e.proto != null ? e : null;
     }
 
     void read(RuntimeRealm realm, Frame f) {
