@@ -144,6 +144,11 @@ final class Body {
   // Whether the frameless entry takes all the arguments in one array and makes the arguments
   // object from it. The object goes in the register after the parameters.
   final boolean collects;
+  // Whether the arguments object of a body that collects goes only to calls that pass it second,
+  // as apply takes it, maybe through moves to other registers. The frameless entry then makes the
+  // object only when it needs it. Forwarded holds the registers that can hold the object.
+  final boolean forwards;
+  final BitSet forwarded = new BitSet();
   final BitSet spec;
   // Registers that can hold a spread marker. A call with one of them as an argument needs the
   // general path, which expands the marker.
@@ -161,6 +166,8 @@ final class Body {
     this.collects = base >= 0 && code.usesArguments() && !mapped;
     this.params = params;
     this.spec = spec;
+    this.forwards = collects && forwards();
+    if (!forwards) forwarded.clear();
     for (var i : ops) if (i.op() == Op.SPREAD && i.dest() >= 0) spreads.set(i.dest());
     for (boolean changed = !spreads.isEmpty(); changed; ) {
       changed = false;
@@ -174,6 +181,60 @@ final class Body {
           changed = true;
         }
     }
+  }
+
+  private boolean forwards() {
+    forwarded.set(base + arity);
+    for (boolean changed = true; changed; ) {
+      changed = false;
+      for (var i : ops)
+        if (i.op() == Op.MOVE && holds(i.left()) && i.dest() >= 0 && !holds(i.dest())) {
+          forwarded.set(i.dest());
+          changed = true;
+        }
+    }
+    boolean passed = false;
+    for (int pc = 0; pc < n; pc++) {
+      var i = ops.get(pc);
+      boolean move = i.op() == Op.MOVE && holds(i.left());
+      BitSet w = writes(pc);
+      w.or(nativeWrites(pc));
+      // A register that holds the object holds nothing else, and the object is not written.
+      if (w.get(base + arity) || w.intersects(forwarded) && !move) return false;
+      // reads gives too many registers for these.
+      BitSet r =
+          switch (i.op()) {
+            case LOCALS, RESET_LOCALS -> new BitSet();
+            case MOVE -> nativeReads(pc);
+            default -> {
+              BitSet all = reads(pc);
+              all.or(nativeReads(pc));
+              yield all;
+            }
+          };
+      if (move || !r.intersects(forwarded)) continue;
+      if (!forwards(pc)) return false;
+      passed = true;
+    }
+    return passed;
+  }
+
+  boolean holds(int r) {
+    return r >= 0 && forwarded.get(r);
+  }
+
+  // Whether the instruction at pc is a call that passes the arguments object second and does not
+  // use it in another way.
+  boolean forwards(int pc) {
+    var i = ops.get(pc);
+    if (i.op() != Op.CALL
+        || holds(i.left())
+        || holds(i.right())
+        || !(i.data() instanceof List<?> args)
+        || args.size() < 2) return false;
+    for (int k = 0; k < args.size(); k++)
+      if ((args.get(k) instanceof Integer r && holds(r)) != (k == 1)) return false;
+    return true;
   }
 
   private static boolean mapped(Code code) {

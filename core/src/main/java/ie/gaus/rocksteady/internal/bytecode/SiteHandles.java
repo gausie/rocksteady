@@ -57,6 +57,7 @@ final class SiteHandles {
       COUNT,
       THROUGH,
       APPLY_THROUGH,
+      APPLY_ARGUMENTS,
       FIT,
       SELECT,
       RECORDED,
@@ -229,6 +230,11 @@ final class SiteHandles {
               HOST.type()
                   .insertParameterTypes(0, MethodHandle.class)
                   .appendParameterTypes(Object.class));
+      APPLY_ARGUMENTS =
+          lookup.findStatic(
+              BuiltinTargets.class,
+              "applyArguments",
+              APPLY_THROUGH.type().changeParameterType(9, Object[].class));
       FIT =
           lookup.findStatic(
               FramelessSite.class,

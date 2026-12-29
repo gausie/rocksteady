@@ -419,6 +419,23 @@ public final class Steps {
     return values;
   }
 
+  /// The arguments that apply passes on from the arguments of a call, as appliedQuickly gives them
+  /// from the arguments object of that call. The copy lets the callee keep the array.
+  ///
+  /// @param realm the realm of the call
+  /// @param args the arguments of the call that would make the arguments object
+  /// @return a copy of the arguments, or null with no step taken if apply must read them
+  public static Object[] appliedArguments(RuntimeRealm realm, Object[] args) {
+    int n = args.length;
+    if (n > Limits.MAX_APPLY_ARGUMENTS
+        || realm.remaining <= n
+        || realm.retired
+        || Thread.currentThread().isInterrupted()) return null;
+    for (Object value : args) if (value == null) return null;
+    realm.remaining -= n;
+    return args.clone();
+  }
+
   /// Gives back steps, for example those of appliedQuickly when the call declined.
   ///
   /// @param realm the realm that took the steps

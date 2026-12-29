@@ -158,6 +158,28 @@ final class BuiltinTargets {
     return value;
   }
 
+  // applyThrough with the arguments of the caller in place of its arguments object, which the
+  // caller did not make. The steps are those that apply takes for that object.
+  static Object applyArguments(
+      MethodHandle site,
+      Object fn,
+      RuntimeRealm realm,
+      Activation caller,
+      int pc,
+      int depth,
+      int nesting,
+      Object receiver,
+      Object self,
+      Object[] list)
+      throws Throwable {
+    Object[] args = Steps.appliedArguments(realm, list);
+    if (args == null) return RuntimeRealm.DECLINED;
+    Object value =
+        (Object) site.invokeExact(receiver, realm, caller, pc, depth, nesting, self, args);
+    if (value == RuntimeRealm.DECLINED) Steps.refund(realm, args.length);
+    return value;
+  }
+
   // A built-in that takes one argument, called as the caller would call it with a frame.
   static Object host(
       Object fn,

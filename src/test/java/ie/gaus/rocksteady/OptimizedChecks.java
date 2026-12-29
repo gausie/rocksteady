@@ -3108,6 +3108,131 @@ final class OptimizedChecks {
     }
   }
 
+  // A function that passes its arguments object only to apply makes no arguments object while
+  // apply is the built-in. The results, the steps and the stacks stay as with frames, also when
+  // a script replaces apply part way, and when the function uses arguments in other ways.
+  @Test
+  void applyOfArguments() {
+    String source =
+        """
+        var Class = {
+          create: function () { return function () { this.initialize.apply(this, arguments); }; }
+        };
+        var Point = Class.create(), Named = Class.create(), Bad = Class.create();
+        Point.prototype.initialize = function (x, y) {
+          this.x = x; this.y = y; this.n = arguments.length;
+        };
+        Named.prototype.initialize = function (name) { this.name = 'n' + name; };
+        Bad.prototype.initialize = function (x) {
+          if (x === 7) throw new Error('bad ' + x); this.x = x;
+        };
+        function add(a, b, c) { return a + b + (c === undefined ? 0 : c); }
+        function forward() { return add.apply(null, arguments); }
+        function strictForward(a, b) { 'use strict'; a = 10; return add.apply(this, arguments); }
+        function twice() {
+          var s = add.apply(null, arguments); return s + add.apply(null, arguments);
+        }
+        function mappedForward(a) { a = 3; return add.apply(null, arguments); }
+        function spread() { return add(...arguments); }
+        function also() { var n = arguments.length; return n + add.apply(null, arguments); }
+        function pushAll() {
+          var list = [0]; Array.prototype.push.apply(list, arguments); return list;
+        }
+        function maxAll() { return Math.max.apply(Math, arguments); }
+        function bound() { return Function.prototype.bind.apply(add, arguments); }
+        function notApply(f) { return f.call(null, 1, arguments); }
+        function run(i) {
+          var p = new Point(i, i + 1), q = new Named(i), b = bound(null, i, 1);
+          var r = [p.x + p.y, p.n, q.name, forward(i, 2), forward(i), forward(),
+            forward(i, 1, 2, 3), strictForward(i, 4), twice(i, 1, 1), mappedForward(i, 1),
+            spread(i, 2), also(i, 2, 3), pushAll(i, 'a').join(), maxAll(i, 4, 2), b(3), b(4),
+            notApply(function (a, l) { return a + l.length; }, 9)];
+          try { new Bad(i % 8); } catch (e) { r.push(e.message); }
+          return r.join();
+        }
+        var out = [];
+        for (var i = 0; i < 300; i++) out.push(run(i % 10));
+        """;
+    String replaced =
+        """
+        var seen = [];
+        var original = Function.prototype.apply;
+        Function.prototype.apply = function (self, list) {
+          seen.push(list.length, Object.prototype.toString.call(list), list === seen.last);
+          seen.last = list;
+          return Reflect.apply(this, self, list);
+        };
+        var after = [];
+        for (var i = 0; i < 20; i++) after.push(run(i % 10));
+        Function.prototype.apply = original;
+        for (var i = 0; i < 20; i++) after.push(run(i % 10));
+        [out.join('|'), after.join('|'), seen.join()].join('#')
+        """;
+    each(
+        mode -> {
+          var realm = realm(mode);
+          realm.run(Engine.compile(source, "apply.js"));
+          return realm.run(Engine.compile(replaced, "replaced.js"));
+        });
+    // The arguments of one call are one object, so twice gives the replaced apply the same list.
+    var realm = realm(ExecutionMode.EAGER);
+    realm.run(Engine.compile(source, "apply.js"));
+    assertThat(
+            realm.run(
+                Engine.compile(
+                    """
+                    var lists = [];
+                    Function.prototype.apply = function (self, list) { lists.push(list); return 1; };
+                    twice(1, 2);
+                    [lists.length, lists[0] === lists[1], typeof lists[0], lists[0].length,
+                      lists[0][1]].join()
+                    """)))
+        .isEqualTo("2,true,object,2,2");
+    // Stacks of a callee that throws are the same in each mode.
+    each(
+        mode -> {
+          var traced = Realm.builder().stepCounting(level).execution(mode).captureStack().build();
+          traced.run(Engine.compile(source, "apply.js"));
+          return traced.run(
+              Engine.compile(
+                  """
+                  var traces = [];
+                  for (var i = 0; i < 200; i++)
+                    try { new Bad(i % 8); } catch (e) { if (i % 8 === 7) traces.push(e.stack); }
+                  traces.slice(-2).join('|')
+                  """,
+                  "traces.js"));
+        });
+    // A step budget becomes empty at the same step, with the same frames, as apply reads the
+    // arguments.
+    String work =
+        source
+            + """
+            function work() { for (let i = 0; ; i++) mark(i, run(i % 10)); }
+            """;
+    for (int budget = 600_000; budget < 600_030; budget++) {
+      int limit = budget;
+      each(
+          mode -> {
+            var marks = new ArrayList<Object>();
+            var builder = Realm.builder().stepCounting(level).budget(limit, 5).execution(mode);
+            if (limit % 2 == 0) builder.captureStack();
+            var budgeted = builder.build();
+            budgeted.function(
+                "mark", (context, args) -> marks.add(args.get(0) + ":" + args.get(1)));
+            budgeted.run(Engine.compile(work, "apply.js"));
+            assertThatThrownBy(() -> budgeted.run(Engine.compile("work()")))
+                .isInstanceOfSatisfying(
+                    JsException.class,
+                    e -> {
+                      assertThat(e.kind().jsName()).isEqualTo("Cancelled");
+                      marks.add(e.frames());
+                    });
+            return marks;
+          });
+    }
+  }
+
   // Framed optimized code calls in tail position without a frame for the callee. The callee
   // takes the place of the frame as the trampoline would give it.
   @Test

@@ -228,7 +228,9 @@ public final class OptimizedCode {
 
   // A site named "tail" is a call whose result the caller returns as baseline would after
   // it replaces its frame with the callee's. A site named "construct" is a call with new.
+  // A site named "apply" is a call of apply that passes the caller's arguments in an array.
   public static CallSite linkFrameless(MethodHandles.Lookup ignored, String name, MethodType type) {
+    if (name.equals("apply")) return FramelessSite.applying(type);
     return new FramelessSite(type, name.equals("tail"), name.equals("construct"));
   }
 

@@ -1333,6 +1333,15 @@ public final class RuntimeRealm {
     return ArgumentsObject.create(this, callee, args, false, null, 0, null);
   }
 
+  /// Tells if a call of this function is apply of this realm, so that a frameless call can give
+  /// apply its own arguments in place of an arguments object.
+  ///
+  /// @param fn the callee
+  /// @return true for Function.prototype.apply of this realm
+  public boolean appliesThrough(Object fn) {
+    return CallGuards.callsThrough(Builtin.APPLY, fn, this, null, 0, 0, 0);
+  }
+
   public Instruction next(Frame f) {
     Steps.instructionStep(this);
     return f.code.instructions().get(f.pc++);

@@ -303,6 +303,22 @@ final class FramelessSite extends MutableCallSite {
     }
   }
 
+  // A site of apply with the caller's arguments in an array, which the caller passes in place of
+  // its arguments object. The caller tested that the callee is apply. The function that apply
+  // calls goes through a site of its own, as through gives it.
+  static CallSite applying(MethodType type) {
+    var applied =
+        new FramelessSite(
+            MethodType.methodType(Object.class, Object.class)
+                .appendParameterTypes(type.parameterList().subList(1, CallProtocol.PREFIX))
+                .appendParameterTypes(Object[].class),
+            false,
+            false,
+            true);
+    return new ConstantCallSite(
+        MethodHandles.insertArguments(APPLY_ARGUMENTS, 0, applied.dynamicInvoker()).asType(type));
+  }
+
   private static final ThroughCallee CALL_THROUGH = new ThroughCallee(Builtin.CALL),
       APPLY = new ThroughCallee(Builtin.APPLY);
 

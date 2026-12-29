@@ -43,6 +43,9 @@ final class FramelessEmitter extends OpEmitter {
   private int prefix;
   // The local that holds the entry of a part that has more than one.
   private int selector;
+  // Whether the entry makes the arguments object only when it needs it (see Body.forwards). Until
+  // then its local is null.
+  private boolean lazyArguments;
 
   FramelessEmitter(
       Body body,
@@ -107,6 +110,79 @@ final class FramelessEmitter extends OpEmitter {
     b.aload(act).aload(F_CALLEE).aload(F_CALLER);
     ACTIVATION_OF.emit(b);
     return b.dup().astore(act);
+  }
+
+  private boolean lazy(int r) {
+    return lazyArguments && body.holds(r);
+  }
+
+  // The arguments object for register r, which holds it, or null if the entry did not make it
+  // yet. A store keeps a new object in r and in the register of the object, so that each later
+  // use sees the same object.
+  private void argumentsObject(int r, boolean store) {
+    int own = argument(body.base + body.arity);
+    Label made = out.newLabel();
+    out.aload(slot[r]).dup().ifnonnull(made).pop();
+    if (slot[r] != own) {
+      Label found = out.newLabel();
+      out.aload(own).dup().ifnonnull(found).pop();
+      out.aload(F_REALM).aload(F_CALLEE).aload(F_ARGS);
+      ARGUMENTS_OBJECT.emit(out);
+      if (store) out.dup().astore(own);
+      out.labelBinding(found);
+    } else {
+      out.aload(F_REALM).aload(F_CALLEE).aload(F_ARGS);
+      ARGUMENTS_OBJECT.emit(out);
+    }
+    if (store) out.dup().astore(slot[r]);
+    out.labelBinding(made);
+  }
+
+  // A call of apply that passes the arguments object second. While the callee is apply of the
+  // realm, the call gives apply the arguments of this call and makes no arguments object. Apply
+  // takes the same steps for them as for the object.
+  @SuppressWarnings("unchecked")
+  private void applyCall(int pc) {
+    var i = body.ops.get(pc);
+    int[] st = flow.state(pc);
+    var args = (List<Integer>) i.data();
+    int d = i.dest();
+    boolean number = flow.speculated(pc, st) && storage[d] == D;
+    Label other = out.newLabel(), done = out.newLabel();
+    out.aload(F_REALM);
+    loadObject(i.left(), st[i.left()]);
+    APPLIES_THROUGH.emit(out).ifeq(other);
+    loadObject(i.left(), st[i.left()]);
+    callContext(pc);
+    if (i.right() >= 0) loadObject(i.right(), st[i.right()]);
+    else out.getstatic(SUPPORT, "UNDEFINED_VALUE", CD_Object);
+    loadObject(args.getFirst(), st[args.getFirst()]);
+    out.aload(F_ARGS);
+    out.invokedynamic(
+        DynamicCallSiteDesc.of(
+            LINK_FRAMELESS,
+            "apply",
+            MethodTypeDesc.of(
+                CD_Object,
+                CD_Object,
+                REALM,
+                ACTIVATION,
+                CD_int,
+                CD_int,
+                CD_int,
+                CD_Object,
+                CD_Object,
+                CD_Object.arrayType())));
+    if (number) {
+      out.aload(F_REALM).swap();
+      PASS.emit(out);
+    }
+    out.goto_(done);
+    out.labelBinding(other);
+    argumentsObject(args.get(1), true);
+    out.pop();
+    framelessCall(pc);
+    out.labelBinding(done);
   }
 
   @Override
@@ -206,6 +282,7 @@ final class FramelessEmitter extends OpEmitter {
               }
               out.aload(tempR).loadConstant(r);
               if (storage[r] == LOCAL && (s == INIT && !body.given(r) || s == E)) entryValue(r, s);
+              else if (lazy(r)) argumentsObject(r, false);
               else if (storage[r] == LOCAL) out.aload(slot[r]);
               else constantOrLocal(r, s);
               out.aastore();
@@ -248,7 +325,12 @@ final class FramelessEmitter extends OpEmitter {
     materialize(0, flow.state(0), new BitSet());
     BitSet live = flow.live(0);
     for (int p = live.nextSetBit(0); p >= 0; p = live.nextSetBit(p + 1))
-      if (body.given(p)) out.aload(tempR).loadConstant(p).aload(argument(p)).aastore();
+      if (body.given(p)) {
+        out.aload(tempR).loadConstant(p);
+        if (lazy(p)) argumentsObject(p, false);
+        else out.aload(argument(p));
+        out.aastore();
+      }
     out.aload(F_REALM).aload(tempF).iconst_0().loadConstant(body.site(0, r));
     DEOPTIMIZE.emit(out);
     out.aload(F_REALM).aload(tempF);
@@ -391,6 +473,12 @@ final class FramelessEmitter extends OpEmitter {
   private BitSet materialReads(int[] st, BitSet registers) {
     BitSet reads = new BitSet();
     reads.set(0, F_ARGS);
+    // The arguments array, from which materialize can make the arguments object, and the local
+    // that can hold the object already.
+    if (lazyArguments) {
+      reads.set(F_ARGS);
+      reads.set(argument(body.base + body.arity));
+    }
     registers.stream()
         .forEach(
             r -> {
@@ -486,6 +574,10 @@ final class FramelessEmitter extends OpEmitter {
   void emit(ClassBuilder c) {
     int width = flow.width, base = body.base, arity = body.arity;
     storage = plan.storage.clone();
+    lazyArguments =
+        body.forwards
+            && !typed
+            && body.forwarded.stream().allMatch(r -> storage[r] == 0 || storage[r] == LOCAL);
     slot = new int[width];
     int next = argument(base + arity) + (body.collects ? 1 : 0);
     act = F_PC;
@@ -806,8 +898,11 @@ final class FramelessEmitter extends OpEmitter {
         out.aload(F_ARGS).loadConstant(k);
         ARGUMENT.emit(out).astore(argument(body.base + k));
       }
-      out.aload(F_REALM).aload(F_CALLEE).aload(F_ARGS);
-      ARGUMENTS_OBJECT.emit(out).astore(argument(body.base + body.arity));
+      if (lazyArguments) out.aconst_null().astore(argument(body.base + body.arity));
+      else {
+        out.aload(F_REALM).aload(F_CALLEE).aload(F_ARGS);
+        ARGUMENTS_OBJECT.emit(out).astore(argument(body.base + body.arity));
+      }
     }
     for (int r = initial.nextSetBit(0); r >= 0 && r < flow.width; r = initial.nextSetBit(r + 1)) {
       if (typedParameter(r)) continue;
@@ -979,7 +1074,14 @@ final class FramelessEmitter extends OpEmitter {
           readSite(pc);
         }
         default -> {
-          framelessCall(pc);
+          if (lazyArguments && body.forwards(pc) && !body.tail(pc)) applyCall(pc);
+          else {
+            if (lazyArguments && body.forwards(pc)) {
+              argumentsObject((Integer) ((List<?>) body.ops.get(pc).data()).get(1), true);
+              out.pop();
+            }
+            framelessCall(pc);
+          }
           if (body.tail(pc)) {
             // The callee's result is this call's. Anything else is a marker.
             Label cold = tails.computeIfAbsent(pc, k -> out.newLabel());

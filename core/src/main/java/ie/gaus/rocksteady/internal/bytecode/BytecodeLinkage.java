@@ -252,6 +252,7 @@ final class BytecodeLinkage {
         withRealm(OBJECT_OPS, "framelessAppend", CD_void, ACTIVATION, CD_Object, CD_Object, CD_int);
     static final Target ARGUMENTS_OBJECT =
         realm("framelessArguments", CD_Object, CLOSURE, CD_Object.arrayType());
+    static final Target APPLIES_THROUGH = realm("appliesThrough", CD_boolean, CD_Object);
     static final Target ARGUMENT = support("argument", CD_Object, CD_Object.arrayType(), CD_int);
     static final Target MATERIALIZE =
         handover("materialize", FRAME, CODE, ACTIVATION, CD_Object, CD_int, CD_int, CD_int);
