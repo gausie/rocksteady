@@ -20,7 +20,7 @@ public final class ShapedMap extends AbstractMap<Object, Object> {
   // thus keeps the shape that the property sites need. Without a shape: all the properties. One
   // field serves both, so that each object stays small.
   private LinkedHashMap<Object, Object> table;
-  // True for good once an index key was added. A hole in an array reads through a prototype, so
+  // True for good once the map gets an index key. A hole in an array reads through a prototype, so
   // the array fast paths need to know that no prototype has an index.
   private boolean indexed;
   // The object that keeps a copy of shape and slots for the property sites, or null. Each change

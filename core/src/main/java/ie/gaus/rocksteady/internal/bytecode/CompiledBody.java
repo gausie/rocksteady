@@ -29,8 +29,8 @@ public final class CompiledBody extends BodyMethods {
 
   // Optimized code charges steps for one step counting level, so each level has its own body.
   // This body is for the coarse level and keeps the exact one. Baseline code, the parameter
-  // layout and the string test of a callback belong to this body for both levels. The exact body
-  // is made at once, so that a call guard reads a final field and not a volatile one.
+  // layout and the string test of a callback belong to this body for both levels. This body makes
+  // the exact body at once, so that a call guard reads a final field and not a volatile one.
   private final boolean exact;
   private final CompiledBody exactBody;
 
@@ -93,7 +93,7 @@ public final class CompiledBody extends BodyMethods {
   // The guards that the speculative code can have, in the same form as failed.
   private BitSet guarded;
   // What the earlier builds of this body found about the layout of its entries. Builds for the
-  // two levels can change it at the same time, and then one change can get lost. That only costs
+  // two levels can change it at the same time, and then one change can disappear. That only costs
   // a build or a measurement more.
   private volatile EntryLayout.LayoutMemo layout = EntryLayout.LayoutMemo.NONE;
 
@@ -158,7 +158,8 @@ public final class CompiledBody extends BodyMethods {
 
   // The same as level(exact).frameless() and level(exact).host(), for call guards and host calls.
   // They read the fields directly, because each call that the JIT must inline into a guard makes
-  // other calls less likely to be inlined. Call guards also keep the same size at each level.
+  // it less likely that the JIT inlines other calls. Call guards also keep the same size at each
+  // level.
   public OptimizedCode exactFrameless() {
     return exactBody.frameless;
   }
@@ -182,8 +183,9 @@ public final class CompiledBody extends BodyMethods {
 
   // Tells the call sites that linked the frameless code if the body still runs it: its target is
   // LINKED until the body changes its code. This is what a switch point does, but a site can test
-  // it in its own code, where the JIT folds the test because the call site is a constant. Made
-  // only when a site asks, so a body that no site links costs nothing when it changes its code.
+  // it in its own code, where the JIT folds the test because the call site is a constant. The
+  // body makes it only when a site asks. Thus a body that no site links costs nothing when it
+  // changes its code.
   private MutableCallSite linked;
 
   /** The target of {@link #linked} while the body runs the linked code. */
@@ -472,8 +474,8 @@ public final class CompiledBody extends BodyMethods {
         + " instructions";
   }
 
-  /// A guard failed. The current code keeps running if it does not have the guard: an activation of
-  /// earlier code failed it, and a new build would not change the code.
+  /// A guard failed. The current code continues to run if it does not have the guard. Then an
+  /// activation of earlier code failed it, and a new build would not change the code.
   ///
   /// @param site -1 to -64 for a parameter, the pc for an instruction, or Integer.MIN_VALUE for a
   ///   register at a resume that is not the type that the code expects

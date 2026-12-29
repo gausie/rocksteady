@@ -9,9 +9,9 @@ import ie.gaus.rocksteady.internal.runtime.Functions.Closure;
 import java.util.Map;
 
 /**
- * The steps of a call entry that are necessary only for some code: the this value of sloppy code,
- * the arguments object and the arguments that the legacy fn.arguments reads. Each step first tests
- * a flag of the {@link Code}. Thus a call of strict code without arguments does one test for each
+ * The steps of a call entry that only some code needs. These are the this value of sloppy code, the
+ * arguments object and the arguments that the legacy fn.arguments reads. Each step first tests a
+ * flag of the {@link Code}. Thus a call of strict code without arguments does one test for each
  * step and nothing more.
  */
 final class CallEntry {
@@ -32,9 +32,9 @@ final class CallEntry {
   }
 
   /**
-   * The this value that code sees, if it is the same object for all calls: the receiver, or the
-   * global object for a missing receiver. {@link RuntimeRealm#DECLINED} if sloppy code must box a
-   * primitive receiver again for each call.
+   * The this value that code sees, if it is the same object for all calls. This is the receiver, or
+   * the global object for a missing receiver. {@link RuntimeRealm#DECLINED} if sloppy code must box
+   * a primitive receiver again for each call.
    */
   static Object stableThis(RuntimeRealm realm, boolean boxes, Object receiver) {
     if (!boxes || receiver instanceof JsObject) return receiver;

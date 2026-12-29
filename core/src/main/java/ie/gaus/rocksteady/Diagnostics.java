@@ -43,8 +43,8 @@ public final class Diagnostics {
     this.events = events;
   }
 
-  /// Gives the default settings: a sample each 10 milliseconds, all the kinds of findings, a
-  /// maximum of 25 functions in a report, and no JFR events.
+  /// Gives the default settings: a sample each 10 milliseconds, all kinds of findings, a maximum of
+  /// 25 functions in a report, and no JFR events.
   ///
   /// @return the default settings
   public static Diagnostics defaults() {

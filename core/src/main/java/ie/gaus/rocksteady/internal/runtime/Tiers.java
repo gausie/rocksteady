@@ -40,7 +40,7 @@ import ie.gaus.rocksteady.internal.runtime.Functions.Closure;
 /// - Frameless code that needs a frame makes the frame and gives it to its callers. [Handover]
 ///   holds these methods.
 ///
-/// The methods are static and take the realm first, so that a call has the same size as a call of a
+/// The methods are static and take the realm first. Thus a call has the same size as a call of a
 /// realm method, and the JIT inlines the same methods.
 public final class Tiers {
   private Tiers() {}
@@ -53,8 +53,8 @@ public final class Tiers {
   }
 
   // Eager mode compiles a function for its first call, so a call can run it without a frame from
-  // the start. The arguments start at from. Speculation looks at them as they will be once
-  // imported.
+  // the start. The arguments start at from. Speculation examines them in the form that they
+  // have after the import.
   public static OptimizedCode eagerTarget(RuntimeRealm realm, Object fn, Object[] args, int from) {
     Closure c = realm.localClosure(fn);
     if (realm.execution != ExecutionMode.EAGER
@@ -143,8 +143,9 @@ public final class Tiers {
     }
   }
 
-  // A host call with numbers into the typed entry. Anything but a number comes back as PASSED,
-  // the value waiting in the realm. Kept small so the JIT inlines it into the host's loop.
+  // A host call with numbers into the typed entry. Each value that is not a number returns as
+  // PASSED, and the value waits in the realm. The method is small so that the JIT inlines it into
+  // the host's loop.
   static double hostTyped(RuntimeRealm realm, HostNumbers numbers, Closure c, double x, double y) {
     realm.begin();
     try {
@@ -167,7 +168,7 @@ public final class Tiers {
   }
 
   // bindUnary and bindBinary: numbers in and out, through the typed entry if there is one. The
-  // closure was checked when bound; what can change is checked here, as hostTarget would.
+  // bind checked the closure. This method checks what can change, as hostTarget does.
   static double hostNumber(
       RuntimeRealm realm, Closure c, CompiledBody body, int passed, double x, double y) {
     OptimizedCode code = realm.trace == null && realm.shadowPrototype == null ? body.host() : null;
@@ -182,7 +183,7 @@ public final class Tiers {
   }
 
   // A call from a built-in through the entry a host call takes. Null if the function has none
-  // yet: calls with frames warm it up, as host calls do. Traces need frames.
+  // yet: calls with frames make it warm, as host calls do. Traces need frames.
   public static OptimizedCode callbackEntry(RuntimeRealm realm, Closure c) {
     return realm.trace == null && realm.shadowPrototype == null
         ? CompiledBody.of(c.code).host(realm.exact)
@@ -226,8 +227,8 @@ public final class Tiers {
     }
   }
 
-  // hostTyped for a built-in. A copy, so that the JIT's profile of the entries a host calls is
-  // not mixed with those of every callback.
+  // hostTyped for a built-in. A copy, so that the JIT keeps its profile of the entries a host
+  // calls apart from those of every callback.
   public static double callbackTyped(
       RuntimeRealm realm, HostNumbers numbers, Closure c, double x, double y) {
     realm.enterCallback();
@@ -244,7 +245,7 @@ public final class Tiers {
     }
   }
 
-  /** The code a frameless call to this function would run now, ignoring how deep the call is. */
+  /** The code a frameless call to this function would run now, at any depth of the call. */
   public static OptimizedCode framelessTarget(RuntimeRealm realm, Object fn) {
     Closure c = realm.localClosure(fn);
     return c != null && realm.shadowPrototype == null ? realm.methods(c.code).frameless() : null;
@@ -287,8 +288,8 @@ public final class Tiers {
     }
   }
 
-  // A loop in code still running in baseline, either because it had not been compiled when the
-  // activation began or because it left optimized code. Enter optimized code at the loop header.
+  // A loop in code that still runs in baseline. Either the optimizer had not compiled the code when
+  // the activation began, or the code left optimized code. Enter optimized code at the loop header.
   static void backEdge(RuntimeRealm realm, Frame f) {
     if (f.yieldSlot >= 0
         || ++f.loops < (f.callee == null ? TierPolicy.SCRIPT_LOOPS : TierPolicy.FUNCTION_LOOPS))
@@ -299,7 +300,7 @@ public final class Tiers {
     if (code != null && code.enters(f.pc)) f.opt = code;
   }
 
-  // A back edge that stays in one baseline chunk. The chunk goes on unless optimized code can
+  // A back edge that stays in one baseline chunk. The chunk continues unless optimized code can
   // now enter at the loop header.
   public static boolean loop(RuntimeRealm realm, Frame f) {
     if (realm.execution != ExecutionMode.BASELINE) backEdge(realm, f);

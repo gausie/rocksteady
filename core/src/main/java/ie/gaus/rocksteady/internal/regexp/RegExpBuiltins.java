@@ -130,8 +130,8 @@ public final class RegExpBuiltins {
   }
 
   // Split with the matcher of an unmodified RegExp. No user code can see the copy that split
-  // makes or its lastIndex, so a search from each position takes the place of a sticky match at
-  // each position. The matches are the same.
+  // makes or its lastIndex. Thus a search from each position can replace a sticky match at each
+  // position. The matches are the same.
   private static JsObject split(RuntimeRealm r, RegExp rx, String text, Object limit) {
     boolean unicode = rx.flag('u');
     long max =

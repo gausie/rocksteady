@@ -9,9 +9,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
-/// Recursion through built-ins that call back into guest code. Each level nests on the JVM stack,
-/// so the realm must stop it with its own RangeError before the stack runs out, and the realm and
-/// the JVM must work after that.
+/// Recursion through built-ins that call guest code. Each level nests on the JVM stack. Thus, the
+/// realm must stop it with its own RangeError before the stack overflows, and the realm and the JVM
+/// must work after that.
 class DeepCallbackChecks {
   // Each function recurses through one kind of callback, without an end.
   static final List<String> CASES =
@@ -126,8 +126,8 @@ class DeepCallbackChecks {
     assertThat(out).containsExactly(true, true, "RangeError: Pattern too deep");
   }
 
-  // In a fresh JVM the deep callback is the first script, so no class on the path to the
-  // RangeError has been loaded or linked before the stack is nearly full.
+  // In a fresh JVM the deep callback is the first script. Thus, the JVM loads and links the
+  // classes on the path to the RangeError only when the stack is nearly full.
   @Test
   void freshJvm() throws Exception {
     for (String stack : new String[] {"512", "1024"}) {

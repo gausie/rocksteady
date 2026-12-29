@@ -19,12 +19,12 @@ import java.util.*;
  * call from optimized code, with every register in a JVM local and no frame. It does the pure
  * instructions, cached name and property reads and calls to other frameless entries itself. At
  * anything else it builds the frame, stores the live registers and continues in the framed entry at
- * that instruction, so only the common path has two implementations. An entry that is too large for
- * the JIT to compile quickly is a chain of methods (see {@link FramelessParts}).
+ * that instruction. Thus only the common path has two implementations. An entry that is too large
+ * for the JIT to compile quickly is a chain of methods (see {@link FramelessParts}).
  */
 final class FramelessEmitter extends OpEmitter {
   // The typed entry takes the parameters in typedDoubles as doubles, and returns a double if
-  // typedReturn is set.
+  // typedReturn is true.
   private final boolean typed;
   private int act, tempR;
   // The local that keeps what THIS gives at the coarse level, or -1. The receiver is the same for
@@ -33,7 +33,7 @@ final class FramelessEmitter extends OpEmitter {
   // The instruction whose code the entry emits now, and whether the entry has line numbers.
   private int linePc;
   private boolean lines;
-  // Returns whose block has already paid for leaving the call.
+  // Returns whose block already paid for the exit from the call.
   private final BitSet paidReturns = new BitSet();
   // The methods of the entry, or null if it is one method.
   private final FramelessParts parts;
@@ -60,9 +60,9 @@ final class FramelessEmitter extends OpEmitter {
     this.groupColdPaths = groupColdPaths && body.n >= TierPolicy.GROUPED_COLD_PATHS;
   }
 
-  // The JVM slot of a parameter of the entry being emitted. A body that collects its arguments
-  // has the array there, and the entry copies each parameter and the arguments object to the
-  // slots after it.
+  // The JVM slot of a parameter of the entry that the emitter makes now. A body that collects its
+  // arguments has the array there, and the entry copies each parameter and the arguments object
+  // to the slots after it.
   private int argument(int r) {
     if (body.collects) return F_ARGS + 1 + r - body.base;
     int at = F_ARGS;
@@ -101,7 +101,7 @@ final class FramelessEmitter extends OpEmitter {
     FRAMELESS_LOOP_STEP.emit(out).astore(act);
   }
 
-  // A call that returns without calling anything or needing its position never has an
+  // A call that returns before it calls anything or needs its position never has an
   // Activation. Anything that takes one makes it first.
   private CodeBuilder activation(CodeBuilder b) {
     b.aload(act).aload(F_CALLEE).aload(F_CALLER);
@@ -186,7 +186,7 @@ final class FramelessEmitter extends OpEmitter {
     return body.tail(pc);
   }
 
-  // Build the frame at pc with the given registers stored, leaving it in tempF.
+  // Build the frame at pc, store the given registers in it and leave it in tempF.
   private void materialize(int pc, int[] st, BitSet registers) {
     activation(out.aload(F_REALM).aload(F_CODE))
         .aload(F_RECEIVER)
@@ -221,7 +221,7 @@ final class FramelessEmitter extends OpEmitter {
     framelessReturn();
   }
 
-  // A speculated result, in tempO, was not a number. Baseline takes over after the instruction.
+  // A speculated result, in tempO, was not a number. Baseline continues after the instruction.
   private void deoptimizeAfter(int pc) {
     int d = body.ops.get(pc).dest();
     materialize(pc + 1, flow.after(pc, flow.state(pc)), minus(flow.live(pc + 1), d));
@@ -283,11 +283,11 @@ final class FramelessEmitter extends OpEmitter {
 
   // ------------------------------------------------------------ cold paths
   //
-  // HotSpot inlines a hot callee only if its bytecode is small, so what a frameless entry does
+  // HotSpot inlines a hot callee only if its bytecode is small. Thus what a frameless entry does
   // when its guesses fail lives in private static methods of the same class. Each takes the
-  // locals it reads, in order of their slots, after the value on the stack if it takes one, then
-  // which cold path to take, and returns what the entry returns. Cold paths that take the same
-  // locals share a method, because each method costs metaspace besides its code.
+  // locals it reads, in order of their slots, after the value on the stack if it takes one. Then
+  // it takes which cold path to take. It returns what the entry returns. Cold paths that take the
+  // same locals share a method, because each method costs metaspace besides its code.
 
   private record Stub(
       String name,
@@ -314,9 +314,9 @@ final class FramelessEmitter extends OpEmitter {
   // The open method for each type of cold path, and all methods in order.
   private final Map<MethodTypeDesc, StubGroup> openGroups = new HashMap<>();
   private final List<StubGroup> groups = new ArrayList<>();
-  // The JVM type of each slot of the entry being emitted.
+  // The JVM type of each slot of the entry that the emitter makes now.
   private ClassDesc[] slotTypes;
-  // A slot past the entry's locals, standing for the value on the stack.
+  // A slot past the entry's locals, which stands for the value on the stack.
   private int stacked;
 
   // Finish the call on the cold path with the given key.
@@ -564,9 +564,9 @@ final class FramelessEmitter extends OpEmitter {
 
   // Scopes.framelessGetCoarse, with the test of a hit in the generated class. A shared
   // method has one branch profile for all scripts. When a closure of a different script misses
-  // often, the JIT keeps the call of the miss path in each inlined copy, and the register spills
-  // around it. Here only the reads of this body make the profile. The method takes the realm,
-  // the closure, the site, the number of sites and the pc.
+  // often, the JIT keeps the call of the miss path in each inlined copy. It also keeps the register
+  // spills around it. Here only the reads of this body make the profile. The method takes the
+  // realm, the closure, the site, the number of sites and the pc.
   private static void emitNameGet(CodeBuilder b) {
     int cache = 5, hit = 6, value = 7;
     Label miss = b.newLabel();
@@ -597,8 +597,8 @@ final class FramelessEmitter extends OpEmitter {
         type,
         flags,
         method ->
-            // A line number takes effect only at the next instruction, so that each line covers
-            // some code and the last one does not start at the end of the method.
+            // A line number takes effect only at the next instruction. This makes sure that each
+            // line covers some code, and that the last one does not start at the end of the method.
             method.transforming(
                 defaults(type, part),
                 b ->
@@ -659,8 +659,8 @@ final class FramelessEmitter extends OpEmitter {
         .toArray();
   }
 
-  // A later part takes the locals of the prefix, the registers live at its entries, the receiver
-  // that THIS gives, and which entry it starts at, if it has more than one.
+  // A later part takes the locals of the prefix, the registers live at its entries and the
+  // receiver that THIS gives. If it has more than one entry, it also takes the entry to start at.
   private MethodTypeDesc partType(int part) {
     var types = new ArrayList<ClassDesc>();
     for (int s = 0; s < prefix; s++) if (slotTypes[s] != null) types.add(slotTypes[s]);
@@ -794,7 +794,7 @@ final class FramelessEmitter extends OpEmitter {
     var initial = frameless.initial;
     line(FramelessLines.ENTRY);
     // The call site took the step of the call. Nothing can ask where a call is until it needs a
-    // frame, calls something or runs out of steps, so the Activation waits until then.
+    // frame, calls something or has no steps left, so the Activation waits until then.
     out.aconst_null().astore(act);
     at(0);
     if (thisLocal >= 0) {
@@ -868,7 +868,7 @@ final class FramelessEmitter extends OpEmitter {
           int length = plan.blockLength(pc), last = pc + length - 1;
           out.aload(F_REALM).aload(act).aload(F_CALLEE).aload(F_CALLER);
           out.loadConstant(pc).loadConstant(length);
-          // A block that returns pays for leaving too, as nothing after its start can throw.
+          // A block that returns pays for the exit too, as nothing after its start can throw.
           if (body.ops.get(last).op() == Op.RETURN && frameless.frameless.get(last)) {
             PAY_RETURN.emit(out);
             paidReturns.set(last);
@@ -992,7 +992,7 @@ final class FramelessEmitter extends OpEmitter {
             continue;
           }
           if (flow.speculated(pc, st) && storage[d] == D) {
-            // A number, or the NaN that says the value is waiting in the realm.
+            // A number, or the NaN that says the value waits in the realm.
             out.dup2()
                 .invokestatic(
                     CD_Double, "doubleToRawLongBits", MethodTypeDesc.of(CD_long, CD_double));
@@ -1058,7 +1058,7 @@ final class FramelessEmitter extends OpEmitter {
   }
 
   // Where the instructions of a part go after its last one: the end, a later part, or the framed
-  // entry. The first of these follows the last instruction, which can go on to it.
+  // entry. The first of these follows the last instruction, which can continue to it.
   private void beyond(int lo, int hi) {
     var own = frameless.frameless;
     BitSet after = new BitSet();

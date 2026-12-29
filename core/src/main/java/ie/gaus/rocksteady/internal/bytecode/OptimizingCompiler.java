@@ -16,14 +16,14 @@ import java.lang.invoke.*;
 import java.util.*;
 
 /**
- * Compiles a whole body to one class. Registers whose values are provably or speculatively always
- * numbers or booleans live in JVM locals; every other register stays in the frame, so the runtime
- * operations shared with baseline code see exactly the state they expect.
+ * Compiles a whole body to one class. A register lives in a JVM local if its values are always
+ * numbers or booleans, by proof or by speculation. Every other register stays in the frame. Thus
+ * the runtime operations that baseline code also uses see exactly the state that they expect.
  *
- * <p>The passes run in order. {@link TypeFlow} finds an abstract state per register and program
- * counter, {@link Virtualization} keeps some objects in locals, {@link FramelessPlan} and {@link
- * StoragePlan} decide the entries and where each register lives, and the emitters write the framed
- * entry ({@link FramedEmitter}) and the frameless entries ({@link FramelessEmitter}). {@link
+ * <p>The passes run in order. {@link TypeFlow} finds an abstract state for each register and
+ * program counter. {@link Virtualization} keeps some objects in locals. {@link FramelessPlan} and
+ * {@link StoragePlan} decide the entries and where each register lives. The emitters write the
+ * framed entry ({@link FramedEmitter}) and the frameless entries ({@link FramelessEmitter}). {@link
  * EntryLayout} puts the entries in methods that the JVM and the JIT can take.
  */
 final class OptimizingCompiler {
@@ -240,8 +240,8 @@ final class OptimizingCompiler {
         .encode(bytes);
   }
 
-  // Everything that shapes the emitted bytes. Realm values and binding identities never appear,
-  // so a hit cannot capture another script's globals. The body's part is a digest that its
+  // Everything that has an effect on the emitted bytes. Realm values and binding identities never
+  // appear, so a hit cannot capture another script's globals. The body's part is a digest that its
   // CompiledBody keeps, so each build hashes only what it speculates on.
   private String key() {
     return "optimized/61/"

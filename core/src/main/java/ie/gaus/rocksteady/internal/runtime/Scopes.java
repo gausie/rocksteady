@@ -22,16 +22,16 @@ import java.util.Map;
 /// A name cache keeps a [NameHit] for each name site. A hit is valid while the binding epoch of the
 /// realm and the environment that the search started from stay the same. Each change that adds a
 /// binding to an environment that code can already have searched, or removes a binding, calls
-/// [#bindingsChanged], which makes all hits of the realm stale. A new binding in the global scope
-/// does not change the epoch: the global scope has no outer scope, so the binding cannot shadow a
+/// [#bindingsChanged]. This makes all hits of the realm stale. A new binding in the global scope
+/// does not change the epoch. The global scope has no outer scope, so the binding cannot shadow a
 /// cell that a hit keeps. A binding that replaces a cell of the global scope changes the epoch.
 ///
 /// A closure keeps the hits from its own outer scope. A frame keeps the hits from a scope of its
 /// call, so that the scope and its data become free when the call returns. The caches live on the
 /// closure or the frame, so shared generated code never keeps a realm alive.
 ///
-/// The epoch stays on the realm. The methods are static and take the realm first, so that a call
-/// has the same size as a call of a realm method, and the JIT inlines the same methods.
+/// The epoch stays on the realm. The methods are static and take the realm first. Thus a call has
+/// the same size as a call of a realm method, and the JIT inlines the same methods.
 public final class Scopes {
   private Scopes() {}
 
@@ -80,9 +80,9 @@ public final class Scopes {
     if (bindings.isEmpty() && !instantiateVars && !parameterBody && !blockFunctions) return;
     // Bindings added to an environment that already exists can shadow cached lookups. The first
     // instruction of a call whose variables are not in registers adds them to the scope that
-    // Calls.buildFrame made for this call. No lookup went through that scope yet, so the caches
-    // stay valid. A module or eval code adds to a scope that other code can have searched, and so
-    // does a call that runs in the scope of its closure. A script adds to the global scope, which
+    // Calls.buildFrame made for this call. No lookup has used that scope yet, so the caches stay
+    // valid. A module or eval code adds to a scope that other code can have searched. So does a
+    // call that runs in the scope of its closure. A script adds to the global scope, which
     // has no outer scope to shadow. Only a binding that replaces a cell makes the caches stale.
     if (f.pc != 1) f.env = new Environment(f.env);
     else if (f.env.cells != realm.globals.cells && (f.callee == null || f.env == f.callee.outer)) {
@@ -197,8 +197,8 @@ public final class Scopes {
   }
 
   // A reference: the environment that holds the name, the global environment for a property of
-  // the global object, or FALSE when nothing does. SET and GET_RESOLVED use it later without
-  // searching again, as the spec does when code runs between resolution and use.
+  // the global object, or FALSE when nothing does. SET and GET_RESOLVED use it later without a
+  // second search, as the spec does when code runs between resolution and use.
   private static Object resolve(RuntimeRealm realm, Environment env, String name) {
     for (Environment e = env; e != null; e = e.parent)
       if (e.with == null ? e.cells.containsKey(name) : e.with.has(name))
@@ -354,7 +354,7 @@ public final class Scopes {
       return cell.deletable;
     }
     BindingCell global = globals.cells.get(name);
-    // A lexical declaration is not a global object property and cannot be deleted.
+    // A lexical declaration is not a global object property, and code cannot delete it.
     if (global != null && globalObject.properties.get(name) != global
         || !globalObject.attributes(name).configurable()) return false;
     globals.cells.remove(name);
@@ -622,7 +622,7 @@ public final class Scopes {
   /// @param site the name site
   /// @param sites the number of name sites of the code
   /// @param pc the position of the SET
-  /// @return true if the SET is done
+  /// @return true if the SET wrote the value
   public static boolean framelessSet(
       RuntimeRealm realm,
       Activation f,
@@ -647,7 +647,7 @@ public final class Scopes {
   /// @param site the name site
   /// @param sites the number of name sites of the code
   /// @param pc the position of the SET
-  /// @return true if the SET is done
+  /// @return true if the SET wrote the value
   public static boolean framelessSetCoarse(
       RuntimeRealm realm, Closure c, Object ref, Object value, int site, int sites, int pc) {
     BindingCell cell = framelessCell(realm, c, ref, site, sites, pc);

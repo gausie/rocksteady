@@ -13,7 +13,7 @@ import ie.gaus.rocksteady.internal.objects.JsObject;
  *
  * <p>Each operation asks the object again, as the spec does: a property can appear or disappear
  * between the search for a name and its use. A reference that RESOLVE made keeps the environment.
- * Thus an assignment writes to this object also when the property went away in between.
+ * Thus an assignment writes to this object also when the property disappeared in between.
  */
 final class WithScope {
   private final RuntimeRealm realm;

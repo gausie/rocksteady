@@ -8,10 +8,10 @@ import java.util.function.Predicate;
 /**
  * Decides which function declarations in blocks of sloppy code also get a var binding (Annex
  * B.3.3). A declaration qualifies when a var of the same name in its place would not be an early
- * error, so no scope between its block and the function or script body declares the name lexically.
- * That is known only when the body ends, because a later let in an enclosing block also counts.
- * Each qualifying declaration keeps a HOIST instruction at its position, which copies the block
- * binding to the var binding. The others become no-ops.
+ * error. Thus no scope between its block and the function or script body declares the name
+ * lexically. The compiler knows this only when the body ends, because a later let in an enclosing
+ * block also counts. Each declaration that qualifies keeps a HOIST instruction at its position,
+ * which copies the block binding to the var binding. The others become no-ops.
  */
 final class BlockFunctionHoisting {
   private record Candidate(String name, int pc, List<Predicate<String>> enclosing) {}

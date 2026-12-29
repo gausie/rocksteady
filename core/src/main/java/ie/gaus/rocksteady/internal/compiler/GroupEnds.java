@@ -4,9 +4,9 @@ import ie.gaus.rocksteady.internal.bytecode.TierPolicy;
 import java.util.Arrays;
 
 /**
- * The bracket groups that a lookahead scanned: the offset of the opening token maps to the end of
- * the closing token and to the nesting below the group. A map with open addressing, because a large
- * source has one entry for each group.
+ * The bracket groups that a lookahead scanned. The offset of the opening token maps to the end of
+ * the closing token and to the nesting below the group. This is a map with open addressing, because
+ * a large source has one entry for each group.
  *
  * <p>The map also scans a group by its characters. This scan does not make tokens, so it is much
  * faster than the token scan of the parser. It stops at text that only the token scan can read.
@@ -170,7 +170,7 @@ final class GroupEnds {
     return get(start);
   }
 
-  // Returns -1 when the group closes, or the offset where the token scan must take over.
+  // Returns -1 when the group closes, or the offset where the token scan must continue.
   private int scanFrom(String source, int start, int room) {
     int n = source.length(), i = start, sp = 0;
     int[] open = this.open;

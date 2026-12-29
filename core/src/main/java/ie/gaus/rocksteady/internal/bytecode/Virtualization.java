@@ -7,9 +7,9 @@ import ie.gaus.rocksteady.internal.objects.ObjectLiterals.Keys;
 import java.util.*;
 
 /**
- * Object literals that never leave one straight run of instructions: only their own property
- * definitions and reads of defined properties touch them, and no frame or baseline code can see
- * them. Their fields become pseudo registers and the objects are never built.
+ * Object literals that never leave one straight run of instructions. Only their own property
+ * definitions and reads of defined properties touch them. No frame or baseline code can see them.
+ * Their fields become pseudo registers, and the code never builds the objects.
  */
 final class Virtualization {
   // Operations on an object whose fields live in pseudo registers instead of a heap object.
@@ -61,7 +61,7 @@ final class Virtualization {
             && body.ops.get(pc).op() == Op.OBJECT
             && plain(body.ops.get(pc).data())) sites.set(pc);
       if (sites.isEmpty()) return null;
-      // A run starts wherever control can arrive other than by falling through.
+      // A run starts wherever control can arrive other than from the instruction before.
       int[] preds = new int[n + 1];
       BitSet leaders = new BitSet();
       leaders.set(0);

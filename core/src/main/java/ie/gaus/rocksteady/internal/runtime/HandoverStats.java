@@ -8,13 +8,14 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.LongAdder;
 
 /// Counts the reasons that calls get frames. It counts the frames that frameless calls make part
-/// way, the callees that call sites decline, and the framed calls by what the callee cannot do. The
-/// counts are off unless `-Drocksteady.handoverStats` is set, because each event makes a string
-/// key. The counts are for the process, as the compiler counters in CompiledBody are.
+/// way and the callees that call sites decline. It also counts the framed calls by what the callee
+/// cannot do. The counts are off unless the JVM has `-Drocksteady.handoverStats`, because each
+/// event makes a string key. The counts are for the process, as the compiler counters in
+/// CompiledBody are.
 public final class HandoverStats {
   private HandoverStats() {}
 
-  /// True if `-Drocksteady.handoverStats` is set.
+  /// True if the JVM has `-Drocksteady.handoverStats`.
   public static final boolean ON = Boolean.getBoolean("rocksteady.handoverStats");
 
   private static final Map<String, LongAdder> counts = new ConcurrentHashMap<>();

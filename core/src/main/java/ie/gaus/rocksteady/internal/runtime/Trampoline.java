@@ -15,7 +15,7 @@ import ie.gaus.rocksteady.internal.ir.Instructions.Handler;
 import ie.gaus.rocksteady.internal.objects.JsObject;
 import ie.gaus.rocksteady.internal.runtime.Functions.DerivedThis;
 
-/// The trampoline, which runs the chain of frames of a realm, and the unwinding of frames.
+/// The trampoline, which runs the chain of frames of a realm and unwinds frames.
 ///
 /// A framed call does not call its callee on the JVM stack. It gives the callee to the caller as a
 /// child frame, and the loop in [#execute] runs the child next. A call in tail position replaces
@@ -26,7 +26,7 @@ import ie.gaus.rocksteady.internal.runtime.Functions.DerivedThis;
 /// each frame. Optimized code calls [#caught] and [#unwind] to handle a throw in its own try
 /// statements in the same way.
 ///
-/// The methods are static and take the realm first, so that a call has the same size as a call of a
+/// The methods are static and take the realm first. Thus a call has the same size as a call of a
 /// realm method, and the JIT inlines the same methods.
 public final class Trampoline {
   private Trampoline() {}
@@ -49,7 +49,7 @@ public final class Trampoline {
       throw new GuestException("TypeError", "Class requires new");
     Frame top = first;
     int depth = 1;
-    // A frame left by a frameless call from the host may already have callees waiting.
+    // A frame that a frameless call from the host left can already have callees that wait.
     while (top.child != null) {
       Frame next = top.child;
       top.child = null;
@@ -195,8 +195,8 @@ public final class Trampoline {
     return pending == null;
   }
 
-  // Optimized code handles a throw inside its own try statements as executeFrames would, but
-  // without leaving its method. Anything not handled here goes on to the callers.
+  // Optimized code handles a throw inside its own try statements as executeFrames would, but it
+  // stays in its method. A throw that this method does not handle continues to the callers.
   public static void caught(RuntimeRealm realm, Frame f, JsException e) {
     if (e instanceof HostAbort abort) Steps.unwindAbort(realm, abort);
     else if (e.kind() == JsException.Kind.CANCELLED) throw e;

@@ -150,7 +150,7 @@ public final class BaselineCompiler {
     List<SwitchCase> cases = new ArrayList<>(ops.size());
     for (int k = 0; k < ops.size(); k++) cases.add(SwitchCase.of(k, out.newLabel()));
     Label dispatch = out.newLabel(), exit = out.newLabel();
-    // The chunk is shared by position-independent operations, so find its first pc from the
+    // Position-independent operations share the chunk, so find its first pc from the
     // entry. A jump to a pc in the chunk then continues here and not in the trampoline.
     out.aload(1).getfield(FRAME, "pc", CD_int).iload(2).isub().istore(3);
     out.labelBinding(dispatch).iload(2).tableswitch(0, ops.size() - 1, exit, cases);
@@ -181,7 +181,7 @@ public final class BaselineCompiler {
         case RETURN, YIELD, THROW, COMPLETE, RESUME -> out.return_();
         // A forward jump continues at once. A back edge to an earlier chunk goes through the
         // trampoline, which counts it. The realm counts a back edge in this chunk, and optimized
-        // code can then take over at the loop header.
+        // code can then replace it at the loop header.
         case NEXT, EXIT_LOOP, JUMP, OPTIONAL, PRESENT, TRUE, FALSE -> {
           out.aload(1).getfield(FRAME, "pc", CD_int).iload(3).isub().istore(2);
           // An iterator step calls the guest through a nested trampoline. Do not run past a

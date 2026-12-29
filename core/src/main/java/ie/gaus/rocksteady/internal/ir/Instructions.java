@@ -116,10 +116,10 @@ public final class Instructions {
   /// sloppy script or eval code that may also get a var binding when the code starts. Function code
   /// has them in vars.
   ///
-  /// A function body can wait for its register lowering until it is first read (see [PendingBody]).
-  /// Thus this is a class and not a record: the lowered instructions replace the pending body in
-  /// the field, so that each later read costs no more than before. The accessors, equals, hashCode
-  /// and toString are those of a record with these components.
+  /// A function body can wait for its register lowering until code first reads it (see
+  /// [PendingBody]). Thus this is a class and not a record: the lowered instructions replace the
+  /// pending body in the field, so that each later read costs no more than before. The accessors,
+  /// equals, hashCode and toString are those of a record with these components.
   public static final class Code {
     private final List<String> params;
     private final ParameterShape shape;

@@ -23,8 +23,8 @@
 #                     writes r<round>-b<build>.log, and each other task, for example
 #                     compareEngines, writes r<round>-b<build>-<task>.log.
 #   --jvm-args ARGS   extra options for each engine fork, for example a flight recording.
-#                     @OUT@ in ARGS becomes a directory on the VM, and its files come back in
-#                     DIR/files/r<round>-b<build>/. Use %p in file names, as each fork is a
+#                     @OUT@ in ARGS becomes a directory on the VM, and the script copies its
+#                     files to DIR/files/r<round>-b<build>/. Use %p in file names, as each fork is a
 #                     separate JVM. ARGS must not contain '|'.
 #
 # The VM uses one thread per core, so that a fork does not share a core with another thread.
@@ -80,8 +80,8 @@ repo=$(git -C "$root" remote get-url origin | sed -E 's#^git@github.com:#https:/
 g storage buckets describe "$bucket" >/dev/null 2>&1 ||
   g storage buckets create "$bucket" --location="${zone%-*}" --uniform-bucket-level-access
 
-# The VM takes the JDK from the bucket, because downloads from Compute Engine addresses can be
-# refused.
+# The VM takes the JDK from the bucket, because some servers refuse downloads from Compute
+# Engine addresses.
 if ! g storage ls "$bucket/jdk/linux-x64-25.tgz" >/dev/null 2>&1; then
   jdk=$(mktemp -d)
   gh release download --repo adoptium/temurin25-binaries --dir "$jdk" \

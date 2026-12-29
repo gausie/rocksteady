@@ -8,7 +8,7 @@ import java.util.*;
 /**
  * The layout of the framed entry: where it can resume, the blocks it charges at once, and where
  * each register lives. A register whose values are all numbers or booleans gets an unboxed JVM
- * local; every other register stays in the frame.
+ * local. Every other register stays in the frame.
  */
 final class StoragePlan {
   private final Body body;
@@ -47,7 +47,7 @@ final class StoragePlan {
       if (handling == Handling.HELPER
           && (CHILD.contains(i.op()) || i.op() == Op.YIELD)
           && flow.reached(pc + 1)) entries.set(pc + 1);
-      // Handlers and completions leave this method and come back through the frame.
+      // Handlers and completions leave this method and return through the frame.
       if (flow.guards(pc) != null)
         for (int to : flow.guards(pc)) if (flow.reached(to)) entries.set(to);
       if (handling == Handling.HELPER && flow.regions.dynamic(pc))
@@ -89,8 +89,9 @@ final class StoragePlan {
       }
     }
 
-    // Storage: a register is unboxed if every value it holds is a number (or boolean) or a
-    // constant the code can rematerialize, and wherever the frame needs it the state is exact.
+    // Storage: a register is unboxed if every value that it holds is a number (or boolean) or a
+    // constant that the code can rematerialize. Also, the state must be exact wherever the frame
+    // needs it.
     int[] union = new int[width];
     for (int pc = 0; pc <= n; pc++)
       if (flow.reached(pc)) {
@@ -205,9 +206,9 @@ final class StoragePlan {
     return (end < 0 || end > body.n ? body.n : end) - pc;
   }
 
-  // A catch or finally block in this activation could see the effects of the instructions
-  // before the one where the budget runs out, so a block in a try that the slice cannot cover
-  // whole runs in baseline, one instruction at a time.
+  // A catch or finally block in this activation can see the effects of the instructions before
+  // the one where the step budget becomes empty. Thus a block in a try that the slice cannot
+  // cover whole runs in baseline, one instruction at a time.
   boolean handsOverBlock(int pc) {
     return exact
         && flow.guards(pc) != null

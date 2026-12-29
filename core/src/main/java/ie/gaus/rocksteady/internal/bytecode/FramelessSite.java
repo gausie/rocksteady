@@ -129,8 +129,9 @@ final class FramelessSite extends MutableCallSite {
       return CompiledBody.of(body).level(code.exact).linked(code);
     }
 
-    // Whether the site tests this callee in its dispatch method (see SiteDispatch): a plain call
-    // of one body in a realm that does not record stacks. Other callees keep their handles.
+    // Whether the site tests this callee in its dispatch method (see SiteDispatch). This is true
+    // for a plain call of one body in a realm that does not record stacks. Other callees keep
+    // their handles.
     boolean dispatched(FramelessSite site) {
       return !site.tail && !site.construct && !recorded && body != null;
     }
@@ -166,8 +167,8 @@ final class FramelessSite extends MutableCallSite {
       TAIL_CALLS_THROUGH = 1 << 12;
 
   // True if a miss can possibly link this callee: a function with code that runs without a frame,
-  // or a built-in that the site can call itself. The test lets every other call decline at once,
-  // so that it does not pay for the miss and the site does not have to give up on it.
+  // or a built-in that the site can call itself. The test lets every other call decline at once.
+  // Thus the call does not pay for the miss, and the site does not have to stop linking for it.
   static boolean linkable(int accepts, Object fn, RuntimeRealm realm) {
     if (fn instanceof Closure c) {
       CompiledBody body = realm.methods(c.code);
@@ -223,8 +224,8 @@ final class FramelessSite extends MutableCallSite {
     return accepts;
   }
 
-  // The entry of the code that a site with too many callees calls, if the callee is one that can
-  // run without a frame now, or the site's way to decline.
+  // The entry of the code that a site with too many callees calls. If the callee cannot run
+  // without a frame now, this is the site's way to decline.
   static MethodHandle select(
       MethodHandle declined,
       int passed,
@@ -248,8 +249,8 @@ final class FramelessSite extends MutableCallSite {
         : declined;
   }
 
-  // The entry of the code for a call that is not in tail position, with every value boxed: the
-  // site's prefix, then the arguments, or one array of them if spread is set.
+  // The entry of the code for a call that is not in tail position, with every value boxed. It
+  // takes the site's prefix, then the arguments, or one array of them if spread is set.
   static MethodHandle generic(OptimizedCode code, int passed, boolean spread, boolean recorded) {
     MethodHandle entry = MethodHandles.insertArguments(code.direct, CallProtocol.PREFIX, code);
     entry = MethodHandles.filterArguments(entry, 4, NEXT, NEXT);
@@ -265,8 +266,9 @@ final class FramelessSite extends MutableCallSite {
     return MethodHandles.foldArguments(target, 1, code.exact ? CALL_STEP_EXACT : CALL_STEP);
   }
 
-  // The entry with the arguments that the site passes: missing ones are undefined, and extra ones
-  // were evaluated and are not passed. A callee that collects its arguments gets them all.
+  // The entry with the arguments that the site passes. Missing ones are undefined. The site
+  // evaluates extra ones but does not pass them. A callee that collects its arguments gets them
+  // all.
   static MethodHandle fit(
       MethodHandle target, OptimizedCode code, int passed, boolean spread, List<Class<?>> types) {
     int declared = target.type().parameterCount() - CallProtocol.PREFIX;
@@ -327,7 +329,7 @@ final class FramelessSite extends MutableCallSite {
       return site.adapt(site.tail ? hosted(target) : target);
     }
 
-    // The value for a caller in tail position, which goes on to its return with it.
+    // The value for a caller in tail position, which continues to its return with it.
     private static MethodHandle hosted(MethodHandle target) {
       int count = target.type().parameterCount();
       int[] order = new int[count + 1];
@@ -543,7 +545,7 @@ final class FramelessSite extends MutableCallSite {
                 false,
                 true);
       target = MethodHandles.insertArguments(APPLY_THROUGH, 0, applied.dynamicInvoker());
-      // apply(self, list): a missing one is undefined and an extra one is not used.
+      // apply(self, list): a missing one is undefined and the callee does not use an extra one.
       if (passed < 2)
         target =
             MethodHandles.insertArguments(
@@ -670,7 +672,7 @@ final class FramelessSite extends MutableCallSite {
       return compiled;
     }
     // Two bodies with the same content share their code. One link with the test of the code
-    // serves both, so that a site that sees many such bodies does not run out of links.
+    // serves both, so that a site that sees many such bodies does not use all its links.
     if (callee instanceof LinkedCallee l && l.body() != null)
       for (int k = 0; k < callees.size(); k++)
         if (callees.get(k) instanceof LinkedCallee o
@@ -687,8 +689,8 @@ final class FramelessSite extends MutableCallSite {
     // Code that its body no longer runs only costs a test, so it goes first.
     callees.removeIf(k -> k instanceof LinkedCallee l && l.stale());
     // Each new target makes the JIT discard the compiled code of each caller that holds the
-    // site, and the JIT can need 1 s to compile a large caller again. Thus the site stops
-    // linking at the callee after SITE_TARGETS, or after SITE_LINKS links, and keeps its callees.
+    // site, and the JIT can need 1 s to compile a large caller again. Thus the site does not link
+    // again at the callee after SITE_TARGETS, or after SITE_LINKS links, and keeps its callees.
     if (callees.size() == TierPolicy.SITE_TARGETS || ++links > TierPolicy.SITE_LINKS) {
       close(true);
       if (realm.probe != null)
@@ -717,8 +719,8 @@ final class FramelessSite extends MutableCallSite {
     return true;
   }
 
-  // Whether the site gives a number that the entry of the code takes only in a box: 0 if not, 1
-  // if the code has no typed entry, 2 if the site cannot call its typed entry.
+  // Whether the site gives a number that the entry of the code takes only in a box. The value is
+  // 0 if not, 1 if the code has no typed entry, 2 if the site cannot call its typed entry.
   private int boxes(OptimizedCode code) {
     if (typed(code)) return 0;
     for (int k = CallProtocol.PREFIX; k < type().parameterCount(); k++)
@@ -750,8 +752,8 @@ final class FramelessSite extends MutableCallSite {
     return dispatched.isEmpty() ? target : SiteDispatch.of(type(), dispatched, target);
   }
 
-  // Stops linking. A plain call with a callee that is not linked finds the entry of that callee
-  // at each call. Other calls of such a callee decline.
+  // Makes the site link no more callees. A plain call with a callee that the site did not link
+  // finds the entry of that callee at each call. Other calls of such a callee decline.
   private void close(boolean found) {
     closed = true;
     boolean generic = found && !tail && !construct;

@@ -38,9 +38,9 @@ public final class RegExpState {
     species = speciesAccessor;
   }
 
-  /// The RegExp when rx is one that the built-ins can match without the observable protocol: it has
-  /// only a writable number in lastIndex, and RegExp.prototype has its original exec, flags and
-  /// flag getters. Then no user code can see the steps that the fast paths skip.
+  /// The RegExp when rx is one that the built-ins can match without the observable protocol. Such a
+  /// RegExp has only a writable number in lastIndex, and RegExp.prototype has its original exec,
+  /// flags and flag getters. Then no user code can see the steps that the fast paths skip.
   RegExp plain(JsObject rx) {
     if (!(rx instanceof RegExp re)
         || re.prototype != realm.regexPrototype

@@ -65,8 +65,8 @@ public final class LexerChecks {
         .isInstanceOf(UnsupportedOperationException.class);
   }
 
-  // Strictness is decided when a token is consumed and when a directive is found, so the
-  // tokens around a strict region follow the code they belong to.
+  // The compiler decides strictness when it consumes a token and when it finds a directive. Thus,
+  // the tokens around a strict region follow the code that they belong to.
   @Test
   void strictness() {
     sloppy("function f() { 'use strict' }\n010");

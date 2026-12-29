@@ -12,13 +12,13 @@ public enum SiteKind {
   NAMED("frameless"),
   /// A frameless read at a string key, whose value is the callee of a call on the same receiver.
   METHOD("framelessMethod"),
-  /// A frameless read at a key that is not known to be a string or a number.
+  /// A frameless read at a key that can be of any type.
   COMPUTED("framelessAt"),
   /// A frameless read at a number key.
   INDEX("index"),
   /// A frameless assignment at a string key.
   ASSIGN("framelessPut"),
-  /// A frameless assignment at a key that is not known to be a string or a number.
+  /// A frameless assignment at a key that can be of any type.
   ASSIGN_AT("framelessPutAt"),
   /// A frameless assignment at a number key.
   PUT_INDEX("putIndex");

@@ -13,11 +13,11 @@ import java.lang.ref.WeakReference;
 import java.util.BitSet;
 import org.junit.jupiter.api.Test;
 
-/// Generated classes live in metaspace, which the program does not see. These checks keep the
-/// number and the size of the classes for a fixed script from growing again without notice.
+/// Generated classes live in metaspace, which the program does not see. These checks fail if the
+/// number or the size of the classes for a fixed script increases again.
 final class CodeMemoryChecks {
 
-  // Collects until the reference is clear, or gives up after some attempts.
+  // Collects until the reference is clear, or stops after some attempts.
   private static boolean collected(WeakReference<?> ref) throws InterruptedException {
     for (int attempt = 0; attempt < 20 && ref.get() != null; attempt++) {
       System.gc();
@@ -27,7 +27,7 @@ final class CodeMemoryChecks {
   }
 
   // A hot body runs its specialized code. The generic code that ran before it must not stay in
-  // memory, because most hot bodies never go back to it.
+  // memory, because most hot bodies never return to it.
   @Test
   void failedSpecializedCodeIsReleased() throws InterruptedException {
     var realm = Realm.builder().execution(ExecutionMode.TIERED).build();

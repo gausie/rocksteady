@@ -110,8 +110,8 @@ tools/verify-distributions
 ## Performance
 
 The goal is to be the fastest JavaScript engine in its class: engines that run on a standard JVM
-as a library, such as Rhino and Nashorn. At this time, the target is to be faster than each of these
-engines on each Octane program, Acorn, Esprima and marked.
+as a library, such as Rhino and Nashorn. At this time, the target is to be faster than each of
+these engines on each Octane program, Acorn, Esprima and marked.
 
 - Small workloads: `./gradlew microBench -Pforks=3` and `./gradlew compareEngines -Pforks=3`.
 - Large programs: `./gradlew compareScripts -Pforks=3 -Pengines=Rocksteady,Rhino`.

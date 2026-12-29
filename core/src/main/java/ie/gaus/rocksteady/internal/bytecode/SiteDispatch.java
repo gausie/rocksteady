@@ -26,12 +26,12 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * The linked callees of a frameless call site as one method: a test of each callee, the step of the
- * call and the call of its entry, and else the rest of the site. A chain of guardWithTest handles
- * does the same, but C2 then inlines about 600 bytes of method handle code for each callee into
- * each caller. This method gives C2 the tests and one call, and it has its own branch profile like
- * the guards had. The rest of the site is a call that C2 does not inline, because the callees that
- * the site does not test are slow or rare.
+ * The linked callees of a frameless call site as one method. For each callee it has a test, the
+ * step of the call and the call of its entry. Else it runs the rest of the site. A chain of
+ * guardWithTest handles does the same, but C2 then inlines about 600 bytes of method handle code
+ * for each callee into each caller. This method gives C2 the tests and one call. It has its own
+ * branch profile, as the guards had. The rest of the site is a call that C2 does not inline,
+ * because the callees that the site does not test are slow or rare.
  */
 final class SiteDispatch {
   private SiteDispatch() {}
@@ -157,8 +157,8 @@ final class SiteDispatch {
                         m -> body(m, self, type, desc, callees)));
   }
 
-  // The bootstrap of the call of an entry: a constant call site lets C2 inline the entry with
-  // less method handle code than an invokeExact of a constant handle.
+  // The bootstrap of the call of an entry. A constant call site lets C2 inline the entry with less
+  // method handle code than an invokeExact of a constant handle.
   static CallSite constant(MethodHandles.Lookup lookup, String name, MethodType type, int index)
       throws IllegalAccessException {
     return new ConstantCallSite(
@@ -166,8 +166,8 @@ final class SiteDispatch {
   }
 
   /**
-   * Tells if the site can give the entry its arguments as they are: the entry takes the code after
-   * the prefix of the site, and then the same types and result as the site.
+   * Tells if the site can give the entry its arguments as they are. This is true if the entry takes
+   * the code after the prefix of the site, and then the same types and result as the site.
    *
    * @param site the type of the site
    * @param entry the type of the entry

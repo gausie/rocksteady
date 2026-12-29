@@ -13,8 +13,8 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class Shape {
   public static final Shape ROOT = root();
 
-  // Each kind of object below has its own tree, so a shape also tells the kind of the object, and
-  // a site entry for one kind never matches an object of another kind.
+  // Each kind of object below has its own tree, so a shape also tells the kind of the object.
+  // Thus a site entry for one kind never matches an object of another kind.
   /** The root for the own properties of functions. */
   public static final Shape FUNCTIONS = root();
 
@@ -104,9 +104,9 @@ public final class Shape {
   }
 
   /**
-   * Keys that shapes share. Only the shape whose count is the size adds a key, and the keys below
-   * the size do not change, so a shape can read its keys without a lock. A larger array or index is
-   * complete before it is published.
+   * Keys that shapes share. Only the shape whose count is the size adds a key. The keys below the
+   * size do not change, so a shape can read its keys without a lock. The code completes a larger
+   * array or index before it publishes it.
    */
   static final class Keys {
     volatile String[] keys;
@@ -146,7 +146,7 @@ public final class Shape {
       int[] at = index;
       if (at != null && (size + 1) * 2 > at.length) at = null;
       if (at == null && size + 1 > CachePolicy.LINEAR_KEYS) {
-        // Build it complete before it is published. The new key is in it.
+        // Make it complete before the code publishes it. The new key is in it.
         keys = k;
         index = indexOf(k, size + 1);
       } else if (at != null) {

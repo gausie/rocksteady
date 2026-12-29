@@ -31,8 +31,9 @@ public final class OptimizedCode {
   // The same entry taking some parameters as doubles, returning a double, or both. Null if the
   // code expects no numbers there.
   final MethodHandle typed;
-  // Whether the frameless entry can return without building a frame. The host builds frames as
-  // cheaply as such an entry would, and taking it anyway disturbs the JIT's profile of host calls.
+  // Whether the frameless entry can return without a frame that it builds. The host builds frames
+  // as cheaply as such an entry would. If the host takes the entry anyway, it disturbs the JIT's
+  // profile of host calls.
   // An entry that collects its arguments is not for the host, which passes only those declared.
   public final boolean hostable;
   // Whether the frameless entry takes all the arguments in one array, for the arguments object.
@@ -69,13 +70,13 @@ public final class OptimizedCode {
   }
 
   // The hidden class of this code. The diagnostic mode finds the function of a site from the
-  // class that holds the site. Only a report calls this, so the class is not kept.
+  // class that holds the site. Only a report calls this, so this code does not keep the class.
   Class<?> owner() {
     return MethodHandles.lookup().revealDirect(entry).getDeclaringClass();
   }
 
-  // The entries that sites with too many callees call, by the number of arguments they pass, and
-  // last the one for a site that passes them in an array.
+  // The entries that sites with too many callees call, by the number of arguments that they pass.
+  // The last one is for a site that passes them in an array.
   // The second half is for a realm that records stacks.
   private final MethodHandle[] generic = new MethodHandle[2 * (TierPolicy.MAX_FRAMELESS_ARITY + 2)];
 
@@ -226,7 +227,7 @@ public final class OptimizedCode {
   }
 
   // A site named "tail" is a call whose result the caller returns as baseline would after
-  // replacing its frame with the callee's. A site named "construct" is a call with new.
+  // it replaces its frame with the callee's. A site named "construct" is a call with new.
   public static CallSite linkFrameless(MethodHandles.Lookup ignored, String name, MethodType type) {
     return new FramelessSite(type, name.equals("tail"), name.equals("construct"));
   }

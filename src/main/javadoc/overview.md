@@ -55,7 +55,7 @@ On the module path, require `ie.gaus.rocksteady` for the complete engine. For co
   types, but it does not check them. Rocksteady does not support these items: enums, namespaces
   with runtime code, parameter properties, decorators and TSX.
 - **ES modules and, if you enable it, CommonJS.** Modules come only from a
-  [ie.gaus.rocksteady.ModuleResolver] that you configure. Rocksteady does not look in
+  [ie.gaus.rocksteady.ModuleResolver] that you configure. Rocksteady does not search
   `node_modules`, and it has no Node.js API.
 - **No host access by default.** Scripts can see the standard library and the items that you
   register. Scripts have no access to files, the network or Java unless you give it.

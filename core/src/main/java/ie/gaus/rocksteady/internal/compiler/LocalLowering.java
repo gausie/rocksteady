@@ -123,10 +123,10 @@ public final class LocalLowering {
     return false;
   }
 
-  /// The body of a function, which gets its register lowering when it is first read. Most functions
-  /// of a large script never run, and the lowering of all of them costs about a fifth of the parse
-  /// time. The lowering only changes the instructions and the registers, so a body that waits for
-  /// it does the same thing.
+  /// The body of a function, which gets its register lowering when the engine first reads it. Most
+  /// functions of a large script never run, and the lowering of all of them costs about a fifth of
+  /// the parse time. The lowering only changes the instructions and the registers, so a body that
+  /// waits for it does the same thing.
   static final class Pending extends PendingBody {
     // The state of the function at the end of its parse. Null after the lowering.
     private InstructionBuilder builder;
@@ -180,7 +180,7 @@ public final class LocalLowering {
     }
   }
 
-  // What the first pass found out about a function that gets register locals.
+  // What the first pass found about a function that gets register locals.
   private record Plan(boolean nested, boolean hasTry, Map<String, Binding> bindings) {}
 
   /// Why a function keeps its bindings in a scope on the heap and does not get register locals.
@@ -377,7 +377,7 @@ public final class LocalLowering {
         }
       } else if (ins.op() == Op.LEAVE || ins.op() == Op.REBIND) {
         // Keep one instruction at every original PC, including the iteration boundary.
-        // This preserves budgets, jumps, break/continue and source positions.
+        // This keeps the steps that the code charges, jumps, break/continue and source positions.
         if (ins.op() == Op.LEAVE) scope = scope.outer;
         replacement = new Instruction(Op.LOCALS, 0, 0, 0, null, ins.offset());
       } else if (ins.data() instanceof String id
@@ -435,7 +435,7 @@ public final class LocalLowering {
   }
 
   // typeof of a register local. Only a binding with a temporal dead zone can throw, so the others
-  // become the UNARY form, which optimized code does without a helper or a frame.
+  // become the UNARY form. Optimized code does that form without a helper or a frame.
   private static Instruction typeOf(Instruction ins, int slot, boolean initialized) {
     return initialized
         ? new Instruction(Op.UNARY, ins.dest(), slot, 0, Operator.TYPEOF, ins.offset())
@@ -462,7 +462,7 @@ public final class LocalLowering {
     compacted(builder, original.size(), target, kept);
   }
 
-  // Adds the instruction to a compact body, without the scope and completion bookkeeping.
+  // Adds the instruction to a compact body, without the records of scopes and completions.
   private static void keep(List<Instruction> kept, Instruction ins) {
     switch (ins.op()) {
       case ENTER, RESULT, SAVE_ENV -> {}

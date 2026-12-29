@@ -21,16 +21,16 @@ import ie.gaus.rocksteady.internal.runtime.Values;
 import java.lang.invoke.*;
 import java.util.*;
 
-// Plain objects keep their own properties in shaped slots. A site remembers, for a few receiver
-// shapes, where its key is: an own slot, or a slot of a prototype that the shapes on the way
-// prove. The per-site cache retains no object, property value or realm.
+// Plain objects keep their own properties in shaped slots. A site remembers where its key is for a
+// few receiver shapes. The key is in an own slot, or in a slot of a prototype that the shapes on
+// the way prove. The per-site cache retains no object, property value or realm.
 public final class PropertySites {
   private PropertySites() {}
 
   // What a site knows for one receiver shape. A shape fixes the own keys of an object, so shapes
   // alone prove where a key is along the prototypes, whatever the objects are. An entry holds
-  // shapes and strings only. Baseline classes are shared by code with different property names,
-  // so an entry names its key.
+  // shapes and strings only. Code with different property names shares baseline classes, so an
+  // entry names its key.
   private static final class Entry {
     final Shape shape;
     final String key;
@@ -129,8 +129,8 @@ public final class PropertySites {
     return null;
   }
 
-  // The shape of an object on the way to a holder for a site with this key, or null if the
-  // shape cannot prove what the object has.
+  // The shape of an object on the way to a holder for a site with this key. Null if the shape
+  // cannot prove what the object has.
   private static Shape shapeOf(JsObject p, String key) {
     if (p.properties instanceof ArrayMap && (key.equals("length") || JsObject.index(key) >= 0))
       return null;
@@ -265,10 +265,10 @@ public final class PropertySites {
     }
 
     // The entry that applies to the receiver now, from the entries or learned now, or null. A
-    // learned entry is for a write to an own data property, or for an add: each prototype on the
-    // way is shaped, and none has the key or the first that has it has data that permits writes.
-    // A matched entry for an add proves that the prototypes still allow it. Attributes are not in
-    // the shape, so they are read again.
+    // learned entry is for a write to an own data property, or for an add. For an add, each
+    // prototype on the way has a shape. Also, no prototype has the key, or the first that has it
+    // has data that permits writes. A matched entry for an add proves that the prototypes still
+    // allow it. Attributes are not in the shape, so the site reads them again.
     private Entry entry(RuntimeRealm realm, Object receiver, String key) {
       if (!(receiver instanceof JsObject obj)
           || !(obj.properties instanceof ShapedMap map)
@@ -335,9 +335,9 @@ public final class PropertySites {
       return true;
     }
 
-    // The assignment to a computed key that write makes without opPUT: an element an ordinary
-    // array has or appends, or a string key of a shaped object. A computed key can change on
-    // each run, so this keeps no cache. False if it did nothing.
+    // The assignment to a computed key that write makes without opPUT. This is an element that an
+    // ordinary array has or appends, or a string key of a shaped object. A computed key can change
+    // on each run, so this keeps no cache. False if it did nothing.
     static boolean assignAt(
         RuntimeRealm realm, Activation f, Object receiver, Object raw, Object value, int pc) {
       if (raw instanceof Double n) return ElementSites.write(realm, f, receiver, n, value, pc);
@@ -353,9 +353,9 @@ public final class PropertySites {
       return true;
     }
 
-    // A new own property, as opPUT adds it when no prototype has the key, or when the first one
-    // that has it has a data property that permits writes. A setter or a read-only value needs
-    // opPUT.
+    // A new own property, as opPUT adds it. opPUT adds it when no prototype has the key, or when
+    // the first one that has it has a data property that permits writes. A setter or a read-only
+    // value needs opPUT.
     private static boolean add(
         RuntimeRealm realm,
         Activation f,
@@ -421,7 +421,7 @@ public final class PropertySites {
     }
 
     // The reads below are the ones read answers without opPROPERTY, on values in JVM locals.
-    // They take the same step at the same pc, or answer DECLINED having done nothing.
+    // They take the same step at the same pc, or answer DECLINED and do nothing.
     Object computed(RuntimeRealm realm, Activation f, Object receiver, Object raw, int pc) {
       if (raw instanceof Double n) return ElementSites.read(realm, f, receiver, n, pc);
       // An own data property of an ordinary object. Anything else needs opPROPERTY.
@@ -472,7 +472,7 @@ public final class PropertySites {
     }
 
     // A read the entries answer. C2 copies this method into each site, so it tests only the first
-    // entry for an own slot, with the shape and slots that the receiver keeps in its fields. All
+    // entry for an own slot. It uses the shape and slots that the receiver keeps in its fields. All
     // other reads, and all reads of a realm that pays each step, go to find in one call. find is
     // too large for C2 to copy, so each site gets only this test. A test of the prototypes here
     // made Box2D and RayTrace slower on the 4-core VM.
@@ -539,9 +539,9 @@ public final class PropertySites {
       return MISS;
     }
 
-    // What opPROPERTY finds, or DECLINED if finding it could run anything. The entries answer
-    // first. Else a receiver gets an entry if a shape proves its own keys and each object on the
-    // way to the holder is shaped. In a realm that pays each step, it takes the step at pc. A
+    // What opPROPERTY finds, or DECLINED if the search for it could run anything. The entries
+    // answer first. Else a receiver gets an entry if a shape proves its own keys and each object on
+    // the way to the holder is shaped. In a realm that pays each step, it takes the step at pc. A
     // negative pc takes no step. The payment is in this method and not in a small one around it,
     // because C2 copies a small method into each site that calls it.
     private Object find(RuntimeRealm realm, Activation f, Object receiver, String key, int pc) {
@@ -618,7 +618,7 @@ public final class PropertySites {
           && ElementSites.typedLength(typed) instanceof Double length) {
         return paid(realm, f, pc, length);
       } else return RuntimeRealm.DECLINED;
-      // What opPROPERTY finds along the prototypes, unless finding it could run anything.
+      // What opPROPERTY finds along the prototypes, unless the search for it could run anything.
       Shape[] chain = shape != null ? new Shape[CachePolicy.PROTOTYPE_HOPS] : null;
       int hops = 0, slot = -1;
       Object found = Engine.UNDEFINED;
@@ -687,8 +687,8 @@ public final class PropertySites {
           && receiver instanceof JsObject obj
           && (obj.array && obj.getClass() == JsObject.class
               || obj instanceof Literal && i.data() instanceof Integer)) {
-        // Computed keys can alternate on every iteration. Avoid populating a shape
-        // cache on each key change. Missing properties and getters need full lookup.
+        // Computed keys can alternate on every iteration. Do not fill a shape cache at each key
+        // change. Missing properties and getters need the full lookup.
         Object item = obj.properties.get(key);
         if (item != null && !(item instanceof PropertyAccessor || item instanceof BindingCell)) {
           realm.next(f);

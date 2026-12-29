@@ -8,10 +8,10 @@ import java.util.*;
 
 /**
  * The var bindings that Annex B.3.3 gives to functions declared in blocks of sloppy code. The
- * compiler makes the decision for function code. For script and eval code the decision also depends
- * on the global object and on the scopes around the eval, so this class makes it when the code
- * starts. The HOIST instruction makes it again when the declaration runs: nothing that can run in
- * between changes the answer.
+ * compiler makes the decision for function code. For script and eval code, the decision also
+ * depends on the global object and on the scopes around the eval. Thus this class makes it when the
+ * code starts. The HOIST instruction makes it again when the declaration runs: nothing that can run
+ * in between changes the answer.
  */
 final class BlockFunctionVars {
   private BlockFunctionVars() {}

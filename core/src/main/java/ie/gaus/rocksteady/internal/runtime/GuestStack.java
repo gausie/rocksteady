@@ -8,9 +8,9 @@ import java.util.*;
 
 /**
  * The guest stack of a realm that records stacks. Each entry is the callee of a call without a
- * frame, or a frame: the top frame of a trampoline, or a frame that a call without a frame built or
- * ran directly. The callers of a frame follow from its caller links. The JVM stack gives the
- * position of each call without a frame, so a call stores only its callee here.
+ * frame, or a frame. A frame entry is the top frame of a trampoline, or a frame that a call without
+ * a frame built or ran directly. The callers of a frame follow from its caller links. The JVM stack
+ * gives the position of each call without a frame, so a call stores only its callee here.
  */
 final class GuestStack {
   Object[] entries = new Object[32];
@@ -26,7 +26,7 @@ final class GuestStack {
   static final boolean CHECK = Boolean.getBoolean("rocksteady.checkStacks");
 
   // The stack of the realm that runs guest code on this thread, if it records stacks. An error
-  // takes its trace when it is made, while the JVM frames that give the positions still exist.
+  // takes its trace at its creation, while the JVM frames that give the positions still exist.
   static final ThreadLocal<GuestStack> CURRENT = new ThreadLocal<>();
 
   // True after a realm in this JVM starts to record stacks. Until then, an error does not read
@@ -176,16 +176,16 @@ final class GuestStack {
 
   /**
    * The pc of each activation without a frame on the JVM stack, from the top, up to limit of them.
-   * A frame in a cold path has its pc in its {@link Frame}, a frame that a call in tail position
-   * replaced is not on the guest stack, and an earlier part of an entry continues in a later part,
-   * so the walk does not count these.
+   * The walk does not count three kinds of JVM frame. A frame in a cold path has its pc in its
+   * {@link Frame}. A frame that a call in tail position replaced is not on the guest stack. An
+   * earlier part of an entry continues in a later part.
    */
   static int[] framelessPcs(int limit) {
     return WALKER.walk(
         frames -> {
           int[] pcs = new int[Math.min(limit, 64)];
           int n = 0;
-          // Whether the frame above, not counting method handles, is a frameless entry.
+          // Whether the frame above, other than method handles, is a frameless entry.
           boolean callee = false;
           for (var it = frames.iterator(); it.hasNext() && n < limit; ) {
             var frame = it.next();

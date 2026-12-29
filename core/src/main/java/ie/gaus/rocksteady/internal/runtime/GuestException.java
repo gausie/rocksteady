@@ -27,7 +27,7 @@ public final class GuestException extends ie.gaus.rocksteady.JsException {
   public Object thrown = this;
   JsObject failedConstructor;
   private List<JsFrame> frames = List.of();
-  // The trace when the error was made, in a realm that records stacks. A trace that the code
+  // The trace at the creation of the error, in a realm that records stacks. A trace that the code
   // gives later wins.
   private final List<JsFrame> made;
   private int syntaxOffset = -1;

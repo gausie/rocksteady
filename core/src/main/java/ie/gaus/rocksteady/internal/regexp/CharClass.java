@@ -150,8 +150,8 @@ abstract class CharClass {
         }
       };
 
-  /// Any other atom. java.util.regex decides each character once. The answers for the first 256
-  /// characters are all kept, and the recent answers for other characters. A realm uses one thread
+  /// Any other atom. java.util.regex decides each character once. The class keeps all answers for
+  /// the first 256 characters, and the recent answers for other characters. A realm uses one thread
   /// at a time, so the shared matcher is safe.
   static final class Lookup extends CharClass implements CharSequence {
     private final byte[] known = new byte[256];

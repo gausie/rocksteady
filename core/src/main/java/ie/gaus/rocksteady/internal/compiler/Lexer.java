@@ -5,8 +5,8 @@ import java.util.regex.*;
 
 /** Token cursor shared by JavaScript parsing and speculative TypeScript parsing. */
 abstract class Lexer {
-  // Strictness when a token is consumed, not when it is scanned: the lookahead token after a
-  // directive or a strict function's closing brace is scanned under the wrong mode.
+  // Strictness when the parser consumes a token, not when the lexer scans it. The lexer scans the
+  // lookahead token after a directive or a strict function's closing brace under the wrong mode.
   abstract boolean strictSyntax();
 
   abstract boolean moduleGoal();
@@ -54,7 +54,7 @@ abstract class Lexer {
   boolean lineBefore, leadingHtmlComment;
   String decoded;
   // The current token is a legacy octal or non-octal decimal number, or a string with a legacy
-  // octal or \8 \9 escape. Strict code rejects it when it is consumed.
+  // octal or \8 \9 escape. Strict code rejects it when the parser consumes it.
   boolean legacyNumber, legacyEscape;
   int probing;
   // While above zero, the lexer gives this placeholder for an ASCII name, and does not copy the

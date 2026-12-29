@@ -6,17 +6,17 @@ import ie.gaus.rocksteady.internal.ir.Instructions.Op;
 import java.util.*;
 
 /**
- * Where the binding that a name resolves to can change while an expression runs, and so where the
- * compiler must resolve the name once and keep the reference, as the spec does.
+ * Where the binding that a name resolves to can change while an expression runs. There the compiler
+ * must resolve the name once and keep the reference, as the spec does.
  *
  * <p>Two things make a name dynamic. A with statement puts an object in the scope chain, and its
- * properties can appear or disappear at any time; this is known when the code is parsed. A sloppy
- * direct eval can add a var to its function's scope, or delete one that an eval added; this is
- * known only when the parser reaches the eval. An assignment, compound assignment, update or
- * destructuring target that was compiled before then, in that function or in a function inside it,
- * uses the static form. The parser then compiles the source again with those functions marked from
- * the start. This happens only for code with a sloppy direct eval in a function, so other code pays
- * nothing.
+ * properties can appear or disappear at any time. The parser knows this when it parses the code. A
+ * sloppy direct eval can add a var to its function's scope, or delete one that an eval added. The
+ * parser knows this only when it gets to the eval. The compiler can compile an assignment, compound
+ * assignment, update or destructuring target before then, in that function or in a function inside
+ * it. Such a target uses the static form. The parser then compiles the source again with marks on
+ * those functions from the start. This occurs only for code with a sloppy direct eval in a
+ * function, so other code pays nothing.
  *
  * <p>A name that the function itself declares cannot change, except directly in a with body, for
  * the vars of eval code (an eval can delete them), and for parameters that a body var scope of
@@ -56,8 +56,9 @@ final class DynamicNames {
   }
 
   /**
-   * Whether a reference to a name that {@code builder} does not declare must be resolved once. If
-   * not, the compiler uses the static form, and this records that a later eval would make it wrong.
+   * Whether the compiler must resolve a reference to a name that {@code builder} does not declare
+   * once. If not, the compiler uses the static form, and this records that a later eval would make
+   * it wrong.
    */
   boolean dynamic(InstructionBuilder builder) {
     if (builder.withDepth > 0 || builder.inWith || builder.evalNames) return true;
@@ -71,8 +72,9 @@ final class DynamicNames {
   }
 
   /**
-   * Called when a function is complete. A function with a sloppy direct eval and a static reference
-   * in it is marked for the next compilation; others pass their static references on.
+   * The compiler calls this when a function is complete. It marks a function with a sloppy direct
+   * eval and a static reference in it for the next compilation. Other functions give their static
+   * references to the enclosing function.
    */
   void finished(InstructionBuilder builder) {
     if (builder.directEval) {
@@ -90,9 +92,9 @@ final class DynamicNames {
   }
 
   /**
-   * Makes the plain reads of strict code that can see a with object honour strictness: such a read
-   * throws if the property went away during the search. A sloppy read gives undefined, and that is
-   * what GET does, so other code keeps GET.
+   * Makes the plain reads of strict code that can see a with object honour strictness. Such a read
+   * throws if the property disappeared during the search. A sloppy read gives undefined, and that
+   * is what GET does, so other code keeps GET.
    */
   static void strictReads(InstructionBuilder builder, BitSet strictPcs) {
     if (!builder.inWith && !builder.hasWith) return;

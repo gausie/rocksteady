@@ -16,7 +16,7 @@ import ie.gaus.rocksteady.internal.modules.Origin;
 /// Generated code calls the `opNAME` method of an instruction through the target that
 /// `BytecodeLinkage.operation` gives. Baseline code calls it for each instruction, and optimized
 /// code for each instruction that it does not specialize. Each method takes the step of its
-/// instruction with [RuntimeRealm#next]. The methods are static and take the realm first, so that a
+/// instruction with [RuntimeRealm#next]. The methods are static and take the realm first. Thus a
 /// call has the same size as a call of a realm method, and the JIT inlines the same methods.
 public final class ControlOps {
   private ControlOps() {}
@@ -175,7 +175,7 @@ public final class ControlOps {
       Calls.invoke(realm, f);
       return;
     }
-    // An exported function can construct a ShadowRealm long after linking.
+    // An exported function can construct a ShadowRealm long after its module links.
     // Its resolver and canonical importer still come from that function's module.
     Frame previous = realm.shadowCaller;
     realm.shadowCaller = f;

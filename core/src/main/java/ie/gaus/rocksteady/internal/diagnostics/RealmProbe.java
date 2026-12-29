@@ -166,7 +166,7 @@ public final class RealmProbe {
     return event;
   }
 
-  // A finding that had a different cause. A finding with no count does not show in a report.
+  // A finding that had a different cause. A finding with no count is not in a report.
   void uncount(Event event) {
     if (event != null) event.count--;
   }
@@ -432,8 +432,8 @@ public final class RealmProbe {
     }
   }
 
-  // The text of a finding. The optimizer gives the cause of some findings, and the count of the
-  // functions of a call site is known only now.
+  // The text of a finding. The optimizer gives the cause of some findings. The report knows the
+  // count of the functions of a call site only at this point.
   private String explained(
       Code code, Key key, Event event, String name, Map<Code, Explanation> explained) {
     String reason = key.reason();

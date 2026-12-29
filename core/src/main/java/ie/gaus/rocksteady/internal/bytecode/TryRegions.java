@@ -12,8 +12,9 @@ import java.util.*;
  */
 final class TryRegions {
   private final Body body;
-  // Per instruction inside a try statement: where a throw can land (catch and finally blocks),
-  // and every place a completion that leaves a block can send control. Null outside any try.
+  // For each instruction inside a try statement: where a throw can land (catch and finally
+  // blocks). Also each place where a completion that leaves a block can send control. Null
+  // outside any try.
   // Instructions with the same targets share one array.
   final int[][] guards, transfers;
   // The innermost try around each instruction, by the pc of its TRY.
@@ -55,7 +56,7 @@ final class TryRegions {
     }
   }
 
-  // Completions that leave a try block go wherever the runtime's unwinding sends them.
+  // Completions that leave a try block go wherever the runtime sends them when it unwinds.
   boolean dynamic(int pc) {
     var i = body.ops.get(pc);
     return switch (i.op()) {

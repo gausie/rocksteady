@@ -30,7 +30,7 @@ final class PatternSyntax {
     bindValue(parser, id, input, mode, -1);
   }
 
-  // A reference is the register of a RESOLVE that ran before the value was fetched, or -1.
+  // A reference is the register of a RESOLVE that ran before the code got the value, or -1.
   private static void bindValue(
       ScriptCompiler parser, String id, int input, String mode, int reference) {
     switch (mode) {
@@ -67,8 +67,8 @@ final class PatternSyntax {
                   || parser.token.equals("?.")
                   || parser.token.equals("(");
             })) {
-      // Destructuring evaluates a member reference before fetching its value.
-      // A loop head has already obtained its value before binding begins.
+      // Destructuring evaluates a member reference before it gets its value.
+      // A loop head has its value before the bindings start.
       Instruction fetch = null;
       var last = parser.builder.instructions.getLast();
       if (last.dest() == input
@@ -125,7 +125,7 @@ final class PatternSyntax {
     parser.depth--;
   }
 
-  // A destructuring target is resolved before its value is fetched. Where the result can differ
+  // The code resolves a destructuring target before it gets its value. Where the result can differ
   // from a search at the end, this emits the RESOLVE and returns its register, or else -1.
   static int targetReference(ScriptCompiler parser, String id, String mode) {
     boolean once =

@@ -12,7 +12,7 @@ import org.junit.jupiter.params.provider.EnumSource;
 /** The engine keeps only the data that the script can still reach. */
 final class MemoryChecks {
 
-  // Collects until each reference is clear, or gives up after some attempts.
+  // Collects until each reference is clear, or stops after some attempts.
   private static boolean collected(List<WeakReference<Object>> refs) throws InterruptedException {
     for (int attempt = 0; attempt < 20; attempt++) {
       if (refs.stream().allMatch(ref -> ref.get() == null)) return true;
@@ -23,8 +23,8 @@ final class MemoryChecks {
   }
 
   // A function that keeps its bindings reads them through a name cache. The cache must not keep
-  // the scope of a call that has returned, because the function lives on and the scope can hold
-  // all the data of its last call.
+  // the scope of a call that has returned. The function continues to exist, and the scope can
+  // hold all the data of its last call.
   @ParameterizedTest
   @EnumSource(ExecutionMode.class)
   void returnedScopeIsFree(ExecutionMode mode) throws InterruptedException {

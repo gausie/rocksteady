@@ -8,8 +8,8 @@ import ie.gaus.rocksteady.internal.ir.Operator;
 import java.util.*;
 
 /**
- * The instructions of one body and the speculation that the optimizer was asked for. All facts here
- * come from the instructions alone, so every analysis and every emitter can share them.
+ * The instructions of one body and the speculation that the caller of the optimizer requests. All
+ * facts here come from the instructions alone, so every analysis and every emitter can share them.
  */
 final class Body {
   // Abstract values: untouched since entry, number, boolean, uninitialized, undefined, other.
@@ -242,7 +242,7 @@ final class Body {
     return result;
   }
 
-  // An over-approximation: spilling a register that is not read only costs a store.
+  // An over-approximation: a spill of a register that no instruction reads only costs a store.
   BitSet reads(int pc) {
     var i = ops.get(pc);
     BitSet set = new BitSet();
@@ -350,8 +350,8 @@ final class Body {
     return callable(pc) && (ops.get(pc).op() == Op.CONSTRUCT || !returnsCall(pc));
   }
 
-  // A call whose result is returned. Baseline replaces the frame there, so only a frameless
-  // entry calls it directly, as a callee that takes the caller's place.
+  // A call whose result the function returns. Baseline replaces the frame there, so only a
+  // frameless entry calls it directly, as a callee that takes the caller's place.
   boolean tail(int pc) {
     return callable(pc) && ops.get(pc).op() == Op.CALL && returnsCall(pc);
   }

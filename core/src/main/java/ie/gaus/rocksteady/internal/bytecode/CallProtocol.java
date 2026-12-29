@@ -18,14 +18,14 @@ import java.util.Collections;
 import java.util.List;
 
 /// The protocol of a call without a frame. The emitter of the entries, the call sites and the code
-/// cache must agree on it, so it is in one place: the parameters in front of the arguments, the
+/// cache must agree on it. Thus it is in one place: the parameters in front of the arguments, the
 /// names and types of the entries, and the header of a cached optimized class.
 final class CallProtocol {
   private CallProtocol() {}
 
   // The call site passes the depth and nesting this call has as its own. What the hot path uses
-  // most comes first, where loading it takes one byte, and the caller's pc gives way to the
-  // call's Activation once read.
+  // most comes first, where a load of it takes one byte. After the entry reads the caller's pc,
+  // the call's Activation replaces it.
   static final int F_CALLEE = 0,
       F_REALM = 1,
       F_CALLER = 2,
@@ -80,8 +80,8 @@ final class CallProtocol {
     return (typed ? TYPED_NAME : FRAMELESS_NAME) + PART_MARK + k;
   }
 
-  /// What the code cache keeps with an optimized class, so that a hit can look up the entries of
-  /// the class without the analysis.
+  /// What the code cache keeps with an optimized class, so that a hit can find the entries of the
+  /// class without the analysis.
   ///
   /// @param arity the number of parameters of the frameless entry, or -1 if there is none
   /// @param typed 0 if there is no typed entry, 1 if it returns an object, 2 if it returns a double
@@ -98,9 +98,10 @@ final class CallProtocol {
       int typedDoubles,
       boolean collects,
       BitSet resumes) {
-    // One more than the arity (or 0), the typed byte, the flags (1 if the entry can return without
-    // a frame, 2 if the framed entry is split), the length of the resumes, the doubles of the
-    // typed entry, whether the frameless entry collects its arguments, the resumes, then the class.
+    // The header holds, in this sequence: one more than the arity (or 0); the typed byte; the flags
+    // (1 if the entry can return without a frame, 2 if the framed entry is split); the length of
+    // the resumes; the doubles of the typed entry; whether the frameless entry collects its
+    // arguments; the resumes. Then the class follows.
     private static final int SIZE = 12;
 
     MethodTypeDesc framelessType() {

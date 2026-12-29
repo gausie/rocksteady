@@ -21,8 +21,8 @@ final class TypeFlow {
   final int width;
   private int[][] in;
   private Handling[] handling;
-  // Registers that baseline or optimized code may read before writing them. Only these need a
-  // value in the frame when control leaves, and only these are reloaded on entry.
+  // Registers that baseline or optimized code can read before it writes them. Only these need a
+  // value in the frame when control leaves, and the entry reloads only these.
   private BitSet[] live;
   // Successors of each instruction and its state on the fallthrough path, once states settle.
   private int[][] successors;
@@ -173,9 +173,9 @@ final class TypeFlow {
         });
   }
 
-  // What the frame must hold when this activation stops for a child frame or a yield, including
-  // anything a catch or finally block will read if the child throws or the generator is resumed
-  // with a throw.
+  // What the frame must hold when this activation stops for a child frame or a yield. This
+  // includes anything that a catch or finally block reads if the child throws, or if the
+  // generator resumes with a throw.
   BitSet suspended(int pc) {
     var set = minus(live[pc + 1], body.writes(pc));
     if (regions.guards[pc] != null) set.or(reach(regions.guards[pc]));

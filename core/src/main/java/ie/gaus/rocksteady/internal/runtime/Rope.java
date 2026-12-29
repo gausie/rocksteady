@@ -56,8 +56,8 @@ public final class Rope implements CharSequence {
       // Only the newest rope on a buffer can append to it. Other ropes on the same buffer keep
       // their characters, because the characters before their length do not change.
       if (b != null && b.length() == rope.length) return new Rope(append(b, y));
-      // The second concatenation onto a two-part rope, or onto a rope that does not own the end
-      // of its buffer, makes a new buffer with space to append more.
+      // Here x is a two-part rope, or a rope that does not own the end of its buffer. This
+      // second concatenation makes a new buffer with space to append more.
       return new Rope(append(append(new StringBuilder(capacity(total)), x), y));
     }
     if (y instanceof Rope rope) {

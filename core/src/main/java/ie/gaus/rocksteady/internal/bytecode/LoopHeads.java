@@ -12,9 +12,9 @@ import java.util.Set;
 /// optimized code charge at the same jumps, so each mode charges the same steps.
 ///
 /// A jump back does not take a step if the code at its target goes without a branch to an
-/// unconditional jump back, because that jump takes the step. Thus the step of a `for` loop is at
-/// the jump to the test, and not also at the jump to the update. Each path that goes round a loop
-/// takes at least one step.
+/// unconditional jump back. That jump takes the step. Thus the step of a `for` loop is at the jump
+/// to the test, and not also at the jump to the update. Each path around a loop takes at least one
+/// step.
 final class LoopHeads {
   private LoopHeads() {}
 
@@ -49,7 +49,7 @@ final class LoopHeads {
           Op.RESUME);
 
   // Whether a jump back to t takes a step. It does not if the path from t goes to a jump back
-  // that takes one. A chain of such paths that comes back on itself is a loop with no other
+  // that takes one. A chain of such paths that returns to itself is a loop with no other
   // step, so each jump in it takes one.
   private static boolean takesStep(List<Instruction> ops, int t) {
     BitSet seen = new BitSet();

@@ -80,7 +80,7 @@ final class OptimizedChecks {
           assertThat(Checks.framed(realm) > before).isEqualTo(mode == ExecutionMode.BASELINE);
           return result;
         });
-    // The budget runs out at the same step of the same construction in each mode.
+    // The step budget becomes empty at the same step of the same construction in each mode.
     for (int budget = 4000; budget < 4060; budget++) {
       int limit = budget;
       each(
@@ -116,8 +116,8 @@ final class OptimizedChecks {
         });
   }
 
-  // Built-ins with up to three arguments and the methods of strings, called from code without a
-  // frame, give the same values and steps as the framed calls.
+  // Code without a frame can call built-ins with up to three arguments and the methods of
+  // strings. These calls give the same values and steps as the framed calls.
   @Test
   void framelessBuiltins() {
     String source =
@@ -333,7 +333,7 @@ final class OptimizedChecks {
 
   // An array element that holds null is an element, not a hole. Code without a frame reads and
   // writes it as any other element. A hole still reads through the prototype chain, and the
-  // operations that look for own elements see no change.
+  // operations that find own elements see no change.
   @Test
   void framelessNullElements() {
     String source =
@@ -469,7 +469,7 @@ final class OptimizedChecks {
         });
   }
 
-  // Objects whose first keys all differ must not use up the shapes of every later object. A
+  // Objects whose first keys all differ must not consume the shapes of every later object. A
   // literal made after hundreds of them keeps its shape, and writes to it need no frame.
   @Test
   void shapesAfterManyFirstKeys() {
@@ -524,7 +524,7 @@ final class OptimizedChecks {
 
   // A method call reads its callee from the prototype of an object, a string or an array. The
   // read sees each later change to the prototype, an own property that hides the method, and a
-  // getter, in each mode. The budget runs out at the same call in each mode.
+  // getter, in each mode. The step budget becomes empty at the same call in each mode.
   @Test
   void methodReadsOnPrototypes() {
     String source =
@@ -643,7 +643,7 @@ final class OptimizedChecks {
 
   // The receiver of a call is the same for the whole call, so code without a frame finds the value
   // of this once. A primitive receiver of sloppy code, a missing receiver and this before super
-  // give the same values in each mode, and the budget runs out at the same step.
+  // give the same values in each mode. The step budget becomes empty at the same step.
   @Test
   void thisOncePerCall() {
     String source =
@@ -691,9 +691,10 @@ final class OptimizedChecks {
     }
   }
 
-  // Code without a frame finds this once per call. A derived constructor, an arrow function, a
-  // primitive or missing receiver of sloppy code, a call that continues in a frame, a generator
-  // and an async function each see the same this as in a frame, before and after warm-up.
+  // Code without a frame finds this once per call. These cases each see the same this as in a
+  // frame, before and after warm-up: a derived constructor, an arrow function, a primitive or
+  // missing receiver of sloppy code, a call that continues in a frame, a generator and an async
+  // function.
   @Test
   void thisInEachKindOfCall() {
     String source =
@@ -1096,7 +1097,7 @@ final class OptimizedChecks {
     }
   }
 
-  // A function makes a new array and new objects at each evaluation of a constant literal, and a
+  // A function makes a new array and new objects at each evaluation of a constant literal. A
   // literal charges the same steps in each mode.
   @Test
   void literalsInFunctions() {
@@ -2518,7 +2519,7 @@ final class OptimizedChecks {
         });
   }
 
-  // A script that recurses until the RangeError and catches it there sees the error at the same
+  // A script recurses until the RangeError and catches it there. It sees the error at the same
   // depth in each mode, also on a thread with a small stack.
   @Test
   void recursionLimitPoint() {
@@ -2900,9 +2901,10 @@ final class OptimizedChecks {
         """);
   }
 
-  // What frameless code does when a guess fails is in separate methods of the generated class:
-  // deoptimizing, handing over to a frame, adopting a suspended callee, a built-in the site
-  // calls itself, and the last block that also pays for the return. Each at several depths.
+  // Separate methods of the generated class hold what frameless code does when a guess fails.
+  // They deoptimize, hand over to a frame, adopt a suspended callee, run a built-in that the site
+  // calls itself, or hold the last block, which also pays for the return. The test examines each
+  // path at several depths.
   @Test
   void framelessColdPaths() {
     String source =
@@ -3078,7 +3080,7 @@ final class OptimizedChecks {
           assertThat(Checks.framed(realm) - framed < 100).isEqualTo(mode != ExecutionMode.BASELINE);
           return result;
         });
-    // A budget runs out at the same step, with the same frames, as apply reads its list.
+    // A step budget becomes empty at the same step, with the same frames, as apply reads its list.
     String work =
         source
             + """
@@ -3106,8 +3108,8 @@ final class OptimizedChecks {
     }
   }
 
-  // Framed optimized code calls in tail position without a frame for the callee, which takes the
-  // place of the frame as the trampoline would give it.
+  // Framed optimized code calls in tail position without a frame for the callee. The callee
+  // takes the place of the frame as the trampoline would give it.
   @Test
   void framedTailCalls() {
     String source =
@@ -3248,7 +3250,7 @@ final class OptimizedChecks {
         });
   }
 
-  // A call site keeps its linked callees when it also calls a built-in that it cannot link, and a
+  // A call site keeps its linked callees when it also calls a built-in that it cannot link. A
   // site with more callees than it links still calls each of them without a frame.
   @Test
   void siteCalleesStayFrameless() {
@@ -3281,9 +3283,9 @@ final class OptimizedChecks {
         });
   }
 
-  // Reads that the first entry of a site answers, of an own slot and of a method on the first
-  // prototype, take their step at the same place as other reads. In a realm that pays each step,
-  // such reads skip the short test and go to the full lookup of the site.
+  // The first entry of a site answers reads of an own slot and of a method on the first
+  // prototype. These reads take their step at the same place as other reads. In a realm that
+  // pays each step, such reads skip the short test and go to the full lookup of the site.
   @Test
   void firstEntryReadsTakeTheSameSteps() {
     String source =
@@ -3360,7 +3362,7 @@ final class OptimizedChecks {
   }
 
   // A literal with plain keys starts with all of its keys. Each key must still get its value in
-  // order, as if each definition added it, and no step of the literal may show the object early.
+  // order, as if each definition added it. No step of the literal may show the object early.
   @Test
   void literalsWithPlainKeys() {
     String source =
@@ -3959,8 +3961,8 @@ final class OptimizedChecks {
             out.push(zs.join());
             out.join('|');
             """);
-    // An add that a cache knows must still see a setter or a read-only property that a prototype
-    // gains later, and a receiver that stops being extensible.
+    // An add that a cache knows must still see a setter or a read-only property that a
+    // prototype gains later. It must also see a receiver that becomes non-extensible.
     script(
         "0,1|set:5|1|TypeError|x,y|false|cnt:1",
         classes
@@ -4034,7 +4036,7 @@ final class OptimizedChecks {
   }
 
   // Reads and writes through prototypes and many shapes stop at the same step, with the same
-  // stack, in every mode, in code with and without a frame.
+  // stack, in every mode. This is true in code with and without a frame.
   @Test
   void propertySiteStops() {
     String work =

@@ -921,7 +921,7 @@ public class Checks {
 
   @Test
   void tailCallsAndRecursionLimits() {
-    // Only strict code has tail calls, so sloppy recursion this deep runs out of stack.
+    // Only strict code has tail calls, so sloppy recursion this deep overflows the stack.
     assertThat(strict("function f(n){return n?g(n-1):1}function g(n){return f(n)} f(10000);"))
         .isEqualTo(1d);
     fails(
@@ -1988,8 +1988,9 @@ public class Checks {
                 out.join('|');
                 """)))
         .isEqualTo("null|null|null|null|ab:2|xa:1048576|ab:0|null|null|ab:3|aab");
-    // A pattern without groups is anchored too. 2000 searches everywhere would also take far more
-    // than the default budget and about a millisecond each, the anchored ones almost nothing.
+    // A pattern without groups is anchored too. 2000 unanchored searches would also take far more
+    // than the default budget, and about a millisecond each. The anchored searches take almost
+    // nothing.
     var plain = new Realm();
     plain.function("big", (context, args) -> text);
     long start = System.nanoTime();
@@ -2017,8 +2018,8 @@ public class Checks {
     assertThat(eval("const r = /^a/; r.compile('a'); r.exec('ba').index")).isEqualTo(1d);
   }
 
-  // Matching charges steps for each position, term and repetition that it tries, the same in each
-  // mode, so the smallest budget that completes a script is the same in each mode.
+  // A match charges steps for each position, term and repetition that it tries, the same in each
+  // mode. Thus, the smallest budget that completes a script is the same in each mode.
   @Test
   void regExpSteps() {
     String code =
@@ -2051,7 +2052,7 @@ public class Checks {
   }
 
   // A repeated group recurses once per repetition in both matchers. On a small thread stack the
-  // match moves to a thread with a large one instead of failing, whatever the platform default.
+  // match moves to a thread with a large one and does not fail, whatever the platform default.
   @Test
   void deepMatches() {
     var outcome = new Object[1];
@@ -2256,7 +2257,7 @@ public class Checks {
   @Test
   void typeScriptStripsTypes() throws Exception {
     String previous = System.getProperty("rocksteady.cacheDir");
-    // Turn off the disk cache, so that these scripts do not write to the cache of the user.
+    // Disable the disk cache, so that these scripts do not write to the cache of the user.
     System.setProperty("rocksteady.cacheDir", "");
     try {
       typeStripping();

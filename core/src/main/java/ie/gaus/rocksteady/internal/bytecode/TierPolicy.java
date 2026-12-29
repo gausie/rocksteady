@@ -44,18 +44,18 @@ public final class TierPolicy {
   // to 7% on Box2D, PdfJS and Acorn.
   static final int SPLIT_SPECULATIONS = 2;
 
-  // Back edges in one run of generic code before it asks for specialized code: a loop that runs
-  // this long is worth a compile even if its function was never called often.
+  // Back edges in one run of generic code before it asks for specialized code. A loop that runs
+  // this long is worth a compile even if its function did not get many calls.
   static final int LOOP_HANDOVER = 1000;
 
   // Back edges between baseline's checks for optimized code to enter at a loop header. Each check
-  // counts as a call towards HOT. Top-level code checks less often; no measurement of either
-  // value was recorded.
+  // counts as a call towards HOT. Top-level code checks less often. No record of a measurement
+  // of either value exists.
   public static final int SCRIPT_LOOPS = 64, FUNCTION_LOOPS = 16;
 
-  // Bodies above this many registers times instructions stay in baseline: the analysis grows
+  // Bodies above this many registers times instructions stay in baseline. The analysis grows
   // with both and would cost more than the code saves. Such large bodies need a split framed
-  // entry, and with it the Gameboy bodies up to this cost run faster than in baseline.
+  // entry. With it, the Gameboy bodies up to this cost run faster than in baseline.
   static final long MAX_ANALYSIS_COST = 1_000_000;
 
   // Instructions after a property read that the compiler searches for the call that takes the
@@ -73,16 +73,16 @@ public final class TierPolicy {
   static final int LINE_RANGE = 8192;
 
   // Bytes of code in each part of a framed entry that is too large for one method. The parts
-  // come from an estimate of the code of each instruction, which was up to 900 bytes too small
-  // in tests, so leave room under MAX_METHOD_BYTES. If a part is too large, each next attempt is
-  // a quarter smaller. Below the minimum, the code that each part needs before its first
-  // instruction is a large fraction of the part, and the compiler stops.
+  // come from an estimate of the code of each instruction. In tests, this estimate was up to 900
+  // bytes too small, so leave room under MAX_METHOD_BYTES. If a part is too large, each next
+  // attempt is a quarter smaller. Below the minimum, the code that each part needs before its
+  // first instruction is a large fraction of the part, and the compiler stops.
   static final int PART_BYTES = 6800, MIN_PART_BYTES = 2000;
 
   // Bytes of code in each method of a frameless entry. The JIT time of a method grows faster than
-  // its size: on Esprima, eight entries of 5 to 6 KB took 3.1 s of C2 time and 48 entries under
-  // 1 KB took 0.4 s. One such entry kept a compiler thread busy for most of a second. A larger
-  // entry is split into methods of about this size, which call each other in tail position.
+  // its size. On Esprima, eight entries of 5 to 6 KB took 3.1 s of C2 time, and 48 entries under
+  // 1 KB took 0.4 s. One such entry kept a compiler thread busy for most of a second. The compiler
+  // splits a larger entry into methods of about this size, which call each other in tail position.
   static final int FRAMELESS_PART_BYTES = 3000;
 
   // Instructions per baseline method, which keeps each chunk well under the JIT limit.
@@ -91,7 +91,7 @@ public final class TierPolicy {
   // Parameters a frameless entry takes as separate JVM arguments. Wider bodies take a frame.
   static final int MAX_FRAMELESS_ARITY = 16;
 
-  // Arguments a host call passes to a frameless entry; more go through a frame. Each count gets
+  // Arguments a host call passes to a frameless entry. More arguments use a frame. Each count gets
   // its own adapted handle on the code.
   public static final int MAX_HOST_ARITY = 8;
 
@@ -100,19 +100,20 @@ public final class TierPolicy {
   // 51,000 times in each iteration. The site collects the arguments in an array of this size.
   static final int SITE_HOST_ARITY = 5;
   // A frameless call site keeps this many callees, like a polymorphic inline cache. At one more
-  // callee it stops linking, and it finds the entry of each other callee at each call.
+  // callee it does not link again, and it finds the entry of each other callee at each call.
   static final int SITE_TARGETS = 4;
-  // Links a frameless call site makes before it stops linking. Each link makes the JIT discard
-  // the compiled code of the callers, so the number stays low. It permits SITE_TARGETS callees
-  // and new code for some of them after a failed guard.
+  // Links that a frameless call site makes before it no longer links. Each link makes the JIT
+  // discard the compiled code of the callers, so the number stays low. It permits SITE_TARGETS
+  // callees and new code for some of them after a failed guard.
   static final int SITE_LINKS = 8;
-  // Calls that can link a callee but find nothing to link, before the site stops linking. Most
+  // Calls that can link a callee but find nothing to link, before the site no longer links. Most
   // callees that cannot link do not get to the miss, so these calls are unusual.
   static final int SITE_MISSES = 64;
 
-  // Generated classes kept in memory, least recently used first out. Baseline chunks are keyed
-  // only by their operations and are shared widely. A large program such as Typescript or PdfJS
-  // builds thousands of optimized bodies, and each realm that loads it again can use them.
+  // Generated classes kept in memory, least recently used first out. The key of a baseline chunk
+  // is only its operations, so many bodies share each chunk. A large program such as Typescript
+  // or PdfJS builds thousands of optimized bodies, and each realm that loads it again can use
+  // them.
   static final int BASELINE_CACHE = 2048, OPTIMIZED_CACHE = 8192;
 
   // The disk cache keeps one entry per slot and skips keys or classes larger than this.
@@ -122,8 +123,8 @@ public final class TierPolicy {
   // many bytes of code, because each method costs some hundred bytes of metaspace. The estimate
   // of a cold path is its fixed code and the stores to the frame of each register that it puts
   // there. The limit keeps the method under MAX_METHOD_BYTES while the estimate is more than 38%
-  // of the true size. In tests it was 46% to 97%. If a method is too large after all, the class is
-  // built again with a method for each cold path.
+  // of the true size. In tests it was 46% to 97%. If a method is too large after all, the
+  // compiler builds the class again with a method for each cold path.
   static final int STUB_GROUP_BYTES = 3000, STUB_BYTES = 40, STUB_REGISTER_BYTES = 8;
 
   // Bytes of code from which a generated method gives its locals values at the start (see
@@ -206,7 +207,7 @@ public final class TierPolicy {
   }
 
   /// The most shapes of call site whose dispatch class the runtime keeps as bytes, to make the
-  /// class for the next site of that shape at less cost. A script has some tens of shapes, and this
-  /// limit keeps a script with many arities from growing the map without bound.
+  /// class for the next site of that shape at less cost. A script has some tens of shapes. This
+  /// limit stops the growth of the map without bound for a script with many arities.
   static final int DISPATCH_SHAPES = 256;
 }

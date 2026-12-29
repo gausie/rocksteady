@@ -15,8 +15,8 @@ final class CallChecks {
   void callSites(ExecutionMode mode) {
     var realm =
         Realm.builder().stepCounting(StepCounting.EXACT).budget(10000).execution(mode).build();
-    // A call site can alternate between completing in the current frame and
-    // suspending it for a guest accessor, constructor or function.
+    // A call site can complete in the current frame at one call, and suspend that frame for a
+    // guest accessor, constructor or function at the next call.
     assertThat(
             realm.run(
                 Engine.compile(

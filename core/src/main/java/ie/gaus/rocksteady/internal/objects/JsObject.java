@@ -63,7 +63,7 @@ public class JsObject {
   }
 
   public void remove(Object key) {
-    // A global binding goes with its property, however the property was deleted.
+    // A global binding goes with its property, whatever deletes the property.
     if (properties.remove(key) instanceof BindingCell cell && this == owner.globalObject)
       Scopes.globalRemoved(owner, key, cell);
     if (flags != null && flags.remove(key) != null) attributesChanged();
@@ -246,7 +246,7 @@ public class JsObject {
       }
       if (seen == null) earlier.add(names);
     }
-    // The loop skips a name that is gone when it comes to it.
+    // The loop skips a name that is gone when the loop reaches it.
     Iterator<String> names = result.iterator();
     return new Iterator<>() {
       private String next;

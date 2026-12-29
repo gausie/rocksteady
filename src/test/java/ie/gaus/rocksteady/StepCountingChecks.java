@@ -105,7 +105,8 @@ final class StepCountingChecks {
     }
   }
 
-  // The budget runs out at the same loop iteration or call in each mode, with the same stack.
+  // The step budget becomes empty at the same loop iteration or call in each mode, with the same
+  // stack.
   @Test
   void stopsAtTheSamePointInEachMode() {
     String source =
@@ -183,8 +184,8 @@ final class StepCountingChecks {
     }
   }
 
-  // A coarse realm with no budget and no host predicate has no steps to count. So it looks for a
-  // thread interrupt at each loop iteration and call, also in a loop with no calls and in calls
+  // A coarse realm with no budget and no host predicate has no steps to count. Thus, it checks for
+  // a thread interrupt at each loop iteration and call, also in a loop with no calls and in calls
   // with no loop.
   @ParameterizedTest
   @EnumSource(ExecutionMode.class)
@@ -214,8 +215,8 @@ final class StepCountingChecks {
     }
   }
 
-  // A host predicate is a poll each time a slice runs out, so the realm counts its steps and polls
-  // at the same steps in each mode.
+  // A host predicate is a poll each time a slice becomes empty. Thus, the realm counts its steps
+  // and polls at the same steps in each mode.
   @Test
   void predicatePollsAtTheSameStepsInEachMode() {
     var polls = new ArrayList<Integer>();

@@ -21,9 +21,9 @@ public final class CallGuards {
     return nesting < Limits.JVM_NESTING && depth <= CALLER_DEPTH;
   }
 
-  // The test in front of each frameless callee at a call site: a plain closure of the realm,
-  // room on the guest and JVM stacks, and the callee still running the code this site was
-  // linked to.
+  // The test in front of each frameless callee at a call site. The callee must be a plain closure
+  // of the realm and still have the code that this site linked. The guest and JVM stacks must have
+  // room.
   public static boolean frameless(
       OptimizedCode expected,
       Object fn,
@@ -56,10 +56,10 @@ public final class CallGuards {
         && nests(depth, nesting);
   }
 
-  // The test in front of a linked frameless callee: a closure of the linked body, owned by a
-  // realm that takes the usual form, and room on the guest and JVM stacks. The site does not link
-  // a class constructor, an arrow function for new or a body that runs other code (see
-  // CompiledBody.linked), so the test does not look at those.
+  // The test in front of a linked frameless callee. The callee must be a closure of the linked
+  // body, and a realm of the usual form must own it. The guest and JVM stacks must have room. The
+  // site does not link a class constructor, an arrow function for new or a body that runs other
+  // code (see CompiledBody.linked). Thus the test does not examine those.
   public static boolean lean(
       Code expected,
       Object fn,

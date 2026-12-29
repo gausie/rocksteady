@@ -13,9 +13,9 @@ import java.util.regex.*;
 /// mutable state of one match. A node that changes them puts them back if the rest of the match
 /// fails. java.util.regex decides only the uncommon single-character atoms.
 ///
-/// Steps: one for each start position that the search tries, one for each term that a sequence
-/// tries, one for each repetition, and the length of each back reference. The search skips start
-/// positions where the first character cannot match, and these cost no steps.
+/// Steps: one for each start position that the search tries and one for each term that a sequence
+/// tries. Also one for each repetition, and the length of each back reference. The search skips
+/// start positions where the first character cannot match, and these cost no steps.
 final class RegExpBacktracker {
   private final RuntimeRealm owner;
   private final String source;
@@ -372,7 +372,7 @@ final class RegExpBacktracker {
     if (insensitive && (c >= 128 || Character.isLetter(c)))
       return lookup(source.substring(start, pos));
     var single = new CharClass.Single(c);
-    // A surrogate in a literal must not match half of a pair, so it is not joined with others.
+    // A surrogate in a literal must not match half of a pair, so it stays apart from the others.
     if (c >= Character.MIN_SUPPLEMENTARY_CODE_POINT || Character.isSurrogate((char) c))
       return new Atom(single);
     return new Literal(String.valueOf((char) c), single);
@@ -426,7 +426,7 @@ final class RegExpBacktracker {
     }
 
     // The literal text that each match starts with, else the first term that consumes input
-    // when there is one choice, else null. Assertions do not consume, so they are skipped.
+    // when there is one choice, else null. Assertions do not consume, so this skips them.
     Term head() {
       if (choices.size() != 1) return null;
       List<Term> terms = choices.getFirst();
@@ -645,7 +645,7 @@ final class RegExpBacktracker {
 
   // ---------------------------------------------------------------- nodes
 
-  // The state of one match. Nodes are shared, so they keep nothing of their own.
+  // The state of one match. Matches share the nodes, so the nodes keep nothing of their own.
   private static final class Run {
     final RuntimeRealm owner;
     String s;
@@ -733,7 +733,7 @@ final class RegExpBacktracker {
       this.dir = dir;
     }
 
-    // The position after one matching character, or -1.
+    // The position after one character that matches, or -1.
     int consume(String s, int at) {
       if (dir > 0) {
         if (at >= s.length()) return -1;
@@ -933,7 +933,7 @@ final class RegExpBacktracker {
       enter(run);
       int mark = run.save(from, to), kept = run.top;
       boolean found = content.match(run, at);
-      // The content is atomic: nothing can go back into it, so drop what it saved.
+      // The content is atomic: no backtrack can enter it again, so drop what it saved.
       run.top = kept;
       if (negative) {
         if (found) {
@@ -1045,7 +1045,7 @@ final class RegExpBacktracker {
         }
         return next.match(run, pos);
       }
-      // One step for each character tried, as if each one were charged as it was tried.
+      // One step for each character that the loop tries, as if the loop charged each try.
       for (int end; n < max && (end = unit.consume(s, pos)) >= 0; n++) pos = end;
       owner.charge(n < max ? n + 1 : n);
       while (n >= min) {

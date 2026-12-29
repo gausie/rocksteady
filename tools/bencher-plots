@@ -17,8 +17,8 @@ API = "https://api.bencher.dev/v0/projects/rocksteady"
 # Half a year, in seconds. The trend of the shared runner is only useful over many reports.
 WINDOW = 183 * 24 * 3600
 
-# Each plot shows each program on Rocksteady next to the same program on Rhino, so a change of
-# the runner shows as a move of both lines. Bencher shows at most 8 benchmarks in one plot.
+# Each plot shows each program on Rocksteady next to the same program on Rhino. Thus, a change
+# of the runner moves both lines. Bencher shows at most 8 benchmarks in one plot.
 PAIRS = " on Rhino"
 PLOTS = [
     ("Warm: Richards, DeltaBlue, Splay, CodeLoad", "warm-ms",

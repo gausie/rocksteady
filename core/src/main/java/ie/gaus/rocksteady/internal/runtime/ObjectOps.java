@@ -61,7 +61,7 @@ import java.util.Set;
 /// Generated code calls the `opNAME` method of an instruction through the target that
 /// `BytecodeLinkage.operation` gives. Baseline code calls it for each instruction, and optimized
 /// code for each instruction that it does not specialize. Each method takes the step of its
-/// instruction with [RuntimeRealm#next]. The methods are static and take the realm first, so that a
+/// instruction with [RuntimeRealm#next]. The methods are static and take the realm first. Thus a
 /// call has the same size as a call of a realm method, and the JIT inlines the same methods.
 public final class ObjectOps {
   private ObjectOps() {}
@@ -69,7 +69,7 @@ public final class ObjectOps {
   public static void opTEMPLATE(RuntimeRealm realm, Frame f) {
     var i = realm.next(f);
     Template t = (Template) i.data();
-    // Reusing a module body must not merge tagged template sites across instances.
+    // Instances that share a module body must not share its tagged template sites.
     Map<Template, JsObject> sites;
     if (t.module()) {
       var origin = (Origin) f.env.resolve("@origin").value;
@@ -150,7 +150,7 @@ public final class ObjectOps {
     Object data = i.data();
     if (data instanceof Double index) {
       // An element of an array literal. The array is new and has no holes before realm index
-      // unless the literal has an elision, so the element usually goes at the end of the dense
+      // unless the literal has an elision. Thus the element usually goes at the end of the dense
       // part.
       var array = (JsObject) target;
       if (array.properties instanceof ArrayMap elements
@@ -385,7 +385,7 @@ public final class ObjectOps {
       return;
     }
     if (r[a] instanceof JsObject o) {
-      // Only a read from a function tests the key. Thus other reads do not do realm test.
+      // Only a read from a function tests the key. Thus other reads do not do the realm test.
       if (o instanceof Closure fn && LegacyFunctionReflection.reads(fn, key)) {
         Object value =
             key.equals("caller")
@@ -435,7 +435,7 @@ public final class ObjectOps {
     var data = i.data();
     var r = f.regs;
 
-    // Identifier deletion is emitted only for non-strict code.
+    // The compiler emits identifier deletion only for non-strict code.
     if (a < 0) {
       r[d] = Scopes.delete(realm, f.env, (String) data);
       return;

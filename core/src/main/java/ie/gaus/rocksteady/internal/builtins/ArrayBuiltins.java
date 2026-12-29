@@ -288,11 +288,12 @@ public final class ArrayBuiltins {
   }
 
   // The rest of splice, shift or unshift when the source is a plain array without holes,
-  // accessors or attributes, so that each move and write is an ordinary assignment. The reads of
+  // accessors or attributes. Then each move and write is an ordinary assignment. The reads of
   // the removed elements and the creation of the result can run guest code, so the test comes
   // after them. The general path takes a step for each element it moves. This path takes all
-  // those steps before it changes the array: if the budget runs out, the array is as it was,
-  // which is also the state the general path leaves when it runs out at its first move.
+  // those steps before it changes the array. If the step budget becomes empty, the array does not
+  // change. The general path also leaves that state when the budget becomes empty at its first
+  // move.
   private static boolean denseSplice(
       RuntimeRealm realm,
       JsObject source,

@@ -6,7 +6,7 @@ import java.util.*;
 /**
  * Own properties of an array: elements below a dense limit in a plain array, length in a field,
  * everything else (named keys and far-off indices) in a shaped table. A null element is a hole, and
- * a guest null is stored as a marker. Iteration gives length, then the dense elements in index
+ * the map stores a guest null as a marker. Iteration gives length, then the dense elements in index
  * order, then the table in insertion order.
  */
 public final class ArrayMap extends AbstractMap<Object, Object> {
@@ -64,7 +64,7 @@ public final class ArrayMap extends AbstractMap<Object, Object> {
 
   /**
    * Whether the dense part has an element at the index. When [#at] gives null, this tells a guest
-   * null from a hole, so that code which reads or writes a null element needs no general path.
+   * null from a hole. Thus code that reads or writes a null element needs no general path.
    */
   public boolean present(int index) {
     return index >= 0 && index < count && items[index] != null;

@@ -13,8 +13,8 @@ import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 import java.util.function.DoubleUnaryOperator;
 
-/// The method handles from which FramelessSite builds its targets. Each one is looked up once, when
-/// the first site links.
+/// The method handles from which FramelessSite builds its targets. The class finds each one once,
+/// when the first site links.
 final class SiteHandles {
   private SiteHandles() {}
 

@@ -39,9 +39,9 @@ final class SpecializationChecks {
     for (int i = 0; i < 96; i++) {
       assertThat(a.call(search, "abc", i % 2 == 0 ? "a" : "z")).isEqualTo(i % 2 == 0);
     }
-    // Only a literal key is recognised, so the callback runs for each call. In baseline each call
-    // needs a frame for itself and one for the callback. The optimizer runs the callback without
-    // a frame.
+    // The engine recognises only a literal key, so the callback runs for each call. In baseline
+    // each call needs a frame for itself and one for the callback. The optimizer runs the callback
+    // without a frame.
     long warm = framed(a);
     for (int i = 0; i < 10; i++) assertThat(a.call(search, "abc", "b")).isEqualTo(true);
     assertThat(framed(a) - warm).isEqualTo(mode == ExecutionMode.BASELINE ? 20L : 10L);
@@ -58,8 +58,9 @@ final class SpecializationChecks {
     assertThat(a.call(search, "abc", a.run(Engine.compile("({toString:key})")))).isEqualTo(true);
     assertThat(coercions[0]).isEqualTo(1);
     fails("TypeError", () -> a.call(search, "abc", a.run(Engine.compile("/a/"))));
-    // None of these are strings, so no callback was skipped. In baseline each ran in a frame. The
-    // optimizer runs some of these calls without a frame, and how many depends on the tier.
+    // None of these are strings, so the engine skipped no callback. In baseline each ran in a
+    // frame. The optimizer runs some of these calls without a frame, and how many depends on the
+    // tier.
     if (mode == ExecutionMode.BASELINE) assertThat(framed(a)).isEqualTo(hits + 7);
 
     // The same body can have unrelated methods and captured values in another realm.

@@ -237,7 +237,7 @@ final class Messages {
     return "The call calls " + functions + " different functions, which makes it slower.";
   }
 
-  /// Why a call site stops linking.
+  /// Why a call site no longer links callees.
   static String callClosed(int why, int limit, String callee) {
     return switch (why) {
       case Probes.CALL_MISSES ->

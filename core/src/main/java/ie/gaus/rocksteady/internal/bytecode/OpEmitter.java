@@ -14,8 +14,8 @@ import java.util.*;
 
 /**
  * Emits one JVM method of an optimized body. The framed and the frameless entries run the native
- * instructions with the same code; the subclasses supply what differs, such as where a register
- * lives when it is not in a JVM local and how the method returns.
+ * instructions with the same code. The subclasses supply what is different, such as where a
+ * register lives when it is not in a JVM local and how the method returns.
  */
 abstract sealed class OpEmitter permits FramedEmitter, FramelessEmitter {
   final Body body;
@@ -79,8 +79,8 @@ abstract sealed class OpEmitter permits FramedEmitter, FramelessEmitter {
     branch(pc, target);
   }
 
-  // At the coarse level some jumps to the same pc or before are a loop iteration, which takes a
-  // step with the position after the jump.
+  // At the coarse level some jumps to the same pc or before are a loop iteration. A loop
+  // iteration takes a step with the position after the jump.
   boolean loopsBack(int pc, int target) {
     return !plan.exact && target <= pc && plan.loopHeads.get(target);
   }
@@ -115,8 +115,8 @@ abstract sealed class OpEmitter permits FramedEmitter, FramelessEmitter {
     else constantOrLocal(r, s);
   }
 
-  // What a register untouched since entry, or known to be uninitialized, holds, without reading
-  // a local that may be unset.
+  // What a register holds if no path changed it since entry, or if it is known to be
+  // uninitialized. This does not read a local that can be unset.
   void entryValue(int r, int s) {
     if (s == E || r >= body.base + body.arity && r < body.registers)
       out.getstatic(SUPPORT, "EMPTY", CD_Object);
@@ -199,7 +199,7 @@ abstract sealed class OpEmitter permits FramedEmitter, FramelessEmitter {
   }
 
   // A read through the property site. The realm and the activation are on the stack. Leaves the
-  // value, or DECLINED having taken no step.
+  // value, or leaves DECLINED and takes no step.
   void readSite(int pc) {
     var i = body.ops.get(pc);
     int[] st = flow.state(pc);
@@ -217,7 +217,7 @@ abstract sealed class OpEmitter permits FramedEmitter, FramelessEmitter {
   }
 
   // An assignment through the property site. The realm and the activation are on the stack.
-  // Leaves true, or false having taken no step.
+  // Leaves true, or leaves false and takes no step.
   void writeSite(int pc) {
     var i = body.ops.get(pc);
     int[] st = flow.state(pc);

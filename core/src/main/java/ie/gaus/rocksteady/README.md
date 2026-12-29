@@ -116,7 +116,7 @@ Keep offsets in UTF-16 units of the original source. When the parser skips a TS 
 tokens after it keep their offsets. If the token that causes an operation comes before the
 operands, use `emitAt`. [GuestStack](internal/runtime/GuestStack.java) reads the last instruction
 that executed, and it corrects for the CommonJS wrapper. Only immutable [JsFrame](JsFrame.java)
-locations go out of a snapshot. A call without a frame records only its callee. Its position
+locations leave a snapshot. A call without a frame records only its callee. Its position
 comes from the line number table of its generated method on the JVM stack (see
 [FramelessLines](internal/bytecode/FramelessLines.java)). The tests set
 `rocksteady.checkStacks`, which compares these positions with the guest stack.
@@ -129,10 +129,10 @@ of parsing, instruction dispatch and the mutable realm. Refer to
 
 [BytecodeLinkage](internal/bytecode/BytecodeLinkage.java) defines the JVM targets that the emitters
 share. To describe a runtime type, use a class literal. `operation` gives the target of each
-opcode: a static `opNAME(RuntimeRealm, Frame)` method of
+opcode. This is a static `opNAME(RuntimeRealm, Frame)` method of
 [ObjectOps](internal/runtime/ObjectOps.java), [IterationOps](internal/runtime/IterationOps.java),
-[ControlOps](internal/runtime/ControlOps.java) or [ValueOps](internal/runtime/ValueOps.java), or a
-method of [Scopes](internal/runtime/Scopes.java) for names. Add calls from the
+[ControlOps](internal/runtime/ControlOps.java) or [ValueOps](internal/runtime/ValueOps.java). For
+names, it is a method of [Scopes](internal/runtime/Scopes.java). Add calls from the
 optimizing tier as `Optimized` targets, so that the
 [linkage checks](../../../../../../../src/test/java/ie/gaus/rocksteady/internal/bytecode/BytecodeLinkageChecks.java)
 resolve them during `./gradlew check`. The installation checks make sure that provider discovery

@@ -7,7 +7,7 @@ import java.util.*;
 /**
  * The parts of a framed entry that is too large for the JIT. Each part is a range of instructions
  * that starts at a block, so no charge of the step budget covers two parts. A part keeps a loop
- * whole if the loop fits, because each jump to another part goes through the frame.
+ * whole if the loop fits, because each jump to another part uses the frame.
  */
 final class SplitPlan {
   // The first instruction of each part, then the number of instructions.
@@ -115,8 +115,8 @@ final class SplitPlan {
     return plan.entries.get(pc) ? 16 : 0;
   }
 
-  // An estimate of the code at a cut: the jump from the part before puts the unboxed registers
-  // in the frame, and the part after takes them back out.
+  // An estimate of the code at a cut. The jump from the part before puts the unboxed registers
+  // in the frame, and the part after loads them from the frame again.
   private static int cost(Body body, TypeFlow flow, StoragePlan plan, int pc) {
     if (pc == 0) return 0;
     int unboxed = 0;

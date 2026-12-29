@@ -21,13 +21,14 @@ import java.util.function.IntUnaryOperator;
  * the runtime operations shared with baseline code see the state they expect. It can start at each
  * entry of the plan.
  *
- * <p>A framed entry that is too large for the JIT is split into parts, one method for each range of
- * instructions in a [SplitPlan]. A jump to another part puts the registers in the frame and returns
- * [#CONTINUE], and `run` calls the part that holds the frame's pc.
+ * <p>The emitter splits a framed entry that is too large for the JIT into parts, one method for
+ * each range of instructions in a [SplitPlan]. A jump to another part puts the registers in the
+ * frame and returns [#CONTINUE], and `run` calls the part that holds the frame's pc.
  */
 final class FramedEmitter extends OpEmitter {
-  // What a part returns, besides 0 when it cannot start at the frame's pc and 1 when the frame
-  // is done or must continue in the trampoline: continue in the part that holds the frame's pc.
+  // What a part returns to say: continue in the part that holds the frame's pc. A part returns 0
+  // when it cannot start at the frame's pc, and 1 when the frame is complete or must continue in
+  // the trampoline.
   static final int CONTINUE = 2;
   static final String PART_NAME = "part$";
   static final MethodTypeDesc PART = MethodTypeDesc.of(CD_int, REALM, FRAME);
@@ -44,7 +45,7 @@ final class FramedEmitter extends OpEmitter {
     this(body, flow, plan, frameless, sites, 0, body.n, false, false);
   }
 
-  /// The method for the instructions from lo to hi, which is a part if part is set.
+  /// The method for the instructions from lo to hi, which is a part if part is true.
   ///
   /// @param measure true to mark the code of each instruction with a line number and to leave out
   ///   the code that puts registers in the frame before a jump to another part. The compiler builds
@@ -99,8 +100,8 @@ final class FramedEmitter extends OpEmitter {
           }
           return map[s];
         };
-    // The locals that the method uses are known only at its end, so the transform keeps the code
-    // until then. The code that sets the locals then goes first, and no jump goes back to the
+    // The transform knows the locals that the method uses only at its end, so it keeps the code
+    // until then. The code that sets the locals then goes first, and no backward jump goes to the
     // start, which the JVM would count as a loop.
     var kept = new ArrayList<CodeElement>();
     var remap =
@@ -243,8 +244,8 @@ final class FramedEmitter extends OpEmitter {
       line(-1);
       leaveFor(to);
     }
-    // A throw caught by this activation's own try statements continues here, without unwinding
-    // the JVM stack, so a try in a directly called function stays in that function.
+    // A throw that a try statement of this activation catches continues here. The JVM stack
+    // does not unwind, so a try in a directly called function stays in that function.
     handlers.forEach(
         (id, label) -> {
           out.labelBinding(label).astore(tempX);
@@ -319,7 +320,7 @@ final class FramedEmitter extends OpEmitter {
   }
 
   private void spill(int r, int s) {
-    // Pseudo registers are never live where the frame is needed.
+    // Pseudo registers are never live where the code needs the frame.
     if (r >= body.registers || storage[r] == 0 || storage[r] == LOCAL || s == INIT || s == 0)
       return;
     if (Integer.bitCount(s) != 1) throw new AssertionError("Inexact state");
@@ -365,8 +366,8 @@ final class FramedEmitter extends OpEmitter {
     // The step comes first, as the code at the loop header does not take it.
     if (loopsBack(pc, t)) loopStep(pc);
     if (t <= pc && plan.counting) {
-      // A loop in generic code that runs long enough is worth specializing now, rather
-      // than after enough calls. Hand the frame over at the loop header if that worked.
+      // A loop in generic code that runs long enough is worth a specialization now, not after
+      // enough calls. Hand the frame over at the loop header if the specialization worked.
       Label go = out.newLabel();
       out.iinc(tempL, 1).iload(tempL).loadConstant(TierPolicy.LOOP_HANDOVER).if_icmplt(go);
       spillAll(flow.state(t), flow.live(t));
@@ -396,7 +397,7 @@ final class FramedEmitter extends OpEmitter {
 
   @Override
   void callContext(int pc) {
-    // The frame goes on after the call, also when the callee hands its frames over to it. A
+    // The frame continues after the call, also when the callee hands its frames over to it. A
     // frameless callee does not store this position.
     out.aload(1).loadConstant(pc + 1).putfield(FRAME, "pc", CD_int);
     out.aload(0)
@@ -408,7 +409,7 @@ final class FramedEmitter extends OpEmitter {
         .getfield(FRAME, "nesting", CD_int);
   }
 
-  // Anything but a number comes back as one particular NaN, with the value left in the realm.
+  // Anything but a number returns as one particular NaN, with the value left in the realm.
   @Override
   void numberReturned(int pc) {
     int d = body.ops.get(pc).dest();
@@ -424,8 +425,8 @@ final class FramedEmitter extends OpEmitter {
   // A call in tail position, outside any try, as the trampoline would make it: the callee takes
   // the place of this frame. A frameless callee runs as a JVM call and its result is this frame's
   // result. Baseline takes no step for this frame's return then, but the trampoline does, so the
-  // frame gives that step back first. A callee that left frames hands them over in place of
-  // this frame. A built-in leaves this frame in place, which goes on with its value.
+  // frame refunds that step first. A callee that left frames hands them over in place of this
+  // frame. A built-in leaves this frame in place, and the frame continues with its value.
   @Override
   boolean tailCall(int pc) {
     return body.tail(pc) && flow.guards(pc) == null && !body.code.async() && !body.code.generator();

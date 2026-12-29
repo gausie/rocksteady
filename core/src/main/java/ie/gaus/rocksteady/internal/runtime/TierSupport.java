@@ -24,8 +24,8 @@ public final class TierSupport {
   }
 
   // Not Values.boxedNumber. A merge of its cached box and a new box can crash the C2 escape
-  // analysis of JDK 23 to 26 (JDK-8383767) when a native call reads the value. Go back to
-  // Values.boxedNumber when the minimum JDK is 27 or later.
+  // analysis of JDK 23 to 26 (JDK-8383767) when a native call reads the value. Use
+  // Values.boxedNumber again when the minimum JDK is 27 or later.
   public static Double box(double value) {
     return Double.valueOf(value);
   }
@@ -128,7 +128,7 @@ public final class TierSupport {
 
   // A callee in tail position ran without a frame in place of this one and paid for its return.
   // At the exact level the trampoline takes a step when this frame completes, which baseline
-  // does not, so the frame gives it back.
+  // does not, so the frame refunds it.
   public static void tailReturned(RuntimeRealm realm, Frame f, Object value) {
     if (realm.exact) Steps.refund(realm, 1);
     complete(f, value);

@@ -203,7 +203,7 @@ public final class Probes {
   /// A call site stops after too many links.
   public static final int CALL_LINKS = 2;
 
-  /// Records that a call site for calls without a frame stops linking.
+  /// Records that a call site for calls without a frame no longer links callees.
   ///
   /// @param realm the realm, which has a probe
   /// @param caller the activation of the caller, or null if the caller has none
@@ -266,7 +266,7 @@ public final class Probes {
     String reason;
     if (why == NAME_STALE) {
       // Code that only adds declarations, for example a new script, is no problem of the code
-      // that looks for the name, so it gives no finding.
+      // that searches for the name, so it gives no finding.
       if (probe.changedEpoch != Scopes.bindingEpoch(realm) || probe.change == CHANGE_DECLARATION)
         return;
       reason = Messages.nameChanged(name, probe.change, probe.changeDetail);

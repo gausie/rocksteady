@@ -39,7 +39,7 @@ public final class ScriptCompiler extends Lexer {
   }
 
   // Everything from `class` to its closing brace is strict, including heritage, computed keys
-  // and field initializers, which are parsed in the enclosing builder.
+  // and field initializers. The parser reads these into the enclosing builder.
   int strictRegion;
 
   boolean strict() {
@@ -130,7 +130,7 @@ public final class ScriptCompiler extends Lexer {
         });
   }
 
-  // var, const, or a let that starts a declaration rather than naming a variable.
+  // var, const, or a let that starts a declaration and does not name a variable.
   private boolean declarationStart() {
     return token.equals("var")
         || token.equals("const")
@@ -310,8 +310,8 @@ public final class ScriptCompiler extends Lexer {
     Set<String> blockFunctions =
         builder.blockFunctions.resolve(builder.instructions, parameterNames);
     // Function code declares them as vars. Script and eval code decide when they start. A var
-    // named arguments would hide the arguments object, except in a body below parameters with
-    // defaults or patterns, where the var starts as a copy of it.
+    // named arguments would hide the arguments object. The exception is a body below parameters
+    // with defaults or patterns, where the var starts as a copy of it.
     if (builder != root)
       for (String id : blockFunctions)
         if (!id.equals("arguments") || builder.nonSimple && !builder.arrow) builder.vars.add(id);
@@ -443,7 +443,8 @@ public final class ScriptCompiler extends Lexer {
               && mark() == before + (builder == scriptBuilder && dependencies == null ? 2 : 1);
       legacyPrologue |= directives && escape;
       if (directives && (first.equals("'use strict'") || first.equals("\"use strict\""))) {
-        // A directive earlier in the same prologue was accepted before strictness was known.
+        // The parser accepted a directive earlier in the same prologue before it knew the
+        // strictness.
         if (!strict() && legacyPrologue) throw early("Legacy numeric escape");
         builder.strict = true;
         if (builder.nonSimple) throw early("Strict directive with non-simple parameters");
@@ -534,7 +535,7 @@ public final class ScriptCompiler extends Lexer {
   // inner groups, so without these the parse time grows with the square of the nesting. The
   // tokens depend only on the offset, so a lookahead can skip a group that it knows.
   private GroupEnds groups;
-  // The deepest nesting since the start of the group scan in progress.
+  // The deepest nesting since the start of the current group scan.
   private int peak;
 
   void bindingGroup() {
@@ -553,7 +554,7 @@ public final class ScriptCompiler extends Lexer {
       }
     }
     peak = depth;
-    // A lookahead reads only the brackets in a group, not the spelling of its names.
+    // A lookahead reads only the brackets in a group, not the text of its names.
     if (probing > 0) skipNames++;
     String close =
         switch (advance()) {
@@ -827,7 +828,7 @@ public final class ScriptCompiler extends Lexer {
     return code;
   }
 
-  // A body's directive makes its simple parameters strict after they were parsed.
+  // A body's directive makes its simple parameters strict after the parser read them.
   private void strictParameters(List<String> params) {
     if (new HashSet<>(params).size() != params.size()) throw early("Duplicate parameter");
     for (String p : params)
@@ -851,7 +852,7 @@ public final class ScriptCompiler extends Lexer {
     };
   }
 
-  // Likewise a function's own name, which was parsed in the enclosing context.
+  // Likewise a function's own name, which the parser read in the enclosing context.
   private void functionName(String id, Code code) {
     if (id != null
         && code.strict()
@@ -940,7 +941,8 @@ public final class ScriptCompiler extends Lexer {
 
   // Declarators of the last var statement.
   private int varDeclarators;
-  // Parsing the head of a for statement that may be for (var x = value in object).
+  // True while the parser reads the head of a for statement that can be for (var x = value in
+  // object).
   private boolean initializedVar;
 
   // Where x starts in a sloppy for (var x = value in object), which Annex B allows, or -1.
@@ -985,7 +987,7 @@ public final class ScriptCompiler extends Lexer {
     forEachLoop(await, resource, asyncResource, labels, mode, lhs);
   }
 
-  // The head up to in or of is parsed. lhs is where the target starts.
+  // The parser has read the head up to in or of. lhs is where the target starts.
   private void forEachLoop(
       boolean await,
       boolean resource,
@@ -1601,8 +1603,8 @@ public final class ScriptCompiler extends Lexer {
   }
 
   private int assignment(String id, int site, boolean inferName) {
-    // A declaration in the current scope already determines the reference, except in a with body
-    // or for the vars of eval code, which an eval can delete.
+    // A declaration in the current scope already determines the reference. The exceptions are a
+    // with body and the vars of eval code, which an eval can delete.
     int resolved =
         (builder.vars.contains(id) && !deletableVars() || scope != null && scope.containsKey(id))
                 && builder.withDepth == 0

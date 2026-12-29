@@ -6,8 +6,9 @@ import ie.gaus.rocksteady.internal.ir.Instructions.Op;
 import java.util.*;
 
 /**
- * What the frameless entries of a body do: the instructions they run themselves, where they hand
- * over to the framed entry, and which parameters and results the typed entry keeps unboxed.
+ * What the frameless entries of a body do. This includes the instructions that they run themselves,
+ * the places where they hand over to the framed entry, and the parameters and results that the
+ * typed entry keeps unboxed.
  */
 final class FramelessPlan {
   private final Body body;
@@ -20,25 +21,25 @@ final class FramelessPlan {
   final BitSet loops = new BitSet();
   // Instructions a frameless entry reaches only after a call in tail position returned to it.
   final BitSet tailOnly = new BitSet();
-  // Whether a path returns without a frame, and whether one falls off the end.
+  // Whether a path returns without a frame, and whether a path continues past the end.
   final boolean returnsFrameless, falls;
-  // Registers a frameless entry sets on entry. It reads a register untouched since then as a
-  // constant, so only one that some path may have written, and that is read where it may not
-  // have been, needs a value before that.
+  // Registers that a frameless entry sets on entry. It reads a register that no path changed
+  // since then as a constant. Thus a register needs a value before that only if some path can
+  // write it, and some instruction reads it where the write possibly did not occur.
   final BitSet initial = new BitSet();
 
-  // A second frameless entry takes the parameters this code expects to be numbers as doubles,
-  // and returns a double if every return is of a number, so calls between such functions box
-  // nothing. A result that is not a number comes back through RuntimeRealm.pass.
+  // A second frameless entry takes the parameters that this code expects to be numbers as
+  // doubles. It returns a double if every return is of a number, so calls between such functions
+  // box nothing. A result that is not a number returns through RuntimeRealm.pass.
   int typedDoubles;
   boolean typedEntry, typedReturn;
 
   // Every plain function has a frameless entry, as it is the only direct way in from optimized
   // code. If no path returns without a frame, the entry builds the frame at once and runs the
-  // first method, which costs what a framed call would and duplicates no code. A body whose full
-  // frameless entry is too large runs at most limit instructions itself, the first ones that a
-  // walk from the entry finds, and hands over at the rest. With a limit of 0 the entry only hands
-  // over.
+  // first method. This costs the same as a framed call and duplicates no code. If the full
+  // frameless entry of a body is too large, the entry runs at most limit instructions itself.
+  // These are the first ones that a walk from the entry finds. The entry hands over at the rest.
+  // With a limit of 0 the entry only hands over.
   FramelessPlan(Body body, TypeFlow flow, int limit) {
     this.body = body;
     this.flow = flow;
@@ -86,7 +87,7 @@ final class FramelessPlan {
         continue;
       }
       own.set(pc);
-      // A lookup that misses or a callee that needs a frame is done again with one.
+      // A lookup that misses or a callee that needs a frame occurs again with a frame.
       if (declines(pc)) leave.set(pc);
       if (body.ops.get(pc).op() == Op.RETURN) returns = true;
       boolean tail = body.tail(pc);

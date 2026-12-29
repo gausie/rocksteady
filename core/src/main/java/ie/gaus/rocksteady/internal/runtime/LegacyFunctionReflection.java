@@ -8,13 +8,13 @@ import ie.gaus.rocksteady.internal.runtime.Functions.Closure;
 /**
  * The legacy fn.caller and fn.arguments of a sloppy function, as the legacy function reflection
  * proposal (github.com/claudepache/es-legacy-function-reflection) gives them. Function.prototype
- * keeps the %ThrowTypeError% accessors that the spec requires, so other functions throw as before;
- * a property read of a sloppy function gets the values here instead.
+ * keeps the %ThrowTypeError% accessors that the spec requires, so other functions throw as before.
+ * A property read of a sloppy function gets the values here instead.
  *
- * <p>The values come from the guest stack. Eval frames are skipped. A caller that is not a sloppy
- * function, such as strict code, a generator or a built-in, gives null. Strict code has tail calls:
- * a function that strict code calls in tail position takes the place of that code on the stack, so
- * its caller is the caller of the strict code.
+ * <p>The values come from the guest stack. The walk skips eval frames. A caller that is not a
+ * sloppy function, such as strict code, a generator or a built-in, gives null. Strict code has tail
+ * calls. A function that strict code calls in tail position takes the place of that code on the
+ * stack. Thus its caller is the caller of the strict code.
  */
 final class LegacyFunctionReflection {
   private LegacyFunctionReflection() {}

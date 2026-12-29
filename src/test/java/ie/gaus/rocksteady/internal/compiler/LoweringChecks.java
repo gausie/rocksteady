@@ -15,7 +15,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
-/** The register lowering of a function waits until its body is first read. */
+/** The register lowering of a function waits until the engine first reads its body. */
 public final class LoweringChecks {
   @Test
   void lowersAtFirstRead() {
@@ -37,7 +37,7 @@ public final class LoweringChecks {
     assertThat(reads.instructions().getFirst().op()).isEqualTo(Op.ENTER);
     Code shadows = function("function f(a) { return function (a) { a = 2; return a; }; }", "f");
     assertThat(shadows.instructions().getFirst().op()).isEqualTo(Op.ENTER);
-    // The inner function gets its own lowering when it is read.
+    // The inner function gets its own lowering when the engine reads it.
     assertThat(inner(leaf).instructions().getFirst().op()).isEqualTo(Op.LOCALS);
   }
 
@@ -72,8 +72,8 @@ public final class LoweringChecks {
     }
   }
 
-  // One compiled script runs in realms on other threads at the same time. Each function is called
-  // first in all realms together, so that the threads race for its lowering.
+  // One compiled script runs in realms on other threads at the same time. All realms call each
+  // function for the first time together, so that the threads race for its lowering.
   @ParameterizedTest
   @EnumSource(ExecutionMode.class)
   void runsOnThreads(ExecutionMode mode) throws Exception {

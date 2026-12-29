@@ -117,7 +117,7 @@ public final class EvalScope {
         global ? GuestException.Origin.GLOBAL_DECLARATION : GuestException.Origin.UNSPECIFIED);
   }
 
-  // A var or function that eval code adds to a function scope can be deleted.
+  // Code can delete a var or function that eval code adds to a function scope.
   private static boolean declare(Environment variables, String name, Object value) {
     BindingCell cell = variables.cells.get(name);
     if (cell != null) {
@@ -165,9 +165,10 @@ public final class EvalScope {
     return true;
   }
 
-  // The scope that var declarations of the caller go to: the global scope, the variable scope of
-  // an enclosing eval, the function's own, or that of a host command, which keeps its vars. A
-  // function with parameter expressions declares its body's vars in a scope below the parameters.
+  // The scope that var declarations of the caller go to. This is the global scope, the variable
+  // scope of an enclosing eval or the function's own scope. For a host command, it is the scope of
+  // the command, which keeps its vars. A function with parameter expressions declares its body's
+  // vars in a scope below the parameters.
   static Environment variableScope(RuntimeRealm realm, Frame caller) {
     Environment below = null;
     for (Environment e = caller.env; ; below = e, e = e.parent) {
@@ -197,7 +198,7 @@ public final class EvalScope {
     return e.cells.containsKey(VARIABLES);
   }
 
-  // Whether the caller is still evaluating parameter expressions.
+  // Whether the caller is still in its parameter expressions.
   private static boolean inParameters(Frame caller) {
     if (caller.callee == null) return false;
     int body = parameterBody(caller.code);

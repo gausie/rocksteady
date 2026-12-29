@@ -1,10 +1,10 @@
 package ie.gaus.rocksteady.internal.runtime;
 
 /// A test for free JVM stack. The JVM does not tell how much stack a thread has left, so this class
-/// uses a known amount and catches the error if the stack runs out.
+/// uses a known amount and catches the error if the stack overflows.
 ///
 /// The error can only come from descend, which allocates nothing and calls only itself.
-/// RuntimeRealm runs the probe when it loads, so the class is initialized and linked before any
+/// RuntimeRealm runs the probe when it loads, so the JVM initializes and links the class before any
 /// stack is short. Thus the error cannot occur in a class initializer or a bootstrap method. The
 /// regexp matcher also catches the error, and its comment tells why that is safe.
 public final class StackProbe {

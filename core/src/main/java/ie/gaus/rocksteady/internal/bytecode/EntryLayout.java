@@ -23,12 +23,12 @@ final class EntryLayout {
   private FramelessPlan frameless;
   private StoragePlan plan;
   // Whether the framed entry tries the property sites before its helpers. They make the method
-  // larger, so a body that is too large with them goes without them.
+  // larger, so a body that is too large with them does not use them.
   private boolean framedSites = TierPolicy.SPECIALIZED;
   // The parts of the framed entry, or null if it is one method.
   private SplitPlan split;
   private int partBytes = TierPolicy.PART_BYTES;
-  // The size of each instruction's framed code, for the frameless plan it was measured with, or
+  // The size of each instruction's framed code, for the frameless plan of the measurement, or
   // null if the sizes are not known.
   private FramelessPlan measured;
   private int[] sizes;
@@ -74,8 +74,9 @@ final class EntryLayout {
   }
 
   // A frameless entry that is too large must not keep the framed entry in baseline. Without the
-  // typed entry, and then with a frameless entry that only hands over, the class is smaller. A
-  // framed entry that is too large is split into parts, smaller each time a part is too large.
+  // typed entry, and then with a frameless entry that only hands over, the class is smaller. The
+  // layout splits a framed entry that is too large into parts. The parts become smaller each time
+  // a part is too large.
   byte[] generate() {
     var methods = CompiledBody.of(code);
     var memo = methods.layout();
@@ -116,7 +117,7 @@ final class EntryLayout {
   }
 
   // Makes the entries smaller if some of their methods are too large. All changes for one build
-  // happen at once, so the parts are planned for the frameless plan that the next build uses.
+  // happen at once, so the layout plans the parts for the frameless plan that the next build uses.
   private boolean reduce(Set<Kind> kinds) {
     if (kinds.contains(Kind.COLD) && groupedColdPaths) {
       groupedColdPaths = false;
@@ -135,7 +136,7 @@ final class EntryLayout {
         part = kinds.contains(Kind.FRAMED_PART),
         other = kinds.contains(Kind.FRAMELESS);
     if (framed && split != null || other && !frameless.reducible()) return false;
-    // Parts as small as policy allows that are still too large go without the property sites.
+    // Parts as small as policy allows that are still too large do not get the property sites.
     boolean smallest = part && !estimated && partBytes <= TierPolicy.MIN_PART_BYTES;
     if (smallest && !framedSites) return false;
     if (typed) {
@@ -205,7 +206,7 @@ final class EntryLayout {
   }
 
   // The bytes of code for each instruction in a range, from a method with a line number at the
-  // code of each instruction. A range too large for one method is measured in halves.
+  // code of each instruction. The layout measures a range too large for one method in halves.
   private boolean measure(StoragePlan whole, int lo, int hi, int[] sizes, int[] other) {
     if (hi - lo <= 0) return true;
     byte[] built = null;
@@ -249,10 +250,10 @@ final class EntryLayout {
     return true;
   }
 
-  // A frameless entry too large for the JIT to compile quickly is split into parts. The size of
-  // each instruction's code comes from the class with the entry as one method, and later builds
-  // of the body use the same sizes. If that class is too large for the JVM, a class with only the
-  // entry gives the sizes.
+  // The layout splits a frameless entry too large for the JIT to compile quickly into parts. The
+  // size of each instruction's code comes from the class with the entry as one method, and later
+  // builds of the body use the same sizes. If that class is too large for the JVM, a class with
+  // only the entry gives the sizes.
   private byte[] build() {
     parts = null;
     var methods = CompiledBody.of(code);

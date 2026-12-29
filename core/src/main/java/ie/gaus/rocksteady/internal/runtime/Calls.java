@@ -43,7 +43,7 @@ import java.util.function.DoubleUnaryOperator;
 /// the same steps and positions as [#invoke], and return [RuntimeRealm#DECLINED] before they do
 /// anything for each other callee.
 ///
-/// The methods are static and take the realm first, so that a call has the same size as a call of a
+/// The methods are static and take the realm first. Thus a call has the same size as a call of a
 /// realm method, and the JIT inlines the same methods.
 public final class Calls {
   private Calls() {}
@@ -104,8 +104,8 @@ public final class Calls {
   }
 
   // Function.prototype.call and apply and Reflect.apply run an ordinary closure as the caller's
-  // callee on this trampoline, as the spec's tail call in them allows, rather than on a nested
-  // one. Recursion through them then goes as deep as plain recursion and costs no JVM stack.
+  // callee on this trampoline, not on a nested one. The tail call that the spec gives them allows
+  // this. Recursion through them then goes as deep as plain recursion and costs no JVM stack.
   // False before anything has happened for other targets, which take the built-in's own path.
   private static boolean callThrough(
       RuntimeRealm realm, Frame f, int d, Builtin fn, Object receiver, Object[] args) {
@@ -132,7 +132,7 @@ public final class Calls {
   // The one-argument built-ins that need no argument array, or EMPTY for any other call.
   private static Object oneArgument(RuntimeRealm realm, Builtin builtin, Op op, Object arg) {
     if (op == Op.CALL) return unaryBuiltin(builtin.body, arg);
-    // A fixed-size array here can be eliminated when the JVM inlines the constructor.
+    // The JVM can remove a fixed-size array here when it inlines the constructor.
     if (op == Op.CONSTRUCT
         && builtin.construct != null
         && builtin != realm.promiseConstructor
@@ -268,8 +268,8 @@ public final class Calls {
   private static Frame prepare(RuntimeRealm realm, Frame result, Closure c) {
     realm.framedCalls++;
     result.opt = Tiers.optimized(realm, c.code, result.regs);
-    // Outside BASELINE: the first calls of a body (see TierPolicy.WARM), and bodies the
-    // optimizer gave up on.
+    // Outside BASELINE: the first calls of a body (see TierPolicy.WARM), and bodies that the
+    // optimizer rejected.
     if (result.opt == null) realm.baselineCalls++;
     if (c.code.arrow()) {
       result.receiver = c.lexicalThis;
@@ -279,8 +279,8 @@ public final class Calls {
     return result;
   }
 
-  // A one-argument call from optimized code to a built-in of this realm, taking the same branch
-  // as invoke with the same steps and frame position, for a caller with or without a frame.
+  // A one-argument call from optimized code to a built-in of this realm, for a caller with or
+  // without a frame. It takes the same branch as invoke, with the same steps and frame position.
   // DECLINED before anything has happened if the callee is not such a built-in.
   public static Object hostCall(
       RuntimeRealm realm, Activation f, Object fn, Object receiver, Object arg, int pc) {
@@ -326,8 +326,8 @@ public final class Calls {
         : builtin.body.apply(UNDEFINED, args);
   }
 
-  // hostCall in tail position. The caller carries on to its return with the value, which waits
-  // in hosted, as a built-in leaves the caller's frame in place.
+  // hostCall in tail position. The caller continues to its return with the value, which waits in
+  // hosted, because a built-in leaves the caller's frame in place.
   public static Object tailHostCall(
       RuntimeRealm realm, Activation f, Object fn, Object receiver, Object arg, int pc) {
     return hosted(hostCall(realm, f, fn, receiver, arg, pc), realm);
@@ -345,8 +345,8 @@ public final class Calls {
     return HOSTED;
   }
 
-  // The built-ins that invoke and hostCall run with one argument without building an argument
-  // array, or EMPTY for the rest.
+  // The built-ins that invoke and hostCall run with one argument and no argument array, or EMPTY
+  // for the rest.
   private static Object unaryBuiltin(NativeBody body, Object arg) {
     if (body instanceof NumericUnary unary && arg instanceof Double x) return unary.apply(x);
     if (body instanceof NativeDefinition.ModuleFunction function && !(arg instanceof Spread))
@@ -354,8 +354,8 @@ public final class Calls {
     return EMPTY;
   }
 
-  // A built-in of one number as a frameless call site sees it: its operation, which is the same
-  // object in every realm for a Math method, so the site can call it directly. Null for others.
+  // The operation of a built-in of one number, as a frameless call site sees it. For a Math method
+  // it is the same object in every realm, so the site can call it directly. Null for others.
   public static DoubleUnaryOperator unaryTarget(RuntimeRealm realm, Object fn) {
     return fn instanceof Builtin b
             && b.owner == realm
@@ -373,7 +373,7 @@ public final class Calls {
   }
 
   // The shortcuts do what the built-in does for a common receiver, with the step and the
-  // positions of hostCall, but without an argument array and with the number unboxed. For any
+  // positions of hostCall. They need no argument array, and the number stays unboxed. For any
   // other receiver they call hostCall, which takes the step.
   public static double charCodeAt(
       RuntimeRealm realm, Activation f, Object fn, Object receiver, double x, int pc) {

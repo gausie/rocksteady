@@ -32,8 +32,8 @@ allprojects {
     group = 'ie.gaus'
     version = '0.1.0-preview'
     java { toolchain { languageVersion = JavaLanguageVersion.of(25) } }
-    // Checks that run script files fill the disk code cache. Keep that cache in the build folder,
-    // so that a check run does not write to the home folder of the user, and two worktrees with
+    // Checks that run script files fill the disk code cache. Keep that cache in the build folder.
+    // Then a check run does not write to the home folder of the user. Also, two worktrees with
     // the same cache key but different generated code do not read the classes of each other.
     def codeCache = rootProject.layout.buildDirectory.dir('code-cache').get().asFile.absolutePath
     tasks.withType(Test).configureEach { systemProperty 'rocksteady.cacheDir', codeCache }
@@ -479,8 +479,9 @@ tasks.register('verifyNativeLifetime', JavaExec) {
 }
 check.dependsOn verifyNativeLifetime
 
-// JDK 23 to 26 C2 can crash in escape analysis (JDK-8383767). The crash depends on compile
-// timing, so no test can show it each time. The stress flags change that timing in each run.
+// JDK 23 to 26 C2 can crash in escape analysis (JDK-8383767). The crash depends on the time at
+// which C2 compiles, so no test can show it each time. The stress flags change that time in each
+// run.
 // Delete this task when the minimum JDK is 27 or later.
 abstract class StressC2 extends DefaultTask {
     @Inject abstract ExecOperations getExec()

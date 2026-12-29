@@ -28,7 +28,7 @@ public final class ObjectLiterals {
       return values;
     }
 
-    // Racing threads compute the same shape.
+    // Threads that race compute the same shape.
     Shape shape() {
       Shape s = shape;
       if (s != null || unshaped) return s;
@@ -59,7 +59,7 @@ public final class ObjectLiterals {
       return keys;
     }
 
-    // Racing threads compute the same shape.
+    // Threads that race compute the same shape.
     private Shape shape() {
       Shape s = shape;
       if (s != null || unshaped) return s;
@@ -76,7 +76,7 @@ public final class ObjectLiterals {
 
   public record Elements(Object[] items) {
     // One charge for all of the elements gives the same steps as one charge for each, as with a
-    // layout. Each charge also looks for an interrupt, so one is less work.
+    // layout. Each charge also tests for an interrupt, so one is less work.
     public Map<Object, Object> instantiate(RuntimeRealm realm) {
       realm.charge(2 * items.length);
       Object[] values = items.clone();
@@ -107,8 +107,8 @@ public final class ObjectLiterals {
             : new Object[] {Values.boxedNumber(arity), name});
   }
 
-  // A simple literal starts with immutable values from its compiled body. The map
-  // gains its own storage before a mutation or before handing out live entries.
+  // A simple literal starts with immutable values from its compiled body. The map gets its own
+  // storage before a mutation or before it gives live entries to a caller.
   private static final class Fields extends AbstractMap<Object, Object> {
     private Layout initial;
     private Map<Object, Object> mutable;
@@ -160,7 +160,7 @@ public final class ObjectLiterals {
     }
   }
 
-  /** An object from a literal. Its own properties are shaped from the start. */
+  /** An object from a literal. Its own properties have a shape from the start. */
   public static final class Literal extends JsObject {
     private static final Layout ITERATION = new Layout(List.of("value", "done"), new Object[0]);
 

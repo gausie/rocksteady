@@ -60,7 +60,8 @@ public final class ArgumentsObject extends JsObject {
       else values[i] = host ? realm.importValue(args[i]) : args[i];
     }
     var elements = new ArrayMap(values, values.length);
-    // An explicit length stops the table from following its elements, as an array's would.
+    // With an explicit length, the length of the table does not follow its elements as an
+    // array's length would.
     elements.put("length", (double) args.length);
     elements.put(iteratorKey, realm.arrayValues);
     elements.put("callee", mapped ? callee : realm.restrictedCallee);

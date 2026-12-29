@@ -344,7 +344,7 @@ final class ElementChecks {
         """);
   }
 
-  // A budget runs out at the same step in each mode while element reads and writes run.
+  // A step budget becomes empty at the same step in each mode while element reads and writes run.
   @Test
   void elementBudgetParity() {
     String source =
@@ -473,9 +473,9 @@ final class ElementChecks {
         """);
   }
 
-  // A budget that runs out in splice, shift or unshift of a plain array without holes leaves
-  // the array as it was before the call or as the call makes it, never part way. A finally block
-  // looks at the array with the steps kept for cleanup.
+  // A step budget can become empty in splice, shift or unshift of a plain array without holes.
+  // Then the array is as it was before the call or as the call makes it, never part way. A
+  // finally block examines the array with the steps kept for cleanup.
   @Test
   void denseSpliceExhaustion() {
     for (String step :

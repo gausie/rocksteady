@@ -13,8 +13,8 @@ import java.lang.invoke.MethodHandles;
 import java.util.function.DoubleUnaryOperator;
 
 /// The built-ins that a frameless call site calls itself. Each adapter takes the prefix of the
-/// site, then the arguments, and answers DECLINED before anything has happened for a callee that
-/// the caller must call the usual way.
+/// site, then the arguments, and answers DECLINED before it does anything for a callee that the
+/// caller must call the usual way.
 final class BuiltinTargets {
   private BuiltinTargets() {}
 
@@ -137,7 +137,7 @@ final class BuiltinTargets {
   }
 
   // f.apply(self, list) as a call of f through a site that takes the arguments in an array. The
-  // steps that apply takes for the list come first, and come back if f declines.
+  // steps that apply takes for the list come first, and the realm refunds them if f declines.
   static Object applyThrough(
       MethodHandle site,
       Object fn,
@@ -158,7 +158,7 @@ final class BuiltinTargets {
     return value;
   }
 
-  // A built-in taking one argument, called as the caller would call it with a frame.
+  // A built-in that takes one argument, called as the caller would call it with a frame.
   static Object host(
       Object fn,
       RuntimeRealm realm,
@@ -185,7 +185,7 @@ final class BuiltinTargets {
     return Calls.callUnary(realm, operation, caller, pc, x);
   }
 
-  // The same with the argument boxed, which is a number unless something else is going on.
+  // The same with the argument boxed, which is usually a number.
   static double unary(
       DoubleUnaryOperator operation,
       Object fn,
@@ -202,7 +202,7 @@ final class BuiltinTargets {
   }
 
   // The same in tail position. A built-in has no frame to take the caller's place, so the caller
-  // goes on to its return with the value.
+  // continues to its return with the value.
   static Object tailHost(
       Object fn,
       RuntimeRealm realm,

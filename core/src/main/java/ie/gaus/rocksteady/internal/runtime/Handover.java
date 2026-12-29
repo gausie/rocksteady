@@ -15,12 +15,12 @@ import java.util.Arrays;
 /// The handover of frames and values from code without a frame to its callers.
 ///
 /// Code without a frame keeps its registers in JVM locals and has an [Activation] in place of a
-/// frame. When an instruction needs a frame, the code calls [#materialize], which makes the frame
-/// that an ordinary call would have made, and continues in its framed code. If that code cannot
-/// finish, [#suspend] keeps the frame in the realm and returns [RuntimeRealm#SUSPENDED]. Each
-/// caller without a frame then makes its own frame and calls [#adopt] or [#adoptFrameless] to take
-/// the frame of its callee as its child. At the end, the trampoline has the same chain of frames
-/// that framed calls make.
+/// frame. When an instruction needs a frame, the code calls [#materialize]. This makes the frame
+/// that an ordinary call would have made, and the code continues in its framed code. If that code
+/// cannot finish, [#suspend] keeps the frame in the realm and returns [RuntimeRealm#SUSPENDED].
+/// Each caller without a frame then makes its own frame and calls [#adopt] or [#adoptFrameless] to
+/// take the frame of its callee as its child. At the end, the trampoline has the same chain of
+/// frames that framed calls make.
 ///
 /// A typed entry returns a double. For any other value it returns the NaN [#PASSED], and [#pass]
 /// keeps the value in the realm until the caller calls [#taken]. A built-in in tail position keeps
@@ -32,15 +32,15 @@ public final class Handover {
   private Handover() {}
 
   /// The NaN that a typed entry returns for a value that is not a number. The value waits in the
-  /// realm for the caller to take. Nothing waiting means [RuntimeRealm#DECLINED], so a site that
-  /// always declines keeps nothing.
+  /// realm for the caller to take. When no value waits, the realm keeps [RuntimeRealm#DECLINED], so
+  /// a site that always declines keeps nothing.
   public static final long PASSED = 0x7ff8_0000_7061_7373L;
 
   // Keeps a null value apart from no value.
   private static final Object PASSED_NULL = new Object();
 
-  // The frame an ordinary call would have built, taking the activation's place among the
-  // callers. The caller stores the registers that are live at pc.
+  // The frame that an ordinary call would have built. It takes the place of the activation among
+  // the callers. The caller stores the registers that are live at pc.
   public static Frame materialize(
       RuntimeRealm realm,
       OptimizedCode code,
@@ -92,7 +92,7 @@ public final class Handover {
   // The callers of f are frameless calls on the JVM stack, and an instruction needs their frames.
   // The frame stops before the instruction, as for a child frame. Each frameless caller then
   // makes its frame and adopts its callee, and the trampoline runs the instruction again. The
-  // instruction gives back its step, as it takes the step again then.
+  // instruction refunds its step, because it takes the step again then.
   static void rerun(RuntimeRealm realm, Frame f) {
     f.pc--;
     f.child = f;

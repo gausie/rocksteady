@@ -40,9 +40,9 @@ public final class ElementSites {
     return readOther(realm, f, receiver, key, pc);
   }
 
-  // Reads from a string, a typed array, the elements of an arguments object, or an index key
-  // that an ordinary array or a literal keeps in its table. A key that is not an index needs
-  // opPROPERTY.
+  // Reads from a string, a typed array or the elements of an arguments object. Also reads of an
+  // index key that an ordinary array or a literal keeps in its table. A key that is not an index
+  // needs opPROPERTY.
   static Object readOther(RuntimeRealm realm, Activation f, Object receiver, double key, int pc) {
     Object value = readRest(realm, f, receiver, key, pc);
     if (value == RuntimeRealm.DECLINED && realm.probe != null)

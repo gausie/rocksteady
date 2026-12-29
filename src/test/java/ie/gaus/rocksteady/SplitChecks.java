@@ -8,13 +8,13 @@ import java.util.function.Function;
 import org.junit.jupiter.api.Test;
 
 /**
- * Functions whose optimized code is too large for one JVM method. The code is split into parts, and
- * every mode still gives the same results, steps, stops and stacks.
+ * Functions whose optimized code is too large for one JVM method. The optimizer splits the code
+ * into parts, and every mode still gives the same results, steps, stops and stacks.
  */
 final class SplitChecks {
 
   // Statements on numbers in JVM locals, each with a call, a property write every few statements
-  // and a call to the host now and then. Each call is an entry that unboxes the live locals, so
+  // and a call to the host now and then. Each call is an entry that unboxes the live locals. Thus,
   // the code of one statement is more than a kilobyte, and the analysis stays small enough.
   private static String statements(int from, int count) {
     var s = new StringBuilder();
@@ -211,7 +211,7 @@ final class SplitChecks {
         });
   }
 
-  // A function whose frameless code is too large for one method runs it in several methods, so
+  // A function whose frameless code is too large for one method runs it in several methods. Thus,
   // a call that runs to the end without a frame makes no frame. Each mode gives the same results,
   // and the same stop for each budget.
   @Test
@@ -253,8 +253,8 @@ final class SplitChecks {
         });
   }
 
-  // A call from a later method of a frameless entry takes its position from the JVM stack, so a
-  // realm that records stacks gives the same stack in each mode.
+  // A call from a later method of a frameless entry takes its position from the JVM stack. Thus,
+  // a realm that records stacks gives the same stack in each mode.
   @Test
   void lateStack() {
     levels(
@@ -347,8 +347,8 @@ final class SplitChecks {
     assertThat(lines[3]).startsWith("Error: deep ");
   }
 
-  // The same budget runs out at the same instruction in every mode: the host sees the same
-  // marks, and the smallest budget that is enough is the same.
+  // The same step budget becomes empty at the same instruction in every mode: the host sees the
+  // same marks, and the smallest budget that is enough is the same.
   @Test
   void splitSteps() {
     levels(SplitChecks::splitStepsAtLevel);
@@ -388,8 +388,8 @@ final class SplitChecks {
     }
   }
 
-  // A split function recursing on the JVM stack counts twice towards the nesting limit, so deep
-  // recursion still stops with a RangeError that the script can catch. The thread has the
+  // A split function that recurses on the JVM stack counts twice towards the nesting limit. Thus,
+  // deep recursion still stops with a RangeError that the script can catch. The thread has the
   // default stack of Linux, as functions with this many registers take large JVM frames.
   @Test
   void splitRecursion() {

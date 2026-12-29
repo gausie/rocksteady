@@ -585,7 +585,7 @@ final class DiagnosticsChecks {
             "var G = 1;\nfunction reader() { return G; }\nfor (var i = 0; i < 3000; i++) reader();"
                 .replace("G", g),
             "t.js"));
-    // A new script declares new variables, which makes the engine look for each name again.
+    // A new script declares new variables, which makes the engine find each name again.
     realm.run(Engine.compile("var other = 2;\nfor (var j = 0; j < 3000; j++) reader();", "u.js"));
     var report = realm.stopDiagnostics();
     assertThat(report.functions())

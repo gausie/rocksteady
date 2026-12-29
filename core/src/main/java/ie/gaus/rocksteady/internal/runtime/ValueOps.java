@@ -19,7 +19,7 @@ import java.util.Arrays;
 /// Generated code calls the `opNAME` method of an instruction through the target that
 /// `BytecodeLinkage.operation` gives. Baseline code calls it for each instruction, and optimized
 /// code for each instruction that it does not specialize. Each method takes the step of its
-/// instruction with [RuntimeRealm#next]. The methods are static and take the realm first, so that a
+/// instruction with [RuntimeRealm#next]. The methods are static and take the realm first. Thus a
 /// call has the same size as a call of a realm method, and the JIT inlines the same methods.
 public final class ValueOps {
   private ValueOps() {}

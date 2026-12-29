@@ -55,7 +55,7 @@ final class SloppyChecks {
     return results;
   }
 
-  // A hot loop makes the tiers take over half way, so the answer covers both.
+  // A hot loop moves to the fast tiers half way, so the answer covers both.
   private static final String HOT = "for (var i = 0; i < 300; i++) check(); check()";
 
   @Test
@@ -344,7 +344,7 @@ final class SloppyChecks {
   }
 
   // A function declared in a block of sloppy code also sets a var of the same name when the
-  // declaration runs, unless a var there would be an early error (Annex B.3.3).
+  // declaration runs. This does not occur if a var there would be an early error (Annex B.3.3).
   @Test
   void blockFunctions() {
     script(
@@ -379,7 +379,7 @@ final class SloppyChecks {
         [early, typeof g1, kept, direct(), caught(),
          typeof e3, Object.getOwnPropertyDescriptor(globalThis, 'e3').configurable].join(' ')
         """);
-    // The var stops a later script from declaring the name with let.
+    // The var causes an error when a later script declares the name with let.
     each(
         mode -> {
           var realm = realm(mode);
@@ -441,7 +441,7 @@ final class SloppyChecks {
             "f`` = 1")) fails("SyntaxError", () -> sloppy(source));
   }
 
-  // Each use of a name in a with body asks the object again, in the order the spec gives, and a
+  // Each use of a name in a with body asks the object again, in the order that the spec gives. A
   // call through the object passes it as this.
   @Test
   void withStatements() {
@@ -556,8 +556,8 @@ final class SloppyChecks {
         """);
   }
 
-  // A read of fn.caller or fn.arguments deep in calls that run without frames sees the same
-  // callers and arguments as in baseline, at the first read and after it.
+  // A read of fn.caller or fn.arguments can occur deep in calls that run without frames. It sees
+  // the same callers and arguments as in baseline, at the first read and after it.
   @Test
   void legacyReflectionDepth() {
     script(
@@ -583,7 +583,8 @@ final class SloppyChecks {
         """);
   }
 
-  // Sloppy code with var and this is optimized and runs without frames as often as strict code.
+  // The optimizer compiles sloppy code with var and this, and the code runs without frames as
+  // often as strict code.
   @Test
   void tiers() {
     String source =
@@ -701,7 +702,7 @@ final class SloppyChecks {
   }
 
   // A call of a function that keeps its variables in a scope object makes a new scope. No cached
-  // name lookup can go through a scope that did not exist, so the call must not make the name
+  // name lookup can use a scope that did not exist, so the call must not make the name
   // caches of the realm stale.
   @Test
   void callsWithScopeObjectsKeepNameCaches() {
@@ -765,8 +766,8 @@ final class SloppyChecks {
         "before + ',' + r()");
   }
 
-  // These changes add or remove a variable in a scope that a cached lookup can go through, so
-  // each lookup after them must find the new variable.
+  // These changes add or remove a variable in a scope that a cached lookup can use. Thus, each
+  // lookup after them must find the new variable.
   @Test
   void changesOfVariablesReachCachedLookups() {
     // A direct eval declares a var in the scope of the function.

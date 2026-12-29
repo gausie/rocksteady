@@ -115,8 +115,8 @@ public final class RegExp extends JsObject {
   }
 
   // Compilation recurses once for each level of groups and classes. A pattern that is too deep
-  // for every stack fails here. One that this thread may not have the stack for compiles on a
-  // thread with a large stack, so the JVM does not run out of stack in a class initializer.
+  // for every stack fails here. A pattern that can be too deep for this thread compiles on a
+  // thread with a large stack, so that no stack overflow occurs in a class initializer.
   private Program build() {
     int depth = nesting(literal.source(), flag('v'));
     if (depth > Limits.REGEXP_NESTING) throw new GuestException("RangeError", "Pattern too deep");
@@ -282,7 +282,7 @@ public final class RegExp extends JsObject {
     }
   }
 
-  // lastIndex is an own data property that cannot be deleted or made an accessor, so its value
+  // lastIndex is an own data property that no code can delete or make an accessor, so its value
   // is always in the property table.
   void index(double n) {
     if (!flags.get("lastIndex").writable()) throw invalid();
@@ -296,8 +296,8 @@ public final class RegExp extends JsObject {
     } catch (StackOverflowError e) {
       // Both matchers recurse once per repetition, so a long input can need more stack than the
       // thread has, which depends on the platform. Retry once where the stack is large. The error
-      // cannot break a class or a call site: the recursion only calls the nodes that compile
-      // made, so their classes are initialized, it allocates only int arrays, and it has no
+      // cannot break a class or a call site. The recursion calls only the nodes that compile
+      // made, so their classes are initialized. It allocates only int arrays, and it has no
       // invokedynamic.
       return DeepStack.call(() -> match(text, start, sticky));
     } catch (IndexOutOfBoundsException e) {
@@ -308,7 +308,7 @@ public final class RegExp extends JsObject {
   private MatchResult match(String text, int start, boolean sticky) {
     if (captures != null) return captures.find(text, start, sticky);
     Matcher m = pattern.matcher(new Input(owner, text));
-    // A pattern that only matches at the input start is tried there alone.
+    // A pattern that matches only at the input start needs only one attempt there.
     if (!sticky && startOnly) return start == 0 && m.lookingAt() ? m : null;
     if (!sticky) return m.find(start) ? m : null;
     return m.region(start, text.length())

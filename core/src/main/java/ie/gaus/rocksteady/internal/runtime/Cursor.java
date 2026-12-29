@@ -54,8 +54,8 @@ public final class Cursor {
     realm.tick();
     if (iterator != null) {
       stepping = true;
-      // With the intrinsic next captured at iterator acquisition only the cursor sees
-      // the result. Keep the actual iterator for mutation, manual next() and closing.
+      // The cursor captures the intrinsic next when it gets the iterator, so only the cursor
+      // sees the result. Keep the actual iterator for mutation, manual next() calls and close.
       if (iterator instanceof KeyedCollection.KeyIterator it
           && it.usesIntrinsicNext(realm, advance)) {
         Object value = realm.callbackBoundary(it::nextValue);

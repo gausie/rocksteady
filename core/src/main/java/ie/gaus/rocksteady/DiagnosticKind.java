@@ -12,9 +12,9 @@ package ie.gaus.rocksteady;
 ///
 /// @see Diagnostics#only(java.util.Set)
 public enum DiagnosticKind {
-  /// A value of a new type reached code that the engine optimized for numbers, for example a string
-  /// in a parameter that was always a number before. The engine then optimizes the function again
-  /// without that assumption.
+  /// A value of a new type reached code that the engine optimized for numbers. For example, a
+  /// string reached a parameter that was always a number before. The engine then optimizes the
+  /// function again without that assumption.
   SPECULATION_FAILED,
   /// The engine cannot optimize an expression, so the function continues in slower code from that
   /// expression.
@@ -22,8 +22,8 @@ public enum DiagnosticKind {
   /// A call to the function changes to slower code part of the way through the function, or each
   /// call runs slower code. The reason tells which statement or expression causes it.
   FRAME_HANDOVER,
-  /// Values of new types reached the function frequently, so the engine optimized it for all types
-  /// of values, not only for the types that it saw.
+  /// Values of new types reached the function frequently. Thus the engine optimized it for all
+  /// types of values, not only for the types that it saw.
   KEPT_GENERIC,
   /// The engine does not optimize the function, for example because it is too large.
   KEPT_IN_BASELINE,
@@ -34,12 +34,12 @@ public enum DiagnosticKind {
   /// A property read or write sees objects of many different shapes. This is much slower than a
   /// read or write that sees objects of one shape.
   MEGAMORPHIC_PROPERTY,
-  /// A read or write of an array element is slow, for example because the array has holes or the
-  /// index is past the end of the array.
+  /// A read or write of an array element is slow. For example, the array has holes or the index is
+  /// past the end of the array.
   ELEMENT_DECLINED,
   /// A call calls a small number of different functions.
   POLYMORPHIC_CALL,
-  /// A call calls many different functions, so the engine stopped optimizing it.
+  /// A call calls many different functions, so the engine no longer optimizes it.
   MEGAMORPHIC_CALL,
   /// Calls cannot pass numbers to the function, or get numbers from it, directly. Each call then
   /// allocates an object for each number.

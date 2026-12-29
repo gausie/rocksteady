@@ -11,8 +11,8 @@ import java.util.*;
  * The methods of a frameless entry that is too large for the JIT to compile quickly. The JIT time
  * of a method grows faster than its size, so each part is a range of instructions of about {@link
  * TierPolicy#FRAMELESS_PART_BYTES}. A part continues in a later part with a call in tail position
- * that passes the live registers, so the entry stays without a frame. No jump goes back to an
- * earlier part, thus a loop stays in one part, even if it is larger than the limit.
+ * that passes the live registers, so the entry stays without a frame. No jump returns to an earlier
+ * part, thus a loop stays in one part, even if it is larger than the limit.
  */
 final class FramelessParts {
   // The first instruction of each part, then the number of instructions.
@@ -60,7 +60,7 @@ final class FramelessParts {
     return all;
   }
 
-  /// The parts of a frameless entry, or null if it stays one method.
+  /// The parts of a frameless entry. Null if the entry stays one method.
   ///
   /// @param sizes the bytes of code of each instruction in the entry as one method, then those of
   ///   no instruction, from {@link #sizes}
@@ -90,8 +90,8 @@ final class FramelessParts {
       long rest = start == 0 ? fixed : 0;
       for (int pc = start; pc < n; pc++) rest += sizes[pc];
       if (rest <= budget) break;
-      // The cut under the budget nearest to the target, where each live register counts as a few
-      // bytes that the call to the next part copies. Else the first cut, as a loop larger than the
+      // The cut under the budget nearest to the target. Each live register counts as a few bytes
+      // that the call to the next part copies. Else the first cut, as a loop larger than the
       // budget stays in one part.
       long size = start == 0 ? fixed : 0, bestCost = Long.MAX_VALUE;
       int best = -1, over = -1;
@@ -131,8 +131,8 @@ final class FramelessParts {
       BitSet live = new BitSet();
       for (int pc : split.entries[k]) live.or(flow.live(pc));
       split.registers[k] = live;
-      // A JVM method takes at most 255 slots of parameters: the fixed ones, two for each
-      // parameter of the entry, those of the registers, the receiver and the entry.
+      // A JVM method takes at most 255 slots of parameters. These are the fixed ones, two for
+      // each parameter of the entry, those of the registers, the receiver and the entry.
       int slots = 8 + 2 * body.arity + 1 + 2;
       for (int r = live.nextSetBit(0); r >= 0; r = live.nextSetBit(r + 1))
         slots += plan.storage[r] == D ? 2 : 1;

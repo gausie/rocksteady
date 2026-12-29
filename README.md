@@ -134,12 +134,12 @@ cannot run that workload. To run the comparison again, use `./gradlew compareEng
 
 The table shows the median time for one iteration of each program after warmup. The programs
 are the [Octane](https://github.com/chromium/octane) benchmarks,
-[Acorn](https://github.com/acornjs/acorn) and [Esprima](https://github.com/jquery/esprima) when
-they parse their own source, and [marked](https://github.com/markedjs/marked) when it renders the
-[CommonMark spec](https://github.com/commonmark/commonmark-spec/blob/0.30/spec.txt). Each link in
-the table goes to the version that the comparison uses. Each engine ran in three new JVMs on a
-Compute Engine `c4-standard-8` VM with Linux (four Intel Xeon Platinum 8581C cores, one thread for
-each core). A lower time is better.
+[Acorn](https://github.com/acornjs/acorn), [Esprima](https://github.com/jquery/esprima) and
+[marked](https://github.com/markedjs/marked). Acorn and Esprima parse their own source, and marked
+renders the [CommonMark spec](https://github.com/commonmark/commonmark-spec/blob/0.30/spec.txt).
+Each link in the table goes to the version that the comparison uses. Each engine ran in three new
+JVMs on a Compute Engine `c4-standard-8` VM with Linux (four Intel Xeon Platinum 8581C cores, one
+thread for each core). A lower time is better.
 
 "n/a" means that the engine cannot run that program.
 

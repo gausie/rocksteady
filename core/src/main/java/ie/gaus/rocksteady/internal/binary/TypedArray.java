@@ -110,7 +110,7 @@ public final class TypedArray extends DataView {
     if (!store(key, v)) throw type();
   }
 
-  // Writes an element. False for an immutable buffer, which fails without converting the value.
+  // Writes an element. False for an immutable buffer, which fails before it converts the value.
   public boolean store(Object key, Object v) {
     if (buffer.immutable) return false;
     long bits = kind.encode(v);
