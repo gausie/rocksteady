@@ -84,6 +84,7 @@ public final class Trampoline {
               throw new GuestException("TypeError", "Invalid derived constructor return")
                   .completionOf(f.callee);
             f.result = f.receiver instanceof DerivedThis binding ? binding.value : f.receiver;
+            if (f.result instanceof JsObject made) f.callee.constructed(made);
             if (f.result == EMPTY)
               throw new GuestException("ReferenceError", "Missing super call")
                   .completionOf(f.callee);

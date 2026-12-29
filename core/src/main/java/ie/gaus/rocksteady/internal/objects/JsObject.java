@@ -178,6 +178,25 @@ public class JsObject {
   Shape shape;
   Object[] slots;
 
+  /// The own data value of "prototype" if it is an object in a slot of this object, else null. The
+  /// general read gives the same object, so a construction can skip it.
+  ///
+  /// @return the prototype for objects that this function constructs, or null
+  public final JsObject ownPrototype() {
+    Shape s = shape;
+    if (s == null) return null;
+    int slot = s.prototypeSlot();
+    return slot >= 0 && slots[slot] instanceof JsObject proto ? proto : null;
+  }
+
+  /// The number of string keys in the slots of this object, or 0 if it has no shape of its own.
+  ///
+  /// @return the number of keys that the shape of this object holds
+  public final int shapedCount() {
+    Shape s = shape;
+    return s == null ? 0 : s.count;
+  }
+
   public JsObject(RuntimeRealm owner, JsObject prototype, Map<Object, Object> properties) {
     this.owner = owner;
     this.prototype = prototype;

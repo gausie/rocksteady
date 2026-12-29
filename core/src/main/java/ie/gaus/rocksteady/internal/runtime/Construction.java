@@ -24,13 +24,15 @@ public final class Construction {
   /// @return the receiver to give to the frameless entry
   public static Object begin(Object fn, RuntimeRealm realm) {
     Closure c = (Closure) fn;
-    // An own prototype object is what the general read finds, and it costs one lookup.
-    Object proto = c.properties.get("prototype");
-    if (!(proto instanceof JsObject)) proto = realm.read(c, "prototype");
-    return new Construction(
-        new JsObject(
-            realm, proto instanceof JsObject o ? o : realm.objectPrototype, new ShapedMap()),
-        c);
+    JsObject proto = c.ownPrototype();
+    if (proto == null) proto = prototype(c, realm);
+    return new Construction(new JsObject(realm, proto, new ShapedMap(c.constructedSize)), c);
+  }
+
+  // The prototype that the general read finds. Out of line, so that begin stays small enough for
+  // C2 to copy it into each site.
+  private static JsObject prototype(Closure c, RuntimeRealm realm) {
+    return realm.read(c, "prototype") instanceof JsObject o ? o : realm.objectPrototype;
   }
 
   /// The result of the `new` call, from the result of the frameless entry. An object result
@@ -44,7 +46,9 @@ public final class Construction {
         || result instanceof JsObject
         || result instanceof HostFunction
         || result instanceof GuestException) return result;
-    return ((Construction) construction).object;
+    var done = (Construction) construction;
+    done.target.constructed(done.object);
+    return done.object;
   }
 
   static Object receiver(Object receiver) {

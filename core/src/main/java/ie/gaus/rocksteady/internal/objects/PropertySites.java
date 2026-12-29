@@ -82,6 +82,29 @@ public final class PropertySites {
       return value instanceof PropertyAccessor || value instanceof BindingCell ? MISS : value;
     }
 
+    // Whether an add with this entry still makes an own property. No prototype has the key, or
+    // the first that has it has data that permits writes. The shapes prove the keys, but not the
+    // attributes, so this reads them again.
+    boolean adds(JsObject proto) {
+      Object holder = holder(proto);
+      if (holder == END) return true;
+      if (holder == null) return false;
+      JsObject h = (JsObject) holder;
+      return writable(h, h.slots != null ? h.slots[slot] : named(h).slots[slot], key);
+    }
+
+    // adds for prototypes that keep their shapes in their own fields, as most do. It needs less
+    // code than adds, so a site can copy it. False if it cannot tell.
+    boolean addsFast(JsObject p) {
+      JsObject last = null;
+      for (Shape s : chain) {
+        if (p == null || p.shape != s) return false;
+        last = p;
+        p = p.prototype;
+      }
+      return slot < 0 ? p == null : writable(last, last.slots[slot], key);
+    }
+
     void apply(ShapedMap map, Object value) {
       if (next == null) map.setSlot(slot, value);
       else map.append(next, value);
@@ -195,6 +218,7 @@ public final class PropertySites {
     var lookup = MethodHandles.lookup();
     SiteKind kind = SiteKind.of(name);
     int pc = SiteKind.pc(name);
+    if (kind == SiteKind.ASSIGN) return new WriteSite(pc).link(lookup, type);
     // A site keeps its own entries, so each link binds a new site object.
     return new ConstantCallSite(
         switch (kind) {
@@ -202,8 +226,7 @@ public final class PropertySites {
           case PUT_INDEX -> lookup.findStatic(ElementSites.class, "write", type);
           case INDEX -> lookup.findStatic(ElementSites.class, "read", type);
           case ASSIGN_AT -> lookup.findStatic(WriteSite.class, "assignAt", type);
-          case ASSIGN ->
-              lookup.findVirtual(WriteSite.class, "assign", type).bindTo(new WriteSite(pc));
+          case ASSIGN -> throw new AssertionError();
           case WRITE ->
               lookup.findVirtual(WriteSite.class, "write", type).bindTo(new WriteSite(pc));
           case READ -> lookup.findVirtual(ReadSite.class, "read", type).bindTo(new ReadSite(pc));
@@ -225,6 +248,10 @@ public final class PropertySites {
   // a property to an ordinary object.
   private static final class WriteSite {
     private Entry entries;
+    // The site methods, and the call site until the first entry selects one of them. A race
+    // can select a method twice. Each method is correct for all receivers, so that is harmless.
+    private MethodHandle writes, adds;
+    private MutableCallSite unlinked;
     // The pc in the name of the site. The diagnostic mode finds the instruction from it.
     private final int pc;
 
@@ -232,25 +259,72 @@ public final class PropertySites {
       this.pc = pc;
     }
 
-    // The assignment write makes without opPUT, on values in JVM locals. False if it did nothing.
-    // C2 copies this method into each site, so it tests only the first entry for a write to an
-    // own slot. The other cases, adds too, are in entry, which is too large for C2 to copy.
+    // The assignment write makes without opPUT, on values in JVM locals, in a site that has not
+    // learned an entry yet. False if it did nothing. C2 copies the method of a site into each
+    // site. It compiles that method alone also, with the profile of all sites. Thus a site that
+    // writes and a site that adds have different methods, and each method stays small enough to
+    // copy. The first entry that a site learns selects the method.
     boolean assign(
+        RuntimeRealm realm, Activation f, Object receiver, String key, Object value, int pc) {
+      boolean done = store(realm, f, receiver, key, value, pc, false);
+      MutableCallSite site = unlinked;
+      Entry e = entries;
+      if (site != null && e != null) {
+        unlinked = null;
+        site.setTarget(e.next == null ? writes : adds);
+      }
+      return done;
+    }
+
+    // The site method for a write to an own slot. It tests only the first entry.
+    boolean assignSlot(
         RuntimeRealm realm, Activation f, Object receiver, String key, Object value, int pc) {
       Entry e = entries;
       if (receiver instanceof JsObject obj
           && obj.flags == null
-          && e != null
           && obj.shape == e.shape
-          && e.next == null
           && e.key == key
-          && !(obj.slots[e.slot] instanceof PropertyAccessor)
-          && !(obj.slots[e.slot] instanceof BindingCell)) realm.cacheHits++;
-      else if ((e = entry(realm, receiver, key)) == null)
-        return assignOther(realm, f, receiver, key, value, pc);
-      if (realm.exact && !Steps.payAt(realm, f, pc)) return false;
-      e.apply((ShapedMap) ((JsObject) receiver).properties, value);
-      return true;
+          && e.next == null
+          && !realm.exact) {
+        Object old = obj.slots[e.slot];
+        if (!(old instanceof PropertyAccessor) && !(old instanceof BindingCell)) {
+          realm.cacheHits++;
+          ((ShapedMap) obj.properties).setSlot(e.slot, value);
+          return true;
+        }
+      }
+      return store(realm, f, receiver, key, value, pc, false);
+    }
+
+    // The site method for an add, mostly to a new object in a constructor. It tests only the
+    // first entry. An add that must copy the slots goes to store, because the copy needs much
+    // code.
+    boolean assignAdd(
+        RuntimeRealm realm, Activation f, Object receiver, String key, Object value, int pc) {
+      Entry e = entries;
+      if (receiver instanceof JsObject obj
+          && obj.flags == null
+          && obj.shape == e.shape
+          && e.key == key
+          && e.next != null
+          && !realm.exact
+          && obj.extensible
+          && e.addsFast(obj.prototype)
+          && ((ShapedMap) obj.properties).appendInPlace(e.next, value)) {
+        realm.cacheHits++;
+        return true;
+      }
+      return store(realm, f, receiver, key, value, pc, false);
+    }
+
+    // The call site of this site. It starts at assign.
+    CallSite link(MethodHandles.Lookup lookup, MethodType type)
+        throws ReflectiveOperationException {
+      writes = lookup.findVirtual(WriteSite.class, "assignSlot", type).bindTo(this);
+      adds = lookup.findVirtual(WriteSite.class, "assignAdd", type).bindTo(this);
+      unlinked =
+          new MutableCallSite(lookup.findVirtual(WriteSite.class, "assign", type).bindTo(this));
+      return unlinked;
     }
 
     // An assignment that no entry can make.
@@ -264,54 +338,68 @@ public final class PropertySites {
       return add(realm, f, obj, map, key, value, pc, false);
     }
 
-    // The entry that applies to the receiver now, from the entries or learned now, or null. A
+    // The write of an entry that applies to the receiver now, from the entries or learned now. A
     // learned entry is for a write to an own data property, or for an add. For an add, each
-    // prototype on the way has a shape. Also, no prototype has the key, or the first that has it
-    // has data that permits writes. A matched entry for an add proves that the prototypes still
-    // allow it. Attributes are not in the shape, so the site reads them again.
-    private Entry entry(RuntimeRealm realm, Object receiver, String key) {
-      if (!(receiver instanceof JsObject obj)
-          || !(obj.properties instanceof ShapedMap map)
-          || obj.flags != null) return null;
-      Shape shape = map.shape;
-      for (Entry e = entries; e != null; e = e.rest)
-        if (e.shape == shape && e.names(key)) {
-          boolean writes;
-          if (e.next == null) writes = plain(map.slots[e.slot]);
-          else if (!obj.extensible) writes = false;
-          else {
-            Object holder = e.holder(obj.prototype);
-            writes =
-                holder == END
-                    || holder != null
-                        && writable((JsObject) holder, named((JsObject) holder).slots[e.slot], key);
+    // prototype on the way has a shape, and Entry.adds holds. Attributes are not in the shape, so
+    // the site reads them again. The write takes its step first: the instruction step for a
+    // framed write, or the step at pc for assign. False if the write did nothing. All cases are
+    // in this one method, so that it is too large for C2 to copy into a site method.
+    private boolean store(
+        RuntimeRealm realm,
+        Activation f,
+        Object receiver,
+        String key,
+        Object value,
+        int pc,
+        boolean framed) {
+      Entry e = null;
+      if (receiver instanceof JsObject obj
+          && obj.properties instanceof ShapedMap map
+          && obj.flags == null) {
+        Shape shape = map.shape;
+        for (Entry c = entries; c != null; c = c.rest)
+          if (c.shape == shape && c.names(key)) {
+            if (c.next == null
+                ? plain(map.slots[c.slot])
+                : obj.extensible && c.adds(obj.prototype)) {
+              realm.cacheHits++;
+              e = c;
+            }
+            break;
           }
-          if (writes) {
-            realm.cacheHits++;
-            return e;
+        if (e == null && shaped(receiver) != null) {
+          int slot = shape.index(key);
+          if (slot >= 0) {
+            if (plain(map.slots[slot])) e = remember(realm, shape, key, slot, null, null);
+          } else if (obj.extensible) {
+            Shape[] chain = new Shape[CachePolicy.PROTOTYPE_HOPS];
+            int hops = 0;
+            boolean allowed = true;
+            for (JsObject p = obj.prototype; p != null; p = p.prototype) {
+              if (hops == chain.length
+                  || !(p.properties instanceof ShapedMap m)
+                  || m.shape == null) {
+                allowed = false;
+                break;
+              }
+              chain[hops++] = m.shape;
+              slot = m.shape.index(key);
+              if (slot >= 0) {
+                allowed = writable(p, m.slots[slot], key);
+                break;
+              }
+            }
+            Shape next = allowed ? shape.with(key) : null;
+            if (next != null)
+              e = remember(realm, shape, key, slot, Arrays.copyOf(chain, hops), next);
           }
-          break;
-        }
-      if (shaped(receiver) == null) return null;
-      int slot = shape.index(key);
-      if (slot >= 0)
-        return plain(map.slots[slot]) ? remember(realm, shape, key, slot, null, null) : null;
-      if (!obj.extensible) return null;
-      Shape[] chain = new Shape[CachePolicy.PROTOTYPE_HOPS];
-      int hops = 0;
-      for (JsObject p = obj.prototype; p != null; p = p.prototype) {
-        if (hops == chain.length || !(p.properties instanceof ShapedMap m) || m.shape == null)
-          return null;
-        chain[hops++] = m.shape;
-        slot = m.shape.index(key);
-        if (slot >= 0) {
-          if (!writable(p, m.slots[slot], key)) return null;
-          break;
         }
       }
-      Shape next = shape.with(key);
-      if (next == null) return null;
-      return remember(realm, shape, key, slot, Arrays.copyOf(chain, hops), next);
+      if (e == null) return !framed && assignOther(realm, f, receiver, key, value, pc);
+      if (framed) realm.next((Frame) f);
+      else if (realm.exact && !Steps.payAt(realm, f, pc)) return false;
+      e.apply((ShapedMap) ((JsObject) receiver).properties, value);
+      return true;
     }
 
     private Entry remember(
@@ -384,13 +472,7 @@ public final class PropertySites {
     void write(RuntimeRealm realm, Frame f) {
       var i = f.code.instructions().get(f.pc);
       if (i.dest() == 0 && i.data() instanceof String key) {
-        Object receiver = f.regs[i.left()];
-        Entry e = entry(realm, receiver, key);
-        if (e != null) {
-          realm.next(f);
-          e.apply((ShapedMap) ((JsObject) receiver).properties, f.regs[i.right()]);
-          return;
-        }
+        if (store(realm, f, f.regs[i.left()], key, f.regs[i.right()], f.pc, true)) return;
       }
       ObjectOps.opPUT(realm, f);
     }

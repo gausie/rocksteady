@@ -604,7 +604,7 @@ public final class ObjectOps {
           new JsObject(
               realm,
               proto instanceof JsObject o ? o : functionRealm(target).objectPrototype,
-              new ShapedMap());
+              new ShapedMap(f.callee.constructedSize));
       ClassDefinition.initialize(realm, (JsObject) f.receiver, f.callee.initializers);
     }
   }

@@ -37,6 +37,15 @@ public final class ShapedMap extends AbstractMap<Object, Object> {
     slots = EMPTY;
   }
 
+  /**
+   * An empty plain map with slots for the given number of keys. A constructor that adds that many
+   * keys then does not copy the slots.
+   */
+  public ShapedMap(int capacity) {
+    shape = Shape.ROOT;
+    slots = capacity == 0 ? EMPTY : new Object[capacity];
+  }
+
   ShapedMap(Shape shape, Object[] values) {
     this.shape = shape;
     this.slots = values;
@@ -158,10 +167,7 @@ public final class ShapedMap extends AbstractMap<Object, Object> {
       return table().put(key, value);
     }
     int size = shape.count;
-    if (shared || size == slots.length) {
-      slots = Arrays.copyOf(slots, Math.max(4, size * 2));
-      shared = false;
-    }
+    if (shared || size == slots.length) grow(size);
     slots[size] = value;
     shape = next;
     copy();
@@ -171,13 +177,26 @@ public final class ShapedMap extends AbstractMap<Object, Object> {
   // An add that a cache proved: the next shape is this shape and the key.
   void append(Shape next, Object value) {
     int size = shape.count;
-    if (shared || size == slots.length) {
-      slots = Arrays.copyOf(slots, Math.max(4, size * 2));
-      shared = false;
-    }
+    if (shared || size == slots.length) grow(size);
     slots[size] = value;
     shape = next;
     copy();
+  }
+
+  // The same add if a free slot is ready, else false. A site copies this, so it does not copy
+  // the slots, which needs much code.
+  boolean appendInPlace(Shape next, Object value) {
+    int size = shape.count;
+    if (shared || size == slots.length) return false;
+    slots[size] = value;
+    shape = next;
+    copy();
+    return true;
+  }
+
+  private void grow(int size) {
+    slots = Arrays.copyOf(slots, Math.max(4, size * 2));
+    shared = false;
   }
 
   @Override

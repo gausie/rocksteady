@@ -131,6 +131,16 @@ public final class Functions {
     boolean classConstructor, method, derived, implicit;
     JsObject home;
     List<Element> initializers;
+    // The most string keys that an object this function constructed had at the end of the
+    // constructor. The next objects start with that many slots. A shape holds at most
+    // CachePolicy.SHAPE_KEYS keys, which bounds this.
+    int constructedSize;
+
+    // Called after a construction ends. A larger size is rare, so most calls write nothing.
+    void constructed(JsObject object) {
+      int size = object.shapedCount();
+      if (size > constructedSize) constructedSize = size;
+    }
 
     Closure(RuntimeRealm owner, Code code, Environment outer) {
       super(

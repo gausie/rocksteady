@@ -2,6 +2,7 @@ package ie.gaus.rocksteady.internal.objects;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import ie.gaus.rocksteady.internal.runtime.Construction;
 import ie.gaus.rocksteady.internal.runtime.Handover;
 import ie.gaus.rocksteady.internal.runtime.Scopes;
 import java.io.IOException;
@@ -41,15 +42,17 @@ final class SiteSizeChecks {
     assertThat(size(nested("ReadSite"), "computed"))
         .isPositive()
         .isLessThanOrEqualTo(CachePolicy.INLINE_BYTES);
-    assertThat(size(nested("WriteSite"), "assign"))
-        .isPositive()
-        .isLessThanOrEqualTo(CachePolicy.INLINE_BYTES);
+    for (String method : new String[] {"assign", "assignSlot", "assignAdd"})
+      assertThat(size(nested("WriteSite"), method))
+          .as(method)
+          .isPositive()
+          .isLessThanOrEqualTo(CachePolicy.INLINE_BYTES);
   }
 
   @Test
   void otherCasesAreCalled() throws Exception {
     assertThat(size(nested("ReadSite"), "find")).isGreaterThan(CachePolicy.INLINE_BYTES);
-    assertThat(size(nested("WriteSite"), "entry")).isGreaterThan(CachePolicy.INLINE_BYTES);
+    assertThat(size(nested("WriteSite"), "store")).isGreaterThan(CachePolicy.INLINE_BYTES);
   }
 
   // An element site copies only its test of an ordinary array.
@@ -77,6 +80,22 @@ final class SiteSizeChecks {
   @Test
   void handoverIsCopied() throws Exception {
     assertThat(size(Handover.class, "materialize"))
+        .isPositive()
+        .isLessThanOrEqualTo(CachePolicy.INLINE_BYTES);
+  }
+
+  // Each new object and each add in a constructor runs these, so C2 must copy them.
+  @Test
+  void constructionIsCopied() throws Exception {
+    for (String method : new String[] {"begin", "finish"})
+      assertThat(size(Construction.class, method))
+          .as(method)
+          .isPositive()
+          .isLessThanOrEqualTo(CachePolicy.INLINE_BYTES);
+    assertThat(size(ShapedMap.class, "appendInPlace"))
+        .isPositive()
+        .isLessThanOrEqualTo(CachePolicy.INLINE_BYTES);
+    assertThat(size(JsObject.class, "ownPrototype"))
         .isPositive()
         .isLessThanOrEqualTo(CachePolicy.INLINE_BYTES);
   }

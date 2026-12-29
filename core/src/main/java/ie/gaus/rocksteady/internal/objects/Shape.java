@@ -62,6 +62,23 @@ public final class Shape {
     return Arrays.asList(table.keys).subList(0, count);
   }
 
+  // The slot of "prototype", or -1. A construction reads the prototype of its function on each
+  // new object, and index costs more. Shapes are shared, so this is the same for all realms. A
+  // race only computes the same value again.
+  private int prototypeSlot = UNKNOWN;
+
+  private static final int UNKNOWN = -2;
+
+  /** The slot of "prototype" in this shape, or -1. */
+  int prototypeSlot() {
+    int slot = prototypeSlot;
+    return slot != UNKNOWN ? slot : findPrototype();
+  }
+
+  private int findPrototype() {
+    return prototypeSlot = index("prototype");
+  }
+
   public int index(Object key) {
     if (count > CachePolicy.LINEAR_KEYS) return table.find(key, count);
     String[] k = table.keys;

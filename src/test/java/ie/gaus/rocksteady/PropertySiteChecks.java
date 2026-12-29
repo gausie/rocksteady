@@ -157,6 +157,63 @@ public class PropertySiteChecks {
         .isEqualTo("5,1,1:changed,1:nearer,7:nearer,8,,10,fixed,12,fixed");
   }
 
+  // A construction remembers the prototype of its function and the size of the objects that it
+  // made. A constructor site remembers the adds. Each change below must reach the next new object.
+  @ParameterizedTest
+  @EnumSource(ExecutionMode.class)
+  void constructionsSeeEachChange(ExecutionMode mode) {
+    var realm = realm(mode);
+    realm.run(
+        Engine.compile(
+            """
+            function P(x, y) { this.x = x; this.y = y; }
+            function Q(n) { for (var i = 0; i < n; i++) this['k' + i] = i; this.last = n; }
+            function S(v) { 'use strict'; this.a = v; Object.preventExtensions(this); this.b = v; }
+            function T() { this.a = 1; if (new.target !== T) this.other = true; }
+            function R() { this.a = 1; return { b: 2 }; }
+            class C { constructor(v) { this.v = v; } get w() { return this.v + 1; } }
+            class D extends C { constructor(v) { super(v); this.d = v * 2; } }
+            var make = function (f, a, b) { return new f(a, b); };
+            var sum = function (o) { return o.x + o.y; };
+            """));
+    for (int k = 0; k < 60; k++)
+      realm.run(
+          Engine.compile(
+              "sum(make(P, 1, 2)); make(Q, 3); make(T); make(R); make(C, 1); make(D, 1);"));
+    assertThat(
+            realm.run(
+                Engine.compile(
+                    """
+                    const results = [sum(make(P, 1, 2))];
+                    const old = P.prototype;
+                    P.prototype = { z: 'new' };
+                    const p = make(P, 3, 4);
+                    results.push(sum(p), p.z, p instanceof P, Object.getPrototypeOf(p) === old);
+                    P.prototype = 7;
+                    results.push(Object.getPrototypeOf(make(P, 1, 1)) === Object.prototype);
+                    Object.defineProperty(P, 'prototype', { value: old });
+                    results.push(Object.getPrototypeOf(make(P, 1, 1)) === old);
+                    let seen = 0;
+                    Object.defineProperty(old, 'y', { set(v) { seen = v; }, configurable: true });
+                    const s = make(P, 5, 6);
+                    results.push(s.x, s.hasOwnProperty('y'), seen);
+                    Object.defineProperty(old, 'y', { value: 'fixed' });
+                    const f = make(P, 5, 6);
+                    results.push(f.y, f.hasOwnProperty('y'));
+                    const q = make(Q, 40);
+                    results.push(q.k0, q.k39, q.last, Object.keys(q).length, make(Q, 2).last);
+                    try { make(S, 1); results.push('no error'); } catch (e) { results.push(e.name); }
+                    results.push(make(T).other, Reflect.construct(T, [], P).other);
+                    results.push(Object.getPrototypeOf(Reflect.construct(T, [], P)) === old);
+                    results.push(JSON.stringify(make(R)), make(C, 4).w, make(D, 4).w, make(D, 4).d);
+                    results.push(make(D, 1) instanceof C, Object.keys(make(D, 3)).join(''));
+                    results.join();
+                    """)))
+        .isEqualTo(
+            "3,7,new,true,false,true,true,5,false,6,fixed,false,0,39,40,41,2,TypeError,"
+                + ",true,true,{\"b\":2},5,5,8,true,vd");
+  }
+
   @ParameterizedTest
   @EnumSource(ExecutionMode.class)
   void stringReceiverSites(ExecutionMode mode) {
