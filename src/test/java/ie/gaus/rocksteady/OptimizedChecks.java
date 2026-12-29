@@ -2602,7 +2602,7 @@ final class OptimizedChecks {
               });
       if (((List<?>) stops.getFirst().getLast()).size() > 4) inside[0] = true;
     }
-    // Some budget ran out several calls down.
+    // Some budget became empty several calls down.
     assertThat(inside[0]).isTrue();
     // The cleanup reserve runs the finally blocks of the frames between the frameless calls.
     int[] cleaned = {0};
@@ -2786,7 +2786,7 @@ final class OptimizedChecks {
           scale("2", 3), pick(2, 'a', 4), pick(3, 'a', 4), carry(odd1, 5), typeof carry(odd1, 5), sum(odd1, 4), carry(undefined, 3), carry(1n, 2) + 1n, fib(12.5), fib(-3), fib(10), probe(odd1));
         out.map(String).join('|');
         """);
-    // A budget runs out at the same step of the same call, with numbers passed either way.
+    // A budget becomes empty at the same step of the same call, with numbers passed either way.
     String source =
         """
         function fib(n) { return n < 2 ? n : fib(n - 1) + fib(n - 2); }
@@ -3630,8 +3630,8 @@ final class OptimizedChecks {
               .isEqualTo(mode != ExecutionMode.BASELINE);
           return result;
         });
-    // A budget runs out at the same step, inside or outside frameless code, with and without a
-    // frame around the call. Frameless calls only happen where stacks are not captured, so odd
+    // A budget becomes empty at the same step, inside or outside frameless code, with and without
+    // a frame around the call. Frameless calls only happen where stacks are not captured, so odd
     // budgets check the steps and even ones the frames.
     String work =
         source
@@ -3731,8 +3731,9 @@ final class OptimizedChecks {
 
   // Baseline replaces the frame at a call in tail position, so the caller's remaining steps and
   // its exit are never charged and depth does not grow. Every mode must agree on where a budget
-  // runs out, on what the stops saw, and on the frames of the exception, with and without stack
-  // capture, for tail calls between numeric, property-reading, recursive and throwing functions.
+  // becomes empty, on what the stops saw, and on the frames of the exception, with and without
+  // stack capture, for tail calls between numeric, property-reading, recursive and throwing
+  // functions.
   @Test
   void tailCalls() {
     String source =

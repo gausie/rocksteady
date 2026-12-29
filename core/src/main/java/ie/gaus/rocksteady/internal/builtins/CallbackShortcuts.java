@@ -17,7 +17,7 @@ import java.util.List;
  * What {@link Callback} does instead of its general entry, where that entry measured slower. Each
  * shortcut gives the rows that keep it, from microBench with three forks: remove one when its rows
  * hold without it. A skipped call is charged the steps of the call it replaces, and only when the
- * slice covers them, so that budgets run out at the same step either way.
+ * slice covers them, so that budgets become empty at the same step either way.
  */
 final class CallbackShortcuts {
   private CallbackShortcuts() {}

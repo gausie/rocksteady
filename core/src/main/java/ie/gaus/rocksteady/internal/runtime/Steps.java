@@ -11,19 +11,19 @@ import ie.gaus.rocksteady.internal.objects.PropertyAccessor;
 import ie.gaus.rocksteady.internal.runtime.Functions.Closure;
 
 /// The step budget of a realm: the charges, the slices, the interrupt polls and the stop of a realm
-/// that runs out.
+/// that uses all its steps.
 ///
 /// The charges are the same in the `BASELINE`, `TIERED` and `EAGER` modes, at each step counting
-/// level. Each tier charges the same steps at the same instruction, so the budget runs out at the
-/// same position, and a stop shows the same stack. The `EXACT` level charges each instruction and
-/// each return. The `COARSE` level charges each loop iteration and each call of a closure, and its
-/// generated code does not charge for each instruction or block. Built-in work charges at both
+/// level. Each tier charges the same steps at the same instruction, so the budget becomes empty at
+/// the same position, and a stop shows the same stack. The `EXACT` level charges each instruction
+/// and each return. The `COARSE` level charges each loop iteration and each call of a closure, and
+/// its generated code does not charge for each instruction or block. Built-in work charges at both
 /// levels.
 ///
 /// The interrupt bound: at `COARSE`, the realm looks for a stop each time a slice of
-/// [Limits#STEP_SLICE] steps runs out, so it sees an interrupt within 8,192 steps. A coarse realm
-/// with no budget and no host predicate has no steps to count. Its coarse steps count nothing and
-/// look for a stop each time. At `EXACT`, the realm looks for a stop at each call and loop
+/// [Limits#STEP_SLICE] steps becomes empty, so it sees an interrupt within 8,192 steps. A coarse
+/// realm with no budget and no host predicate has no steps to count. Its coarse steps count nothing
+/// and look for a stop each time. At `EXACT`, the realm looks for a stop at each call and loop
 /// iteration.
 ///
 /// The state stays on the realm, so that generated code reads it with one field load. The methods
@@ -168,9 +168,9 @@ public final class Steps {
       refill(realm);
   }
 
-  /// Charges a straight run of instructions of optimized code at once. If the slice would run out
-  /// part way, it charges one at a time, so that exhaustion, polls and the reported pc are the same
-  /// as in baseline code.
+  /// Charges a straight run of instructions of optimized code at once. If the slice would become
+  /// empty part way, it charges one at a time, so that exhaustion, polls and the reported pc are
+  /// the same as in baseline code.
   ///
   /// @param realm the realm of the code
   /// @param f the frame
@@ -189,7 +189,7 @@ public final class Steps {
 
   // Code that runs without a frame looks for a retired realm or an interrupted thread only as
   // it enters a function or goes round a loop, so its other steps are a subtraction and a
-  // test. The count is the same, and so is the step at which the budget runs out.
+  // test. The count is the same, and so is the step at which the budget becomes empty.
   // Only the exact level takes these steps, and its callers test the level. This method stays as
   // small as possible, so that the JIT inlines it into each step of generated code.
   static void pay(RuntimeRealm realm) {
@@ -291,9 +291,9 @@ public final class Steps {
 
   // The budget of the outermost host call. At the exact level without a host predicate, the
   // entire budget is available in one slice. Otherwise each slice has Limits.STEP_SLICE steps,
-  // and the realm polls as a slice runs out. A coarse realm with no budget and no host predicate
-  // has nothing to count: it can never run out, and a slice would only time its polls. Built-ins
-  // still charge their work, which also polls.
+  // and the realm polls as a slice becomes empty. A coarse realm with no budget and no host
+  // predicate has nothing to count: its budget can never become empty, and a slice would only time
+  // its polls. Built-ins still charge their work, which also polls.
   static void start(RuntimeRealm realm) {
     realm.uncounted =
         !realm.exact && realm.interrupted == null && realm.budget == Limits.DEFAULT_BUDGET;
@@ -344,7 +344,7 @@ public final class Steps {
           realm.cleanupSteps == 0 ? realm.remaining + realm.laterSlices : realm.cleanupSteps;
       realm.laterSlices = 0;
       if (!realm.exact && realm.remaining > Limits.STEP_SLICE) {
-        // Coarse steps look for a stop only as a slice runs out, also in cleanup.
+        // Coarse steps look for a stop only as a slice becomes empty, also in cleanup.
         realm.laterSlices = realm.remaining - Limits.STEP_SLICE;
         realm.remaining = Limits.STEP_SLICE;
       }

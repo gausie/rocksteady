@@ -1966,7 +1966,7 @@ public class Checks {
 
   // A pattern that can only match at the input start, at a line start or at one character is not
   // tried anywhere else, so a search of a long input costs steps for the places it can match.
-  // A search everywhere would take a step per position and run out of this budget.
+  // A search everywhere would take a step per position and use all of this budget.
   @Test
   void anchoredSearches() {
     var realm = Realm.builder().stepCounting(StepCounting.EXACT).budget(100_000).build();

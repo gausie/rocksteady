@@ -169,7 +169,7 @@ final class AbortChecks {
 
   @Test
   void hardStops() {
-    // A reserve is only for running out of work steps. Other resource limits stay hard.
+    // A reserve is only for an empty budget of work steps. Other resource limits stay hard.
     for (String cause : List.of("interrupt(); for(;;) {}", "function f(){ reenter(f) } f()")) {
       var realm = Realm.builder().stepCounting(StepCounting.EXACT).budget(100000, 10000).build();
       var cleaned = new AtomicBoolean();

@@ -138,7 +138,7 @@ public final class RuntimeRealm {
 
   // The step counting level. EXACT charges each instruction and each return; COARSE charges
   // each loop iteration and each call of a closure. Built-in work charges at both levels. The
-  // coarse steps look for a stop only when a slice runs out, so their fast path is a
+  // coarse steps look for a stop only when a slice becomes empty, so their fast path is a
   // subtraction and a test. In a realm with no budget and no host predicate, they count nothing
   // and only look for a stop.
   public final boolean exact;
@@ -1121,7 +1121,7 @@ public final class RuntimeRealm {
 
   static {
     // The path to the RangeError must not load or link a class while the stack is short, where
-    // the JVM can run out of stack in an initializer and break the class for all realms.
+    // the JVM can exhaust its stack in an initializer and break the class for all realms.
     StackProbe.room();
     tooDeep().getMessage();
     try {

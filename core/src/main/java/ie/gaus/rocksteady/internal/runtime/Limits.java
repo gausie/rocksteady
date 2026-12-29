@@ -2,7 +2,7 @@ package ie.gaus.rocksteady.internal.runtime;
 
 /**
  * Limits that keep guest code from exhausting the JVM or the host, each failing cleanly before the
- * resource it protects runs out. Limits local to one parser or built-in decision stay with it.
+ * resource it protects is exhausted. Limits local to one parser or built-in decision stay with it.
  */
 public final class Limits {
   private Limits() {}
@@ -36,7 +36,7 @@ public final class Limits {
 
   // Free JVM stack that a deeper level of callbacks must find before it starts. Without it, the
   // next call throws a RangeError. The space holds a full level, a catch, a compilation and the
-  // first link of call sites. Thus the JVM does not run out of stack in a class initializer or a
+  // first link of call sites. Thus the JVM does not exhaust its stack in a class initializer or a
   // bootstrap method, where the error would break that class or call site for all realms.
   static final int STACK_HEADROOM = 128 * 1024;
 
