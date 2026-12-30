@@ -360,7 +360,7 @@ public final class CompiledBody extends BodyMethods {
     if (ready != null) return ready;
     if (!settled) {
       int calls = eager ? heat : ++heat;
-      if (eager || TierPolicy.hot(calls)) {
+      if (eager || TierPolicy.hot(code, calls)) {
         synchronized (this) {
           if (speculative == null && !settled) speculate(code, regs);
           if (speculative != null) return speculative;

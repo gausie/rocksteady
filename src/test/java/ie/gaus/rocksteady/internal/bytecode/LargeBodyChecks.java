@@ -75,12 +75,17 @@ final class LargeBodyChecks {
     return arithmetic(70);
   }
 
+  // Such a body gets generic code as soon as a small one, and specialized code after more calls.
   @ParameterizedTest
   @EnumSource(StepCounting.class)
   void bodyOverTheEarlierLimitIsOptimized(StepCounting level) {
     String source = arithmeticBody();
     var baseline = run(source, ExecutionMode.BASELINE, level, 1);
-    var tiered = run(source, ExecutionMode.TIERED, level, TierPolicy.WARM + TierPolicy.HOT + 8);
+    var warm = run(source, ExecutionMode.TIERED, level, TierPolicy.HOT + 8);
+    assertThat(warm.decisions().generic()).isTrue();
+    assertThat(warm.decisions().specialized()).isFalse();
+    assertThat(warm.result()).isEqualTo(baseline.result());
+    var tiered = run(source, ExecutionMode.TIERED, level, TierPolicy.LARGE_BODY_CALLS + 8);
     assertThat(tiered.decisions().analysisCost())
         .isGreaterThan(EARLIER_LIMIT)
         .isLessThanOrEqualTo(TierPolicy.MAX_ANALYSIS_COST);

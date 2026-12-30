@@ -63,6 +63,17 @@ public final class TierPolicy {
   // two limits.
   static final long MAX_ANALYSIS_COST = 4_000_000;
 
+  // Bodies above this many registers times instructions wait for LARGE_BODY_CALLS before they get
+  // specialized code. This was MAX_ANALYSIS_COST before the analysis kept its states per block.
+  static final long LARGE_BODY_COST = 1_000_000;
+
+  // Calls and loop checks before a large body gets specialized code, instead of HOT. Its generic
+  // code comes at WARM as for other bodies. A specialized build of such a body costs tens of
+  // milliseconds and a class of many parts. RegExp and marked run bodies of this size a few times
+  // per iteration, and their cold times lost more to the builds than the code gained. Box2D calls
+  // its large solver body 263 times per iteration.
+  static final int LARGE_BODY_CALLS = 512;
+
   // The optimizer keeps the abstract state of the registers only at the start of each block, and
   // makes the state of an instruction again from there. A block start at least each this many
   // instructions bounds that work for one instruction. Each extra start costs one stored state of
@@ -206,10 +217,6 @@ public final class TierPolicy {
     return calls >= WARM;
   }
 
-  static boolean hot(int calls) {
-    return calls >= HOT;
-  }
-
   static boolean mayRespeculate(int attempts, boolean split) {
     return attempts < speculationLimit(split);
   }
@@ -223,8 +230,16 @@ public final class TierPolicy {
     return params != 0 || !sites.isEmpty();
   }
 
+  static long cost(Code code) {
+    return (long) code.registers() * code.instructions().size();
+  }
+
   static boolean optimizable(Code code) {
-    return (long) code.registers() * code.instructions().size() <= MAX_ANALYSIS_COST;
+    return cost(code) <= MAX_ANALYSIS_COST;
+  }
+
+  static boolean hot(Code code, int calls) {
+    return calls >= (cost(code) > LARGE_BODY_COST ? LARGE_BODY_CALLS : HOT);
   }
 
   /// The most shapes of call site whose dispatch class the runtime keeps as bytes, to make the

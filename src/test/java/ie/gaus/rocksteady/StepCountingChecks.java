@@ -136,7 +136,7 @@ final class StepCountingChecks {
           .append(k + 1)
           .append(");\n");
     source.append("  }\n  return s;\n}\n");
-    source.append("var t = 0; for (var r = 0; r < 80; r++) t += big(1.5, 2, r % 4); t;");
+    source.append("var t = 0; for (var r = 0; r < 600; r++) t += big(1.5, 2, r % 4); t;");
     assertThat(new HashSet<>(needed(level, source.toString()))).hasSize(1);
   }
 
