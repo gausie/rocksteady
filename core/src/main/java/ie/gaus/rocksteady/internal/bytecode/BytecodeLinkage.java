@@ -261,6 +261,10 @@ final class BytecodeLinkage {
     static final Target FINISH_FRAMELESS_EXACT =
         handover("finishFramelessExact", CD_Object, FRAME, CD_boolean);
     static final Target SUSPEND = handover("suspend", CD_Object, FRAME);
+    static final Target CARRY = handover("carry", CD_Object.arrayType(), CD_int, CD_int, CD_int);
+    static final Target CARRIED_OBJECTS = handover("carriedObjects", CD_Object.arrayType());
+    static final Target CARRIED_NUMBERS = handover("carriedNumbers", CD_double.arrayType());
+    static final Target CARRIED_TARGET = handover("carriedTarget", CD_int);
     static final Target ADOPT = handover("adopt", CD_void, FRAME, CD_int);
     static final Target ADOPT_FRAMELESS = handover("adoptFrameless", CD_Object, FRAME, CD_int);
     static final ClassDesc MARKER = descriptor(RuntimeRealm.Marker.class);

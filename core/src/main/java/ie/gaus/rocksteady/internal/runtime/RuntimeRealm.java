@@ -1287,6 +1287,12 @@ public final class RuntimeRealm {
   // The frame a frameless callee left for the trampoline, until its caller adopts it.
   Frame handed;
 
+  // The registers that a jump back takes to an earlier method of a frameless entry, and the pc
+  // of its target. See Handover.carry.
+  Object[] carriedObjects = new Object[0];
+  double[] carriedNumbers = new double[0];
+  int carriedTarget;
+
   /** A function of this realm that can be called without new, or null. */
   public Closure localClosure(Object fn) {
     return fn instanceof Closure c && c.owner == this && !c.classConstructor ? c : null;

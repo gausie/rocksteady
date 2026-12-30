@@ -11,8 +11,9 @@ import java.util.*;
  * The methods of a frameless entry that is too large for the JIT to compile quickly. The JIT time
  * of a method grows faster than its size, so each part is a range of instructions of about {@link
  * TierPolicy#FRAMELESS_PART_BYTES}. A part continues in a later part with a call in tail position
- * that passes the live registers, so the entry stays without a frame. No jump returns to an earlier
- * part, thus a loop stays in one part, even if it is larger than the limit.
+ * that passes the live registers, so the entry stays without a frame. A cut goes into a loop only
+ * if the loop is larger than the limit. A jump back to an earlier part returns to that part, which
+ * takes the live registers from the realm and jumps (see Handover#carry).
  */
 final class FramelessParts {
   // The first instruction of each part, then the number of instructions.
@@ -21,11 +22,14 @@ final class FramelessParts {
   final int[][] entries;
   // For each part, the registers live at one of its entries.
   final BitSet[] registers;
+  // For each part, the instructions where a later part jumps back to it.
+  final int[][] backs;
 
-  private FramelessParts(int[] bounds, int[][] entries, BitSet[] registers) {
+  private FramelessParts(int[] bounds, int[][] entries, BitSet[] registers, int[][] backs) {
     this.bounds = bounds;
     this.entries = entries;
     this.registers = registers;
+    this.backs = backs;
   }
 
   int parts() {
@@ -91,24 +95,28 @@ final class FramelessParts {
       for (int pc = start; pc < n; pc++) rest += sizes[pc];
       if (rest <= budget) break;
       // The cut under the budget nearest to the target. Each live register counts as a few bytes
-      // that the call to the next part copies. Else the first cut, as a loop larger than the
-      // budget stays in one part.
-      long size = start == 0 ? fixed : 0, bestCost = Long.MAX_VALUE;
-      int best = -1, over = -1;
+      // that the call to the next part copies. A cut in a loop adds a call and a return to each
+      // iteration, so it is the choice only if no cut outside a loop is under the budget. Else
+      // the first cut.
+      long size = start == 0 ? fixed : 0, bestCost = Long.MAX_VALUE, innerCost = Long.MAX_VALUE;
+      int best = -1, inner = -1, over = -1;
       for (int c = start + 1; c < n; c++) {
         size += sizes[c - 1];
-        if (depth[c] != 0 || !own.get(c) || !flow.reached(c) || !plan.starts.get(c)) continue;
+        if (!own.get(c) || !flow.reached(c) || !plan.starts.get(c)) continue;
         if (size > budget) {
-          if (best < 0) over = c;
+          if (best < 0 && inner < 0) over = c;
           break;
         }
         long cost = Math.abs(size - target) + 4L * flow.live(c).cardinality();
-        if (cost < bestCost) {
+        if (depth[c] == 0 && cost < bestCost) {
           best = c;
           bestCost = cost;
+        } else if (depth[c] != 0 && cost < innerCost) {
+          inner = c;
+          innerCost = cost;
         }
       }
-      int cut = best >= 0 ? best : over;
+      int cut = best >= 0 ? best : inner >= 0 ? inner : over;
       if (cut < 0) break;
       bounds.add(cut);
       start = cut;
@@ -117,16 +125,22 @@ final class FramelessParts {
     bounds.add(n);
     int[] b = bounds.stream().mapToInt(Integer::intValue).toArray();
     int parts = b.length - 1;
-    var split = new FramelessParts(b, new int[parts][], new BitSet[parts]);
-    List<SortedSet<Integer>> entries = new ArrayList<>();
-    for (int k = 0; k < parts; k++) entries.add(new TreeSet<>());
+    var split = new FramelessParts(b, new int[parts][], new BitSet[parts], new int[parts][]);
+    List<SortedSet<Integer>> entries = new ArrayList<>(), backs = new ArrayList<>();
+    for (int k = 0; k < parts; k++) {
+      entries.add(new TreeSet<>());
+      backs.add(new TreeSet<>());
+    }
     entries.getFirst().add(0);
     for (int pc = own.nextSetBit(0); pc >= 0; pc = own.nextSetBit(pc + 1))
       if (flow.reached(pc))
         for (int to : targets(body, flow, pc))
           if (to < n && own.get(to) && split.part(to) > split.part(pc))
             entries.get(split.part(to)).add(to);
+          else if (own.get(to) && split.part(to) < split.part(pc))
+            backs.get(split.part(to)).add(to);
     for (int k = 0; k < parts; k++) {
+      split.backs[k] = backs.get(k).stream().mapToInt(Integer::intValue).toArray();
       split.entries[k] = entries.get(k).stream().mapToInt(Integer::intValue).toArray();
       BitSet live = new BitSet();
       for (int pc : split.entries[k]) live.or(flow.live(pc));

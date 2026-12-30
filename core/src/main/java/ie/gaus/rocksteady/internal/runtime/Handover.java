@@ -36,6 +36,14 @@ public final class Handover {
   /// a site that always declines keeps nothing.
   public static final long PASSED = 0x7ff8_0000_7061_7373L;
 
+  /// What a later method of a frameless entry returns at a jump back to an earlier method. The JVM
+  /// has no jumps between methods, so the method returns to its callers until the method that holds
+  /// the target takes the registers from the realm and jumps.
+  public static final Object BACK = new Object();
+
+  /// The same for an entry that returns a double.
+  public static final long BACK_BITS = 0x7ff8_0000_6261_636bL;
+
   // Keeps a null value apart from no value.
   private static final Object PASSED_NULL = new Object();
 
@@ -145,6 +153,29 @@ public final class Handover {
     if (realm.probe != null) Probes.adopted(realm, f);
     adopt(realm, f, dest);
     return suspend(realm, f);
+  }
+
+  /// Keeps the target of a jump back and makes space for the registers that it takes. Only returns
+  /// come between this call and [#carriedObjects], so one space for each realm is enough.
+  ///
+  /// @return the space for the object registers
+  public static Object[] carry(RuntimeRealm realm, int target, int objects, int numbers) {
+    realm.carriedTarget = target;
+    if (realm.carriedObjects.length < objects) realm.carriedObjects = new Object[objects];
+    if (realm.carriedNumbers.length < numbers) realm.carriedNumbers = new double[numbers];
+    return realm.carriedObjects;
+  }
+
+  public static double[] carriedNumbers(RuntimeRealm realm) {
+    return realm.carriedNumbers;
+  }
+
+  public static Object[] carriedObjects(RuntimeRealm realm) {
+    return realm.carriedObjects;
+  }
+
+  public static int carriedTarget(RuntimeRealm realm) {
+    return realm.carriedTarget;
   }
 
   public static Object hosted(RuntimeRealm realm) {

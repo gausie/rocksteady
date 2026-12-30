@@ -317,6 +317,124 @@ final class SplitChecks {
                 }));
   }
 
+  // Loops whose frameless code is larger than one method. The code of one iteration goes over
+  // several methods, and a jump back returns to the method that holds its target. The loops change
+  // a parameter, numbers and booleans in JVM locals, and pass the arguments to apply. The
+  // arguments of a strict function have no mapping to the parameters, so apply needs no frame.
+  private static final String LOOPS =
+      "function sum(a, b) { return a + b; }\n"
+          + "function carry(n, p) {\n"
+          + LOCALS
+          + "var flag = false, x = 0.5, s = '';\n"
+          + "for (var i = 0; i < n; i++) {\n"
+          + statements(0, 12)
+          + "  if (i % 3 == 1) continue;\n"
+          + statements(12, 12)
+          + "  p = p + i;\n"
+          + "  flag = !flag;\n"
+          + "  x = x * 1.5 + a3;\n"
+          + "  s += flag ? 'y' : 'n';\n"
+          + statements(24, 12)
+          + "}\n"
+          + "return "
+          + VALUES
+          + ".join() + '|' + p + flag + x + s;\n"
+          + "}\n"
+          + "function forward(n, m) {\n"
+          + "'use strict';\n"
+          + LOCALS
+          + "var t = 0;\n"
+          + "for (var i = 0; i < n; i++) {\n"
+          + statements(0, 15)
+          + "  t += sum.apply(null, arguments);\n"
+          + statements(15, 15)
+          + "}\n"
+          + "return "
+          + VALUES
+          + ".join() + '|' + t;\n"
+          + "}\n"
+          + "function loopFail(n) {\n"
+          + LOCALS
+          + "for (var i = 0; i < n; i++) {\n"
+          + statements(0, 15)
+          + "  a1 = a1 + fail(i - 20);\n"
+          + statements(15, 15)
+          + "}\n"
+          + "return "
+          + VALUES
+          + ".join();\n"
+          + "}\n"
+          + "function loopStack(n) { try { return loopFail(n); } catch (e) { return e.stack; } }\n"
+          + "function each(n) { return [carry(n, 2), forward(n, 3), loops(n)].join('\\n'); }\n";
+
+  // A loop larger than one method of frameless code still runs without a frame. Each mode gives
+  // the same results, and the same stop for each budget.
+  @Test
+  void loopWithoutFrame() {
+    levels(
+        () ->
+            each(
+                mode -> {
+                  var marks = new ArrayList<Object>();
+                  var realm = realm(mode, 1_000_000_000, marks);
+                  realm.run(Engine.compile(LOOPS));
+                  Object each = realm.run(Engine.compile("each"));
+                  Object last = null;
+                  for (int k = 0; k < 300; k++) last = realm.call(each, k % 9);
+                  long before = Checks.framed(realm);
+                  for (int k = 0; k < 10; k++) last = realm.call(each, k % 9);
+                  assertThat(Checks.framed(realm) > before)
+                      .isEqualTo(mode == ExecutionMode.BASELINE);
+                  return List.of(last, realm.call(each, 11), marks);
+                }));
+    levels(
+        () -> {
+          for (long budget = 30_000; budget < 34_000; budget += 397) {
+            long limit = budget;
+            each(
+                mode -> {
+                  var marks = new ArrayList<Object>();
+                  var realm = realm(mode, limit, marks);
+                  realm.run(Engine.compile(LOOPS));
+                  Object each = realm.run(Engine.compile("each"));
+                  int k = 0;
+                  try {
+                    for (; k < 1000; k++) realm.call(each, k % 9);
+                  } catch (JsException e) {
+                    marks.add(e.kind());
+                  }
+                  marks.add(k);
+                  return marks;
+                });
+          }
+        });
+  }
+
+  // A throw in a later method of a loop gives the same stack in each mode.
+  @Test
+  void loopStack() {
+    levels(
+        () ->
+            each(
+                mode -> {
+                  var realm =
+                      Realm.builder()
+                          .stepCounting(level)
+                          .budget(1_000_000_000)
+                          .execution(mode)
+                          .captureStack()
+                          .build();
+                  realm.function("mark", (context, args) -> null);
+                  realm.run(Engine.compile(SOURCE));
+                  realm.run(Engine.compile(LOOPS));
+                  Object stack = realm.run(Engine.compile("loopStack"));
+                  Object last = null;
+                  for (int k = 0; k < 300; k++) last = realm.call(stack, k % 20);
+                  assertThat((String) realm.call(stack, 25)).contains("fail 1", "at loopFail ");
+                  return List.of(last, realm.call(stack, 23));
+                }));
+  }
+
   // The functions run optimized, as no function in the script is small enough for one method.
   @Test
   void splitResults() {

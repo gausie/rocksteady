@@ -43,6 +43,8 @@ final class FramelessEmitter extends OpEmitter {
   private int prefix;
   // The local that holds the entry of a part that has more than one.
   private int selector;
+  // The part that the emitter makes now, or -1 for the whole entry.
+  private int part = -1;
   // Whether the entry makes the arguments object only when it needs it (see Body.forwards). Until
   // then its local is null.
   private boolean lazyArguments;
@@ -813,8 +815,129 @@ final class FramelessEmitter extends OpEmitter {
     if (thisLocal >= 0) out.aload(thisLocal);
     if (parts.entries[part].length > 1) out.loadConstant(parts.entry(pc));
     out.invokestatic(OPTIMIZED, partName(typed, part), partType(part));
+    if (parts.backs[this.part].length > 0) takeBack();
     if (entryResult() == CD_double) out.dreturn();
     else out.areturn();
+  }
+
+  // The locals that a jump back to target takes to the earlier part: the activation, the
+  // arguments object that the entry made, and the live registers. Each is an object, unless it is
+  // a register of numbers or booleans.
+  private List<Integer> carried(int target, boolean numbers) {
+    var all = new ArrayList<Integer>();
+    if (!numbers) {
+      all.add(act);
+      if (lazyArguments) all.add(argument(body.base + body.arity));
+    }
+    int[] st = flow.state(target);
+    BitSet live = flow.live(target);
+    for (int r = live.nextSetBit(0); r >= 0 && r < flow.width; r = live.nextSetBit(r + 1)) {
+      if (st[r] == 0 || (storage[r] == D || storage[r] == B) != numbers) continue;
+      if (!all.contains(slot[r])) all.add(slot[r]);
+    }
+    return all;
+  }
+
+  // The register whose value is in this slot, or -1 for another local.
+  private int registerIn(int s) {
+    for (int r = 0; r < flow.width; r++) if (slot[r] == s) return r;
+    return -1;
+  }
+
+  // A jump back to target in an earlier part. The live registers wait in the realm, and the part
+  // returns to its callers until the part of target takes them.
+  private void carryBack(int target) {
+    line(FramelessLines.PART);
+    int[] st = flow.state(target);
+    var objects = carried(target, false);
+    var numbers = carried(target, true);
+    out.aload(F_REALM)
+        .loadConstant(target)
+        .loadConstant(objects.size())
+        .loadConstant(numbers.size());
+    CARRY.emit(out);
+    for (int k = 0; k < objects.size(); k++) {
+      int s = objects.get(k), r = registerIn(s);
+      out.dup().loadConstant(k);
+      if (r < 0 || storage[r] != LOCAL) out.aload(s);
+      else if (st[r] == INIT && !body.given(r) || st[r] == E) entryValue(r, st[r]);
+      else out.aload(s);
+      out.aastore();
+    }
+    out.pop();
+    if (!numbers.isEmpty()) {
+      out.aload(F_REALM);
+      CARRIED_NUMBERS.emit(out);
+      for (int k = 0; k < numbers.size(); k++) {
+        int s = numbers.get(k), r = registerIn(s);
+        out.dup().loadConstant(k);
+        if (storage[r] == D) {
+          if ((st[r] & D) != 0) out.dload(s);
+          else out.dconst_0();
+        } else if ((st[r] & B) != 0) out.iload(s).i2d();
+        else out.dconst_0();
+        out.dastore();
+      }
+      out.pop();
+    }
+    if (entryResult() == CD_double)
+      out.loadConstant(Handover.BACK_BITS)
+          .invokestatic(CD_Double, "longBitsToDouble", MethodTypeDesc.of(CD_double, CD_long))
+          .dreturn();
+    else out.getstatic(HANDOVER, "BACK", CD_Object).areturn();
+  }
+
+  // After a call of a later part: a jump back to this part takes the registers from the realm and
+  // jumps to its target. A jump back to an earlier part returns to the callers.
+  private void takeBack() {
+    Label result = out.newLabel(), earlier = out.newLabel();
+    if (entryResult() == CD_double) {
+      out.dup2()
+          .invokestatic(CD_Double, "doubleToRawLongBits", MethodTypeDesc.of(CD_long, CD_double));
+      out.loadConstant(Handover.BACK_BITS).lcmp().ifne(result).pop2();
+    } else out.dup().getstatic(HANDOVER, "BACK", CD_Object).if_acmpne(result).pop();
+    int[] targets = parts.backs[part];
+    var cases = new ArrayList<SwitchCase>();
+    var labelsOf = new Label[targets.length];
+    for (int k = 0; k < targets.length; k++) {
+      labelsOf[k] = out.newLabel();
+      cases.add(SwitchCase.of(targets[k], labelsOf[k]));
+    }
+    out.aload(F_REALM);
+    CARRIED_TARGET.emit(out).lookupswitch(earlier, cases);
+    for (int k = 0; k < targets.length; k++) {
+      int target = targets[k];
+      out.labelBinding(labelsOf[k]);
+      var objects = carried(target, false);
+      out.aload(F_REALM);
+      CARRIED_OBJECTS.emit(out);
+      for (int j = 0; j < objects.size(); j++) {
+        out.dup().loadConstant(j).aaload();
+        ClassDesc type = slotTypes[objects.get(j)];
+        if (!type.equals(CD_Object)) out.checkcast(type);
+        out.astore(objects.get(j));
+      }
+      out.pop();
+      var numbers = carried(target, true);
+      if (!numbers.isEmpty()) {
+        out.aload(F_REALM);
+        CARRIED_NUMBERS.emit(out);
+        for (int j = 0; j < numbers.size(); j++) {
+          int s = numbers.get(j);
+          out.dup().loadConstant(j).daload();
+          if (storage[registerIn(s)] == D) out.dstore(s);
+          else out.d2i().istore(s);
+        }
+        out.pop();
+      }
+      out.goto_(labels[target]);
+    }
+    out.labelBinding(earlier);
+    if (entryResult() == CD_double)
+      out.loadConstant(Handover.BACK_BITS)
+          .invokestatic(CD_Double, "longBitsToDouble", MethodTypeDesc.of(CD_double, CD_long));
+    else out.getstatic(HANDOVER, "BACK", CD_Object);
+    out.labelBinding(result);
   }
 
   // The registers a later part sets at its start, as the first part does: those that some path
@@ -871,6 +994,7 @@ final class FramelessEmitter extends OpEmitter {
 
   // The code of one method: the whole entry for part -1.
   private void body(int part) {
+    this.part = part;
     int n = body.n;
     labels = new Label[n + 1];
     Arrays.setAll(labels, k -> out.newLabel());
@@ -1166,12 +1290,22 @@ final class FramelessEmitter extends OpEmitter {
     BitSet after = new BitSet();
     for (int pc = own.nextSetBit(lo); pc >= 0 && pc < hi; pc = own.nextSetBit(pc + 1))
       if (flow.reached(pc))
-        for (int to : FramelessParts.targets(body, flow, pc)) if (to >= hi) after.set(to);
-    for (int pc = after.nextSetBit(0); pc >= 0; pc = after.nextSetBit(pc + 1)) {
+        for (int to : FramelessParts.targets(body, flow, pc))
+          if (to >= hi || to < lo) after.set(to);
+    // The later targets come first, as the last instruction can continue to hi.
+    for (int pc = after.nextSetBit(hi); pc >= 0; pc = after.nextSetBit(pc + 1)) {
       out.labelBinding(labels[pc]);
       if (pc == body.n) falls();
       else if (!flow.reached(pc)) out.aconst_null().athrow();
       else if (own.get(pc)) continueAt(pc);
+      else {
+        at(pc);
+        handOverStub(pc);
+      }
+    }
+    for (int pc = after.nextSetBit(0); pc >= 0 && pc < lo; pc = after.nextSetBit(pc + 1)) {
+      out.labelBinding(labels[pc]);
+      if (own.get(pc)) carryBack(pc);
       else {
         at(pc);
         handOverStub(pc);
