@@ -157,13 +157,13 @@ public final class Functions {
       this.outer = outer;
       if (code.generator()) {
         GeneratorBuiltins.generatorPrototypes(owner, code.async());
-        properties.put(
+        ownPut(
             "prototype",
             new JsObject(
                 owner, code.async() ? owner.generatorPrototype : owner.syncGeneratorPrototype));
         setAttributes("prototype", PropertyAttributes.LENGTH);
-        properties.put("length", Values.boxedNumber(code.shape().length()));
-        properties.put("name", "");
+        ownPut("length", Values.boxedNumber(code.shape().length()));
+        ownPut("name", "");
       }
     }
 
@@ -171,13 +171,9 @@ public final class Functions {
     public Object get(Object key) {
       // Function.prototype restricts both reading and writing these legacy properties.
       // PUT performs the same lookup before dispatching a setter.
-      if ((key.equals("caller") || key.equals("arguments")) && !properties.containsKey(key))
+      if ((key.equals("caller") || key.equals("arguments")) && !ownHas(key))
         throw new GuestException("TypeError", "Restricted function property");
-      if (!method
-          && !code.arrow()
-          && !code.async()
-          && key.equals("prototype")
-          && !properties.containsKey(key)) {
+      if (!method && !code.arrow() && !code.async() && key.equals("prototype") && !ownHas(key)) {
         boolean generator = code.generator() && !code.async();
         // Shaped, so that a property site can find a method on it with shapes alone.
         JsObject proto =
@@ -186,10 +182,10 @@ public final class Functions {
                 generator ? owner.syncGeneratorPrototype : owner.objectPrototype,
                 new ShapedMap());
         if (!generator) {
-          proto.properties.put("constructor", this);
+          proto.ownPut("constructor", this);
           proto.setAttributes("constructor", PropertyAttributes.METHOD);
         }
-        properties.put(key, proto);
+        ownPut(key, proto);
         setAttributes(key, PropertyAttributes.LENGTH);
       }
 

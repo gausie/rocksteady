@@ -101,7 +101,7 @@ public final class ArgumentsObject extends JsObject {
   @Override
   public void putOwn(Object key, Object value) {
     if (!(value instanceof PropertyAccessor || value instanceof BindingCell)
-        && properties.get(key) instanceof BindingCell cell) cell.set(value, true);
+        && ownGet(key) instanceof BindingCell cell) cell.set(value, true);
     else super.putOwn(key, value);
   }
 
@@ -110,8 +110,7 @@ public final class ArgumentsObject extends JsObject {
   public void setAttributes(Object key, PropertyAttributes attr) {
     initial &= ~initialKey(key);
     super.setAttributes(key, attr);
-    if (!attr.writable() && properties.get(key) instanceof BindingCell cell)
-      properties.put(key, cell.get());
+    if (!attr.writable() && ownGet(key) instanceof BindingCell cell) ownPut(key, cell.get());
   }
 
   /** A parameter that lives in a frame register, for an index of a mapped arguments object. */

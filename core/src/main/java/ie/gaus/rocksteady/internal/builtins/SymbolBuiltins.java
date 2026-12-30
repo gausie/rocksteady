@@ -39,7 +39,7 @@ public final class SymbolBuiltins {
                 new Symbol(args.length == 0 || args[0] == UNDEFINED ? null : string(args[0])));
     realm.install("Symbol", symbol);
     realm.wrapper(symbol, realm.symbolPrototype, new Symbol(""));
-    realm.symbolPrototype.properties.put(
+    realm.symbolPrototype.ownPut(
         "description",
         new PropertyAccessor(
             new Builtin(
@@ -54,7 +54,7 @@ public final class SymbolBuiltins {
                 }),
             null));
     realm.symbolPrototype.setAttributes("description", PropertyAttributes.INFO);
-    realm.symbolPrototype.properties.put(
+    realm.symbolPrototype.ownPut(
         primitiveKey,
         new Builtin(
             realm,
@@ -67,7 +67,7 @@ public final class SymbolBuiltins {
               return raw;
             }));
     realm.symbolPrototype.setAttributes(primitiveKey, PropertyAttributes.INFO);
-    realm.symbolPrototype.properties.put(tagKey, "Symbol");
+    realm.symbolPrototype.ownPut(tagKey, "Symbol");
     realm.symbolPrototype.setAttributes(tagKey, PropertyAttributes.INFO);
     symbol.construct =
         (self, args) -> {
@@ -113,7 +113,7 @@ public final class SymbolBuiltins {
             tagKey,
             unscopablesKey)) {
       String name = key.description.substring("Symbol.".length());
-      symbol.properties.put(name, key);
+      symbol.ownPut(name, key);
       symbol.setAttributes(name, PropertyAttributes.FIXED);
     }
   }

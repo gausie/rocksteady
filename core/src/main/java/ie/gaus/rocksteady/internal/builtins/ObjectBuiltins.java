@@ -16,7 +16,7 @@ import ie.gaus.rocksteady.internal.objects.PropertyAccessor;
 import ie.gaus.rocksteady.internal.objects.PropertyAttributes;
 import ie.gaus.rocksteady.internal.objects.PropertyDescriptors;
 import ie.gaus.rocksteady.internal.objects.PropertyDescriptors.Description;
-import ie.gaus.rocksteady.internal.objects.ShapedMap;
+import ie.gaus.rocksteady.internal.objects.Shape;
 import ie.gaus.rocksteady.internal.objects.Symbol;
 import ie.gaus.rocksteady.internal.regexp.RegExp;
 import ie.gaus.rocksteady.internal.runtime.Cursor;
@@ -61,8 +61,8 @@ public final class ObjectBuiltins {
             return false;
         } else {
           JsObject desc = new JsObject(realm, null);
-          desc.properties.put("configurable", false);
-          if (freeze && ((JsObject) current).owns("value")) desc.properties.put("writable", false);
+          desc.ownPut("configurable", false);
+          if (freeze && ((JsObject) current).owns("value")) desc.ownPut("writable", false);
           PropertyDescriptors.define(realm, o, key, desc);
         }
       }
@@ -74,7 +74,7 @@ public final class ObjectBuiltins {
       if (o instanceof ModuleNamespace && freeze && !test && key instanceof String)
         throw new GuestException("TypeError", "Cannot freeze namespace with exports");
       var attr = o.attributes(key);
-      boolean data = !(o.properties.get(key) instanceof PropertyAccessor);
+      boolean data = !(o.ownGet(key) instanceof PropertyAccessor);
       if (test) {
         if (attr.configurable() || freeze && data && attr.writable()) return false;
       } else
@@ -95,7 +95,7 @@ public final class ObjectBuiltins {
       realm.invokeCallback(acc.write(), obj, value);
       return;
     }
-    if (!obj.writable(key) || !obj.extensible && !obj.properties.containsKey(key))
+    if (!obj.writable(key) || !obj.extensible && !obj.ownHas(key))
       throw new GuestException("TypeError", "Read-only property");
     obj.write(key, value);
   }
@@ -183,7 +183,7 @@ public final class ObjectBuiltins {
           JsObject src = realm.box(arg(a, 0)), out = new JsObject(realm, realm.objectPrototype);
           for (Object key : realm.keys(src)) {
             Object desc = JsProxy.desc(src, key);
-            if (desc != UNDEFINED) out.properties.put(key, desc);
+            if (desc != UNDEFINED) out.ownPut(key, desc);
           }
           return out;
         });
@@ -220,7 +220,7 @@ public final class ObjectBuiltins {
               if (!iter.done) {
                 JsObject pair = realm.requireObject(item);
                 Object key = realm.read(pair, "0"), value = realm.read(pair, "1");
-                target.properties.put(propertyKey(key), value);
+                target.ownPut(propertyKey(key), value);
               }
             }
           } catch (GuestException e) {
@@ -267,7 +267,7 @@ public final class ObjectBuiltins {
             1,
             (self, args) ->
                 arg(args, 0) == null || arg(args, 0) == UNDEFINED
-                    ? new JsObject(realm, realm.objectPrototype, new ShapedMap())
+                    ? new JsObject(realm, realm.objectPrototype, Shape.ROOT, 0)
                     : realm.box(args[0]));
     realm.bind("Object", realm.objectConstructor);
     moreObjects(realm);
@@ -286,8 +286,8 @@ public final class ObjectBuiltins {
         "isExtensible",
         1,
         (self, args) -> arg(args, 0) instanceof JsObject obj && JsProxy.extensions(obj, false));
-    realm.objectConstructor.properties.put("prototype", realm.objectPrototype);
-    realm.objectPrototype.properties.put("constructor", realm.objectConstructor);
+    realm.objectConstructor.ownPut("prototype", realm.objectPrototype);
+    realm.objectPrototype.ownPut("constructor", realm.objectConstructor);
     realm.objectPrototype.setAttributes("constructor", PropertyAttributes.METHOD);
     realm.method(
         realm.objectPrototype,
@@ -305,7 +305,7 @@ public final class ObjectBuiltins {
           Object key = propertyKey(arg(args, 0));
           return realm.box(self).enumerable(key);
         });
-    realm.objectPrototype.properties.put(
+    realm.objectPrototype.ownPut(
         "__proto__",
         new PropertyAccessor(
             new Builtin(realm, "get __proto__", 0, (s, a) -> JsProxy.proto(realm.box(s))),
@@ -336,9 +336,9 @@ public final class ObjectBuiltins {
               throw new GuestException("TypeError", "Invalid accessor");
             Object key = propertyKey(arg(args, 0));
             JsObject desc = new JsObject(realm, null);
-            desc.properties.put(getter ? "get" : "set", fn);
-            desc.properties.put("enumerable", true);
-            desc.properties.put("configurable", true);
+            desc.ownPut(getter ? "get" : "set", fn);
+            desc.ownPut("enumerable", true);
+            desc.ownPut("configurable", true);
             PropertyDescriptors.define(realm, object, key, desc);
             return UNDEFINED;
           });
@@ -420,8 +420,7 @@ public final class ObjectBuiltins {
           // Shaped, as an object from a literal, so that property sites cache its keys. A
           // prototype made this way is shaped too.
           JsObject obj =
-              new JsObject(
-                  realm, proto == null ? null : realm.requireObject(proto), new ShapedMap());
+              new JsObject(realm, proto == null ? null : realm.requireObject(proto), Shape.ROOT, 0);
           if (arg(a, 1) != UNDEFINED) defineMany(realm, obj, a[1]);
           return obj;
         });
@@ -445,10 +444,10 @@ public final class ObjectBuiltins {
             1,
             (self, args) ->
                 typeOf(self).equals("function") && Values.ordinaryHasInstance(self, arg(args, 0)));
-    realm.functionPrototype.properties.put(hasInstanceKey, realm.defaultHasInstance);
+    realm.functionPrototype.ownPut(hasInstanceKey, realm.defaultHasInstance);
     realm.functionPrototype.setAttributes(hasInstanceKey, PropertyAttributes.FIXED);
     for (String key : List.of("arguments", "caller")) {
-      realm.functionPrototype.properties.put(key, realm.restrictedCallee);
+      realm.functionPrototype.ownPut(key, realm.restrictedCallee);
       realm.functionPrototype.setAttributes(key, PropertyAttributes.INFO);
     }
     realm.method(
@@ -468,8 +467,8 @@ public final class ObjectBuiltins {
           return "function " + name + "() { [native code] }";
         });
     realm.bind("Function", functionConstructor);
-    functionConstructor.properties.put("prototype", realm.functionPrototype);
-    realm.functionPrototype.properties.put("constructor", functionConstructor);
+    functionConstructor.ownPut("prototype", realm.functionPrototype);
+    realm.functionPrototype.ownPut("constructor", functionConstructor);
     realm.functionPrototype.setAttributes("constructor", PropertyAttributes.METHOD);
     realm.method(
         realm.functionPrototype,
@@ -485,8 +484,8 @@ public final class ObjectBuiltins {
         "call",
         1,
         (fn, args) -> realm.invokeCallback(fn, arg(args, 0), called(args)));
-    ((Builtin) realm.functionPrototype.properties.get("apply")).callsThrough = Builtin.APPLY;
-    ((Builtin) realm.functionPrototype.properties.get("call")).callsThrough = Builtin.CALL;
+    ((Builtin) realm.functionPrototype.ownGet("apply")).callsThrough = Builtin.APPLY;
+    ((Builtin) realm.functionPrototype.ownGet("call")).callsThrough = Builtin.CALL;
     realm.method(
         realm.functionPrototype,
         "bind",
@@ -518,8 +517,8 @@ public final class ObjectBuiltins {
               length = Math.max(0d, Math.floor(n) - count);
             if (Values.flat(realm.read(obj, "name")) instanceof String text) name = text;
           }
-          bound.properties.put("name", "bound " + name);
-          bound.properties.put("length", length);
+          bound.ownPut("name", "bound " + name);
+          bound.ownPut("length", length);
           if (fn instanceof JsObject target && realm.constructor(target))
             bound.construct =
                 (ignored, rest) -> realm.constructReflect(target, combine.apply(rest), target);

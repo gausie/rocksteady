@@ -47,7 +47,7 @@ public final class IteratorBuiltins {
               ErrorBuiltins.setIgnoringPrototype(r, p, target, key, arg(a, 0));
               return UNDEFINED;
             });
-    p.properties.put(key, new PropertyAccessor(get, set));
+    p.ownPut(key, new PropertyAccessor(get, set));
     p.setAttributes(key, PropertyAttributes.INFO);
   }
 
@@ -61,9 +61,9 @@ public final class IteratorBuiltins {
               throw invalid();
             });
     r.install("Iterator", ctor);
-    ctor.properties.put("prototype", p);
+    ctor.ownPut("prototype", p);
     inherited(r, p, "constructor", "constructor", ctor);
-    p.properties.put(
+    p.ownPut(
         r.disposeKey,
         new Builtin(
             r,
@@ -75,11 +75,11 @@ public final class IteratorBuiltins {
               return UNDEFINED;
             }));
     p.setAttributes(r.disposeKey, PropertyAttributes.METHOD);
-    p.properties.put(r.iteratorKey, new Builtin(r, "[Symbol.iterator]", 0, (s, a) -> s));
+    p.ownPut(r.iteratorKey, new Builtin(r, "[Symbol.iterator]", 0, (s, a) -> s));
     p.setAttributes(r.iteratorKey, PropertyAttributes.METHOD);
     inherited(r, p, r.tagKey, "[Symbol.toStringTag]", "Iterator");
     JsObject proto = new JsObject(r, p);
-    proto.properties.put(r.tagKey, "Iterator Helper");
+    proto.ownPut(r.tagKey, "Iterator Helper");
     proto.setAttributes(r.tagKey, PropertyAttributes.INFO);
     for (String name : List.of("next", "return"))
       r.method(

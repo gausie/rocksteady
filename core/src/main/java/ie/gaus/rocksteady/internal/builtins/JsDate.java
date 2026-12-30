@@ -202,8 +202,8 @@ public final class JsDate extends JsObject {
         new Builtin(r, "Date", 7, (s, a) -> format(System.currentTimeMillis(), "toString"));
     ctor.construct = (s, a) -> new JsDate(r, proto, construct(a, false));
     r.install("Date", ctor);
-    ctor.properties.put("prototype", proto);
-    proto.properties.put("constructor", ctor);
+    ctor.ownPut("prototype", proto);
+    proto.ownPut("constructor", ctor);
     proto.setAttributes("constructor", PropertyAttributes.METHOD);
     if (OptionalLibraries.TEMPORAL != null)
       r.method(
@@ -286,7 +286,7 @@ public final class JsDate extends JsObject {
     for (String name :
         List.of("toISOString", "toString", "toDateString", "toTimeString", "toUTCString"))
       r.method(proto, name, 0, (s, a) -> format(date(s).time, name));
-    proto.properties.put("toGMTString", proto.get("toUTCString"));
+    proto.ownPut("toGMTString", proto.get("toUTCString"));
     proto.setAttributes("toGMTString", PropertyAttributes.METHOD);
     r.method(
         proto,
@@ -298,7 +298,7 @@ public final class JsDate extends JsObject {
           if (n instanceof Double d && !Double.isFinite(d)) return null;
           return r.invokeCallback(r.read(o, "toISOString"), o);
         });
-    proto.properties.put(
+    proto.ownPut(
         r.primitiveKey,
         new Builtin(
             r,

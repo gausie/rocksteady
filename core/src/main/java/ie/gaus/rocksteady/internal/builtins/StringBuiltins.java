@@ -69,10 +69,10 @@ public final class StringBuiltins {
     JsString.install(realm, ctor);
     RegExpBuiltins.strings(realm, realm.stringPrototype);
     ctor.construct = (self, a) -> realm.box(a.length == 0 ? "" : string(a[0]));
-    ctor.properties.put("prototype", realm.stringPrototype);
-    realm.stringPrototype.properties.put("constructor", ctor);
+    ctor.ownPut("prototype", realm.stringPrototype);
+    realm.stringPrototype.ownPut("constructor", ctor);
     realm.stringPrototype.setAttributes("constructor", PropertyAttributes.METHOD);
-    realm.stringPrototype.properties.put("length", 0d);
+    realm.stringPrototype.ownPut("length", 0d);
     realm.method(ctor, "fromCharCode", 1, (self, args) -> Values.characters(args, false));
     realm.method(ctor, "fromCodePoint", 1, (self, args) -> Values.characters(args, true));
     for (String name :
@@ -160,10 +160,10 @@ public final class StringBuiltins {
             };
           });
     }
-    ((Builtin) realm.stringPrototype.properties.get("charCodeAt")).shortcut = Builtin.CHAR_CODE_AT;
-    ((Builtin) realm.stringPrototype.properties.get("slice")).shortcut = Builtin.SLICE;
-    ((Builtin) realm.stringPrototype.properties.get("substring")).shortcut = Builtin.SUBSTRING;
-    ((Builtin) realm.stringPrototype.properties.get("substr")).shortcut = Builtin.SUBSTR;
-    ((Builtin) ctor.properties.get("fromCharCode")).shortcut = Builtin.FROM_CHAR_CODE;
+    ((Builtin) realm.stringPrototype.ownGet("charCodeAt")).shortcut = Builtin.CHAR_CODE_AT;
+    ((Builtin) realm.stringPrototype.ownGet("slice")).shortcut = Builtin.SLICE;
+    ((Builtin) realm.stringPrototype.ownGet("substring")).shortcut = Builtin.SUBSTRING;
+    ((Builtin) realm.stringPrototype.ownGet("substr")).shortcut = Builtin.SUBSTR;
+    ((Builtin) ctor.ownGet("fromCharCode")).shortcut = Builtin.FROM_CHAR_CODE;
   }
 }

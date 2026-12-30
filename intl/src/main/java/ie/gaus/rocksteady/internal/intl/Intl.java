@@ -264,11 +264,10 @@ public final class Intl implements OptionalLibraries.Locales, TemporalFields.For
       int start = offsets.get(slot);
       String text = input.substring(start, offsets.get(slot + 1));
       JsObject result = obj();
-      result.properties.put("segment", text);
-      result.properties.put("index", (double) start);
-      result.properties.put("input", input);
-      if (word)
-        result.properties.put("isWordLike", text.codePoints().anyMatch(Character::isLetterOrDigit));
+      result.ownPut("segment", text);
+      result.ownPut("index", (double) start);
+      result.ownPut("input", input);
+      if (word) result.ownPut("isWordLike", text.codePoints().anyMatch(Character::isLetterOrDigit));
       return result;
     }
   }
@@ -397,11 +396,9 @@ public final class Intl implements OptionalLibraries.Locales, TemporalFields.For
       if (dateField ? date : time) empty = false;
     }
     if (empty) {
-      if (date)
-        for (String key : List.of("year", "month", "day")) defaults.properties.put(key, "numeric");
+      if (date) for (String key : List.of("year", "month", "day")) defaults.ownPut(key, "numeric");
       if (time)
-        for (String key : List.of("hour", "minute", "second"))
-          defaults.properties.put(key, "numeric");
+        for (String key : List.of("hour", "minute", "second")) defaults.ownPut(key, "numeric");
     }
     return IntlDateTimeFormat.date(
         new IntlValue(this, r.objectPrototype, "DateTimeFormat", arg(args, 0), defaults), t, null);
@@ -454,7 +451,7 @@ public final class Intl implements OptionalLibraries.Locales, TemporalFields.For
                     IntlValue value = new IntlValue(this, p, k, arg(args, 0), arg(args, 1));
                     if (!inherits(receiver, p)) return value;
                     JsObject desc = obj();
-                    desc.properties.put("value", value);
+                    desc.ownPut("value", value);
                     PropertyDescriptors.define(r, (JsObject) receiver, legacy, desc);
                     return receiver;
                   };
@@ -522,21 +519,20 @@ public final class Intl implements OptionalLibraries.Locales, TemporalFields.For
           var options = receiver.settings;
           if (k.equals("NumberFormat")) {
             for (String key : NUMBER_KEYS)
-              if (options.containsKey(key)) out.properties.put(key, options.get(key));
+              if (options.containsKey(key)) out.ownPut(key, options.get(key));
           } else if (k.equals("PluralRules")) {
             for (String key :
                 "locale type notation compactDisplay minimumIntegerDigits minimumFractionDigits maximumFractionDigits minimumSignificantDigits maximumSignificantDigits pluralCategories roundingIncrement roundingMode roundingPriority trailingZeroDisplay"
                     .split(" ")) {
               if (key.equals("pluralCategories"))
-                out.properties.put(key, r.elements(receiver.pluralRules.categories()));
-              else if (options.containsKey(key)) out.properties.put(key, options.get(key));
+                out.ownPut(key, r.elements(receiver.pluralRules.categories()));
+              else if (options.containsKey(key)) out.ownPut(key, options.get(key));
             }
           } else if (k.equals("DateTimeFormat")) {
             for (String key :
                 "locale calendar numberingSystem timeZone hourCycle hour12 weekday era year month day dayPeriod hour minute second fractionalSecondDigits timeZoneName dateStyle timeStyle"
-                    .split(" "))
-              if (options.containsKey(key)) out.properties.put(key, options.get(key));
-          } else out.properties.putAll(options);
+                    .split(" ")) if (options.containsKey(key)) out.ownPut(key, options.get(key));
+          } else out.properties().putAll(options);
           return out;
         });
     if (List.of("NumberFormat", "Collator", "DateTimeFormat").contains(k)) {

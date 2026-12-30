@@ -74,11 +74,11 @@ public final class FinalizationRegistry {
             throw new GuestException("TypeError", "Expected cleanup function");
           return new Registry(r, prototype, cleanup);
         };
-    ctor.properties.put("prototype", prototype);
+    ctor.ownPut("prototype", prototype);
     ctor.setAttributes("prototype", PropertyAttributes.FIXED);
-    prototype.properties.put("constructor", ctor);
+    prototype.ownPut("constructor", ctor);
     prototype.setAttributes("constructor", PropertyAttributes.METHOD);
-    prototype.properties.put(r.tagKey, "FinalizationRegistry");
+    prototype.ownPut(r.tagKey, "FinalizationRegistry");
     prototype.setAttributes(r.tagKey, PropertyAttributes.INFO);
     r.method(
         prototype,

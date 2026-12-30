@@ -472,7 +472,7 @@ public final class RuntimeRealm {
   public final JsObject stringPrototype = new JsObject(this, objectPrototype, new ShapedMap());
 
   public void method(JsObject obj, String name, int length, NativeBody body) {
-    obj.properties.put(name, new Builtin(this, name, length, body));
+    obj.ownPut(name, new Builtin(this, name, length, body));
     obj.setAttributes(name, PropertyAttributes.METHOD);
   }
 
@@ -511,8 +511,8 @@ public final class RuntimeRealm {
   }
 
   public void wrapper(Builtin ctor, JsObject proto, Object empty) {
-    ctor.properties.put("prototype", proto);
-    proto.properties.put("constructor", ctor);
+    ctor.ownPut("prototype", proto);
+    proto.ownPut("constructor", ctor);
     proto.setAttributes("constructor", PropertyAttributes.METHOD);
     ctor.construct = (self, args) -> box(ctor.body.apply(self, args));
     for (String name : List.of("valueOf", "toString"))
@@ -562,7 +562,7 @@ public final class RuntimeRealm {
                   ScriptCompiler.dynamicFunction(
                       params.toString(), body, generator, async, !forceStrict);
               Closure fn = new Closure(this, code, globals);
-              fn.properties.put("name", "anonymous");
+              fn.ownPut("name", "anonymous");
               if (!generator && !async) fn.get("prototype");
               return fn;
             });
@@ -580,20 +580,20 @@ public final class RuntimeRealm {
     if (arrayConstructor == null) ArrayBuiltins.arrays(this);
     JsObject result = new JsObject(this, arrayPrototype, new ArrayMap());
     result.array = true;
-    result.properties.put("length", (double) size);
+    result.ownPut("length", (double) size);
     return result;
   }
 
   /// An array that takes the values as its elements. The array is not copied.
   public JsObject packed(Object[] values) {
     JsObject result = array(0);
-    result.properties = new ArrayMap(values, values.length);
+    result.replaceProperties(new ArrayMap(values, values.length));
     return result;
   }
 
   public JsObject elements(Object[] args) {
     JsObject result = array(args.length);
-    for (int i = 0; i < args.length; i++) result.properties.put(Values.integerString(i), args[i]);
+    for (int i = 0; i < args.length; i++) result.ownPut(Values.integerString(i), args[i]);
     return result;
   }
 
@@ -623,14 +623,14 @@ public final class RuntimeRealm {
   public ArrayMap plainArray(Object value) {
     return value instanceof JsObject o
             && o.getClass() == JsObject.class
-            && o.properties instanceof ArrayMap elements
+            && o.storage() instanceof ArrayMap elements
             && o.flags == null
             && o.extensible
             && o.prototype == arrayPrototype
             && arrayPrototype.prototype == objectPrototype
             && objectPrototype.prototype == null
-            && !((ArrayMap) arrayPrototype.properties).indexed()
-            && !((ShapedMap) objectPrototype.properties).indexed()
+            && !((ArrayMap) arrayPrototype.properties()).indexed()
+            && !((ShapedMap) objectPrototype.properties()).indexed()
         ? elements
         : null;
   }
@@ -639,7 +639,7 @@ public final class RuntimeRealm {
   public static Object ownElement(JsObject o, long index) {
     return index < Integer.MAX_VALUE
             && o.getClass() == JsObject.class
-            && o.properties instanceof ArrayMap elements
+            && o.storage() instanceof ArrayMap elements
             && elements.at((int) index) instanceof Object item
             && !(item instanceof PropertyAccessor || item instanceof BindingCell)
         ? item
@@ -648,7 +648,7 @@ public final class RuntimeRealm {
 
   public void createIndex(JsObject out, long index, Object value) {
     if (out.getClass() == JsObject.class
-        && out.properties instanceof ArrayMap elements
+        && out.storage() instanceof ArrayMap elements
         && out.flags == null
         && out.extensible
         && elements.appendAt(index, value)) return;
@@ -660,7 +660,7 @@ public final class RuntimeRealm {
         throw new GuestException("TypeError", "Cannot create array element");
       return;
     }
-    if (out.properties.containsKey(key) ? !out.attributes(key).configurable() : !out.extensible)
+    if (out.ownHas(key) ? !out.attributes(key).configurable() : !out.extensible)
       throw new GuestException("TypeError", "Cannot create array element");
     out.write(key, value);
     if (out.flags != null && out.flags.remove(key) != null) attributeChanges++;
@@ -694,7 +694,7 @@ public final class RuntimeRealm {
     return source.array
         && method == arrayValues
         && (arrayIteratorPrototype == null
-            || arrayIteratorPrototype.properties.get("next") == arrayIteratorNext);
+            || arrayIteratorPrototype.ownGet("next") == arrayIteratorNext);
   }
 
   public JsObject arrayIterator(Object self, String kind) {
@@ -864,7 +864,7 @@ public final class RuntimeRealm {
     BindingCell evalCell = new BindingCell(false, evalFunction);
     evalCell.intrinsic = evalCell.variable = true;
     globals.cells.put("eval", evalCell);
-    globalObject.properties.put("eval", evalCell);
+    globalObject.ownPut("eval", evalCell);
     globalObject.setAttributes("eval", PropertyAttributes.METHOD);
     bind("globalThis", globalObject);
     bind("undefined", UNDEFINED);
@@ -1043,9 +1043,9 @@ public final class RuntimeRealm {
                 throw new GuestException("TypeError", "Abstract module source");
               });
       JsObject proto = new JsObject(this, objectPrototype);
-      proto.properties.put("constructor", sourceConstructor);
+      proto.ownPut("constructor", sourceConstructor);
       proto.setAttributes("constructor", PropertyAttributes.METHOD);
-      proto.properties.put(
+      proto.ownPut(
           tagKey,
           new PropertyAccessor(
               new Builtin(
@@ -1056,7 +1056,7 @@ public final class RuntimeRealm {
               null));
       proto.setAttributes(tagKey, PropertyAttributes.INFO);
       moduleSourcePrototype = new JsObject(this, proto);
-      sourceConstructor.properties.put("prototype", proto);
+      sourceConstructor.ownPut("prototype", proto);
     }
     return sourceConstructor;
   }
@@ -1072,7 +1072,7 @@ public final class RuntimeRealm {
     cell.intrinsic = cell.variable = intrinsic;
     if (intrinsic) globalObject.setAttributes(name, PropertyAttributes.METHOD);
     if (globals.cells.putIfAbsent(name, cell) != null) throw new IllegalArgumentException(name);
-    globalObject.properties.put(name, globals.cells.get(name));
+    globalObject.ownPut(name, globals.cells.get(name));
   }
 
   void begin() {
@@ -1419,7 +1419,7 @@ public final class RuntimeRealm {
     JsObject p = first;
     for (Shape shape : shapes) {
       if (p == null || PropertySites.shapeOf(p) != shape) return false;
-      if (p.properties instanceof ArrayMap elements && elements.indexed()) return false;
+      if (p.storage() instanceof ArrayMap elements && elements.indexed()) return false;
       p = p.prototype;
     }
     return p == null;
@@ -1432,7 +1432,7 @@ public final class RuntimeRealm {
     for (JsObject p = first; p != null; p = p.prototype) {
       if (p.getClass() != JsObject.class || !(PropertySites.shapeOf(p) instanceof Shape shape))
         return null;
-      if (p.properties instanceof ArrayMap elements && elements.indexed()) return null;
+      if (p.storage() instanceof ArrayMap elements && elements.indexed()) return null;
       for (String key : shape.keys())
         if (p.flags == null
             || !(p.flags.get(key) instanceof PropertyAttributes a)

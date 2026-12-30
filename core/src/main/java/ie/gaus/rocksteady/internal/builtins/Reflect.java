@@ -25,7 +25,7 @@ final class Reflect {
   static void install(RuntimeRealm r) {
     JsObject reflect = new JsObject(r, r.objectPrototype);
     r.install("Reflect", reflect);
-    reflect.properties.put(r.tagKey, "Reflect");
+    reflect.ownPut(r.tagKey, "Reflect");
     reflect.setAttributes(r.tagKey, PropertyAttributes.INFO);
     for (String name :
         List.of(
@@ -81,6 +81,6 @@ final class Reflect {
             };
           });
     }
-    ((Builtin) reflect.properties.get("apply")).callsThrough = Builtin.REFLECT_APPLY;
+    ((Builtin) reflect.ownGet("apply")).callsThrough = Builtin.REFLECT_APPLY;
   }
 }

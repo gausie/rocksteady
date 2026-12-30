@@ -25,7 +25,7 @@ final class Atomics {
   static void atomics(BinaryData binary) {
     JsObject ns = binary.proto();
     binary.r.install("Atomics", ns);
-    ns.properties.put(binary.r.tagKey, "Atomics");
+    ns.ownPut(binary.r.tagKey, "Atomics");
     ns.setAttributes(binary.r.tagKey, PropertyAttributes.INFO);
     binary.r.method(
         ns,

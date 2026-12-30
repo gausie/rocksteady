@@ -31,7 +31,7 @@ public final class IntrinsicIterators {
     JsObject proto = matches ? realm.regexpIteratorPrototype : realm.stringIteratorPrototype;
     if (proto == null) {
       proto = new JsObject(realm, realm.iterators());
-      proto.properties.put(tagKey, matches ? "RegExp String Iterator" : "String Iterator");
+      proto.ownPut(tagKey, matches ? "RegExp String Iterator" : "String Iterator");
       proto.setAttributes(tagKey, PropertyAttributes.INFO);
       realm.method(
           proto,
@@ -78,7 +78,7 @@ public final class IntrinsicIterators {
   public static JsObject arrayIterator(RuntimeRealm realm, Object self, String kind) {
     if (realm.arrayIteratorPrototype == null) {
       JsObject proto = realm.arrayIteratorPrototype = new JsObject(realm, realm.iterators());
-      proto.properties.put(tagKey, "Array Iterator");
+      proto.ownPut(tagKey, "Array Iterator");
       proto.setAttributes(tagKey, PropertyAttributes.INFO);
       realm.method(
           proto,
@@ -89,7 +89,7 @@ public final class IntrinsicIterators {
               throw new GuestException("TypeError", "Expected array iterator");
             return it.advance();
           });
-      realm.arrayIteratorNext = proto.properties.get("next");
+      realm.arrayIteratorNext = proto.ownGet("next");
     }
     return new ArrayIterator(realm, realm.box(self), kind);
   }

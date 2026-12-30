@@ -1,6 +1,5 @@
 package ie.gaus.rocksteady.internal.objects;
 
-import ie.gaus.rocksteady.Engine;
 import java.util.*;
 
 /**
@@ -37,31 +36,18 @@ public final class ShapedMap extends AbstractMap<Object, Object> {
     slots = EMPTY;
   }
 
-  /**
-   * An empty plain map with slots for the given number of keys. A constructor that adds that many
-   * keys then does not copy the slots.
-   */
-  public ShapedMap(int capacity) {
-    shape = Shape.ROOT;
-    slots = capacity == 0 ? EMPTY : new Object[capacity];
+  ShapedMap(Shape shape, Object[] values) {
+    this(shape, values, true);
   }
 
-  ShapedMap(Shape shape, Object[] values) {
+  // The map of an object that kept its properties in its own fields until now.
+  ShapedMap(Shape shape, Object[] values, boolean shared) {
     this.shape = shape;
     this.slots = values;
-    shared = true;
+    this.shared = shared;
   }
 
   private static final Object[] EMPTY = new Object[0];
-
-  /** A map with the keys of a shape, each with the value undefined, in slots of its own. */
-  static ShapedMap unset(Shape shape) {
-    var values = new Object[shape.count];
-    Arrays.fill(values, Engine.UNDEFINED);
-    var map = new ShapedMap(shape, values);
-    map.shared = false;
-    return map;
-  }
 
   // Only the first object gets the copy. A second object that uses the same map has no copy, so
   // its property sites use the map.

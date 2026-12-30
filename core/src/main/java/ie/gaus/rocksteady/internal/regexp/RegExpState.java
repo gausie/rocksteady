@@ -33,7 +33,7 @@ public final class RegExpState {
   void original(JsObject prototype, List<?> names, Object speciesAccessor) {
     for (Object key : names) {
       keys.add(key);
-      values.add(prototype.properties.get(key));
+      values.add(prototype.ownGet(key));
     }
     species = speciesAccessor;
   }
@@ -44,17 +44,17 @@ public final class RegExpState {
   RegExp plain(JsObject rx) {
     if (!(rx instanceof RegExp re)
         || re.prototype != realm.regexPrototype
-        || re.properties.size() != 1
-        || !(re.properties.get("lastIndex") instanceof Double)
+        || re.ownSize() != 1
+        || !(re.ownGet("lastIndex") instanceof Double)
         || !re.flags.get("lastIndex").writable()) return null;
-    Map<Object, Object> own = realm.regexPrototype.properties;
+    Map<Object, Object> own = realm.regexPrototype.properties();
     for (int i = 0; i < keys.size(); i++) if (own.get(keys.get(i)) != values.get(i)) return null;
     return re;
   }
 
   /// Whether RegExp is still the constructor that split uses for its copy.
   boolean plainSpecies() {
-    return realm.regexPrototype.properties.get("constructor") == realm.regexpConstructor
-        && realm.regexpConstructor.properties.get(realm.speciesKey) == species;
+    return realm.regexPrototype.ownGet("constructor") == realm.regexpConstructor
+        && realm.regexpConstructor.ownGet(realm.speciesKey) == species;
   }
 }

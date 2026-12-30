@@ -363,12 +363,12 @@ public final class ArrayBuiltins {
   public static void arrays(RuntimeRealm realm) {
     if (realm.arrayConstructor != null) return;
     realm.arrayPrototype.array = true;
-    realm.arrayPrototype.properties.put("length", 0d);
+    realm.arrayPrototype.ownPut("length", 0d);
     JsObject unscopables = new JsObject(realm, null);
     for (String key :
         "at copyWithin entries fill find findIndex findLast findLastIndex flat flatMap includes keys toReversed toSorted toSpliced values"
             .split(" ")) unscopables.write(key, true);
-    realm.arrayPrototype.properties.put(unscopablesKey, unscopables);
+    realm.arrayPrototype.ownPut(unscopablesKey, unscopables);
     realm.arrayPrototype.setAttributes(unscopablesKey, PropertyAttributes.INFO);
     realm.arrayConstructor =
         new Builtin(
@@ -382,13 +382,13 @@ public final class ArrayBuiltins {
               return result;
             });
     realm.install("Array", realm.arrayConstructor);
-    realm.arrayConstructor.properties.put(
+    realm.arrayConstructor.ownPut(
         speciesKey,
         new PropertyAccessor(
             new Builtin(realm, "get [Symbol.species]", 0, (self, a) -> self), null));
     realm.arrayConstructor.setAttributes(speciesKey, PropertyAttributes.INFO);
-    realm.arrayConstructor.properties.put("prototype", realm.arrayPrototype);
-    realm.arrayPrototype.properties.put("constructor", realm.arrayConstructor);
+    realm.arrayConstructor.ownPut("prototype", realm.arrayPrototype);
+    realm.arrayPrototype.ownPut("constructor", realm.arrayConstructor);
     realm.arrayPrototype.setAttributes("constructor", PropertyAttributes.METHOD);
     realm.method(
         realm.arrayConstructor, "isArray", 1, (self, args) -> JsProxy.isArray(arg(args, 0)));
@@ -402,7 +402,7 @@ public final class ArrayBuiltins {
     for (String kind : List.of("keys", "values", "entries"))
       realm.method(realm.arrayPrototype, kind, 0, (self, args) -> realm.arrayIterator(self, kind));
     realm.arrayValues = (Builtin) realm.arrayPrototype.get("values");
-    realm.arrayPrototype.properties.put(iteratorKey, realm.arrayValues);
+    realm.arrayPrototype.ownPut(iteratorKey, realm.arrayValues);
     realm.arrayPrototype.setAttributes(iteratorKey, PropertyAttributes.METHOD);
     realm.method(
         realm.arrayPrototype,
@@ -486,8 +486,8 @@ public final class ArrayBuiltins {
             return arrayMethod(realm, o, name, args);
           });
     }
-    ((Builtin) realm.arrayPrototype.properties.get("push")).shortcut = Builtin.PUSH;
-    ((Builtin) realm.arrayPrototype.properties.get("pop")).shortcut = Builtin.POP;
+    ((Builtin) realm.arrayPrototype.ownGet("push")).shortcut = Builtin.PUSH;
+    ((Builtin) realm.arrayPrototype.ownGet("pop")).shortcut = Builtin.POP;
   }
 
   public static Object localeJoin(RuntimeRealm realm, JsObject source, long length, Object[] args) {

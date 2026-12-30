@@ -28,7 +28,7 @@ public final class ElementSites {
     if (receiver instanceof JsObject obj
         && obj.array
         && obj.getClass() == JsObject.class
-        && obj.properties instanceof ArrayMap elements
+        && obj.storage() instanceof ArrayMap elements
         && index == key) {
       // The item is null for a hole or for an index outside the dense part.
       Object item = elements.at(index);
@@ -77,8 +77,8 @@ public final class ElementSites {
         && (obj.array && obj.getClass() == JsObject.class
             || obj instanceof ObjectLiterals.Literal)) {
       String name = Values.integerString(index);
-      item = obj.properties.get(name);
-      own = item != null || obj.properties.containsKey(name);
+      item = obj.ownGet(name);
+      own = item != null || obj.ownHas(name);
     }
     if (!own || !PropertySites.plain(item) || realm.exact && !Steps.payAt(realm, f, pc))
       return RuntimeRealm.DECLINED;
@@ -92,7 +92,7 @@ public final class ElementSites {
         && obj.array
         && obj.getClass() == JsObject.class
         && obj.flags == null
-        && obj.properties instanceof ArrayMap elements
+        && obj.storage() instanceof ArrayMap elements
         && index == key) {
       Object item = elements.at(index);
       if (item != null
@@ -139,8 +139,8 @@ public final class ElementSites {
     boolean ordinary = obj.array && obj.getClass() == JsObject.class;
     if (!own && (ordinary || obj instanceof ObjectLiterals.Literal)) {
       String name = Values.integerString(index);
-      item = obj.properties.get(name);
-      own = item != null || obj.properties.containsKey(name);
+      item = obj.ownGet(name);
+      own = item != null || obj.ownHas(name);
     }
     if (!own)
       return ordinary || obj instanceof ArgumentsObject || obj instanceof ObjectLiterals.Literal
@@ -168,8 +168,7 @@ public final class ElementSites {
           + " `Object.defineProperty` or `Object.freeze`.";
     if (!obj.array
         || obj.getClass() != JsObject.class
-        || !(obj.properties instanceof ArrayMap elements))
-      return "the object is not a plain array.";
+        || !(obj.storage() instanceof ArrayMap elements)) return "the object is not a plain array.";
     if (elements.at(index) != null) return "the element has a getter or a setter.";
     if (index < elements.count()) return "the write fills a hole in the array.";
     if (index != elements.count())
@@ -209,7 +208,7 @@ public final class ElementSites {
         || obj.flags != null
         || !obj.array
         || obj.getClass() != JsObject.class
-        || !(obj.properties instanceof ArrayMap elements)) return null;
+        || !(obj.storage() instanceof ArrayMap elements)) return null;
     if (elements.at(index) instanceof Object item)
       return PropertySites.plain(item) ? elements : null;
     if (elements.present(index)) return elements;
@@ -220,7 +219,7 @@ public final class ElementSites {
       if (proto instanceof JsProxy
           || proto instanceof TypedArray
           || proto instanceof ModuleNamespace
-          || proto.properties.containsKey(name)) return null;
+          || proto.ownHas(name)) return null;
     return elements;
   }
 
@@ -244,9 +243,9 @@ public final class ElementSites {
   public static Double typedLength(TypedArray typed) {
     for (JsObject current = typed; current != null; current = current.prototype) {
       if (current instanceof JsProxy || current instanceof ModuleNamespace) return null;
-      Object value = current.properties.get("length");
+      Object value = current.ownGet("length");
       if (value == null) {
-        if (current.properties.containsKey("length")) return null;
+        if (current.ownHas("length")) return null;
         continue;
       }
       return value instanceof PropertyAccessor accessor

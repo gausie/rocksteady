@@ -152,13 +152,13 @@ public final class ModuleInstance {
 
   private JsObject populate(JsObject namespace, boolean deferred) {
     if (namespace.extensible) {
-      namespace.properties.put(tagKey, deferred ? "Deferred Module" : "Module");
+      namespace.ownPut(tagKey, deferred ? "Deferred Module" : "Module");
       namespace.setAttributes(tagKey, PropertyAttributes.FIXED);
       for (var entry : exports.entrySet()) {
         String name = entry.getKey();
         if (deferred && name.equals("then")) continue;
         BindingCell cell = entry.getValue();
-        namespace.properties.put(name, cell);
+        namespace.ownPut(name, cell);
         namespace.setAttributes(name, new PropertyAttributes(true, true, false));
       }
       namespace.extensible = false;

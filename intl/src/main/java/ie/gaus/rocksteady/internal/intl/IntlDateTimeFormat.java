@@ -385,7 +385,7 @@ final class IntlDateTimeFormat {
         }
       }
       value = Digits.localize(value, nu);
-      piece.properties.put("value", value);
+      piece.ownPut("value", value);
       out.append(value);
     }
     if (parts != null) parts.addAll(pieces);
@@ -408,7 +408,7 @@ final class IntlDateTimeFormat {
       switch (key) {
         case "year" -> {
           if (calendar.eastAsian()) {
-            piece.properties.put("type", "relatedYear");
+            piece.ownPut("type", "relatedYear");
             if (formatter.locale.getLanguage().equals("zh")) {
               String name =
                   ""
@@ -468,7 +468,7 @@ final class IntlDateTimeFormat {
         }
       }
       if ("2-digit".equals(fields.get(key))) value = ("0" + value).substring(value.length() - 1);
-      piece.properties.put("value", value);
+      piece.ownPut("value", value);
     }
   }
 
@@ -510,16 +510,16 @@ final class IntlDateTimeFormat {
     List<JsObject> result = new ArrayList<>();
     for (int i = 0; i < end; i++) {
       JsObject p = left.get(i);
-      p.properties.put("source", i < start ? "shared" : "startRange");
+      p.ownPut("source", i < start ? "shared" : "startRange");
       result.add(p);
     }
     if (!first.equals(last)) {
       JsObject delimiter = formatter.part("literal", "–");
-      delimiter.properties.put("source", "shared");
+      delimiter.ownPut("source", "shared");
       result.add(delimiter);
       for (int i = start; i < right.size(); i++) {
         JsObject p = right.get(i);
-        p.properties.put("source", i >= right.size() - (left.size() - end) ? "shared" : "endRange");
+        p.ownPut("source", i >= right.size() - (left.size() - end) ? "shared" : "endRange");
         result.add(p);
       }
     }

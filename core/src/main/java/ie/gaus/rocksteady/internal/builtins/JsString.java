@@ -307,7 +307,7 @@ public final class JsString {
           });
     }
     for (String side : List.of("Left", "Right")) {
-      p.properties.put("trim" + side, p.get(side.equals("Left") ? "trimStart" : "trimEnd"));
+      p.ownPut("trim" + side, p.get(side.equals("Left") ? "trimStart" : "trimEnd"));
       p.setAttributes("trim" + side, PropertyAttributes.METHOD);
     }
     r.method(
@@ -326,7 +326,7 @@ public final class JsString {
           }
           return b.toString();
         });
-    p.properties.put(
+    p.ownPut(
         r.iteratorKey,
         new Builtin(
             r,

@@ -46,7 +46,7 @@ final class CodeRegistry {
 
   // The name that a stack trace gives the function.
   private static String name(Closure callee) {
-    Object value = callee.properties.get("name");
+    Object value = callee.ownGet("name");
     return Values.flat(value) instanceof String text && !text.isEmpty() ? text : "<anonymous>";
   }
 

@@ -28,7 +28,7 @@ final class ClassDefinition {
     Object key = member.key();
     Object fn = member.fn();
     if (key instanceof Brand) {
-      Object old = target.properties.get(key);
+      Object old = target.ownGet(key);
       if (!target.extensible
           || old != null
               && !(old instanceof PropertyAccessor a
@@ -39,7 +39,7 @@ final class ClassDefinition {
     if (member.kind() == Op.DEFINE) target.putOwn(key, fn);
     else {
       PropertyAccessor prior =
-          target.properties.get(key) instanceof PropertyAccessor acc
+          target.ownGet(key) instanceof PropertyAccessor acc
               ? acc
               : new PropertyAccessor(null, null);
       target.putOwn(
@@ -69,13 +69,13 @@ final class ClassDefinition {
         Object v = e.fn() == null ? UNDEFINED : realm.invokeCallback(e.fn(), target);
         for (Object transform : e.transforms()) v = realm.invokeCallback(transform, target, v);
         if (e.key() instanceof Brand) {
-          if (!target.extensible || target.properties.containsKey(e.key()))
+          if (!target.extensible || target.ownHas(e.key()))
             throw new GuestException("TypeError", "Cannot install private field");
           target.putOwn(e.key(), v);
           target.setAttributes(e.key(), new PropertyAttributes(true, false, false));
         } else if (target instanceof JsProxy
             || target instanceof ModuleNamespace
-            || target.properties.containsKey(e.key())) {
+            || target.ownHas(e.key())) {
           JsObject descriptor = new JsObject(realm, null);
           PropertyDescriptors.describeNumber(realm, descriptor, v);
           PropertyDescriptors.define(realm, target, e.key(), descriptor);
@@ -88,7 +88,7 @@ final class ClassDefinition {
   }
 
   static Object nameKey(RuntimeRealm realm, Frame frame, Object key) {
-    if (key == InferredName.FIELD) return frame.callee.properties.get("name");
+    if (key == InferredName.FIELD) return frame.callee.ownGet("name");
     return key instanceof Integer slot ? propertyKey(frame.regs[slot]) : key;
   }
 
@@ -123,7 +123,7 @@ final class ClassDefinition {
           1,
           (self, args) -> {
             JsObject o = realm.requireObject(arg(args, 0));
-            return hidden ? o.properties.containsKey(key) : o.has(key);
+            return hidden ? o.ownHas(key) : o.has(key);
           });
       if (!kind.equals("setter"))
         realm.method(
@@ -133,9 +133,8 @@ final class ClassDefinition {
             (self, args) -> {
               JsObject o = realm.requireObject(arg(args, 0));
               if (!hidden) return realm.read(o, key);
-              if (!o.properties.containsKey(key))
-                throw new GuestException("TypeError", "Invalid private receiver");
-              Object v = o.properties.get(key);
+              if (!o.ownHas(key)) throw new GuestException("TypeError", "Invalid private receiver");
+              Object v = o.ownGet(key);
               return v instanceof PropertyAccessor a ? realm.invokeCallback(a.read(), o) : v;
             });
       if (!kind.equals("method") && !kind.equals("getter"))
@@ -147,11 +146,11 @@ final class ClassDefinition {
               JsObject o = realm.requireObject(arg(args, 0));
               Object v = arg(args, 1);
               if (!hidden) ObjectBuiltins.assign(realm, o, key, v);
-              else if (!o.properties.containsKey(key))
+              else if (!o.ownHas(key))
                 throw new GuestException("TypeError", "Invalid private receiver");
-              else if (o.properties.get(key) instanceof PropertyAccessor a)
+              else if (o.ownGet(key) instanceof PropertyAccessor a)
                 realm.invokeCallback(a.write(), o, v);
-              else o.properties.put(key, v);
+              else o.ownPut(key, v);
               return UNDEFINED;
             });
     }
@@ -211,9 +210,8 @@ final class ClassDefinition {
           0,
           (self, args) -> {
             JsObject o = realm.requireObject(self);
-            if (!o.properties.containsKey(slot))
-              throw new GuestException("TypeError", "Invalid accessor receiver");
-            return o.properties.get(slot);
+            if (!o.ownHas(slot)) throw new GuestException("TypeError", "Invalid accessor receiver");
+            return o.ownGet(slot);
           });
       realm.method(
           pair,
@@ -221,9 +219,8 @@ final class ClassDefinition {
           1,
           (self, args) -> {
             JsObject o = realm.requireObject(self);
-            if (!o.properties.containsKey(slot))
-              throw new GuestException("TypeError", "Invalid accessor receiver");
-            o.properties.put(slot, arg(args, 0));
+            if (!o.ownHas(slot)) throw new GuestException("TypeError", "Invalid accessor receiver");
+            o.ownPut(slot, arg(args, 0));
             return UNDEFINED;
           });
       current = pair;
@@ -280,7 +277,7 @@ final class ClassDefinition {
       (privateScope ? outer.parent : outer).cells.get(body.name()).value = ctor;
     Object keyName =
         body.inferredName() == null ? body.name() : nameKey(realm, frame, body.inferredName());
-    ctor.properties.put("name", keyName == null ? "" : Values.functionName(keyName));
+    ctor.ownPut("name", keyName == null ? "" : Values.functionName(keyName));
     ctor.setAttributes("name", PropertyAttributes.INFO);
     JsObject prototype = (JsObject) ctor.get("prototype");
     ctor.home = prototype;
@@ -321,7 +318,7 @@ final class ClassDefinition {
       if (fn != null) {
         fn.method = true;
         fn.home = spec.isStatic() ? ctor : prototype;
-        fn.properties.put(
+        fn.ownPut(
             "name",
             (spec.kind() == Op.GETTER ? "get " : spec.kind() == Op.SETTER ? "set " : "") + name);
         fn.setAttributes("name", PropertyAttributes.INFO);

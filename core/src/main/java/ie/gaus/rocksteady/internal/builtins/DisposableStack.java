@@ -117,12 +117,12 @@ public final class DisposableStack extends JsObject {
               });
       ctor.construct = (s, a) -> new DisposableStack(r, proto, async);
       r.install(name, ctor);
-      ctor.properties.put("prototype", proto);
-      proto.properties.put("constructor", ctor);
+      ctor.ownPut("prototype", proto);
+      proto.ownPut("constructor", ctor);
       proto.setAttributes("constructor", PropertyAttributes.METHOD);
-      proto.properties.put(r.tagKey, name);
+      proto.ownPut(r.tagKey, name);
       proto.setAttributes(r.tagKey, PropertyAttributes.INFO);
-      proto.properties.put(
+      proto.ownPut(
           "disposed",
           new PropertyAccessor(
               new Builtin(r, "get disposed", 0, (s, a) -> check(s, async).disposed), null));
@@ -146,7 +146,7 @@ public final class DisposableStack extends JsObject {
             return async ? promise : UNDEFINED;
           });
       Symbol sym = async ? r.asyncDisposeKey : r.disposeKey;
-      proto.properties.put(sym, proto.get(dispose));
+      proto.ownPut(sym, proto.get(dispose));
       proto.setAttributes(sym, PropertyAttributes.METHOD);
       r.method(
           proto,

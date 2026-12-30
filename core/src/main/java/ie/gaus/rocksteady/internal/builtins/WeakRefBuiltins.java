@@ -42,10 +42,10 @@ public final class WeakRefBuiltins {
           realm.keptTargets.add(value);
           return new WeakTarget(realm, proto, value);
         };
-    ctor.properties.put("prototype", proto);
-    proto.properties.put("constructor", ctor);
+    ctor.ownPut("prototype", proto);
+    proto.ownPut("constructor", ctor);
     proto.setAttributes("constructor", PropertyAttributes.METHOD);
-    proto.properties.put(tagKey, "WeakRef");
+    proto.ownPut(tagKey, "WeakRef");
     proto.setAttributes(tagKey, PropertyAttributes.INFO);
     realm.method(
         proto,

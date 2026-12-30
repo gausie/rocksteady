@@ -681,7 +681,7 @@ public final class Temporal implements OptionalLibraries.Dates {
   }
 
   private void tag(JsObject o, String tag) {
-    o.properties.put(r.tagKey, tag);
+    o.ownPut(r.tagKey, tag);
     o.setAttributes(r.tagKey, PropertyAttributes.INFO);
   }
 

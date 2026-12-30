@@ -377,4 +377,71 @@ public class PropertySiteChecks {
                     """)))
         .isEqualTo("protoownpmqm|true|proto,own,pm,qm|proto,getter,own,g,pm,changed,moved,moved");
   }
+
+  // New objects keep their properties without a map until something needs one. Each kind of
+  // change must give the same result as before, also after the code is optimized.
+  @ParameterizedTest
+  @EnumSource(ExecutionMode.class)
+  void newObjectsChangeAsBefore(ExecutionMode mode) {
+    var realm = realm(mode);
+    realm.run(
+        Engine.compile(
+            """
+            function P(x, y) { this.x = x; this.y = y; }
+            P.prototype.sum = function () { return this.x + this.y; };
+            function make(i) { return i % 2 ? new P('a', 1) : { x: 'a', y: 1 }; }
+            function run() {
+              var out = [];
+              for (var i = 0; i < 300; i++) {
+                var o = make(i);
+                var log = [];
+                o.z = 2;
+                log.push(Object.keys(o).join());
+                o[3] = 'i';
+                o[Symbol.for('s')] = 's';
+                o.w = 4;
+                log.push(Reflect.ownKeys(o).map(String).join());
+                delete o.y;
+                log.push(Object.keys(o).join(), 'y' in o, o.hasOwnProperty('x'));
+                o.y = 5;
+                log.push(JSON.stringify(o));
+                Object.defineProperty(o, 'g', { get: function () { return this.x + 2; } });
+                log.push(o.g, Object.getOwnPropertyDescriptor(o, 'g').enumerable);
+                var keys = [];
+                for (var k in o) keys.push(k);
+                log.push(keys.join());
+                var many = make(i + 1);
+                for (var n = 0; n < 600; n++) many['k' + n] = n;
+                log.push(many.k599, Object.keys(many).length, many.x);
+                var frozen = Object.freeze(make(i));
+                frozen.x = 'no';
+                frozen.q = 'no';
+                log.push(frozen.x, 'q' in frozen, Object.isFrozen(frozen));
+                var sealed = Object.seal(make(i));
+                sealed.x = 9;
+                delete sealed.x;
+                log.push(sealed.x);
+                out.push(log.join(';'));
+              }
+              return out;
+            }
+            """));
+    Object result = realm.run(Engine.compile("run().join('|')"));
+    String[] lines = ((String) result).split("\\|");
+    assertThat(lines).hasSize(300);
+    assertThat(lines[298]).isEqualTo(lines[0]);
+    assertThat(lines[299]).isEqualTo(lines[1]);
+    String json = "{\"3\":\"i\",\"x\":\"a\",\"z\":2,\"w\":4,\"y\":5}";
+    assertThat(lines[0])
+        .isEqualTo(
+            "x,y,z;3,x,y,z,w,Symbol(s);3,x,z,w;false;true;"
+                + json
+                + ";a2;false;3,x,z,w,y;599;602;a;a;false;true;9");
+    // A constructed object also enumerates the method of its prototype.
+    assertThat(lines[1])
+        .isEqualTo(
+            "x,y,z;3,x,y,z,w,Symbol(s);3,x,z,w;false;true;"
+                + json
+                + ";a2;false;3,x,z,w,y,sum;599;602;a;a;false;true;9");
+  }
 }

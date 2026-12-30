@@ -25,17 +25,17 @@ public final class GeneratorBuiltins {
     if (proto != null) return proto;
     proto = new JsObject(realm, realm.functionPrototype);
     Builtin ctor = realm.dynamicConstructor(generator, true);
-    ctor.properties.put("prototype", proto);
-    proto.properties.put("constructor", ctor);
+    ctor.ownPut("prototype", proto);
+    proto.ownPut("constructor", ctor);
     proto.setAttributes("constructor", PropertyAttributes.INFO);
-    proto.properties.put(tagKey, ctor.get("name"));
+    proto.ownPut(tagKey, ctor.get("name"));
     proto.setAttributes(tagKey, PropertyAttributes.INFO);
     if (generator) {
       generatorPrototypes(realm, true);
-      proto.properties.put("prototype", realm.generatorPrototype);
-      realm.generatorPrototype.properties.put("constructor", proto);
+      proto.ownPut("prototype", realm.generatorPrototype);
+      realm.generatorPrototype.ownPut("constructor", proto);
       realm.generatorPrototype.setAttributes("constructor", PropertyAttributes.INFO);
-      realm.generatorPrototype.properties.put(tagKey, "AsyncGenerator");
+      realm.generatorPrototype.ownPut(tagKey, "AsyncGenerator");
       realm.generatorPrototype.setAttributes(tagKey, PropertyAttributes.INFO);
       proto.setAttributes("prototype", PropertyAttributes.INFO);
       realm.asyncGeneratorFunctionPrototype = proto;
@@ -48,14 +48,14 @@ public final class GeneratorBuiltins {
       generatorPrototypes(realm, false);
       realm.generatorFunctionPrototype = new JsObject(realm, realm.functionPrototype);
       Builtin ctor = realm.dynamicConstructor(true, false);
-      ctor.properties.put("prototype", realm.generatorFunctionPrototype);
-      realm.generatorFunctionPrototype.properties.put("constructor", ctor);
+      ctor.ownPut("prototype", realm.generatorFunctionPrototype);
+      realm.generatorFunctionPrototype.ownPut("constructor", ctor);
       realm.generatorFunctionPrototype.setAttributes("constructor", PropertyAttributes.INFO);
-      realm.generatorFunctionPrototype.properties.put("prototype", realm.syncGeneratorPrototype);
-      realm.syncGeneratorPrototype.properties.put("constructor", realm.generatorFunctionPrototype);
+      realm.generatorFunctionPrototype.ownPut("prototype", realm.syncGeneratorPrototype);
+      realm.syncGeneratorPrototype.ownPut("constructor", realm.generatorFunctionPrototype);
       realm.syncGeneratorPrototype.setAttributes("constructor", PropertyAttributes.INFO);
       realm.generatorFunctionPrototype.setAttributes("prototype", PropertyAttributes.INFO);
-      realm.generatorFunctionPrototype.properties.put(tagKey, "GeneratorFunction");
+      realm.generatorFunctionPrototype.ownPut(tagKey, "GeneratorFunction");
       realm.generatorFunctionPrototype.setAttributes(tagKey, PropertyAttributes.INFO);
     }
     return realm.generatorFunctionPrototype;
@@ -64,10 +64,10 @@ public final class GeneratorBuiltins {
   public static void generatorPrototypes(RuntimeRealm realm, boolean async) {
     if (realm.generatorPrototype == null) {
       JsObject asyncIteratorPrototype = new JsObject(realm, realm.objectPrototype);
-      asyncIteratorPrototype.properties.put(
+      asyncIteratorPrototype.ownPut(
           asyncIteratorKey, new Builtin(realm, "[Symbol.asyncIterator]", 0, (self, args) -> self));
       asyncIteratorPrototype.setAttributes(asyncIteratorKey, PropertyAttributes.METHOD);
-      asyncIteratorPrototype.properties.put(
+      asyncIteratorPrototype.ownPut(
           asyncDisposeKey,
           new Builtin(
               realm,
@@ -129,7 +129,7 @@ public final class GeneratorBuiltins {
     }
     if (!async && realm.syncGeneratorPrototype == null) {
       realm.syncGeneratorPrototype = new JsObject(realm, realm.iterators());
-      realm.syncGeneratorPrototype.properties.put(tagKey, "Generator");
+      realm.syncGeneratorPrototype.ownPut(tagKey, "Generator");
       realm.syncGeneratorPrototype.setAttributes(tagKey, PropertyAttributes.INFO);
       for (String name : List.of("next", "return", "throw")) {
         realm.method(

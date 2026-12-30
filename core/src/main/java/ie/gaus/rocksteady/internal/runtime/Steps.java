@@ -399,7 +399,7 @@ public final class Steps {
   public static Object[] appliedQuickly(RuntimeRealm realm, Object list) {
     if (list == null || list == UNDEFINED) return NO_ARGUMENTS;
     ArrayMap elements =
-        list instanceof ArgumentsObject a && a.properties instanceof ArrayMap own
+        list instanceof ArgumentsObject a && a.storage() instanceof ArrayMap own
             ? own
             : realm.plainArray(list);
     if (elements == null || !elements.packed()) return null;

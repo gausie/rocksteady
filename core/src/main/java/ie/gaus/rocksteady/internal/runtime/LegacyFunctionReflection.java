@@ -31,9 +31,7 @@ final class LegacyFunctionReflection {
 
   /** Whether a read of key from fn gets a legacy value: fn has no own property for it. */
   static boolean reads(Closure fn, Object key) {
-    return ("caller".equals(key) || "arguments".equals(key))
-        && applies(fn)
-        && !fn.properties.containsKey(key);
+    return ("caller".equals(key) || "arguments".equals(key)) && applies(fn) && !fn.ownHas(key);
   }
 
   /// The value when the walk comes to callers that are only on the JVM stack.

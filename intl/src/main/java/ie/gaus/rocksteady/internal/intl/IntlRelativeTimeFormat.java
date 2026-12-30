@@ -88,8 +88,8 @@ final class IntlRelativeTimeFormat {
             + IntlRelativeTimeFormat.relativeLabel(formatter, name, amount, polish)
             + (past ? (polish ? " temu" : " ago") : "");
     JsObject options = new JsObject(formatter.intl.r, null);
-    options.properties.put("numberingSystem", formatter.getOption("numberingSystem"));
-    if (polish) options.properties.put("useGrouping", "min2");
+    options.ownPut("numberingSystem", formatter.getOption("numberingSystem"));
+    if (polish) options.ownPut("useGrouping", "min2");
     IntlValue nf =
         new IntlValue(
             formatter.intl,
@@ -99,7 +99,7 @@ final class IntlRelativeTimeFormat {
             options);
     String digits = IntlNumberFormat.numeric(nf, amount, parts);
     if (parts != null) {
-      for (JsObject p : parts) p.properties.put("unit", name);
+      for (JsObject p : parts) p.ownPut("unit", name);
       if (!prefix.isEmpty()) parts.addFirst(formatter.part("literal", prefix));
       parts.add(formatter.part("literal", suffix));
     }

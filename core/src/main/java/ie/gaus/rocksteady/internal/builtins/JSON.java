@@ -11,7 +11,6 @@ import ie.gaus.rocksteady.internal.objects.ArrayMap;
 import ie.gaus.rocksteady.internal.objects.JsObject;
 import ie.gaus.rocksteady.internal.objects.ObjectLiterals;
 import ie.gaus.rocksteady.internal.objects.PropertyAttributes;
-import ie.gaus.rocksteady.internal.objects.ShapedMap;
 import ie.gaus.rocksteady.internal.objects.Symbol;
 import ie.gaus.rocksteady.internal.runtime.GuestException;
 import ie.gaus.rocksteady.internal.runtime.Limits;
@@ -52,7 +51,7 @@ public final class JSON extends JsonReader<JsObject> {
 
   @Override
   void put(JsObject parent, String key, Object value) {
-    if (!(parent.properties instanceof ArrayMap elements)
+    if (!(parent.storage() instanceof ArrayMap elements)
         || !elements.appendAt(elements.count(), value)) parent.write(key, value);
   }
 
@@ -214,8 +213,7 @@ public final class JSON extends JsonReader<JsObject> {
   private static List<String> keys(JsObject o) {
     if (o instanceof ObjectLiterals.Literal
         && o.flags == null
-        && o.properties instanceof ShapedMap map
-        && map.shapedKeys() instanceof List<String> keys) return keys;
+        && o.shapedKeys() instanceof List<String> keys) return keys;
     return o.ownNames().stream().filter(o::enumerable).toList();
   }
 

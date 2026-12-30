@@ -79,7 +79,7 @@ public final class ShadowRealmBuiltins {
               for (int i = 0; i < args.length; i++) wrapped[i] = wrapShadow(source, realm, args[i]);
               return shadowCall(realm, source, () -> source.invokeCallback(obj, self, wrapped));
             });
-    wrapper.properties.put("length", length);
+    wrapper.ownPut("length", length);
     return wrapper;
   }
 
@@ -118,11 +118,11 @@ public final class ShadowRealmBuiltins {
               throw shadowType();
             });
     ctor.construct = (s, a) -> new Shadow(realm, proto);
-    ctor.properties.put("prototype", proto);
+    ctor.ownPut("prototype", proto);
     ctor.setAttributes("prototype", PropertyAttributes.FIXED);
-    proto.properties.put("constructor", ctor);
+    proto.ownPut("constructor", ctor);
     proto.setAttributes("constructor", PropertyAttributes.METHOD);
-    proto.properties.put(tagKey, "ShadowRealm");
+    proto.ownPut(tagKey, "ShadowRealm");
     proto.setAttributes(tagKey, PropertyAttributes.INFO);
     realm.method(
         proto,

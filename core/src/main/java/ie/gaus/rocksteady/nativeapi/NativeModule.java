@@ -379,7 +379,7 @@ public abstract sealed class NativeModule {
       exports(module)
           .forEach(
               (name, value) -> {
-                obj.properties.put(name, value);
+                obj.ownPut(name, value);
                 obj.setAttributes(name, new PropertyAttributes(false, true, false));
               });
       obj.extensible = false;

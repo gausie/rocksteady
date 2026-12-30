@@ -304,7 +304,7 @@ public final class TypedArrayBuiltins {
       binary.intrinsicConstructors.put(k, ctor);
       if (k == ElementType.Uint8) ByteCodecs.codecs(binary, ctor, proto);
       for (JsObject obj : List.of(proto, ctor)) {
-        obj.properties.put("BYTES_PER_ELEMENT", (double) k.bytes);
+        obj.ownPut("BYTES_PER_ELEMENT", (double) k.bytes);
         obj.setAttributes("BYTES_PER_ELEMENT", PropertyAttributes.FIXED);
       }
     }
@@ -426,9 +426,9 @@ public final class TypedArrayBuiltins {
           t.check();
           return ArrayBuiltins.localeJoin(binary.r, t, t.count(), a);
         });
-    binary.typedProto.properties.put(binary.r.iteratorKey, binary.typedProto.get("values"));
+    binary.typedProto.ownPut(binary.r.iteratorKey, binary.typedProto.get("values"));
     binary.typedProto.setAttributes(binary.r.iteratorKey, PropertyAttributes.METHOD);
-    binary.typedProto.properties.put("toString", binary.r.arrayToString);
+    binary.typedProto.ownPut("toString", binary.r.arrayToString);
     binary.typedProto.setAttributes("toString", PropertyAttributes.METHOD);
   }
 }

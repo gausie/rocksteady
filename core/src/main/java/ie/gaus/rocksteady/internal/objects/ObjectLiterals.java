@@ -1,5 +1,6 @@
 package ie.gaus.rocksteady.internal.objects;
 
+import ie.gaus.rocksteady.Engine;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
 import ie.gaus.rocksteady.internal.runtime.Values;
 import java.util.*;
@@ -39,7 +40,7 @@ public final class ObjectLiterals {
 
     public Literal instantiate(RuntimeRealm realm) {
       realm.charge(2 * keys.size());
-      return new Literal(realm, this);
+      return Literal.of(realm, this, values, true);
     }
   }
 
@@ -70,7 +71,10 @@ public final class ObjectLiterals {
 
     public Literal instantiate(RuntimeRealm realm) {
       Shape s = shape();
-      return s == null ? new Literal(realm) : new Literal(realm, s);
+      if (s == null) return new Literal(realm);
+      var values = new Object[s.size()];
+      Arrays.fill(values, Engine.UNDEFINED);
+      return new Literal(realm, s, values, false);
     }
   }
 
@@ -166,28 +170,27 @@ public final class ObjectLiterals {
 
     // Iterator results have the same two own data properties until the guest mutates them.
     public static Literal iteration(RuntimeRealm owner, Object value, boolean done) {
-      return new Literal(owner, ITERATION, new Object[] {value, done});
+      return of(owner, ITERATION, new Object[] {value, done}, false);
     }
 
     public Literal(RuntimeRealm owner) {
-      super(owner, owner.objectPrototype, new ShapedMap());
+      super(owner, owner.objectPrototype, Shape.ROOT, 0);
     }
 
-    private Literal(RuntimeRealm owner, Shape shape) {
-      super(owner, owner.objectPrototype, ShapedMap.unset(shape));
+    private Literal(RuntimeRealm owner, Shape shape, Object[] values, boolean shared) {
+      super(owner, owner.objectPrototype, shape, values, shared);
     }
 
-    private Literal(RuntimeRealm owner, Layout initial) {
-      this(owner, initial, initial.values);
+    private Literal(RuntimeRealm owner, Map<Object, Object> fields) {
+      super(owner, owner.objectPrototype, fields);
     }
 
-    private Literal(RuntimeRealm owner, Layout initial, Object[] values) {
-      super(
-          owner,
-          owner.objectPrototype,
-          initial.shape() != null
-              ? new ShapedMap(initial.shape(), values)
-              : new Fields(new Layout(initial.keys, values)));
+    // shared tells if other objects use the values too.
+    private static Literal of(RuntimeRealm owner, Layout initial, Object[] values, boolean shared) {
+      Shape shape = initial.shape();
+      return shape != null
+          ? new Literal(owner, shape, values, shared)
+          : new Literal(owner, new Fields(new Layout(initial.keys, values)));
     }
   }
 }

@@ -83,4 +83,46 @@ final class MemoryChecks {
     // parser state and the optimizer state, it kept about 2,700 bytes.
     assertThat(perFunction).isLessThan(2_400);
   }
+
+  // The bytes that the current thread allocates for each call of run.
+  private static long bytesPerCall(Realm realm, Object run, int calls) {
+    var bean = (com.sun.management.ThreadMXBean) ManagementFactory.getThreadMXBean();
+    long best = Long.MAX_VALUE;
+    for (int round = 0; round < 40; round++) {
+      long before = bean.getCurrentThreadAllocatedBytes();
+      realm.call(run);
+      best = Math.min(best, bean.getCurrentThreadAllocatedBytes() - before);
+    }
+    return best / calls;
+  }
+
+  // Each new object of a constructor or a literal escapes, so the JVM must allocate it. The
+  // values are strings, so that no number box adds to the bytes.
+  @ParameterizedTest
+  @EnumSource(
+      value = ExecutionMode.class,
+      names = {"TIERED", "EAGER"})
+  void newObjectsAreSmall(ExecutionMode mode) {
+    var realm = Realm.builder().execution(mode).build();
+    realm.run(
+        Engine.compile(
+            """
+            function Point(x, y) { this.x = x; this.y = y; }
+            var kept;
+            function constructs() {
+              for (var i = 0; i < 10000; i++) kept = new Point("a", "b");
+              return kept.x;
+            }
+            function literals() {
+              for (var i = 0; i < 10000; i++) kept = { x: "a", y: "b" };
+              return kept.y;
+            }
+            """));
+    long constructed = bytesPerCall(realm, realm.run(Engine.compile("constructs")), 10000);
+    long literal = bytesPerCall(realm, realm.run(Engine.compile("literals")), 10000);
+    System.out.println(
+        mode + " bytes per construction " + constructed + ", per literal " + literal);
+    assertThat(constructed).isLessThanOrEqualTo(88);
+    assertThat(literal).isLessThanOrEqualTo(64);
+  }
 }

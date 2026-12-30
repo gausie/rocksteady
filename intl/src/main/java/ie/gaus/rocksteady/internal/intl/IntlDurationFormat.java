@@ -84,21 +84,21 @@ final class IntlDurationFormat {
           || bridge
           || formatter.getOption(field + "Display").equals("always")) {
         JsObject options = new JsObject(formatter.intl.r, null);
-        options.properties.put("numberingSystem", formatter.getOption("numberingSystem"));
+        options.ownPut("numberingSystem", formatter.getOption("numberingSystem"));
         if (numeric) {
-          options.properties.put("useGrouping", false);
-          if (style.equals("2-digit")) options.properties.put("minimumIntegerDigits", 2d);
+          options.ownPut("useGrouping", false);
+          if (style.equals("2-digit")) options.ownPut("minimumIntegerDigits", 2d);
         } else {
-          options.properties.put("style", "unit");
-          options.properties.put("unit", unit);
-          options.properties.put("unitDisplay", style);
+          options.ownPut("style", "unit");
+          options.ownPut("unit", unit);
+          options.ownPut("unitDisplay", style);
         }
         if (fraction) {
-          options.properties.put(
+          options.ownPut(
               "maximumFractionDigits", formatter.settings.getOrDefault("fractionalDigits", 9d));
-          options.properties.put(
+          options.ownPut(
               "minimumFractionDigits", formatter.settings.getOrDefault("fractionalDigits", 0d));
-          options.properties.put("roundingMode", "trunc");
+          options.ownPut("roundingMode", "trunc");
         }
         String text = (negative && groups.isEmpty() ? "-" : "") + amount.abs().toPlainString();
         IntlValue nf =
@@ -113,7 +113,7 @@ final class IntlDurationFormat {
         if (clock) group.add(formatter.part("literal", ":"));
         var digits = new ArrayList<JsObject>();
         IntlNumberFormat.numeric(nf, text, digits);
-        for (JsObject digit : digits) digit.properties.put("unit", unit);
+        for (JsObject digit : digits) digit.ownPut("unit", unit);
         group.addAll(digits);
         clock = numeric;
       }

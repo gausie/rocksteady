@@ -18,17 +18,17 @@ import java.util.*;
 public final class PropertyDescriptors {
   public static JsObject descriptor(RuntimeRealm realm, JsObject target, Object key) {
     var desc = new JsObject(realm, realm.objectPrototype);
-    Object value = target.properties.get(key);
+    Object value = target.ownGet(key);
     PropertyAttributes flags = target.attributes(key);
     if (value instanceof PropertyAccessor a) {
-      desc.properties.put("get", a.read() == null ? UNDEFINED : a.read());
-      desc.properties.put("set", a.write() == null ? UNDEFINED : a.write());
+      desc.ownPut("get", a.read() == null ? UNDEFINED : a.read());
+      desc.ownPut("set", a.write() == null ? UNDEFINED : a.write());
     } else {
-      desc.properties.put("value", value instanceof BindingCell c ? c.get() : value);
-      desc.properties.put("writable", flags.writable());
+      desc.ownPut("value", value instanceof BindingCell c ? c.get() : value);
+      desc.ownPut("writable", flags.writable());
     }
-    desc.properties.put("enumerable", flags.enumerable());
-    desc.properties.put("configurable", flags.configurable());
+    desc.ownPut("enumerable", flags.enumerable());
+    desc.ownPut("configurable", flags.configurable());
     return desc;
   }
 
@@ -133,10 +133,10 @@ public final class PropertyDescriptors {
     // Function prototypes are lazy. A partial descriptor must preserve the existing value
     // even if this definition is the first operation to observe it.
     target.materializePrototype(key);
-    boolean exists = target.properties.containsKey(key);
+    boolean exists = target.ownHas(key);
     if (!exists && !target.extensible)
       throw new GuestException("TypeError", "Non-extensible object");
-    Object previous = target.properties.get(key);
+    Object previous = target.ownGet(key);
     PropertyAttributes old = exists ? target.attributes(key) : PropertyAttributes.FIXED;
     boolean enumerable = desc.enumerable() == null ? old.enumerable() : desc.enumerable();
     boolean configurable = desc.configurable() == null ? old.configurable() : desc.configurable();
@@ -165,7 +165,7 @@ public final class PropertyDescriptors {
             || !old.writable() && (writable || !Values.sameValue(previous, value))))
       throw new GuestException("TypeError", "Cannot redefine property");
     if (target.array
-        && JsObject.index(key) >= (double) target.properties.get("length")
+        && JsObject.index(key) >= (double) target.ownGet("length")
         && !target.attributes("length").writable())
       throw new GuestException("TypeError", "Read-only array length");
     // A global var or implicit global keeps its cell while it stays a writable data property.

@@ -155,19 +155,19 @@ public final class BinaryData {
               throw type();
             });
     ctor.construct = body;
-    ctor.properties.put("prototype", proto);
-    proto.properties.put("constructor", ctor);
+    ctor.ownPut("prototype", proto);
+    proto.ownPut("constructor", ctor);
     proto.setAttributes("constructor", PropertyAttributes.METHOD);
     if (!name.equals("TypedArray")) r.install(name, ctor);
     if (name.equals("ArrayBuffer") || name.equals("SharedArrayBuffer") || name.equals("DataView")) {
-      proto.properties.put(r.tagKey, name);
+      proto.ownPut(r.tagKey, name);
       proto.setAttributes(r.tagKey, PropertyAttributes.INFO);
     }
     return ctor;
   }
 
   void getter(JsObject obj, Object key, NativeBody fn) {
-    obj.properties.put(
+    obj.ownPut(
         key,
         new PropertyAccessor(
             new Builtin(
@@ -185,7 +185,7 @@ public final class BinaryData {
   }
 
   public boolean isBufferConstructor(Builtin b) {
-    Object p = b.properties.get("prototype");
+    Object p = b.ownGet("prototype");
     return p == bufferProto || p == sharedProto;
   }
 

@@ -178,16 +178,16 @@ public final class PromiseBuiltins {
             });
     aggregate.prototype = realm.baseError;
     aggregate.construct = aggregate.body;
-    aggregate.properties.put("prototype", realm.aggregatePrototype);
+    aggregate.ownPut("prototype", realm.aggregatePrototype);
     realm.aggregatePrototype.write("constructor", aggregate);
     realm.aggregatePrototype.write("message", "");
     for (String key : List.of("message", "name", "constructor"))
       realm.aggregatePrototype.setAttributes(key, PropertyAttributes.METHOD);
     realm.install("AggregateError", aggregate);
-    realm.promisePrototype.properties.put(tagKey, "Promise");
+    realm.promisePrototype.ownPut(tagKey, "Promise");
     realm.promisePrototype.setAttributes(tagKey, PropertyAttributes.INFO);
     realm.promisePrototype.setAttributes("constructor", PropertyAttributes.METHOD);
-    realm.promiseConstructor.properties.put(
+    realm.promiseConstructor.ownPut(
         speciesKey,
         new PropertyAccessor(new Builtin(realm, "get [Symbol.species]", 0, (s, a) -> s), null));
     realm.promiseConstructor.setAttributes(speciesKey, PropertyAttributes.INFO);
@@ -259,8 +259,8 @@ public final class PromiseBuiltins {
           return realm.invokeCallback(realm.read(self, "then"), self, pair);
         });
 
-    realm.promiseConstructor.properties.put("prototype", realm.promisePrototype);
-    realm.promisePrototype.properties.put("constructor", realm.promiseConstructor);
+    realm.promiseConstructor.ownPut("prototype", realm.promisePrototype);
+    realm.promisePrototype.ownPut("constructor", realm.promiseConstructor);
     realm.method(
         realm.promiseConstructor,
         "resolve",

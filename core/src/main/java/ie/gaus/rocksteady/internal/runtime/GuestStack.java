@@ -141,7 +141,7 @@ final class GuestStack {
     boolean entry = frame.callee == null || wrapped && span != null && span.start() == 0;
     String name = "";
     if (!entry) {
-      Object value = frame.callee.properties.get("name");
+      Object value = frame.callee.ownGet("name");
       name = Values.flat(value) instanceof String text && !text.isEmpty() ? text : "<anonymous>";
     }
     if (span == null) {

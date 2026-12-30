@@ -272,7 +272,7 @@ public final class Values {
   // has its own key, as for a derived class.
   static boolean defaultHasInstance(Closure c) {
     for (JsObject f = c; f instanceof Closure; ) {
-      if (f.properties.containsKey(RuntimeRealm.hasInstanceKey)) return false;
+      if (f.ownHas(RuntimeRealm.hasInstanceKey)) return false;
       f = f.prototype;
       if (f == c.owner.functionPrototype) return true;
     }
@@ -284,7 +284,7 @@ public final class Values {
   // general path.
   static Object closureInstance(Closure c, Object x) {
     if (!(x instanceof JsObject o)) return false;
-    if (c.properties.get("prototype") instanceof JsObject proto)
+    if (c.ownGet("prototype") instanceof JsObject proto)
       for (JsObject p = o; !(p instanceof JsProxy); ) {
         p = p.prototype;
         if (p == proto) return true;

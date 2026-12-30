@@ -86,15 +86,15 @@ final class IntlValue extends JsObject implements OptionalLibraries.Localized {
       }
       case "getTextInfo" -> {
         String direction = LocaleData.direction(locale);
-        if (direction != null) out.properties.put("direction", direction);
+        if (direction != null) out.ownPut("direction", direction);
         return out;
       }
       case "getWeekInfo" -> {
         int day = java.time.temporal.WeekFields.of(regional).getFirstDayOfWeek().getValue();
         Object override = field("firstDayOfWeek");
         int index = List.of("mon", "tue", "wed", "thu", "fri", "sat", "sun").indexOf(override);
-        out.properties.put("firstDay", (double) (index < 0 ? day : index + 1));
-        out.properties.put(
+        out.ownPut("firstDay", (double) (index < 0 ? day : index + 1));
+        out.ownPut(
             "weekend",
             intl.r.elements(
                 switch (region) {
@@ -366,8 +366,8 @@ final class IntlValue extends JsObject implements OptionalLibraries.Localized {
 
   JsObject part(String type, String value) {
     JsObject p = intl.obj();
-    p.properties.put("type", type);
-    p.properties.put("value", value);
+    p.ownPut("type", type);
+    p.ownPut("value", value);
     return p;
   }
 

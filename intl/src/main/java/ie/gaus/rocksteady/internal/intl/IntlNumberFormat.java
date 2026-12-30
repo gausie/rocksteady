@@ -340,7 +340,7 @@ final class IntlNumberFormat {
       result = Digits.localize(result, nu);
       if (parts != null)
         for (var part : parts)
-          part.properties.put("value", Digits.localize((String) part.get("value"), nu));
+          part.ownPut("value", Digits.localize((String) part.get("value"), nu));
     }
     if (parentheses) {
       result = "(" + result + ")";
@@ -490,15 +490,15 @@ final class IntlNumberFormat {
           right.removeLast();
         }
       }
-      for (JsObject p : left) p.properties.put("source", "startRange");
-      for (JsObject p : right) p.properties.put("source", "endRange");
+      for (JsObject p : left) p.ownPut("source", "startRange");
+      for (JsObject p : right) p.ownPut("source", "endRange");
       result.addAll(left);
       result.add(formatter.part("literal", separator));
       result.addAll(right);
       result.addAll(suffix);
     }
     if (asParts) {
-      for (JsObject p : result) p.properties.putIfAbsent("source", "shared");
+      for (JsObject p : result) p.properties().putIfAbsent("source", "shared");
       return formatter.intl.r.elements(result.toArray());
     }
     StringBuilder text = new StringBuilder();

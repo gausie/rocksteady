@@ -41,7 +41,7 @@ public class JsObject {
       if (key.equals("length") || key.equals("name")) return PropertyAttributes.INFO;
       if (key.equals("prototype")) return PropertyAttributes.FIXED;
     }
-    if (properties.get(key) instanceof BindingCell c && c.constant) return PropertyAttributes.FIXED;
+    if (ownGet(key) instanceof BindingCell c && c.constant) return PropertyAttributes.FIXED;
     return PropertyAttributes.DEFAULT;
   }
 
@@ -52,19 +52,19 @@ public class JsObject {
   public boolean owns(Object key) {
     return this instanceof TypedArray typed && typed.indexed(key)
         ? typed.validIndex(key)
-        : properties.containsKey(key);
+        : ownHas(key);
   }
 
   public boolean writable(Object key) {
     for (JsObject current = this; current != null; current = current.prototype)
       if (current instanceof TypedArray t && t.indexed(key)) return !t.buffer.immutable;
-      else if (current.properties.containsKey(key)) return current.attributes(key).writable();
+      else if (current.ownHas(key)) return current.attributes(key).writable();
     return true;
   }
 
   public void remove(Object key) {
     // A global binding goes with its property, whatever deletes the property.
-    if (properties.remove(key) instanceof BindingCell cell && this == owner.globalObject)
+    if (ownRemove(key) instanceof BindingCell cell && this == owner.globalObject)
       Scopes.globalRemoved(owner, key, cell);
     if (flags != null && flags.remove(key) != null) attributesChanged();
     // A function's name and length have implicit attributes, which a new property must not get.
@@ -95,7 +95,7 @@ public class JsObject {
 
   // Returns false if a non-strict write failed.
   public boolean write(Object key, Object value, boolean strict) {
-    if (this instanceof Builtin && key.equals("prototype") && !properties.containsKey(key))
+    if (this instanceof Builtin && key.equals("prototype") && !ownHas(key))
       setAttributes(key, PropertyAttributes.DEFAULT);
     if (array) {
       if (key.equals("length")) {
@@ -125,7 +125,7 @@ public class JsObject {
   // A derived class field may be the first write to the returned object.
   public void putOwn(Object key, Object value) {
     if (properties == EMPTY_PROPERTIES) properties = new LinkedHashMap<>();
-    properties.put(key, value);
+    ownPut(key, value);
   }
 
   // False if the length is read-only, or if a non-configurable element stopped the truncation.
@@ -166,17 +166,194 @@ public class JsObject {
   }
 
   public static final Map<Object, Object> EMPTY_PROPERTIES = Collections.emptyMap();
-  public Map<Object, Object> properties;
+
+  // The own properties as a map, or null while the object keeps them in shape and slots alone.
+  // Most objects never need the map, so they do not allocate it. See properties().
+  private Map<Object, Object> properties;
 
   public JsObject(RuntimeRealm owner, JsObject prototype) {
     this(owner, prototype, new LinkedHashMap<>());
   }
 
-  // The shape and the slots of properties, if it is a shaped map that this object owns, else
-  // null. The map keeps them current. A property site then reads a slot with 2 loads from the
-  // object, not 4 through the map.
+  // The shape and the slots of the string keys, if this object keeps them without a map or in a
+  // shaped map that it owns, else null. Such a map keeps them current. A property site then reads
+  // a slot with 2 loads from the object.
   Shape shape;
   Object[] slots;
+  // Without a map: the slots are the values of a literal layout, which the object copies before
+  // its first write. With a map, the map keeps this state.
+  private boolean shared;
+
+  /// An object whose own properties have shapes from the tree of a root, with free slots for the
+  /// given number of keys. It has no map until something needs one. A constructor that adds that
+  /// many keys then does not copy the slots.
+  ///
+  /// @param owner the realm of the object
+  /// @param prototype the prototype, or null
+  /// @param root the root of the shapes of the own properties
+  /// @param capacity the number of free slots
+  public JsObject(RuntimeRealm owner, JsObject prototype, Shape root, int capacity) {
+    this.owner = owner;
+    this.prototype = prototype;
+    shape = root;
+    slots = capacity == 0 ? NO_SLOTS : new Object[capacity];
+  }
+
+  /// An object whose own properties are the keys of a shape, with the values in slots.
+  ///
+  /// @param owner the realm of the object
+  /// @param prototype the prototype, or null
+  /// @param shape the own string keys
+  /// @param values the values in slot order
+  /// @param shared true if other objects use the values too, so that a write must copy them
+  protected JsObject(
+      RuntimeRealm owner, JsObject prototype, Shape shape, Object[] values, boolean shared) {
+    this.owner = owner;
+    this.prototype = prototype;
+    this.shape = shape;
+    this.slots = values;
+    this.shared = shared;
+  }
+
+  private static final Object[] NO_SLOTS = new Object[0];
+
+  /// The own properties as a map. An object that has none yet makes it now from its shape and
+  /// slots, and keeps it.
+  ///
+  /// @return the map of the own properties
+  public final Map<Object, Object> properties() {
+    Map<Object, Object> p = properties;
+    return p != null ? p : outline();
+  }
+
+  /// The map of the own properties if the object has one, else null. Unlike [#properties()], this
+  /// does not make a map, so a test of the kind of map can use it.
+  ///
+  /// @return the map, or null if the object keeps its properties in shape and slots alone
+  public final Map<Object, Object> storage() {
+    return properties;
+  }
+
+  /// Replaces the own properties.
+  ///
+  /// @param map the new own properties
+  public final void replaceProperties(Map<Object, Object> map) {
+    shape = null;
+    slots = null;
+    shared = false;
+    properties = map;
+    if (map instanceof ShapedMap shaped) shaped.own(this);
+  }
+
+  private Map<Object, Object> outline() {
+    var map = new ShapedMap(shape, slots, shared);
+    shared = false;
+    properties = map;
+    map.own(this);
+    return map;
+  }
+
+  /// The value of an own property, or null if there is none. This is `properties().get(key)`.
+  ///
+  /// @param key the key
+  /// @return the value, or null
+  public final Object ownGet(Object key) {
+    Map<Object, Object> p = properties;
+    if (p != null) return p.get(key);
+    if (!(key instanceof String)) return null;
+    int i = shape.index(key);
+    return i < 0 ? null : slots[i];
+  }
+
+  /// Tells if the object has an own property. This is `properties().containsKey(key)`.
+  ///
+  /// @param key the key
+  /// @return true if the object has the key
+  public final boolean ownHas(Object key) {
+    Map<Object, Object> p = properties;
+    if (p != null) return p.containsKey(key);
+    return key instanceof String && shape.index(key) >= 0;
+  }
+
+  /// Sets an own property. This is `properties().put(key, value)`.
+  ///
+  /// @param key the key
+  /// @param value the value
+  /// @return the old value, or null
+  public final Object ownPut(Object key, Object value) {
+    if (properties == null && key instanceof String name) {
+      int i = shape.index(name);
+      if (i >= 0) {
+        if (shared) unshare();
+        Object old = slots[i];
+        slots[i] = value;
+        return old;
+      }
+      Shape next = shape.with(name);
+      if (next != null) {
+        append(next, value);
+        return null;
+      }
+    }
+    return properties().put(key, value);
+  }
+
+  /// Removes an own property. This is `properties().remove(key)`.
+  ///
+  /// @param key the key
+  /// @return the old value, or null
+  public final Object ownRemove(Object key) {
+    if (properties == null && !ownHas(key)) return null;
+    return properties().remove(key);
+  }
+
+  /// The number of own properties. This is `properties().size()`.
+  ///
+  /// @return the number of own keys
+  public final int ownSize() {
+    Map<Object, Object> p = properties;
+    return p != null ? p.size() : shape.count;
+  }
+
+  // Writes a slot of the current shape.
+  final void setSlot(int index, Object value) {
+    if (properties != null) ((ShapedMap) properties).setSlot(index, value);
+    else {
+      if (shared) unshare();
+      slots[index] = value;
+    }
+  }
+
+  private void unshare() {
+    slots = slots.clone();
+    shared = false;
+  }
+
+  // An add that a cache proved: the next shape is this shape and the key.
+  final void append(Shape next, Object value) {
+    if (properties != null) {
+      ((ShapedMap) properties).append(next, value);
+      return;
+    }
+    int size = shape.count;
+    if (shared || size == slots.length) {
+      slots = Arrays.copyOf(slots, Math.max(4, size * 2));
+      shared = false;
+    }
+    slots[size] = value;
+    shape = next;
+  }
+
+  // The same add if a free slot is ready, else false. A site copies this, so it does not copy the
+  // slots, which needs much code.
+  final boolean appendInPlace(Shape next, Object value) {
+    if (properties != null) return ((ShapedMap) properties).appendInPlace(next, value);
+    int size = shape.count;
+    if (shared || size == slots.length) return false;
+    slots[size] = value;
+    shape = next;
+    return true;
+  }
 
   /// The own data value of "prototype" if it is an object in a slot of this object, else null. The
   /// general read gives the same object, so a construction can skip it.
@@ -187,6 +364,15 @@ public class JsObject {
     if (s == null) return null;
     int slot = s.prototypeSlot();
     return slot >= 0 && slots[slot] instanceof JsObject proto ? proto : null;
+  }
+
+  /// The string keys in the slots of this object in insertion order, or null if it has no shape of
+  /// its own.
+  ///
+  /// @return the keys of the shape of this object, or null
+  public final List<String> shapedKeys() {
+    Shape s = shape;
+    return s == null ? null : s.keys();
   }
 
   /// The number of string keys in the slots of this object, or 0 if it has no shape of its own.
@@ -206,6 +392,8 @@ public class JsObject {
 
   public List<String> ownNames() {
     if (this instanceof Closure) get("prototype");
+    // A shape holds no index and no symbol, so its keys are already in order.
+    if (properties == null) return new ArrayList<>(shape.keys());
     List<String> names = new ArrayList<>(properties.size());
     // Indices come first, in numeric order. Most objects have no indices, so they need no sort.
     List<String> indices = null;
@@ -224,7 +412,7 @@ public class JsObject {
   }
 
   public boolean enumerable(Object key) {
-    return properties.containsKey(key) && attributes(key).enumerable();
+    return ownHas(key) && attributes(key).enumerable();
   }
 
   public Iterator<String> enumerate() {
@@ -233,8 +421,7 @@ public class JsObject {
     if (flags == null
         && (getClass() == JsObject.class || this instanceof ObjectLiterals.Literal)
         && owner.quietPrototypes(prototype)) {
-      if (properties instanceof ShapedMap map && map.shape != null)
-        return new ShapeKeys(this, map, map.shape);
+      if (shape != null) return new ShapeKeys(this, shape);
       if (array
           && properties instanceof ArrayMap elements
           && elements.named() == null
@@ -293,14 +480,12 @@ public class JsObject {
   // the loop skips a key that is gone.
   private static final class ShapeKeys implements Iterator<String> {
     private final JsObject obj;
-    private final ShapedMap map;
     private final Shape shape;
     private int next;
     private String pending;
 
-    ShapeKeys(JsObject obj, ShapedMap map, Shape shape) {
+    ShapeKeys(JsObject obj, Shape shape) {
       this.obj = obj;
-      this.map = map;
       this.shape = shape;
     }
 
@@ -308,7 +493,7 @@ public class JsObject {
     public boolean hasNext() {
       while (pending == null && next < shape.count) {
         String key = shape.key(next++);
-        if (map.shape == shape || obj.has(key)) pending = key;
+        if (obj.shape == shape || obj.has(key)) pending = key;
       }
       return pending != null;
     }
@@ -364,7 +549,7 @@ public class JsObject {
     for (JsObject current = this; current != null; current = current.prototype) {
       if (current instanceof ModuleNamespace ns) ns.observe(key);
       if (current instanceof JsProxy proxy) return proxy.has(key);
-      if (current.properties.containsKey(key)) return true;
+      if (current.ownHas(key)) return true;
     }
     return false;
   }
@@ -378,7 +563,7 @@ public class JsObject {
       if (current instanceof ModuleNamespace ns) ns.observe(key);
       if (current instanceof TypedArray t && t.indexed(key)) return t.get(key);
       if (current instanceof JsProxy proxy) return proxy.fetch(key, receiver);
-      if (current.properties.containsKey(key)) return current.properties.get(key);
+      if (current.ownHas(key)) return current.ownGet(key);
     }
     return UNDEFINED;
   }

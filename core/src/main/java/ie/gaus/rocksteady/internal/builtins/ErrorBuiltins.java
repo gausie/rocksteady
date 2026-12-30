@@ -51,7 +51,7 @@ public final class ErrorBuiltins {
               setIgnoringPrototype(realm, realm.baseError.proto, target, "stack", stack);
               return UNDEFINED;
             });
-    realm.baseError.proto.properties.put("stack", new PropertyAccessor(getStack, setStack));
+    realm.baseError.proto.ownPut("stack", new PropertyAccessor(getStack, setStack));
     realm.baseError.proto.setAttributes("stack", PropertyAttributes.INFO);
     realm.method(
         realm.baseError,

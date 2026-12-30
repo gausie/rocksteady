@@ -23,12 +23,12 @@ final class BlockFunctionVars {
     for (String name : names) {
       // A var, a function, or a lexical declaration of an earlier script.
       if (variables.cells.containsKey(name)) continue;
-      if (global && (object.properties.containsKey(name) || !object.extensible)) continue;
+      if (global && (object.ownHas(name) || !object.extensible)) continue;
       var cell = new BindingCell(false, UNDEFINED);
       cell.variable = true;
       variables.cells.put(name, cell);
       if (global) {
-        object.properties.put(name, cell);
+        object.ownPut(name, cell);
         object.setAttributes(name, new PropertyAttributes(true, true, false));
       }
     }
@@ -49,7 +49,7 @@ final class BlockFunctionVars {
   private static boolean globalHoistable(RuntimeRealm realm, String name) {
     BindingCell cell = realm.globals.cells.get(name);
     if (cell != null && !cell.variable && !cell.intrinsic) return false;
-    return realm.globalObject.properties.containsKey(name) || realm.globalObject.extensible;
+    return realm.globalObject.ownHas(name) || realm.globalObject.extensible;
   }
 
   /** Copies the block binding of a function declaration to its var binding, if it has one. */

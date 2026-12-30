@@ -454,10 +454,10 @@ public final class RegExpBuiltins {
     r.regexpConstructor = c;
     r.install("RegExp", c);
     r.method(c, "escape", 1, (self, args) -> escape(arg(args, 0)));
-    c.properties.put("prototype", p);
-    p.properties.put("constructor", c);
+    c.ownPut("prototype", p);
+    p.ownPut("constructor", c);
     p.setAttributes("constructor", PropertyAttributes.METHOD);
-    c.properties.put(
+    c.ownPut(
         r.speciesKey,
         new PropertyAccessor(new Builtin(r, "get [Symbol.species]", 0, (s, a) -> s), null));
     c.setAttributes(r.speciesKey, PropertyAttributes.INFO);
@@ -473,7 +473,7 @@ public final class RegExpBuiltins {
             "unicode",
             "unicodeSets",
             "sticky")) {
-      p.properties.put(
+      p.ownPut(
           key,
           new PropertyAccessor(
               new Builtin(
@@ -523,7 +523,7 @@ public final class RegExpBuiltins {
         });
     for (Symbol sym : List.of(r.matchKey, r.matchAllKey, r.searchKey, r.replaceKey, r.splitKey)) {
       String name = sym.description.substring(7);
-      p.properties.put(
+      p.ownPut(
           sym,
           new Builtin(
               r,
@@ -545,6 +545,6 @@ public final class RegExpBuiltins {
     }
     List<Object> read = new ArrayList<>(List.of("exec", "flags", r.matchKey));
     read.addAll(NAMES);
-    r.regexState.original(p, read, c.properties.get(r.speciesKey));
+    r.regexState.original(p, read, c.ownGet(r.speciesKey));
   }
 }

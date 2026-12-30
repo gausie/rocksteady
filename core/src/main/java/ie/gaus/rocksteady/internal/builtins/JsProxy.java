@@ -161,7 +161,7 @@ public final class JsProxy extends JsObject {
       return false;
     if (out.owns(key) && !out.writable(key)
         || !out.extensible && !out.owns(key)
-        || out.properties.get(key) instanceof PropertyAccessor) return false;
+        || out.ownGet(key) instanceof PropertyAccessor) return false;
     if (out.array && key.equals("length")) return out.writeLength(value, false);
     out.write(key, value);
     return true;
@@ -233,7 +233,7 @@ public final class JsProxy extends JsObject {
 
   private static void validateDescriptor(
       RuntimeRealm r, Object key, JsObject proposed, Object existing, boolean extensible) {
-    boolean fixed = Boolean.FALSE.equals(proposed.properties.get("configurable"));
+    boolean fixed = Boolean.FALSE.equals(proposed.ownGet("configurable"));
     if (existing == UNDEFINED) {
       if (fixed || !extensible) throw invalid();
       return;
@@ -244,7 +244,7 @@ public final class JsProxy extends JsObject {
       return;
     }
     if (Boolean.TRUE.equals(current.get("writable"))
-        && Boolean.FALSE.equals(proposed.properties.get("writable"))) throw invalid();
+        && Boolean.FALSE.equals(proposed.ownGet("writable"))) throw invalid();
     // Use the ordinary descriptor compatibility rules without mutating the target.
     JsObject probe = new JsObject(r, null);
     PropertyDescriptors.define(r, probe, key, current);
@@ -293,7 +293,9 @@ public final class JsProxy extends JsObject {
       return new ArrayList<>(seen);
     }
     List<Object> keys = new ArrayList<>(o.ownNames());
-    for (Object key : o.properties.keySet()) if (key instanceof Symbol) keys.add(key);
+    // An object without a map has no symbol keys.
+    if (o.storage() != null)
+      for (Object key : o.storage().keySet()) if (key instanceof Symbol) keys.add(key);
     return keys;
   }
 

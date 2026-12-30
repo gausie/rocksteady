@@ -36,7 +36,7 @@ import ie.gaus.rocksteady.internal.objects.ObjectLiterals.Layout;
 import ie.gaus.rocksteady.internal.objects.ObjectLiterals.Literal;
 import ie.gaus.rocksteady.internal.objects.PropertyAccessor;
 import ie.gaus.rocksteady.internal.objects.PropertyAttributes;
-import ie.gaus.rocksteady.internal.objects.ShapedMap;
+import ie.gaus.rocksteady.internal.objects.Shape;
 import ie.gaus.rocksteady.internal.objects.Symbol;
 import ie.gaus.rocksteady.internal.regexp.RegExp;
 import ie.gaus.rocksteady.internal.runtime.Errors.ErrorConstructor;
@@ -84,7 +84,7 @@ public final class ObjectOps {
       array = realm.elements(t.cooked().toArray());
       JsObject raw = realm.elements(t.raw().toArray());
       ObjectBuiltins.integrity(realm, raw, true, false);
-      array.properties.put("raw", raw);
+      array.ownPut("raw", raw);
       array.setAttributes("raw", PropertyAttributes.FIXED);
       ObjectBuiltins.integrity(realm, array, true, false);
       sites.put(t, array);
@@ -153,7 +153,7 @@ public final class ObjectOps {
       // unless the literal has an elision. Thus the element usually goes at the end of the dense
       // part.
       var array = (JsObject) target;
-      if (array.properties instanceof ArrayMap elements
+      if (array.storage() instanceof ArrayMap elements
           && elements.appendAt(index.longValue(), value)) return;
       array.write(Values.integerString(index.longValue()), value);
       return;
@@ -200,7 +200,7 @@ public final class ObjectOps {
     var r = f.regs;
 
     if (data instanceof Integer slot) data = propertyKey(r[slot]);
-    var props = ((JsObject) r[a]).properties;
+    var props = ((JsObject) r[a]).properties();
     PropertyAccessor prior =
         props.get(data) instanceof PropertyAccessor acc ? acc : new PropertyAccessor(null, null);
     Closure fn = (Closure) r[b];
@@ -230,7 +230,7 @@ public final class ObjectOps {
     Object key = data instanceof Integer slot ? propertyKey(r[slot]) : data;
     if (key instanceof PrivateName p) {
       key = f.env.resolve(p.id()).value;
-      if (!(r[a] instanceof JsObject receiver) || !receiver.properties.containsKey(key))
+      if (!(r[a] instanceof JsObject receiver) || !receiver.ownHas(key))
         throw new GuestException("TypeError", "Invalid private receiver");
     }
     // Sloppy code ignores a failed assignment. It reads its mode only where strict code throws.
@@ -256,7 +256,7 @@ public final class ObjectOps {
       if (!i.strict()) return;
       throw new GuestException("TypeError", "Read-only namespace");
     }
-    if (!(key instanceof Brand) && !o.properties.containsKey(key)) {
+    if (!(key instanceof Brand) && !o.ownHas(key)) {
       JsObject proto = o.prototype;
       for (; proto != null; proto = proto.prototype) {
         if (proto instanceof JsProxy || proto instanceof TypedArray typed && typed.indexed(key)) {
@@ -264,21 +264,21 @@ public final class ObjectOps {
             throw new GuestException("TypeError", "Property assignment rejected");
           return;
         }
-        if (proto instanceof ModuleNamespace || proto.properties.containsKey(key)) break;
+        if (proto instanceof ModuleNamespace || proto.ownHas(key)) break;
       }
       // A first expando with no inherited descriptor needs only one prototype walk.
-      if (proto == null && o.properties == JsObject.EMPTY_PROPERTIES && o.extensible) {
+      if (proto == null && o.storage() == JsObject.EMPTY_PROPERTIES && o.extensible) {
         o.putOwn(key, r[b]);
         return;
       }
     }
-    Object current = key instanceof Brand ? o.properties.get(key) : o.get(key);
+    Object current = key instanceof Brand ? o.ownGet(key) : o.get(key);
     if (current instanceof BindingCell mapped) {
       if (mapped.constant) {
         if (!i.strict()) return;
         throw new GuestException("TypeError", "Read-only property");
       }
-      if (o.properties.containsKey(key)) mapped.set(r[b], true);
+      if (o.ownHas(key)) mapped.set(r[b], true);
       else o.write(key, r[b]);
       return;
     }
@@ -299,8 +299,8 @@ public final class ObjectOps {
       }
     } else if (key instanceof Brand) {
       if (!o.attributes(key).writable()) throw new GuestException("TypeError", "Private method");
-      o.properties.put(key, r[b]);
-    } else if ((o.extensible || o.properties.containsKey(key)) && o.writable(key)) {
+      o.ownPut(key, r[b]);
+    } else if ((o.extensible || o.ownHas(key)) && o.writable(key)) {
       if (o.array) {
         if (!o.write(key, r[b], false) && i.strict())
           throw new GuestException("TypeError", "Read-only array length");
@@ -340,7 +340,7 @@ public final class ObjectOps {
     Object key = data instanceof Integer slot ? propertyKey(r[slot]) : data;
     if (key instanceof PrivateName p) {
       key = f.env.resolve(p.id()).value;
-      if (!(r[a] instanceof JsObject receiver) || !receiver.properties.containsKey(key))
+      if (!(r[a] instanceof JsObject receiver) || !receiver.ownHas(key))
         throw new GuestException("TypeError", "Invalid private receiver");
     }
     if (r[a] instanceof GuestException err) {
@@ -397,7 +397,7 @@ public final class ObjectOps {
       }
       Object value =
           key instanceof Brand
-              ? o.properties.get(key)
+              ? o.ownGet(key)
               : i.right() > 0 ? o.lookup(key, r[i.right() - 1]) : o.get(key);
       if (value instanceof BindingCell mapped) {
         r[d] = mapped.get();
@@ -444,7 +444,7 @@ public final class ObjectOps {
     Object key = data instanceof Integer slot ? propertyKey(r[slot]) : data;
     if (key instanceof PrivateName p) {
       key = f.env.resolve(p.id()).value;
-      if (!(r[a] instanceof JsObject receiver) || !receiver.properties.containsKey(key))
+      if (!(r[a] instanceof JsObject receiver) || !receiver.ownHas(key))
         throw new GuestException("TypeError", "Invalid private receiver");
     }
     if (r[a] == null || r[a] == UNDEFINED)
@@ -478,7 +478,7 @@ public final class ObjectOps {
     if (target instanceof TypedArray t && t.validIndex(key)
         || !target.attributes(key).configurable()
         || target == realm.globalObject
-            && target.properties.get(key) instanceof BindingCell c
+            && target.ownGet(key) instanceof BindingCell c
             && !c.intrinsic) return false;
     if (target == realm.globalObject) {
       realm.globals.cells.remove(key);
@@ -527,7 +527,7 @@ public final class ObjectOps {
       BindingCell self = new BindingCell(true, fn);
       self.silent = true;
       lexical.cells.put(named.id(), self);
-      fn.properties.put("name", named.id());
+      fn.ownPut("name", named.id());
     } else fn = new Closure(realm, (Code) data, f.env);
     fn.method = i.right() != 0;
     if (fn.method) fn.home = (JsObject) r[i.left()];
@@ -543,10 +543,10 @@ public final class ObjectOps {
   public static void opNAME(RuntimeRealm realm, Frame f) {
     var i = realm.next(f);
     Closure fn = (Closure) f.regs[i.left()];
-    if (!"".equals(fn.properties.get("name"))) return;
+    if (!"".equals(fn.ownGet("name"))) return;
     Object key = ClassDefinition.nameKey(realm, f, i.data());
     String name = Values.functionName(key);
-    fn.properties.put("name", (i.right() == 1 ? "get " : i.right() == 2 ? "set " : "") + name);
+    fn.ownPut("name", (i.right() == 1 ? "get " : i.right() == 2 ? "set " : "") + name);
   }
 
   public static void opCLASS(RuntimeRealm realm, Frame f) {
@@ -604,7 +604,8 @@ public final class ObjectOps {
           new JsObject(
               realm,
               proto instanceof JsObject o ? o : functionRealm(target).objectPrototype,
-              new ShapedMap(f.callee.constructedSize));
+              Shape.ROOT,
+              f.callee.constructedSize);
       ClassDefinition.initialize(realm, (JsObject) f.receiver, f.callee.initializers);
     }
   }
@@ -660,6 +661,6 @@ public final class ObjectOps {
         || receiver instanceof GuestException))
       throw new GuestException("TypeError", "Private membership requires an object");
     Object brand = f.env.resolve((String) i.data()).value;
-    f.regs[i.dest()] = receiver instanceof JsObject obj && obj.properties.containsKey(brand);
+    f.regs[i.dest()] = receiver instanceof JsObject obj && obj.ownHas(brand);
   }
 }

@@ -48,14 +48,14 @@ public final class ModuleNamespace extends JsObject {
     observe("");
     // Namespace keys were inserted in export-name order, including numeric strings.
     List<String> names = new ArrayList<>();
-    for (Object key : properties.keySet()) if (key instanceof String name) names.add(name);
+    for (Object key : properties().keySet()) if (key instanceof String name) names.add(name);
     return names;
   }
 
   @Override
   public boolean owns(Object key) {
     observe(key);
-    if (properties.get(key) instanceof BindingCell cell) cell.get();
+    if (ownGet(key) instanceof BindingCell cell) cell.get();
     return super.owns(key);
   }
 

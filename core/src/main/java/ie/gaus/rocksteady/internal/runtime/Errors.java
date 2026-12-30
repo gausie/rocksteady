@@ -18,7 +18,7 @@ public final class Errors {
 
     // Diagnostics must work even if guest code has replaced every Error property with a getter.
     String message() {
-      return Values.flat(properties.get("message")) instanceof String text ? text : "";
+      return Values.flat(ownGet("message")) instanceof String text ? text : "";
     }
 
     public String diagnostic() {
@@ -51,7 +51,7 @@ public final class Errors {
     }
 
     public void detail(String name, Object value) {
-      properties.put(name, value);
+      ownPut(name, value);
       setAttributes(name, PropertyAttributes.METHOD);
     }
   }
@@ -63,13 +63,13 @@ public final class Errors {
     public ErrorConstructor(RuntimeRealm realm, String name, ErrorConstructor base) {
       super(realm, base == null ? realm.functionPrototype : base);
       kind = name;
-      properties.put("length", name.equals("SuppressedError") ? 3d : 1d);
-      properties.put("name", name);
+      ownPut("length", name.equals("SuppressedError") ? 3d : 1d);
+      ownPut("name", name);
       proto = new JsObject(realm, base == null ? realm.objectPrototype : base.proto);
-      properties.put("prototype", proto);
-      proto.properties.put("constructor", this);
-      proto.properties.put("name", name);
-      proto.properties.put("message", "");
+      ownPut("prototype", proto);
+      proto.ownPut("constructor", this);
+      proto.ownPut("name", name);
+      proto.ownPut("message", "");
       for (String k : List.of("constructor", "name", "message"))
         proto.setAttributes(k, PropertyAttributes.METHOD);
     }

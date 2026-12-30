@@ -88,7 +88,7 @@ public final class RegExp extends JsObject {
     // Shaped, so that a property site can find a method of RegExp.prototype with shapes alone.
     super(r, r.regexPrototype, new ShapedMap(Shape.REGEXPS));
     use(literal);
-    properties.put("lastIndex", 0d);
+    ownPut("lastIndex", 0d);
     setAttributes("lastIndex", PropertyAttributes.LENGTH);
   }
 
@@ -286,7 +286,7 @@ public final class RegExp extends JsObject {
   // is always in the property table.
   void index(double n) {
     if (!flags.get("lastIndex").writable()) throw invalid();
-    properties.put("lastIndex", Values.boxedNumber(n));
+    ownPut("lastIndex", Values.boxedNumber(n));
   }
 
   MatchResult find(String text, int start, boolean sticky) {
@@ -329,7 +329,7 @@ public final class RegExp extends JsObject {
       Pattern.compile("\\^" + "[\\\\]([pP])[{]([A-Za-z_0-9=]+)[}][+]\\$");
 
   int lastIndex() {
-    return Math.max(0, integer(properties.get("lastIndex")));
+    return Math.max(0, integer(ownGet("lastIndex")));
   }
 
   Object exec(String text, boolean test) {
@@ -417,8 +417,8 @@ public final class RegExp extends JsObject {
                 : owner.elements(new Object[] {(double) start, (double) m.end(i)});
     }
     JsObject out = owner.packed(values), indices = hasIndices ? owner.packed(spans) : null;
-    out.properties.put("index", (double) m.start());
-    out.properties.put("input", text);
+    out.ownPut("index", (double) m.start());
+    out.ownPut("input", text);
     JsObject groups = null, named = null;
     if (!groupNames.isEmpty()) {
       groups = new JsObject(owner, null);
@@ -430,10 +430,10 @@ public final class RegExp extends JsObject {
         if (indices != null) named.write(entry.getValue(), spans[index]);
       }
     }
-    out.properties.put("groups", groups == null ? UNDEFINED : groups);
+    out.ownPut("groups", groups == null ? UNDEFINED : groups);
     if (indices != null) {
-      indices.properties.put("groups", named == null ? UNDEFINED : named);
-      out.properties.put("indices", indices);
+      indices.ownPut("groups", named == null ? UNDEFINED : named);
+      out.ownPut("indices", indices);
     }
     return out;
   }
@@ -488,7 +488,7 @@ public final class RegExp extends JsObject {
                     return UNDEFINED;
                   })
               : null;
-      c.properties.put(key, new PropertyAccessor(getter, setter));
+      c.ownPut(key, new PropertyAccessor(getter, setter));
       c.setAttributes(key, PropertyAttributes.INFO);
     }
   }

@@ -1,7 +1,7 @@
 package ie.gaus.rocksteady.internal.runtime;
 
 import ie.gaus.rocksteady.internal.objects.JsObject;
-import ie.gaus.rocksteady.internal.objects.ShapedMap;
+import ie.gaus.rocksteady.internal.objects.Shape;
 import ie.gaus.rocksteady.internal.runtime.Functions.Closure;
 
 /// The receiver of a `new` call that runs without a frame. The frameless entry gives the object to
@@ -26,7 +26,7 @@ public final class Construction {
     Closure c = (Closure) fn;
     JsObject proto = c.ownPrototype();
     if (proto == null) proto = prototype(c, realm);
-    return new Construction(new JsObject(realm, proto, new ShapedMap(c.constructedSize)), c);
+    return new Construction(new JsObject(realm, proto, Shape.ROOT, c.constructedSize), c);
   }
 
   // The prototype that the general read finds. Out of line, so that begin stays small enough for

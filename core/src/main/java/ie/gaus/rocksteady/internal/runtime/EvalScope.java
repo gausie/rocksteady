@@ -56,7 +56,7 @@ public final class EvalScope {
         continue;
       }
       var fn = new Closure(realm, binding.function(), lexical);
-      fn.properties.put("name", name);
+      fn.ownPut("name", name);
       added |= global ? globalFunction(realm, variables, name, fn) : declare(variables, name, fn);
     }
     for (String name : code.vars()) {
@@ -96,7 +96,7 @@ public final class EvalScope {
           if (e.with == null && !e.catchClause && e.cells.containsKey(name))
             throw conflict(name, false);
       if (!global) continue;
-      if (!object.properties.containsKey(name)) {
+      if (!object.ownHas(name)) {
         if (!object.extensible)
           throw new GuestException(
               "TypeError", "Nonextensible global object", GuestException.Origin.GLOBAL_DECLARATION);
@@ -133,7 +133,7 @@ public final class EvalScope {
   private static boolean globalFunction(
       RuntimeRealm realm, Environment variables, String name, Closure fn) {
     var object = realm.globalObject;
-    boolean own = object.properties.containsKey(name);
+    boolean own = object.ownHas(name);
     PropertyAttributes flags = own ? object.attributes(name) : null;
     BindingCell cell = variables.cells.get(name);
     if (own && !flags.configurable()) {
@@ -148,7 +148,7 @@ public final class EvalScope {
     } else cell.value = fn;
     // Configurable, so a later script can delete it or declare the name with let.
     cell.variable = cell.intrinsic = true;
-    object.properties.put(name, cell);
+    object.ownPut(name, cell);
     object.setAttributes(name, new PropertyAttributes(true, true, true));
     return added;
   }
@@ -156,11 +156,11 @@ public final class EvalScope {
   // A var leaves an existing global property alone, even an accessor.
   private static boolean globalVar(RuntimeRealm realm, Environment variables, String name) {
     var object = realm.globalObject;
-    if (variables.cells.containsKey(name) || object.properties.containsKey(name)) return false;
+    if (variables.cells.containsKey(name) || object.ownHas(name)) return false;
     BindingCell cell = new BindingCell(false, UNDEFINED);
     cell.variable = cell.intrinsic = true;
     variables.cells.put(name, cell);
-    object.properties.put(name, cell);
+    object.ownPut(name, cell);
     object.setAttributes(name, new PropertyAttributes(true, true, true));
     return true;
   }

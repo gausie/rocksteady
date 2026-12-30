@@ -96,10 +96,10 @@ public final class Scopes {
       var existing = f.env.cells.get(name);
       if (global) {
         boolean function = entry.getValue().function() != null;
-        if (function && !globalObject.extensible && !globalObject.properties.containsKey(name))
+        if (function && !globalObject.extensible && !globalObject.ownHas(name))
           throw new GuestException(
               "TypeError", "Nonextensible global object", GuestException.Origin.GLOBAL_DECLARATION);
-        if (globalObject.properties.containsKey(name)) {
+        if (globalObject.ownHas(name)) {
           PropertyAttributes flags = globalObject.attributes(name);
           if (!flags.configurable() && (!function || !flags.writable() || !flags.enumerable()))
             throw new GuestException(
@@ -118,7 +118,7 @@ public final class Scopes {
     if (instantiateVars) {
       for (String id : f.code.vars()) {
         var prior = f.env.cells.get(id);
-        if (global && !globalObject.extensible && !globalObject.properties.containsKey(id))
+        if (global && !globalObject.extensible && !globalObject.ownHas(id))
           throw new GuestException(
               "TypeError", "Nonextensible global object", GuestException.Origin.GLOBAL_DECLARATION);
         if (global && prior != null && !prior.variable)
@@ -133,8 +133,8 @@ public final class Scopes {
         }
         variable.variable = true;
         if (global) {
-          if (!globalObject.properties.containsKey(id)) {
-            globalObject.properties.put(id, variable);
+          if (!globalObject.ownHas(id)) {
+            globalObject.ownPut(id, variable);
             globalObject.setAttributes(id, new PropertyAttributes(true, true, false));
           }
         }
@@ -148,7 +148,7 @@ public final class Scopes {
       }
       Object v = binding.function() == null ? EMPTY : new Closure(realm, binding.function(), f.env);
       if (v instanceof Closure fn)
-        fn.properties.put("name", entry.getKey().equals("*default*") ? "default" : entry.getKey());
+        fn.ownPut("name", entry.getKey().equals("*default*") ? "default" : entry.getKey());
       var cell = new BindingCell(binding.constant(), v);
       cell.variable = binding.function() != null;
       if (f.env.cells.put(entry.getKey(), cell) != null && global) {
@@ -157,7 +157,7 @@ public final class Scopes {
           Probes.variablesChanged(realm, Probes.CHANGE_REDECLARE, entry.getKey());
       }
       if (global && cell.variable) {
-        globalObject.properties.put(entry.getKey(), cell);
+        globalObject.ownPut(entry.getKey(), cell);
         globalObject.setAttributes(entry.getKey(), new PropertyAttributes(true, true, false));
       }
     }
@@ -332,7 +332,7 @@ public final class Scopes {
     cell.intrinsic = cell.variable = true;
     // The name had no binding, so the name caches stay valid.
     realm.globals.cells.put(name, cell);
-    realm.globalObject.properties.put(name, cell);
+    realm.globalObject.ownPut(name, cell);
   }
 
   // The delete operator on an identifier, which only sloppy code has: whether the binding is gone.
@@ -355,7 +355,7 @@ public final class Scopes {
     }
     BindingCell global = globals.cells.get(name);
     // A lexical declaration is not a global object property, and code cannot delete it.
-    if (global != null && globalObject.properties.get(name) != global
+    if (global != null && globalObject.ownGet(name) != global
         || !globalObject.attributes(name).configurable()) return false;
     globals.cells.remove(name);
     bindingsChanged(realm);

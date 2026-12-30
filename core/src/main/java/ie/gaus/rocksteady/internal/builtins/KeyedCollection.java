@@ -163,7 +163,7 @@ public final class KeyedCollection extends JsObject {
         (key, values) -> {
           JsObject array = r.elements(values.toArray());
           if (out instanceof KeyedCollection map) map.put(key, array);
-          else out.properties.put(key, array);
+          else out.ownPut(key, array);
         });
     return out;
   }
@@ -186,10 +186,10 @@ public final class KeyedCollection extends JsObject {
             });
     r.install(name, c);
     if (map && !weak) r.method(c, "groupBy", 2, (s, args) -> group(r, p, args));
-    c.properties.put("prototype", p);
-    p.properties.put("constructor", c);
+    c.ownPut("prototype", p);
+    p.ownPut("constructor", c);
     p.setAttributes("constructor", PropertyAttributes.METHOD);
-    p.properties.put(r.tagKey, name);
+    p.ownPut(r.tagKey, name);
     p.setAttributes(r.tagKey, PropertyAttributes.INFO);
     String add = map ? "set" : "add";
     c.construct =
@@ -265,11 +265,11 @@ public final class KeyedCollection extends JsObject {
       }
     }
     if (weak) return;
-    c.properties.put(
+    c.ownPut(
         r.speciesKey,
         new PropertyAccessor(new Builtin(r, "get [Symbol.species]", 0, (s, a) -> s), null));
     c.setAttributes(r.speciesKey, PropertyAttributes.INFO);
-    p.properties.put(
+    p.ownPut(
         "size",
         new PropertyAccessor(
             new Builtin(r, "get size", 0, (s, a) -> (double) require(s, map, false).lookup.size()),
@@ -311,12 +311,12 @@ public final class KeyedCollection extends JsObject {
           return it.owner.iteration(it.nextValue(), it.exhausted());
         });
     Builtin next = (Builtin) iteratorProto.get("next");
-    iteratorProto.properties.put(r.tagKey, name + " Iterator");
+    iteratorProto.ownPut(r.tagKey, name + " Iterator");
     iteratorProto.setAttributes(r.tagKey, PropertyAttributes.INFO);
     for (String m : List.of("entries", "values", "keys"))
       r.method(p, m, 0, (s, a) -> require(s, map, false).new KeyIterator(m, iteratorProto, next));
-    if (!map) p.properties.put("keys", p.get("values"));
-    p.properties.put(r.iteratorKey, p.get(map ? "entries" : "values"));
+    if (!map) p.ownPut("keys", p.get("values"));
+    p.ownPut(r.iteratorKey, p.get(map ? "entries" : "values"));
     p.setAttributes(r.iteratorKey, PropertyAttributes.METHOD);
     if (!map)
       for (String m :

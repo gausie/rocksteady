@@ -118,7 +118,7 @@ public final class HostBridge {
     cell.variable = true;
     if (realm.globals.cells.putIfAbsent(name, cell) != null)
       throw new IllegalArgumentException(name);
-    realm.globalObject.properties.put(name, cell);
+    realm.globalObject.ownPut(name, cell);
   }
 
   public Object callExport(Object exports, String name, Object[] arguments) {

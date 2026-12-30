@@ -31,10 +31,10 @@ public final class NumberBuiltins {
           throw new GuestException("TypeError", "BigInt cannot be constructed");
         };
     realm.install("BigInt", big);
-    big.properties.put("prototype", realm.bigIntPrototype);
-    realm.bigIntPrototype.properties.put("constructor", big);
+    big.ownPut("prototype", realm.bigIntPrototype);
+    realm.bigIntPrototype.ownPut("constructor", big);
     realm.bigIntPrototype.setAttributes("constructor", PropertyAttributes.METHOD);
-    realm.bigIntPrototype.properties.put(tagKey, "BigInt");
+    realm.bigIntPrototype.ownPut(tagKey, "BigInt");
     realm.bigIntPrototype.setAttributes(tagKey, PropertyAttributes.INFO);
     realm.method(
         realm.bigIntPrototype,
@@ -103,15 +103,15 @@ public final class NumberBuiltins {
               throw new GuestException("TypeError", "Invalid number receiver");
             return OptionalLibraries.INTL != null ? realm.international().format(v, a) : string(v);
           });
-    num.properties.put("POSITIVE_INFINITY", Double.POSITIVE_INFINITY);
-    num.properties.put("NEGATIVE_INFINITY", Double.NEGATIVE_INFINITY);
-    num.properties.put("NaN", Double.NaN);
-    num.properties.put("EPSILON", Math.ulp(1d));
-    num.properties.put("MAX_VALUE", Double.MAX_VALUE);
-    num.properties.put("MIN_VALUE", Double.MIN_VALUE);
-    num.properties.put("MAX_SAFE_INTEGER", 9007199254740991d);
-    num.properties.put("MIN_SAFE_INTEGER", -9007199254740991d);
-    for (var entry : num.properties.entrySet())
+    num.ownPut("POSITIVE_INFINITY", Double.POSITIVE_INFINITY);
+    num.ownPut("NEGATIVE_INFINITY", Double.NEGATIVE_INFINITY);
+    num.ownPut("NaN", Double.NaN);
+    num.ownPut("EPSILON", Math.ulp(1d));
+    num.ownPut("MAX_VALUE", Double.MAX_VALUE);
+    num.ownPut("MIN_VALUE", Double.MIN_VALUE);
+    num.ownPut("MAX_SAFE_INTEGER", 9007199254740991d);
+    num.ownPut("MIN_SAFE_INTEGER", -9007199254740991d);
+    for (var entry : num.properties().entrySet())
       if (entry.getValue() instanceof Double && !entry.getKey().equals("length"))
         num.setAttributes(entry.getKey(), PropertyAttributes.FIXED);
     realm.method(num, "isNaN", 1, (s, a) -> arg(a, 0) instanceof Double x && x.isNaN());

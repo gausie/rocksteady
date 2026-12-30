@@ -95,6 +95,9 @@ final class SiteSizeChecks {
     assertThat(size(ShapedMap.class, "appendInPlace"))
         .isPositive()
         .isLessThanOrEqualTo(CachePolicy.INLINE_BYTES);
+    assertThat(size(JsObject.class, "appendInPlace"))
+        .isPositive()
+        .isLessThanOrEqualTo(CachePolicy.INLINE_BYTES);
     assertThat(size(JsObject.class, "ownPrototype"))
         .isPositive()
         .isLessThanOrEqualTo(CachePolicy.INLINE_BYTES);

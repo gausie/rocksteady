@@ -124,7 +124,7 @@ final class CallbackShortcuts {
   static Object stringTest(RuntimeRealm realm, Closure c, String value) {
     var test = CompiledBody.of(c.code).stringTest();
     if (test == null
-        || !(realm.stringPrototype.properties.get(test.property()) instanceof Builtin method)
+        || !(realm.stringPrototype.ownGet(test.property()) instanceof Builtin method)
         || method.owner != realm
         || !test.property().equals(method.initialName)
         || !StringBuiltins.isSearch(method)
