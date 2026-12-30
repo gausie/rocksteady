@@ -365,7 +365,7 @@ public final class CompiledBody extends BodyMethods {
           if (speculative == null && !settled) speculate(code, regs);
           if (speculative != null) return speculative;
         }
-      } else if (generic == null && !loop && !TierPolicy.warm(calls)) return null;
+      } else if (generic == null && !TierPolicy.warm(code, calls, loop)) return null;
     }
     ready = generic;
     if (ready != null) return ready;

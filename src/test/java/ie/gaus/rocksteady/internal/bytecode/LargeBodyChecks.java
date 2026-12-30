@@ -75,13 +75,17 @@ final class LargeBodyChecks {
     return arithmetic(70);
   }
 
-  // Such a body gets generic code as soon as a small one, and specialized code after more calls.
+  // Such a body gets generic code and specialized code after more calls than a small one.
   @ParameterizedTest
   @EnumSource(StepCounting.class)
   void bodyOverTheEarlierLimitIsOptimized(StepCounting level) {
     String source = arithmeticBody();
     var baseline = run(source, ExecutionMode.BASELINE, level, 1);
-    var warm = run(source, ExecutionMode.TIERED, level, TierPolicy.HOT + 8);
+    var cold = run(source, ExecutionMode.TIERED, level, TierPolicy.LARGE_BODY_WARM - 1);
+    assertThat(cold.decisions().generic()).isFalse();
+    assertThat(cold.decisions().specialized()).isFalse();
+    assertThat(cold.result()).isEqualTo(baseline.result());
+    var warm = run(source, ExecutionMode.TIERED, level, TierPolicy.LARGE_BODY_WARM + 8);
     assertThat(warm.decisions().generic()).isTrue();
     assertThat(warm.decisions().specialized()).isFalse();
     assertThat(warm.result()).isEqualTo(baseline.result());
@@ -103,7 +107,12 @@ final class LargeBodyChecks {
         Duration.ofSeconds(60),
         () -> {
           var baseline = run(source, ExecutionMode.BASELINE, StepCounting.COARSE, 1);
-          var tiered = run(source, ExecutionMode.TIERED, StepCounting.COARSE, TierPolicy.WARM + 2);
+          var tiered =
+              run(
+                  source,
+                  ExecutionMode.TIERED,
+                  StepCounting.COARSE,
+                  TierPolicy.LARGE_BODY_WARM + 2);
           assertThat(tiered.decisions().analysisCost()).isGreaterThan(TierPolicy.MAX_ANALYSIS_COST);
           assertThat(tiered.decisions().refused()).isTrue();
           assertThat(tiered.result()).isEqualTo(baseline.result());

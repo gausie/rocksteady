@@ -63,15 +63,21 @@ public final class TierPolicy {
   // two limits.
   static final long MAX_ANALYSIS_COST = 4_000_000;
 
-  // Bodies above this many registers times instructions wait for LARGE_BODY_CALLS before they get
-  // specialized code. This was MAX_ANALYSIS_COST before the analysis kept its states per block.
+  // Bodies above this many registers times instructions wait for LARGE_BODY_WARM before they get
+  // generic code, and for LARGE_BODY_CALLS before they get specialized code. This was
+  // MAX_ANALYSIS_COST before the analysis kept its states per block.
   static final long LARGE_BODY_COST = 1_000_000;
 
-  // Calls and loop checks before a large body gets specialized code, instead of HOT. Its generic
-  // code comes at WARM as for other bodies. A specialized build of such a body costs tens of
-  // milliseconds and a class of many parts. RegExp and marked run bodies of this size a few times
-  // per iteration, and their cold times lost more to the builds than the code gained. Box2D calls
-  // its large solver body 263 times per iteration.
+  // Calls and loop checks before a large body gets generic code, instead of WARM or the first loop
+  // check. Early in a process the build of such a body takes about 100 ms, and the generic code
+  // gains less than that in bodies that spend their time in built-ins. marked gets to 231 calls
+  // and loop checks of its token body in the first iteration, and RegExp to 20. Box2D gets to
+  // about 520 for its solver body, which needs the generic code before its first iteration ends.
+  static final int LARGE_BODY_WARM = 256;
+
+  // Calls and loop checks before a large body gets specialized code, instead of HOT. A specialized
+  // build of such a body costs tens of milliseconds and a class of many parts. At HOT, the builds
+  // cost RegExp and marked more cold time than the code gained.
   static final int LARGE_BODY_CALLS = 512;
 
   // The optimizer keeps the abstract state of the registers only at the start of each block, and
@@ -213,8 +219,9 @@ public final class TierPolicy {
     return Math.max(MIN_PART_BYTES, bytes * 3 / 4);
   }
 
-  static boolean warm(int calls) {
-    return calls >= WARM;
+  static boolean warm(Code code, int calls, boolean loop) {
+    if (cost(code) > LARGE_BODY_COST) return calls >= LARGE_BODY_WARM;
+    return loop || calls >= WARM;
   }
 
   static boolean mayRespeculate(int attempts, boolean split) {
