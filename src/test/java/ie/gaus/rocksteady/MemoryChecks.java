@@ -125,4 +125,33 @@ final class MemoryChecks {
     assertThat(constructed).isLessThanOrEqualTo(64);
     assertThat(literal).isLessThanOrEqualTo(64);
   }
+
+  // A new function and a new regular expression keep length, name and lastIndex in their own
+  // slots, without a map.
+  @ParameterizedTest
+  @EnumSource(
+      value = ExecutionMode.class,
+      names = {"TIERED", "EAGER"})
+  void newFunctionsAreSmall(ExecutionMode mode) {
+    var realm = Realm.builder().execution(mode).build();
+    realm.run(
+        Engine.compile(
+            """
+            var kept;
+            function closures() {
+              for (var i = 0; i < 10000; i++) kept = function () { return i; };
+              return kept.length;
+            }
+            function patterns() {
+              for (var i = 0; i < 10000; i++) kept = /a/g;
+              return kept.lastIndex;
+            }
+            """));
+    long closure = bytesPerCall(realm, realm.run(Engine.compile("closures")), 10000);
+    long pattern = bytesPerCall(realm, realm.run(Engine.compile("patterns")), 10000);
+    System.out.println(mode + " bytes per closure " + closure + ", per pattern " + pattern);
+    // With a ShapedMap each, they took 240 and 435 bytes.
+    assertThat(closure).isLessThanOrEqualTo(200);
+    assertThat(pattern).isLessThanOrEqualTo(400);
+  }
 }

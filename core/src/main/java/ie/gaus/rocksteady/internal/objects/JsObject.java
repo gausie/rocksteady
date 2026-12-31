@@ -199,17 +199,22 @@ public class JsObject {
     slots = capacity == 0 ? NO_SLOTS : new Object[capacity];
   }
 
-  /// An object whose own properties are the keys of a shape, with the values in slots.
+  /// An object whose own properties are the keys of a shape, with the values in slots. A null shape
+  /// gives an object with an ordinary hash table and no shape.
   ///
   /// @param owner the realm of the object
   /// @param prototype the prototype, or null
-  /// @param shape the own string keys
+  /// @param shape the own string keys, or null
   /// @param values the values in slot order
   /// @param shared true if other objects use the values too, so that a write must copy them
   protected JsObject(
       RuntimeRealm owner, JsObject prototype, Shape shape, Object[] values, boolean shared) {
     this.owner = owner;
     this.prototype = prototype;
+    if (shape == null) {
+      properties = new LinkedHashMap<>();
+      return;
+    }
     this.shape = shape;
     this.slots = values;
     this.shared = shared;

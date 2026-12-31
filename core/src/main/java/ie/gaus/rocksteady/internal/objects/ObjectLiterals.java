@@ -93,7 +93,7 @@ public final class ObjectLiterals {
   // Functions start with only length and name, in shaped slots that the function copies before
   // its first write. Their shapes come from their own root, so a property site can find a method
   // of Function.prototype for a function receiver with shapes alone.
-  private static final Shape FUNCTION_KEYS = Shape.FUNCTIONS.with("length").with("name");
+  public static final Shape FUNCTION_KEYS = Shape.FUNCTIONS.with("length").with("name");
 
   private static final class Anonymous {
     static final Object[][] values = new Object[8][];
@@ -103,12 +103,16 @@ public final class ObjectLiterals {
     }
   }
 
-  public static Map<Object, Object> functionFields(int arity, String name) {
-    return new ShapedMap(
-        FUNCTION_KEYS,
-        "".equals(name) && arity >= 0 && arity < Anonymous.values.length
-            ? Anonymous.values[arity]
-            : new Object[] {Values.boxedNumber(arity), name});
+  /// The values of length and name in the slots of [#FUNCTION_KEYS]. Other functions can use the
+  /// same array, so a function copies it before its first write.
+  ///
+  /// @param arity the value of length
+  /// @param name the value of name
+  /// @return the values in slot order
+  public static Object[] functionFields(int arity, String name) {
+    return "".equals(name) && arity >= 0 && arity < Anonymous.values.length
+        ? Anonymous.values[arity]
+        : new Object[] {Values.boxedNumber(arity), name};
   }
 
   // A simple literal starts with immutable values from its compiled body. The map gets its own

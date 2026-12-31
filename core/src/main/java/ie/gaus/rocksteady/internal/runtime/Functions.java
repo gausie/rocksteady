@@ -95,7 +95,9 @@ public final class Functions {
       super(
           realm,
           realm.functionPrototype == null ? realm.objectPrototype : realm.functionPrototype,
-          ObjectLiterals.functionFields(length, name));
+          ObjectLiterals.FUNCTION_KEYS,
+          ObjectLiterals.functionFields(length, name),
+          true);
       this.initialName = name;
       this.body = body;
     }
@@ -150,9 +152,9 @@ public final class Functions {
               : code.generator()
                   ? GeneratorBuiltins.generatorFunctionPrototype(owner)
                   : owner.functionPrototype,
-          code.generator()
-              ? new LinkedHashMap<>()
-              : ObjectLiterals.functionFields(code.shape().length(), ""));
+          code.generator() ? null : ObjectLiterals.FUNCTION_KEYS,
+          code.generator() ? null : ObjectLiterals.functionFields(code.shape().length(), ""),
+          true);
       this.code = code;
       this.outer = outer;
       if (code.generator()) {
