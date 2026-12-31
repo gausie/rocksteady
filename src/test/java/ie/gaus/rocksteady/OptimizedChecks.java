@@ -4271,6 +4271,44 @@ final class OptimizedChecks {
         });
   }
 
+  // New objects of all constructors start with the same shape. A read in a constructor that all
+  // classes share, as in Prototype's Class.create, finds its key on a different prototype for each
+  // class. The site keeps an entry for each prototype, so later reads do not miss.
+  @Test
+  void sitesWithManyPrototypes() {
+    each(
+        mode -> {
+          var realm = realm(mode);
+          realm.run(
+              Engine.compile(
+                  """
+                  var Class = {
+                    create: function () { return function () { this.initialize.apply(this, arguments); }; }
+                  };
+                  var classes = [];
+                  for (var k = 0; k < 12; k++) {
+                    var C = Class.create(), proto = {};
+                    proto['own' + k] = k;
+                    proto.initialize = function (v) { this.v = v; };
+                    C.prototype = proto;
+                    classes.push(C);
+                  }
+                  function run() {
+                    var s = 0;
+                    for (var k = 0; k < classes.length; k++) s += new classes[k](k).v;
+                    return s;
+                  }
+                  for (var i = 0; i < 300; i++) run();
+                  """));
+          long misses = realm.diagnostics().get("propertyCacheMisses");
+          Object result =
+              realm.run(Engine.compile("var s = 0; for (var i = 0; i < 50; i++) s += run(); s"));
+          assertThat(result).isEqualTo(3300d);
+          assertThat(realm.diagnostics().get("propertyCacheMisses")).isEqualTo(misses);
+          return result;
+        });
+  }
+
   // Reads and writes through prototypes and many shapes stop at the same step, with the same
   // stack, in every mode. This is true in code with and without a frame.
   @Test

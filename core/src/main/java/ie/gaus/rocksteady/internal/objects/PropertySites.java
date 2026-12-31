@@ -137,6 +137,60 @@ public final class PropertySites {
 
   private static final Object MISS = new Object(), END = new Object();
 
+  // The entry in a table of entries by prototype for an object with this prototype, or null. An
+  // entry is in the first free place from the place of its prototype, so the search stops at a
+  // free place.
+  private static Entry byPrototype(Entry[] table, JsObject proto) {
+    Shape shape = proto == null ? null : shapeOf(proto);
+    if (shape == null) return null;
+    int k = slotFor(shape), mask = table.length - 1;
+    for (int n = 0; n < table.length; n++) {
+      Entry e = table[(k + n) & mask];
+      if (e == null || e.chain[0] == shape) return e;
+    }
+    return null;
+  }
+
+  private static int slotFor(Shape prototype) {
+    return System.identityHashCode(prototype) & (CachePolicy.SITE_PROTOTYPES - 1);
+  }
+
+  // Puts the entry in the first place from the place of its prototype that is free or has the
+  // same prototype. In a full table, the entry replaces the one in the place of its prototype.
+  private static void put(Entry[] table, Entry e) {
+    int k = slotFor(e.chain[0]), mask = table.length - 1;
+    for (int n = 0; n < table.length; n++) {
+      Entry there = table[(k + n) & mask];
+      if (there == null || there.chain[0] == e.chain[0]) {
+        table[(k + n) & mask] = e;
+        return;
+      }
+    }
+    table[k] = e;
+  }
+
+  // The table of a site after it learns an entry. New objects of all constructors start with the
+  // same shape, so the objects of a constructor that many classes share have one shape and many
+  // prototypes. The list of entries keeps one entry for each shape and key, so the table keeps the
+  // entries for the other prototypes. The site makes the table when an entry replaces one for a
+  // different prototype.
+  private static Entry[] withPrototype(Entry[] table, Entry entries, Entry learned) {
+    if (learned.chain == null || learned.chain.length == 0) return table;
+    if (table == null)
+      for (Entry e = entries; e != null; e = e.rest)
+        if (e.shape == learned.shape
+            && e.names(learned.key)
+            && e.chain != null
+            && e.chain.length > 0
+            && e.chain[0] != learned.chain[0]) {
+          table = new Entry[CachePolicy.SITE_PROTOTYPES];
+          put(table, e);
+          break;
+        }
+    if (table != null) put(table, learned);
+    return table;
+  }
+
   // A function has attributes for some keys without flags, so only a plain object can skip the
   // attributes.
   private static boolean writable(JsObject holder, Object value, String key) {
@@ -250,6 +304,8 @@ public final class PropertySites {
   // a property to an ordinary object.
   private static final class WriteSite {
     private Entry entries;
+    // The entries for adds by the shape of the first prototype, or null (see withPrototype).
+    private Entry[] prototypes;
     // The call site until the first entry selects a site method. A race can select a method
     // twice. Each method is correct for all receivers, so that is harmless.
     private MutableCallSite unlinked;
@@ -389,6 +445,19 @@ public final class PropertySites {
             }
             break;
           }
+        Entry[] table = prototypes;
+        if (e == null && table != null) {
+          Entry c = byPrototype(table, obj.prototype);
+          if (c != null
+              && c.shape == shape
+              && c.names(key)
+              && c.next != null
+              && obj.extensible
+              && c.adds(obj.prototype)) {
+            if (RuntimeRealm.COUNTERS) realm.cacheHits++;
+            e = c;
+          }
+        }
         if (e == null && shaped(receiver) != null) {
           int slot = shape.index(key);
           if (slot >= 0) {
@@ -430,6 +499,7 @@ public final class PropertySites {
       realm.cacheMisses++;
       if (realm.probe != null) Probes.propertyMiss(realm, this, pc, true, shape, key);
       if (entries != null && entries.size() == CachePolicy.SITE_ENTRIES) evictions++;
+      prototypes = withPrototype(prototypes, entries, e);
       e = e.before(entries);
       entries = e;
       return e;
@@ -517,6 +587,8 @@ public final class PropertySites {
 
   private static final class ReadSite {
     private Entry entries;
+    // The entries by the shape of the first prototype, or null (see withPrototype).
+    private Entry[] prototypes;
     // The first entry if it reads an own slot, else null. The first entry if it reads a slot of
     // the first prototype, else null. Only named and method read these. Their site has one
     // constant key, so a match of the shape alone proves the slot. Each field holds a whole
@@ -657,6 +729,11 @@ public final class PropertySites {
             hit = e.read(obj.prototype, obj.slots);
             break;
           }
+        Entry[] table = prototypes;
+        if (hit == MISS && table != null) {
+          Entry e = byPrototype(table, obj.prototype);
+          if (e != null && e.shape == own && e.names(key)) hit = e.read(obj.prototype, obj.slots);
+        }
       } else hit = cachedOther(realm, receiver, key);
       if (hit != MISS) {
         if (RuntimeRealm.COUNTERS) realm.cacheHits++;
@@ -760,7 +837,9 @@ public final class PropertySites {
       realm.cacheMisses++;
       if (entries != null && entries.size() == CachePolicy.SITE_ENTRIES) evictions++;
       if (realm.probe != null) Probes.propertyMiss(realm, this, pc, false, shape, key);
-      Entry e = new Entry(shape, key, slot, chain, null, null).before(entries);
+      Entry e = new Entry(shape, key, slot, chain, null, null);
+      prototypes = withPrototype(prototypes, entries, e);
+      e = e.before(entries);
       entries = e;
       own = chain == null ? e : null;
       proto = e.proto != null ? e : null;

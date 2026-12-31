@@ -38,6 +38,13 @@ public final class CachePolicy {
   // shapes only a few times, as code that starts a new phase does, stays below this count.
   static final int SITE_EVICTIONS = 64;
 
+  // Entries by prototype that a property site keeps for one shape and key, as a table with one
+  // entry in each place. It must be a power of 2. RayTrace makes the objects of 14 classes with
+  // one constructor that reads a method from the prototype of each class. An entry whose place is
+  // full goes in the next free place. With a limit of 4 places, 2 of 12 prototypes replaced each
+  // other on each pass in some runs, when more than 4 prototypes had places next to each other.
+  static final int SITE_PROTOTYPES = 32;
+
   // The largest method, in bytes of bytecode, that C2 copies into a hot call site. This is the
   // default of the HotSpot flag FreqInlineSize. The method of a site that C2 must copy is at most
   // this size. The method that does the other cases of a site is larger, so that C2 compiles it one
