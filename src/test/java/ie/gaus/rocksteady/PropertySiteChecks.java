@@ -444,4 +444,47 @@ public class PropertySiteChecks {
                 + json
                 + ";a2;false;3,x,z,w,y,sum;599;602;a;a;false;true;9");
   }
+
+  // A site that sees more shapes than it keeps stops to learn entries after some misses. Its reads
+  // and writes must still give the correct values.
+  @ParameterizedTest
+  @EnumSource(ExecutionMode.class)
+  void sitesWithManyShapesStopToLearn(ExecutionMode mode) {
+    var realm = realm(mode);
+    realm.run(
+        Engine.compile(
+            """
+            var make = [];
+            for (let k = 0; k < 8; k++)
+              make.push(new Function('t', 'this.p' + k + ' = 0; this.type = t;'));
+            var read = function (o) { return o.type; };
+            var write = function (o, v) { o.type = v; return o.type; };
+            var run = function () {
+              let s = '';
+              for (let k = 0; k < 8; k++) {
+                const o = new make[k]('t' + k);
+                s += read(o) + write(o, k);
+              }
+              return s;
+            };
+            """));
+    String expected = "t00t11t22t33t44t55t66t77";
+    for (int k = 0; k < 40; k++)
+      assertThat(realm.run(Engine.compile("run();"))).isEqualTo(expected);
+    long misses = realm.diagnostics().get("propertyCacheMisses");
+    assertThat(realm.run(Engine.compile("run();"))).isEqualTo(expected);
+    assertThat(realm.diagnostics().get("propertyCacheMisses")).isEqualTo(misses);
+    assertThat(
+            realm.run(
+                Engine.compile(
+                    """
+                    const P = function () {};
+                    P.prototype.type = 'proto';
+                    const getter = { get type() { return 'getter'; } };
+                    const frozen = Object.freeze({ type: 'frozen' });
+                    [read(new P()), read(getter), read({}), read(frozen), write(new P(), 'w'),
+                      write(frozen, 'x'), write({ a: 1 }, 'add')].join();
+                    """)))
+        .isEqualTo("proto,getter,,frozen,w,frozen,add");
+  }
 }

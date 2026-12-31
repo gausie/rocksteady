@@ -32,6 +32,12 @@ public final class CachePolicy {
   // More entries make each miss slower to find, and a site with more shapes is rare.
   public static final int SITE_ENTRIES = 4;
 
+  // Misses after which a full property site stops to learn entries. Esprima reads, and Acorn
+  // writes, the type of syntax nodes of more than 4 shapes at a few sites. These sites missed
+  // 43,000 and 26,000 times in each run, and each miss made 5 objects. A site that changes its
+  // shapes only a few times, as code that starts a new phase does, stays below this count.
+  static final int SITE_EVICTIONS = 64;
+
   // The largest method, in bytes of bytecode, that C2 copies into a hot call site. This is the
   // default of the HotSpot flag FreqInlineSize. The method of a site that C2 must copy is at most
   // this size. The method that does the other cases of a site is larger, so that C2 compiles it one

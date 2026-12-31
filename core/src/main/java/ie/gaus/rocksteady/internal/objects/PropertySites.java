@@ -110,6 +110,12 @@ public final class PropertySites {
       else obj.append(next, value);
     }
 
+    int size() {
+      int n = 0;
+      for (Entry e = this; e != null; e = e.rest) n++;
+      return n;
+    }
+
     boolean names(String other) {
       return key == other || key.equals(other);
     }
@@ -247,6 +253,8 @@ public final class PropertySites {
     // The call site until the first entry selects a site method. A race can select a method
     // twice. Each method is correct for all receivers, so that is harmless.
     private MutableCallSite unlinked;
+    // The misses of this site after it has all its entries, as in ReadSite.
+    private int evictions;
     // The pc in the name of the site. The diagnostic mode finds the instruction from it.
     private final int pc;
 
@@ -414,11 +422,15 @@ public final class PropertySites {
       return true;
     }
 
+    // The entry for this write. A site that stops to learn entries uses it for this write only.
     private Entry remember(
         RuntimeRealm realm, Shape shape, String key, int slot, Shape[] chain, Shape next) {
+      Entry e = new Entry(shape, key, slot, chain, next, null);
+      if (evictions >= CachePolicy.SITE_EVICTIONS) return e;
       realm.cacheMisses++;
       if (realm.probe != null) Probes.propertyMiss(realm, this, pc, true, shape, key);
-      Entry e = new Entry(shape, key, slot, chain, next, null).before(entries);
+      if (entries != null && entries.size() == CachePolicy.SITE_ENTRIES) evictions++;
+      e = e.before(entries);
       entries = e;
       return e;
     }
@@ -510,6 +522,10 @@ public final class PropertySites {
     // constant key, so a match of the shape alone proves the slot. Each field holds a whole
     // entry, so a thread that reads an old value still gets a correct entry.
     private Entry own, proto;
+    // The misses of this site after it has all its entries. At CachePolicy.SITE_EVICTIONS the
+    // site stops to learn entries, because each new entry only removes an entry that the site
+    // uses again soon. The count holds no realm data, so all realms can share it.
+    private int evictions;
     // The pc in the name of the site. The diagnostic mode finds the instruction from it.
     private final int pc;
 
@@ -668,7 +684,7 @@ public final class PropertySites {
         if (slot >= 0) {
           Object value = map.slots[slot];
           if (!plain(value)) return RuntimeRealm.DECLINED;
-          remember(realm, map.shape, key, slot, null);
+          if (learns()) remember(realm, map.shape, key, slot, null);
           return paid(realm, f, pc, value);
         }
         shape = map.shape;
@@ -706,7 +722,7 @@ public final class PropertySites {
         return paid(realm, f, pc, length);
       } else return RuntimeRealm.DECLINED;
       // What opPROPERTY finds along the prototypes, unless the search for it could run anything.
-      Shape[] chain = shape != null ? new Shape[CachePolicy.PROTOTYPE_HOPS] : null;
+      Shape[] chain = shape != null && learns() ? new Shape[CachePolicy.PROTOTYPE_HOPS] : null;
       int hops = 0, slot = -1;
       Object found = Engine.UNDEFINED;
       for (JsObject current = start; current != null; current = current.prototype) {
@@ -735,8 +751,14 @@ public final class PropertySites {
           : RuntimeRealm.DECLINED;
     }
 
+    // Whether a miss can add an entry.
+    private boolean learns() {
+      return evictions < CachePolicy.SITE_EVICTIONS;
+    }
+
     private void remember(RuntimeRealm realm, Shape shape, String key, int slot, Shape[] chain) {
       realm.cacheMisses++;
+      if (entries != null && entries.size() == CachePolicy.SITE_ENTRIES) evictions++;
       if (realm.probe != null) Probes.propertyMiss(realm, this, pc, false, shape, key);
       Entry e = new Entry(shape, key, slot, chain, null, null).before(entries);
       entries = e;
