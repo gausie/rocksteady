@@ -322,9 +322,15 @@ public class JsObject {
 
   // Writes a slot of the current shape.
   final void setSlot(int index, Object value) {
+    if (properties == null && !shared) slots[index] = value;
+    else setSlotOther(index, value);
+  }
+
+  // Out of line, so that a site that copies setSlot copies only the common case.
+  private void setSlotOther(int index, Object value) {
     if (properties != null) ((ShapedMap) properties).setSlot(index, value);
     else {
-      if (shared) unshare();
+      unshare();
       slots[index] = value;
     }
   }
@@ -352,12 +358,18 @@ public class JsObject {
   // The same add if a free slot is ready, else false. A site copies this, so it does not copy the
   // slots, which needs much code.
   final boolean appendInPlace(Shape next, Object value) {
-    if (properties != null) return ((ShapedMap) properties).appendInPlace(next, value);
+    if (properties != null || shared) return appendOther(next, value);
     int size = shape.count;
-    if (shared || size == slots.length) return false;
-    slots[size] = value;
+    Object[] s = slots;
+    if (size == s.length) return false;
+    s[size] = value;
     shape = next;
     return true;
+  }
+
+  // Out of line, so that a site that copies appendInPlace copies only the common case.
+  private boolean appendOther(Shape next, Object value) {
+    return properties != null && ((ShapedMap) properties).appendInPlace(next, value);
   }
 
   /// The own data value of "prototype" if it is an object in a slot of this object, else null. The

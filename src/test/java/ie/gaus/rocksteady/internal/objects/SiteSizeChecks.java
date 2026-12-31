@@ -98,6 +98,9 @@ final class SiteSizeChecks {
     assertThat(size(JsObject.class, "appendInPlace"))
         .isPositive()
         .isLessThanOrEqualTo(CachePolicy.INLINE_BYTES);
+    // C2 copies a method of at most 35 bytes (MaxInlineSize) into each caller, also into one that
+    // is not hot. A write to a slot is in most property sites, so its common case must fit.
+    assertThat(size(JsObject.class, "setSlot")).isPositive().isLessThanOrEqualTo(35);
     assertThat(size(JsObject.class, "ownPrototype"))
         .isPositive()
         .isLessThanOrEqualTo(CachePolicy.INLINE_BYTES);
