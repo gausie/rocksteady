@@ -275,6 +275,8 @@ public final class PropertySites {
     SiteKind kind = SiteKind.of(name);
     int pc = SiteKind.pc(name);
     if (kind == SiteKind.ASSIGN) return new WriteSite(pc).link();
+    if ((kind == SiteKind.NAMED || kind == SiteKind.METHOD) && !HandoverStats.ON)
+      return new ReadSite(pc).link(kind == SiteKind.METHOD);
     // A site keeps its own entries, so each link binds a new site object.
     return new ConstantCallSite(
         switch (kind) {
@@ -600,9 +602,60 @@ public final class PropertySites {
     private int evictions;
     // The pc in the name of the site. The diagnostic mode finds the instruction from it.
     private final int pc;
+    // The call site of a named or method read, and its site method. C2 copies the site method into
+    // each site, so each kind of receiver gets a small method of its own. The site selects the
+    // method from the kind of receiver that it learns. A race can select a method twice. Each
+    // method is correct for all receivers, so that is harmless.
+    private MutableCallSite site;
+    private MethodHandle selected;
+    private int selections;
 
     ReadSite(int pc) {
       this.pc = pc;
+    }
+
+    // The call site of a named read, or of a method read if method is true.
+    CallSite link(boolean method) {
+      selected = method ? Methods.METHOD : Methods.NAMED;
+      site = new MutableCallSite(selected.bindTo(this));
+      return site;
+    }
+
+    // Changes the site method, unless the site has changed it too often.
+    private void select(MethodHandle wanted) {
+      MutableCallSite s = site;
+      if (s == null || selected == wanted || selections >= CachePolicy.SITE_SELECTIONS) return;
+      selections++;
+      selected = wanted;
+      s.setTarget(wanted.bindTo(this));
+    }
+
+    // The site methods, found one time. Each link of a large program only binds them.
+    private static final class Methods {
+      static final MethodHandle NAMED, METHOD, STRING_METHOD, ARRAY_METHOD;
+      static final MethodHandle STRING_LENGTH, ARRAY_LENGTH;
+
+      static {
+        var lookup = MethodHandles.lookup();
+        var type =
+            MethodType.methodType(
+                Object.class,
+                RuntimeRealm.class,
+                Activation.class,
+                Object.class,
+                String.class,
+                int.class);
+        try {
+          NAMED = lookup.findVirtual(ReadSite.class, "named", type);
+          METHOD = lookup.findVirtual(ReadSite.class, "method", type);
+          STRING_METHOD = lookup.findVirtual(ReadSite.class, "stringMethod", type);
+          ARRAY_METHOD = lookup.findVirtual(ReadSite.class, "arrayMethod", type);
+          STRING_LENGTH = lookup.findVirtual(ReadSite.class, "stringLength", type);
+          ARRAY_LENGTH = lookup.findVirtual(ReadSite.class, "arrayLength", type);
+        } catch (ReflectiveOperationException e) {
+          throw new ExceptionInInitializerError(e);
+        }
+      }
     }
 
     // The reads below are the ones read answers without opPROPERTY, on values in JVM locals.
@@ -692,6 +745,70 @@ public final class PropertySites {
       return find(realm, f, receiver, key, pc);
     }
 
+    // The site method of a method read on a string. The entry proves the key in a slot of
+    // String.prototype, so a write to that slot or a new key there is visible here.
+    Object stringMethod(RuntimeRealm realm, Activation f, Object receiver, String key, int pc) {
+      Entry e = proto;
+      if (e != null && e.shape == Shape.STRINGS && receiver instanceof String && !realm.exact) {
+        JsObject next = realm.stringPrototype;
+        if (next.shape == e.proto) {
+          Object value = next.slots[e.slot];
+          if (!(value instanceof PropertyAccessor || value instanceof BindingCell)) {
+            if (RuntimeRealm.COUNTERS) realm.cacheHits++;
+            return value;
+          }
+        }
+      }
+      return find(realm, f, receiver, key, pc);
+    }
+
+    // The site method of a method read on an array, mostly push or pop. The shape of the named
+    // keys proves that the array does not have the key. Array.prototype is an array too, so the
+    // shape of its named keys proves the slot.
+    Object arrayMethod(RuntimeRealm realm, Activation f, Object receiver, String key, int pc) {
+      Entry e = proto;
+      if (e != null
+          && receiver instanceof JsObject obj
+          && obj.array
+          && obj.getClass() == JsObject.class
+          && obj.storage() instanceof ArrayMap elements
+          && elements.namedShape() == e.shape
+          && !realm.exact) {
+        JsObject next = obj.prototype;
+        if (next != null
+            && next.array
+            && next.getClass() == JsObject.class
+            && next.storage() instanceof ArrayMap methods
+            && methods.namedShape() == e.proto) {
+          Object value = methods.named().slots[e.slot];
+          if (!(value instanceof PropertyAccessor || value instanceof BindingCell)) {
+            if (RuntimeRealm.COUNTERS) realm.cacheHits++;
+            return value;
+          }
+        }
+      }
+      return find(realm, f, receiver, key, pc);
+    }
+
+    // The site method of a read of length on a string. The key of the site is length.
+    Object stringLength(RuntimeRealm realm, Activation f, Object receiver, String key, int pc) {
+      if (receiver instanceof String text && !realm.exact) return Values.boxedNumber(text.length());
+      return find(realm, f, receiver, key, pc);
+    }
+
+    // The site method of a read of length on an ordinary array. The key of the site is length.
+    Object arrayLength(RuntimeRealm realm, Activation f, Object receiver, String key, int pc) {
+      if (receiver instanceof JsObject obj
+          && obj.array
+          && obj.getClass() == JsObject.class
+          && obj.storage() instanceof ArrayMap elements
+          && !realm.exact) {
+        Object length = elements.length();
+        if (length != null) return length;
+      }
+      return find(realm, f, receiver, key, pc);
+    }
+
     // The value an entry gives for a string or an array receiver, or MISS. A string has no own
     // key that a site entry names, and the shape of an array proves its named keys.
     private Object cachedOther(RuntimeRealm realm, Object receiver, String key) {
@@ -720,6 +837,7 @@ public final class PropertySites {
     // negative pc takes no step. The payment is in this method and not in a small one around it,
     // because C2 copies a small method into each site that calls it.
     private Object find(RuntimeRealm realm, Activation f, Object receiver, String key, int pc) {
+      if (RuntimeRealm.COUNTERS && pc >= 0) realm.siteSearches++;
       Object hit;
       if (receiver instanceof JsObject obj && obj.shape != null) {
         hit = MISS;
@@ -741,11 +859,17 @@ public final class PropertySites {
       }
       if (receiver instanceof JsObject obj && obj.array && obj.getClass() == JsObject.class) {
         Object item = obj.ownGet(key);
-        if (item != null && plain(item)) return paid(realm, f, pc, item);
+        if (item != null && plain(item)) {
+          if (pc >= 0 && "length".equals(key)) select(Methods.ARRAY_LENGTH);
+          return paid(realm, f, pc, item);
+        }
       }
       if (receiver instanceof CharSequence text
           && (text instanceof String || text instanceof Rope)
-          && "length".equals(key)) return paid(realm, f, pc, Values.boxedNumber(text.length()));
+          && "length".equals(key)) {
+        if (pc >= 0 && text instanceof String) select(Methods.STRING_LENGTH);
+        return paid(realm, f, pc, Values.boxedNumber(text.length()));
+      }
       // The shape that proves the own keys of the receiver, for an entry. Null if none does.
       Shape shape = null;
       // The first object to search. For a receiver with a shape, the receiver lacks the key, so
@@ -843,6 +967,14 @@ public final class PropertySites {
       entries = e;
       own = chain == null ? e : null;
       proto = e.proto != null ? e : null;
+      // A named read can find a method on the first prototype too, for example a method that the
+      // code passes as a value. Then the method of a method read suits it.
+      if (chain == null) select(Methods.NAMED);
+      else if (e.proto != null)
+        select(
+            shape == Shape.STRINGS
+                ? Methods.STRING_METHOD
+                : shape.root == Shape.ARRAYS ? Methods.ARRAY_METHOD : Methods.METHOD);
     }
 
     void read(RuntimeRealm realm, Frame f) {

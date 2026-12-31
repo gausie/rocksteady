@@ -723,6 +723,9 @@ public final class Realm {
   ///   reads slower.
   /// - `propertyCacheMisses`: shaped lookups that the cache of the site could not answer. This
   ///   occurs on a first visit, or after the site saw a different shape.
+  /// - `propertySiteSearches`: property reads of optimized code that the small code of the site
+  ///   could not answer, so that a general search answered them. The engine counts them only if
+  ///   `rocksteady.counters` is `true`.
   /// - `baselineCalls`: framed calls that found no optimized code.
   /// - `bindingChanges`: changes of the variables that made all cached name lookups of the realm
   ///   find their variables again, for example a `delete` or a declaration in a direct `eval`.

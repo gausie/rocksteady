@@ -44,7 +44,8 @@ public final class ArrayMap extends AbstractMap<Object, Object> {
     counted = true;
   }
 
-  private Object length() {
+  // The value of length. A property site reads it without the test of the key in get.
+  Object length() {
     if (counted) {
       counted = false;
       length = Values.boxedNumber(count);

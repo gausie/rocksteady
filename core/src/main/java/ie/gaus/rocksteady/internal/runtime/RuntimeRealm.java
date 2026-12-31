@@ -87,6 +87,9 @@ import java.util.function.*;
 public final class RuntimeRealm {
   final ExecutionMode execution;
   public long cacheHits;
+  // Reads of optimized code that the method of a property site gave to the general search. Tests
+  // use it to see which receivers the site methods answer.
+  public long siteSearches;
   // Calls that ran in a frame, newly built or reused. Tests use it to check that a call took a
   // path without one, whichever tier provided it.
   long framedCalls;
@@ -116,6 +119,7 @@ public final class RuntimeRealm {
     counters.put("moduleCodeHits", scripts.moduleCodeHits());
     counters.put("propertyCacheHits", cacheHits);
     counters.put("propertyCacheMisses", cacheMisses);
+    counters.put("propertySiteSearches", siteSearches);
     counters.put("baselineCalls", baselineCalls);
     counters.put("bindingChanges", bindingEpoch);
     counters.put("skippedBodies", CompiledBody.skippedBodies.get());

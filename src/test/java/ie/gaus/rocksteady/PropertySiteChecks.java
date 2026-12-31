@@ -239,6 +239,90 @@ public class PropertySiteChecks {
         .isEqualTo("42,7,,,found");
   }
 
+  private static long searches(Realm realm) {
+    return realm.diagnostics().get("propertySiteSearches");
+  }
+
+  // The method of a site answers the reads of string and array receivers and the own methods of
+  // an object without the general search, after the site has learned them.
+  @ParameterizedTest
+  @EnumSource(ExecutionMode.class)
+  void siteMethodsAnswerStringsAndArrays(ExecutionMode mode) {
+    var realm = realm(mode);
+    realm.run(
+        Engine.compile(
+            """
+            var Chars = { code: function (s, i) { return s.charCodeAt(i); } };
+            var sum = function (s) {
+              var t = 0;
+              for (var i = 0; i < s.length; i++) t += s.charCodeAt(i) + Chars.code(s, i);
+              return t;
+            };
+            var stack = function (a) {
+              a.push(1);
+              a.push(2);
+              var n = a.length;
+              return n + a.pop() + a.pop();
+            };
+            var run = function () {
+              var t = 0;
+              for (var k = 0; k < 200; k++) t += sum('ab') + stack([]);
+              return t;
+            };
+            """));
+    var script = Engine.compile("run();");
+    for (int k = 0; k < 40; k++) assertThat(realm.run(script)).isEqualTo(200 * (390d + 5));
+    long before = searches(realm);
+    assertThat(realm.run(script)).isEqualTo(200 * (390d + 5));
+    if (mode != ExecutionMode.BASELINE) assertThat(searches(realm) - before).isZero();
+  }
+
+  // A site that has selected the method for strings, arrays or own methods must see each change
+  // and each other kind of receiver.
+  @ParameterizedTest
+  @EnumSource(ExecutionMode.class)
+  void siteMethodsSeeChanges(ExecutionMode mode) {
+    var realm = realm(mode);
+    realm.run(
+        Engine.compile(
+            """
+            var Chars = { code: function (s) { return s.charCodeAt(0); } };
+            var call = function (s) { return s.charCodeAt(0) + ':' + Chars.code(s); };
+            var push = function (a) { a.push(3); return a.length + ':' + a.pop(); };
+            var length = function (o) { return o.length; };
+            var warm = function () {
+              for (var k = 0; k < 200; k++) { call('a'); push([]); length('ab'); length([1]); }
+            };
+            """));
+    for (int k = 0; k < 40; k++) realm.run(Engine.compile("warm();"));
+    assertThat(
+            realm.run(
+                Engine.compile(
+                    """
+                    const results = [call('a'), push([]), length('abc'), length([1, 2])];
+                    // The script replaces Array.prototype.push, so it keeps the built-in.
+                    const log = Array.prototype.push.bind(results);
+                    log(call({ charCodeAt: () => 'o' }));
+                    log(push({ push() {}, pop: () => 'p', length: 'n' }));
+                    log(length({ length: 'own' }), length(new String('xy')));
+                    String.prototype.charCodeAt = function () { return 42; };
+                    log(call('a'));
+                    String.prototype.extra = 1;
+                    log(call('a'));
+                    Chars.code = function () { return 'own'; };
+                    log(call('a'));
+                    Array.prototype.pop = function () { return 'replaced'; };
+                    log(push([]));
+                    Array.prototype.push = function () { this[0] = 9; };
+                    log(push([]));
+                    const a = [];
+                    a.pop = () => 'mine';
+                    log(push(a));
+                    results.join();
+                    """)))
+        .isEqualTo("97:97,1:3,3,2,o:o,n:p,own,2,42:42,42:42,42:own,1:replaced,1:replaced,1:mine");
+  }
+
   @ParameterizedTest
   @EnumSource(ExecutionMode.class)
   void arrayReceiverSites(ExecutionMode mode) {
