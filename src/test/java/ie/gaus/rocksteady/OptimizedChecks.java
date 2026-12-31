@@ -116,6 +116,58 @@ final class OptimizedChecks {
         });
   }
 
+  // A construction without a frame is a construction only for its own call. A call one deeper
+  // with the same receiver, a call of the receiver after its constructor threw, and the
+  // construction that the current one interrupted each get the right new.target and result when
+  // they need a frame.
+  @Test
+  void framelessConstructionsNest() {
+    String source =
+        """
+        var leaked;
+        function Leaky(x) {
+          this.x = x;
+          leaked = this;
+          if (new.target === undefined) return 'plain';
+          if (x % 2) throw new Error('odd');
+        }
+        Leaky.prototype.m = function () { return new.target === undefined; };
+        function kind() { return new.target === undefined ? 'p' : 'n'; }
+        function Outer(x) {
+          this.a = new Leaky(2 * x).x;
+          this.kind = kind.call(this);
+          this.method = this.m();
+          this.target = new.target === Outer;
+          return 1;
+        }
+        Outer.prototype.m = function () { return new.target === undefined ? 2 : 0; };
+        function run(n) {
+          var out = '';
+          for (var i = 0; i < n; i++) {
+            var o = new Outer(i);
+            out += o.a + o.kind + o.method + o.target + ',';
+            try {
+              new Leaky(2 * i + 1);
+            } catch (e) {
+              out += leaked.m() + ':' + Leaky.call(leaked, 2) + ';';
+            }
+          }
+          return out;
+        }
+        """;
+    var results =
+        each(
+            mode -> {
+              var realm = realm(mode);
+              realm.run(Engine.compile(source));
+              Object run = realm.run(Engine.compile("run"));
+              for (int i = 0; i < 100; i++) realm.call(run, 3);
+              frameless(mode, realm);
+              return realm.call(run, 2);
+            });
+    assertThat(results.getFirst()).isEqualTo("0p2true,true:plain;2p2true,true:plain;");
+  }
+
   // Code without a frame can call built-ins with up to three arguments and the methods of
   // strings. These calls give the same values and steps as the framed calls.
   @Test

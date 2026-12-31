@@ -601,24 +601,39 @@ final class FramelessSite extends MutableCallSite {
   }
 
   // A call with new: the site replaces its receiver with a new object. The result is that object
-  // if the callee does not return a different object.
+  // if the callee does not return a different object. The realm keeps the construction during the
+  // call, and a throw ends it too.
   private MethodHandle construction(MethodHandle call) {
-    int count = call.type().parameterCount();
-    // finish(call(..., receiver, args...), receiver), with the receiver used once.
-    MethodHandle finished = MethodHandles.collectArguments(FINISH, 0, call);
-    int[] order = new int[count + 1];
+    MethodType type = call.type();
+    int count = type.parameterCount();
+    int receiver = CallProtocol.PREFIX - 1;
+    // abandon(thrown, fn, realm) for a throw, which takes all the arguments of the call.
+    MethodHandle abandon =
+        MethodHandles.dropArguments(
+                ABANDON, 3, type.parameterList().subList(CallProtocol.F_REALM + 1, count))
+            .asType(type.insertParameterTypes(0, Throwable.class));
+    MethodHandle guarded = MethodHandles.catchException(call, Throwable.class, abandon);
+    // finish(call(..., receiver, args...), receiver, fn, realm).
+    MethodHandle finished = MethodHandles.collectArguments(FINISH, 0, guarded);
+    int[] order = new int[count + 3];
     for (int k = 0; k < count; k++) order[k] = k;
-    order[count] = CallProtocol.PREFIX - 1;
-    finished = MethodHandles.permuteArguments(finished, call.type(), order);
-    // The receiver from begin(fn, realm), in place of the one passed.
-    MethodHandle begun = MethodHandles.collectArguments(finished, CallProtocol.PREFIX - 1, BEGIN);
-    order = new int[count + 1];
-    for (int k = 0; k <= count; k++)
+    order[count] = receiver;
+    order[count + 1] = CallProtocol.F_CALLEE;
+    order[count + 2] = CallProtocol.F_REALM;
+    finished = MethodHandles.permuteArguments(finished, type, order);
+    // The receiver from begin(fn, realm, depth), in place of the one passed.
+    MethodHandle begun = MethodHandles.collectArguments(finished, receiver, BEGIN);
+    order = new int[count + 2];
+    for (int k = 0; k < count + 2; k++)
       order[k] =
-          k < CallProtocol.PREFIX - 1
+          k < receiver
               ? k
-              : k == CallProtocol.PREFIX - 1 ? 0 : k == CallProtocol.PREFIX ? 1 : k - 1;
-    return MethodHandles.permuteArguments(begun, call.type(), order);
+              : k == receiver
+                  ? CallProtocol.F_CALLEE
+                  : k == receiver + 1
+                      ? CallProtocol.F_REALM
+                      : k == receiver + 2 ? CallProtocol.F_DEPTH : k - 2;
+    return MethodHandles.permuteArguments(begun, type, order);
   }
 
   // Generated classes are shared between realms on different threads.

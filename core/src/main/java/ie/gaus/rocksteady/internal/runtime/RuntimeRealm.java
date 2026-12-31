@@ -1293,6 +1293,18 @@ public final class RuntimeRealm {
   double[] carriedNumbers = new double[0];
   int carriedTarget;
 
+  // The object, function and depth of the construction that runs without a frame, or a null
+  // object. A frame that the call builds is a construction of the object. See Construction.
+  Object constructed;
+  Closure constructedTarget;
+  int constructedDepth;
+  // The constructions that the current one interrupted: object and function in pairs, and the
+  // depths.
+  Object[] savedConstructions = NO_CONSTRUCTIONS;
+  int[] savedDepths = new int[0];
+  int constructions;
+  private static final Object[] NO_CONSTRUCTIONS = new Object[0];
+
   /** A function of this realm that can be called without new, or null. */
   public Closure localClosure(Object fn) {
     return fn instanceof Closure c && c.owner == this && !c.classConstructor ? c : null;
@@ -1328,7 +1340,6 @@ public final class RuntimeRealm {
 
   // framelessThis at the coarse level, which takes no step for the receiver.
   public Object framelessThisCoarse(Object receiver, boolean boxes) {
-    receiver = Construction.receiver(receiver);
     if (receiver instanceof DerivedThis || receiver == EMPTY) return DECLINED;
     return CallEntry.stableThis(this, boxes, receiver);
   }

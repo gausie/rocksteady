@@ -54,6 +54,7 @@ final class SiteHandles {
       CONSTRUCTIBLE,
       BEGIN,
       FINISH,
+      ABANDON,
       COUNT,
       THROUGH,
       APPLY_THROUGH,
@@ -207,12 +208,19 @@ final class SiteHandles {
           lookup.findStatic(
               Construction.class,
               "begin",
-              MethodType.methodType(Object.class, Object.class, RuntimeRealm.class));
+              MethodType.methodType(Object.class, Object.class, RuntimeRealm.class, int.class));
       FINISH =
           lookup.findStatic(
               Construction.class,
               "finish",
-              MethodType.methodType(Object.class, Object.class, Object.class));
+              MethodType.methodType(
+                  Object.class, Object.class, Object.class, Object.class, RuntimeRealm.class));
+      ABANDON =
+          lookup.findStatic(
+              Construction.class,
+              "abandon",
+              MethodType.methodType(
+                  Object.class, Throwable.class, Object.class, RuntimeRealm.class));
       COUNT =
           lookup.findStatic(
               FramelessSite.class,

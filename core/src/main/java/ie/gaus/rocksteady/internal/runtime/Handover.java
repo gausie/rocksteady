@@ -69,9 +69,11 @@ public final class Handover {
     if (body.arrow()) {
       f.receiver = c.lexicalThis;
       f.newTarget = c.lexicalTarget;
-    } else if (receiver instanceof Construction construction) {
-      f.receiver = construction.object;
-      f.newTarget = construction.target;
+    } else if (receiver == realm.constructed
+        && c == realm.constructedTarget
+        && depth == realm.constructedDepth) {
+      f.receiver = receiver;
+      f.newTarget = c;
       f.constructing = true;
     } else {
       f.receiver = receiver;

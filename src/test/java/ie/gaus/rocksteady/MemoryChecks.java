@@ -122,7 +122,7 @@ final class MemoryChecks {
     long literal = bytesPerCall(realm, realm.run(Engine.compile("literals")), 10000);
     System.out.println(
         mode + " bytes per construction " + constructed + ", per literal " + literal);
-    assertThat(constructed).isLessThanOrEqualTo(88);
+    assertThat(constructed).isLessThanOrEqualTo(64);
     assertThat(literal).isLessThanOrEqualTo(64);
   }
 }
