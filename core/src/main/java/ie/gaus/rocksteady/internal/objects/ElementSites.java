@@ -214,12 +214,20 @@ public final class ElementSites {
     if (elements.present(index)) return elements;
     // An element past the end, which opPUT adds when no prototype has the index.
     if (index != elements.count() || !elements.packed() || !obj.extensible) return null;
-    String name = Values.integerString(index);
-    for (JsObject proto = obj.prototype; proto != null; proto = proto.prototype)
+    // A prototype whose map has no index key needs no search. Arrays mostly grow at the end, and
+    // the search made the key string and searched each prototype for each element.
+    String name = null;
+    for (JsObject proto = obj.prototype; proto != null; proto = proto.prototype) {
       if (proto instanceof JsProxy
           || proto instanceof TypedArray
-          || proto instanceof ModuleNamespace
-          || proto.ownHas(name)) return null;
+          || proto instanceof ModuleNamespace) return null;
+      if (proto.getClass() == JsObject.class
+          && (proto.storage() instanceof ArrayMap array
+              ? !array.indexed()
+              : proto.storage() instanceof ShapedMap map && !map.indexed())) continue;
+      if (name == null) name = Values.integerString(index);
+      if (proto.ownHas(name)) return null;
+    }
     return elements;
   }
 
@@ -248,12 +256,18 @@ public final class ElementSites {
         if (current.ownHas("length")) return null;
         continue;
       }
-      return value instanceof PropertyAccessor accessor
-              && accessor.read() instanceof Builtin getter
-              && getter.body == TypedArrayBuiltins.LENGTH
-          ? Values.boxedNumber(typed.count())
-          : null;
+      return lengthGetter(value) ? Values.boxedNumber(typed.count()) : null;
     }
     return null;
+  }
+
+  /// Tells if a value is the built-in getter of `length` of typed arrays.
+  ///
+  /// @param value the value of a property
+  /// @return true for the built-in getter
+  static boolean lengthGetter(Object value) {
+    return value instanceof PropertyAccessor accessor
+        && accessor.read() instanceof Builtin getter
+        && getter.body == TypedArrayBuiltins.LENGTH;
   }
 }

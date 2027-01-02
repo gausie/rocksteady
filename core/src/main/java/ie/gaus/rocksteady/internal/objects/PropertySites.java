@@ -612,6 +612,13 @@ public final class PropertySites {
     private MutableCallSite site;
     private MethodHandle selected;
     private int selections;
+    // The shapes that prove that a read of length on a typed array finds the built-in getter, or
+    // null. Only typedLength reads this.
+    private LengthProof length;
+
+    // The shape of the prototype of a typed array, the shape of the prototype after it, and the
+    // slot of the getter of length in that second prototype.
+    private record LengthProof(Shape first, Shape second, int slot) {}
 
     ReadSite(int pc) {
       this.pc = pc;
@@ -637,7 +644,7 @@ public final class PropertySites {
     // find, for a site that sees ropes.
     private static final class Methods {
       static final MethodHandle NAMED, METHOD, STRING_METHOD, ARRAY_METHOD;
-      static final MethodHandle STRING_LENGTH, ARRAY_LENGTH, SEARCH;
+      static final MethodHandle STRING_LENGTH, ARRAY_LENGTH, TYPED_LENGTH, SEARCH;
       static final MethodHandle DEEP_METHOD, SHARED_METHOD;
 
       static {
@@ -657,6 +664,7 @@ public final class PropertySites {
           ARRAY_METHOD = lookup.findVirtual(ReadSite.class, "arrayMethod", type);
           STRING_LENGTH = lookup.findVirtual(ReadSite.class, "stringLength", type);
           ARRAY_LENGTH = lookup.findVirtual(ReadSite.class, "arrayLength", type);
+          TYPED_LENGTH = lookup.findVirtual(ReadSite.class, "typedLength", type);
           SEARCH = lookup.findVirtual(ReadSite.class, "find", type);
           DEEP_METHOD = lookup.findVirtual(ReadSite.class, "deepMethod", type);
           SHARED_METHOD = lookup.findVirtual(ReadSite.class, "sharedMethod", type);
@@ -866,6 +874,45 @@ public final class PropertySites {
       return find(realm, f, receiver, key, pc);
     }
 
+    // The site method of a read of length on a typed array. The key of the site is length. A
+    // typed array without own properties whose prototypes have the shapes of the proof finds the
+    // built-in getter, which gives the count and calls nothing.
+    Object typedLength(RuntimeRealm realm, Activation f, Object receiver, String key, int pc) {
+      LengthProof proof = length;
+      if (proof != null
+          && receiver instanceof TypedArray typed
+          && !realm.exact
+          && typed.storage() instanceof Map<Object, Object> own
+          && own.isEmpty()) {
+        JsObject first = typed.prototype;
+        if (first != null && first.shape == proof.first) {
+          JsObject second = first.prototype;
+          if (second != null
+              && second.shape == proof.second
+              && ElementSites.lengthGetter(second.slots[proof.slot]))
+            return Values.boxedNumber(typed.count());
+        }
+      }
+      return find(realm, f, receiver, key, pc);
+    }
+
+    // Learns the proof for typedLength from a typed array whose read of length finds the built-in
+    // getter on the second prototype, and selects typedLength.
+    private void learnLength(TypedArray typed) {
+      JsObject first = typed.prototype;
+      JsObject second = first == null ? null : first.prototype;
+      if (!(typed.storage() instanceof Map<Object, Object> own)
+          || !own.isEmpty()
+          || second == null
+          || first.shape == null
+          || second.shape == null
+          || first.shape.index("length") >= 0) return;
+      int slot = second.shape.index("length");
+      if (slot < 0 || !ElementSites.lengthGetter(second.slots[slot])) return;
+      length = new LengthProof(first.shape, second.shape, slot);
+      select(Methods.TYPED_LENGTH);
+    }
+
     // The value an entry gives for a string or an array receiver, or MISS. A string has no own
     // key that a site entry names, and the shape of an array proves its named keys.
     private Object cachedOther(RuntimeRealm realm, Object receiver, String key) {
@@ -981,8 +1028,9 @@ public final class PropertySites {
         return paid(realm, f, pc, item == null || !plain(item) ? RuntimeRealm.DECLINED : item);
       } else if (receiver instanceof TypedArray typed
           && key.equals("length")
-          && ElementSites.typedLength(typed) instanceof Double length) {
-        return paid(realm, f, pc, length);
+          && ElementSites.typedLength(typed) instanceof Double count) {
+        if (pc >= 0) learnLength(typed);
+        return paid(realm, f, pc, count);
       } else return RuntimeRealm.DECLINED;
       // What opPROPERTY finds along the prototypes, unless the search for it could run anything.
       Shape[] chain = shape != null && learns() ? new Shape[CachePolicy.PROTOTYPE_HOPS] : null;

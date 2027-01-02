@@ -15,6 +15,7 @@ import static ie.gaus.rocksteady.internal.runtime.Values.typeOf;
 import ie.gaus.rocksteady.internal.builtins.ArrayBuiltins;
 import ie.gaus.rocksteady.internal.objects.JsObject;
 import ie.gaus.rocksteady.internal.objects.PropertyAttributes;
+import ie.gaus.rocksteady.internal.objects.ShapedMap;
 import ie.gaus.rocksteady.internal.runtime.Functions.Builtin;
 import ie.gaus.rocksteady.internal.runtime.Functions.NativeBody;
 import ie.gaus.rocksteady.internal.runtime.Functions.TargetConstructor;
@@ -278,7 +279,7 @@ public final class TypedArrayBuiltins {
         (s, a) -> s instanceof TypedArray t ? t.kind + "Array" : UNDEFINED);
     binary.getter(binary.typedProto, "length", LENGTH);
     for (ElementType k : ElementType.values()) {
-      JsObject proto = new JsObject(binary.r, binary.typedProto);
+      JsObject proto = new JsObject(binary.r, binary.typedProto, new ShapedMap());
       binary.prototypes.put(k, proto);
       Builtin ctor =
           binary.constructor(

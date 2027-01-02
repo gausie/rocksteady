@@ -8,6 +8,7 @@ import ie.gaus.rocksteady.internal.builtins.JsPromise;
 import ie.gaus.rocksteady.internal.objects.JsObject;
 import ie.gaus.rocksteady.internal.objects.PropertyAccessor;
 import ie.gaus.rocksteady.internal.objects.PropertyAttributes;
+import ie.gaus.rocksteady.internal.objects.ShapedMap;
 import ie.gaus.rocksteady.internal.objects.Symbol;
 import ie.gaus.rocksteady.internal.runtime.Functions.Builtin;
 import ie.gaus.rocksteady.internal.runtime.Functions.NativeBody;
@@ -133,7 +134,9 @@ public final class BinaryData {
     bufferProto = proto();
     sharedProto = proto();
     viewProto = proto();
-    typedProto = proto();
+    // The property sites prove by shapes that a read of length on a typed array finds the
+    // built-in getter. Thus this prototype and the prototype of each kind have shapes.
+    typedProto = new JsObject(r, r.objectPrototype, new ShapedMap());
     ArrayBufferBuiltins.buffers(this, false);
     ArrayBufferBuiltins.buffers(this, true);
     DataViewBuiltins.views(this);

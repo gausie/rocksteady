@@ -271,6 +271,55 @@ final class ElementChecks {
         """);
   }
 
+  // An element that an assignment adds at the end of an array goes to a setter of a prototype,
+  // also after many adds that no prototype saw.
+  @Test
+  void appendsSeePrototypeIndices() {
+    script(
+        "0,1,2|obj:3|0,1,2|own:3|0,1,2,3",
+        """
+        function fill(a, n) { for (var k = 0; k < n; k++) a[k] = k; return a; }
+        var i, out = [];
+        for (i = 0; i < 300; i++) fill([], 20);
+        out.push(fill([], 3).join());
+        Object.defineProperty(Object.prototype, 3, { set(v) { this.seen = 'obj:' + v; },
+          configurable: true });
+        out.push(fill([], 4).seen);
+        delete Object.prototype[3];
+        var custom = Object.create(Array.prototype);
+        var child = []; Object.setPrototypeOf(child, custom);
+        out.push(fill(child, 3).join());
+        Object.defineProperty(custom, 3, { set(v) { this.seen = 'own:' + v; } });
+        out.push(fill(child, 4).seen);
+        out.push(fill([], 4).join());
+        out.join('|');
+        """);
+  }
+
+  // A site that reads length of typed arrays fast sees each change: an own property of another
+  // name, a different getter of the same name, and a typed array of another kind.
+  @Test
+  void typedArrayLengthChanges() {
+    script(
+        "4,2,8|4|16|2,3",
+        """
+        function len(t) { return t.length; }
+        var u8 = new Uint8Array(4), f64 = new Float64Array(2), i, out = [];
+        for (i = 0; i < 3000; i++) len(u8);
+        var named = new Uint8Array(8);
+        named.extra = 1;
+        out.push([len(u8), len(f64), len(named)].join());
+        var proto = Object.getPrototypeOf(Uint8Array.prototype);
+        var own = Object.getOwnPropertyDescriptor(proto, 'length');
+        Object.defineProperty(proto, 'length', Object.getOwnPropertyDescriptor(proto, 'byteLength'));
+        out.push(len(u8));
+        out.push(len(new Uint32Array(4)));
+        Object.defineProperty(proto, 'length', own);
+        out.push([len(f64), len(new Int8Array(3))].join());
+        out.join('|');
+        """);
+  }
+
   // Operators on values that are not two numbers convert their operands in the order of the
   // specification, in every mode.
   @Test
