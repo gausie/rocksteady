@@ -928,6 +928,7 @@ public final class PropertySites {
         for (Entry e = entries; e != null; e = e.rest)
           if (e.shape == own && e.names(key)) {
             hit = e.read(obj.prototype, obj.slots);
+            if (e.chain == null && hit != MISS) own(e);
             break;
           }
         Entry[] table = prototypes;
@@ -1044,6 +1045,13 @@ public final class PropertySites {
     // Whether a miss can add an entry.
     private boolean learns() {
       return evictions < CachePolicy.SITE_EVICTIONS;
+    }
+
+    // Makes an own entry that hits the one that named tests. A site can learn a rare shape last,
+    // and then named sent each read of the common shape to find. DeltaBlue reads direction, v1 and
+    // v2 in this way. A site that reads two shapes in turn changes the field on each search.
+    private void own(Entry e) {
+      if (own != e) own = e;
     }
 
     // A rope keeps its site on the search, so it selects no method.
