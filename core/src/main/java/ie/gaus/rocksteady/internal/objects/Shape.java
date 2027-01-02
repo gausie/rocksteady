@@ -38,6 +38,10 @@ public final class Shape {
   final int count;
   // The shape with no keys at the start of the tree of this shape.
   final Shape root;
+  // The key array of the table when this shape was made. A later add can replace the array of the
+  // table, but the first count keys stay the same in both arrays. A final field lets a site read a
+  // key without the volatile read of the table.
+  final String[] keys;
   // Children are weak, so shapes no live object or cache uses can be collected.
   private final ConcurrentHashMap<String, WeakReference<Shape>> transitions =
       new ConcurrentHashMap<>(4);
@@ -46,6 +50,13 @@ public final class Shape {
     this.table = table;
     this.count = count;
     this.root = parent == null ? this : parent.root;
+    this.keys = table.keys;
+  }
+
+  // Whether this shape has the key in the slot. A site that reads one key from many shapes at the
+  // same slot tests this in place of a test of each shape.
+  boolean has(int slot, String key) {
+    return slot < count && keys[slot] == key;
   }
 
   public int size() {
@@ -103,7 +114,9 @@ public final class Shape {
         transitions.values().removeIf(r -> r.get() == null);
         if (transitions.size() >= limit) return null;
       }
-      next = new Shape(table.extend(count, key), count + 1, this);
+      // Generated code pushes its keys as class constants, which the JVM interns. A shape key that
+      // is the same object lets a site compare keys by reference.
+      next = new Shape(table.extend(count, key.intern()), count + 1, this);
       transitions.put(key, new WeakReference<>(next));
       return next;
     }

@@ -596,6 +596,9 @@ public final class PropertySites {
     // constant key, so a match of the shape alone proves the slot. Each field holds a whole
     // entry, so a thread that reads an old value still gets a correct entry.
     private Entry own, proto;
+    // The slot that the own entries of different shapes share, or -1. The method slotNamed reads
+    // it. Syntax trees have nodes of many shapes that all keep type in their first slot.
+    private int slotted = -1;
     // The misses of this site after it has all its entries. At CachePolicy.SITE_EVICTIONS the
     // site stops to learn entries, because each new entry only removes an entry that the site
     // uses again soon. The count holds no realm data, so all realms can share it.
@@ -633,7 +636,7 @@ public final class PropertySites {
     // The site methods, found one time. Each link of a large program only binds them. SEARCH is
     // find, for a site that sees ropes.
     private static final class Methods {
-      static final MethodHandle NAMED, METHOD, STRING_METHOD, ARRAY_METHOD;
+      static final MethodHandle NAMED, SLOT_NAMED, METHOD, STRING_METHOD, ARRAY_METHOD;
       static final MethodHandle STRING_LENGTH, ARRAY_LENGTH, SEARCH;
 
       static {
@@ -648,6 +651,7 @@ public final class PropertySites {
                 int.class);
         try {
           NAMED = lookup.findVirtual(ReadSite.class, "named", type);
+          SLOT_NAMED = lookup.findVirtual(ReadSite.class, "slotNamed", type);
           METHOD = lookup.findVirtual(ReadSite.class, "method", type);
           STRING_METHOD = lookup.findVirtual(ReadSite.class, "stringMethod", type);
           ARRAY_METHOD = lookup.findVirtual(ReadSite.class, "arrayMethod", type);
@@ -720,6 +724,23 @@ public final class PropertySites {
       Entry e = own;
       if (e != null && receiver instanceof JsObject obj && obj.shape == e.shape && !realm.exact) {
         Object value = obj.slots[e.slot];
+        if (!(value instanceof PropertyAccessor || value instanceof BindingCell)) {
+          if (RuntimeRealm.COUNTERS) realm.cacheHits++;
+          return value;
+        }
+      }
+      return find(realm, f, receiver, key, pc);
+    }
+
+    // The site method of a named read whose own entries have different shapes and the same slot.
+    // The key in that slot of the shape proves the slot for all these shapes.
+    Object slotNamed(RuntimeRealm realm, Activation f, Object receiver, String key, int pc) {
+      int slot = slotted;
+      if (receiver instanceof JsObject obj
+          && obj.shape instanceof Shape shape
+          && shape.has(slot, key)
+          && !realm.exact) {
+        Object value = obj.slots[slot];
         if (!(value instanceof PropertyAccessor || value instanceof BindingCell)) {
           if (RuntimeRealm.COUNTERS) realm.cacheHits++;
           return value;
@@ -972,6 +993,12 @@ public final class PropertySites {
       if (realm.probe != null) Probes.propertyMiss(realm, this, pc, false, shape, key);
       Entry e = new Entry(shape, key, slot, chain, null, null);
       prototypes = withPrototype(prototypes, entries, e);
+      if (chain == null && slotted < 0)
+        for (Entry c = entries; c != null; c = c.rest)
+          if (c.chain == null && c.slot == slot && c.shape != shape && c.names(key)) {
+            slotted = slot;
+            break;
+          }
       e = e.before(entries);
       entries = e;
       own = chain == null ? e : null;
@@ -979,7 +1006,7 @@ public final class PropertySites {
       // A named read can find a method on the first prototype too, for example a method that the
       // code passes as a value. Then the method of a method read suits it.
       if (rope) return;
-      if (chain == null) select(Methods.NAMED);
+      if (chain == null) select(slotted >= 0 ? Methods.SLOT_NAMED : Methods.NAMED);
       else if (e.proto != null)
         select(
             shape == Shape.STRINGS
