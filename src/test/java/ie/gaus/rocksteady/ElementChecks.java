@@ -167,6 +167,40 @@ final class ElementChecks {
         """);
   }
 
+  // An update or a compound assignment of an element converts the key one time for each
+  // expression, before the read.
+  // A number key, another key and a nullish base give the results of the general path.
+  @Test
+  void elementUpdates() {
+    script(
+        "4,3,7,-1|4,3,7,-1|NaN,NaN|4,3,-1|2,k,k,k,k:4|TypeError,TypeError|NaN,1|x,x,1",
+        """
+        function inc(a, k) { ++a[k]; a[k]++; a[k] += 2; return a[k]--; }
+        function dec(a, k) { return --a[k]; }
+        var typed = new Uint8Array(4), plain = [0, 0, 0, 0], i, out = [];
+        for (i = 0; i < 3000; i++) { inc(typed, i & 3); dec(typed, i & 3); inc(plain, i & 3);
+          dec(plain, i & 3); }
+        typed.fill(0); plain.fill(0);
+        out.push([inc(typed, 0), typed[0], inc(typed, -0), dec(typed, 3)].join());
+        out.push([inc(plain, 0), plain[0], inc(plain, -0), dec(plain, 3)].join());
+        var named = { a: 'a', b: 'b' };
+        inc(named, 'a'); inc(named, 'b');
+        out.push([named.a, named.b].join());
+        var log = [];
+        var key = { toString() { log.push('k'); return '1'; } };
+        out.push([inc(typed, '1'), typed[1], dec(new Uint8Array(1), 0)].join());
+        out.push(inc(plain, key) - 2 + ',' + log.join() + ':' + log.length);
+        try { inc(null, 0); } catch (e) { out.push(e.name); }
+        try { inc(undefined, key); } catch (e) { out[out.length - 1] += ',' + e.name; }
+        out.push([inc([, 1], 0), inc(Object.defineProperty([0, 0], 1,
+          { get() { return 1; }, set(v) { this.seen = v; } }), 1)].join());
+        var far = [1, 2, 3];
+        out.push([inc(far, 3) === undefined ? 4 : 'x', inc(far, 1.5) === undefined ? 3 : 'x',
+          far[0]].join());
+        out.join('|');
+        """);
+  }
+
   // Typed arrays convert each value as the general path does, and refuse what it refuses.
   @Test
   void typedArrayConversions() {

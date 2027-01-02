@@ -1174,6 +1174,28 @@ final class FramelessEmitter extends OpEmitter {
           storeDouble(d);
           continue;
         }
+        case PROPERTY_KEY -> {
+          // A number key needs no conversion. Other keys and a nullish base hand over.
+          Label other = declined.computeIfAbsent(pc, k -> out.newLabel());
+          int key = i.left(), base = i.right();
+          if (st[base] != D && st[base] != B) {
+            loadObject(base, st[base]);
+            out.ifnull(other);
+            loadObject(base, st[base]);
+            out.getstatic(SUPPORT, "UNDEFINED_VALUE", CD_Object).if_acmpeq(other);
+          }
+          if (st[key] != D) {
+            loadObject(key, st[key]);
+            out.instanceOf(CD_Double).ifeq(other);
+          }
+          if (plan.exact) {
+            out.aload(F_REALM).aload(act).loadConstant(pc);
+            PAY_AT.emit(out).ifeq(other);
+          }
+          loadObject(key, st[key]);
+          storeObject(d);
+          continue;
+        }
         case RESOLVE -> {
           out.aload(F_REALM);
           if (plan.exact) out.aload(act);

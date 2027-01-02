@@ -114,6 +114,13 @@ final class StepCountingChecks {
             }
             var list = [1, null, '2', o, undefined, 2, 'a'];
             var t = 0; for (var r = 0; r < 300; r++) t += count(list, 2) + count(list, o); t;
+            """,
+            """
+            function bump(a, k) { ++a[k]; a[k] += 2; return a[k]-- + a.length; }
+            var typed = new Uint8Array(4), plain = [0, 0, 0, 0], keys = [0, 1, '2', 3];
+            var t = 0;
+            for (var r = 0; r < 600; r++) t += bump(typed, keys[r & 3]) + bump(plain, r & 3);
+            t + bump(plain, { toString() { return '1'; } });
             """)) {
       assertThat(new HashSet<>(needed(level, source))).hasSize(1);
     }

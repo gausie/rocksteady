@@ -147,7 +147,7 @@ final class FramelessPlan {
             // The arguments object of a call without a frame is in no environment.
             case SET, RESOLVE -> !"arguments".equals(i.data());
             // Only a number, which cannot run guest code. Other values hand over.
-            case UPDATE -> true;
+            case UPDATE, PROPERTY_KEY -> true;
             // An arrow function's receiver is the one it closed over.
             case THIS -> !body.code.arrow();
             case PROPERTY ->
@@ -165,7 +165,8 @@ final class FramelessPlan {
   private boolean declines(int pc) {
     return flow.handling(pc) == Handling.HELPER
         && switch (body.ops.get(pc).op()) {
-          case GET, SET, RESOLVE, UPDATE, PROPERTY, CALL, CONSTRUCT, THIS, PUT -> true;
+          case GET, SET, RESOLVE, UPDATE, PROPERTY_KEY, PROPERTY, CALL, CONSTRUCT, THIS, PUT ->
+              true;
           default -> false;
         };
   }
