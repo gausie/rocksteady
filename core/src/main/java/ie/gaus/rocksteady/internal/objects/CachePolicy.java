@@ -53,9 +53,10 @@ public final class CachePolicy {
   // flag, the code stays correct and only the speed changes.
   static final int INLINE_BYTES = 325;
 
-  // Times a read site selects a different site method for a different kind of receiver. Each
-  // selection makes C2 compile the callers of the site again. A site that changes more often has
-  // mixed receivers, and it keeps its last method, which sends the other kinds to the search.
+  // Times a read site selects a different site method for a different kind of receiver, and a
+  // write site for a different kind of entry. Each selection makes C2 compile the callers of the
+  // site again. A site that changes more often has mixed receivers, and it keeps its last method,
+  // which sends the other kinds to the search.
   static final int SITE_SELECTIONS = 3;
 
   // Prototypes a site entry checks on the way to the holder, or to the end of the chain. An

@@ -56,7 +56,7 @@ final class SiteSizeChecks {
           .as(method)
           .isPositive()
           .isLessThanOrEqualTo(CachePolicy.INLINE_BYTES);
-    for (String method : new String[] {"assign", "assignSlot", "assignAdd"})
+    for (String method : new String[] {"assign", "assignSlot", "assignAdd", "assignSlotted"})
       assertThat(size(nested("WriteSite"), method))
           .as(method)
           .isPositive()

@@ -331,6 +331,8 @@ final class DiagnosticsChecks {
     assertThat(report.functions()).noneMatch(f -> f.function().function().equals("one"));
   }
 
+  // Each object keeps y in a different slot. A site that writes one slot of many shapes tests the
+  // key in that slot, and is not slow.
   @ParameterizedTest
   @EnumSource(ExecutionMode.class)
   void writeOfManyShapesIsMegamorphic(ExecutionMode mode) {
@@ -341,7 +343,12 @@ final class DiagnosticsChecks {
             """
             function set(o) { o.y = 1; }
             var all = [];
-            for (var k = 0; k < 8; k++) { var o = {}; o["p" + k] = k; o.y = 0; all.push(o); }
+            for (var k = 0; k < 8; k++) {
+              var o = {};
+              for (var j = 0; j <= k; j++) o["p" + j] = j;
+              o.y = 0;
+              all.push(o);
+            }
             for (var i = 0; i < 3000; i++) set(all[i % 8]);
             """
                 .replace("y", y));
