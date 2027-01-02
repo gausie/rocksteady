@@ -3,6 +3,7 @@ package ie.gaus.rocksteady.internal.builtins;
 import ie.gaus.rocksteady.internal.objects.JsObject;
 import ie.gaus.rocksteady.internal.objects.PropertyAccessor;
 import ie.gaus.rocksteady.internal.objects.PropertyAttributes;
+import ie.gaus.rocksteady.internal.objects.ShapedMap;
 import ie.gaus.rocksteady.internal.runtime.Functions.Builtin;
 import ie.gaus.rocksteady.internal.runtime.Functions.NativeBody;
 import ie.gaus.rocksteady.internal.runtime.RuntimeRealm;
@@ -12,7 +13,9 @@ public final class Intrinsics {
   private Intrinsics() {}
 
   public static JsObject namespace(RuntimeRealm realm, String name) {
-    JsObject namespace = new JsObject(realm, realm.objectPrototype);
+    // A shape lets a property site keep the slot of a method such as Math.sqrt. A hash table
+    // sends each read to the search.
+    JsObject namespace = new JsObject(realm, realm.objectPrototype, new ShapedMap());
     namespace.ownPut(realm.tagKey, name);
     namespace.setAttributes(realm.tagKey, PropertyAttributes.INFO);
     realm.install(name, namespace);

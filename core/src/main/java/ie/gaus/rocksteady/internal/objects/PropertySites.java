@@ -596,6 +596,9 @@ public final class PropertySites {
     // constant key, so a match of the shape alone proves the slot. Each field holds a whole
     // entry, so a thread that reads an old value still gets a correct entry.
     private Entry own, proto;
+    // The first entry if it reads a slot of a prototype two or more steps away, else null. Only
+    // deepMethod reads it.
+    private Entry deep;
     // The misses of this site after it has all its entries. At CachePolicy.SITE_EVICTIONS the
     // site stops to learn entries, because each new entry only removes an entry that the site
     // uses again soon. The count holds no realm data, so all realms can share it.
@@ -635,6 +638,7 @@ public final class PropertySites {
     private static final class Methods {
       static final MethodHandle NAMED, METHOD, STRING_METHOD, ARRAY_METHOD;
       static final MethodHandle STRING_LENGTH, ARRAY_LENGTH, SEARCH;
+      static final MethodHandle DEEP_METHOD, SHARED_METHOD;
 
       static {
         var lookup = MethodHandles.lookup();
@@ -654,6 +658,8 @@ public final class PropertySites {
           STRING_LENGTH = lookup.findVirtual(ReadSite.class, "stringLength", type);
           ARRAY_LENGTH = lookup.findVirtual(ReadSite.class, "arrayLength", type);
           SEARCH = lookup.findVirtual(ReadSite.class, "find", type);
+          DEEP_METHOD = lookup.findVirtual(ReadSite.class, "deepMethod", type);
+          SHARED_METHOD = lookup.findVirtual(ReadSite.class, "sharedMethod", type);
         } catch (ReflectiveOperationException e) {
           throw new ExceptionInInitializerError(e);
         }
@@ -741,6 +747,55 @@ public final class PropertySites {
           if (!(value instanceof PropertyAccessor || value instanceof BindingCell)) {
             if (RuntimeRealm.COUNTERS) realm.cacheHits++;
             return value;
+          }
+        }
+      }
+      return find(realm, f, receiver, key, pc);
+    }
+
+    // The site method of a method read that finds its key two or more prototypes away, as an
+    // inherited method of a class with a superclass does. The shapes of the objects on the way
+    // prove the slot. Each object on the way must keep its shape in its own fields.
+    Object deepMethod(RuntimeRealm realm, Activation f, Object receiver, String key, int pc) {
+      Entry e = deep;
+      if (e != null && receiver instanceof JsObject obj && obj.shape == e.shape && !realm.exact) {
+        JsObject p = obj.prototype, holder = null;
+        for (Shape s : e.chain) {
+          if (p == null || p.shape != s) return find(realm, f, receiver, key, pc);
+          holder = p;
+          p = p.prototype;
+        }
+        Object value = holder.slots[e.slot];
+        if (!(value instanceof PropertyAccessor || value instanceof BindingCell)) {
+          if (RuntimeRealm.COUNTERS) realm.cacheHits++;
+          return value;
+        }
+      }
+      return find(realm, f, receiver, key, pc);
+    }
+
+    // The site method of a method read on objects of one shape with many prototypes, as a
+    // constructor that many classes share makes. The table of entries by prototype gives the
+    // slot in the first prototype.
+    Object sharedMethod(RuntimeRealm realm, Activation f, Object receiver, String key, int pc) {
+      Entry[] table = prototypes;
+      if (table != null && receiver instanceof JsObject obj && !realm.exact) {
+        JsObject next = obj.prototype;
+        Shape p = next == null ? null : next.shape;
+        if (p != null) {
+          int k = slotFor(p), mask = table.length - 1;
+          for (int n = 0; n < table.length; n++) {
+            Entry e = table[(k + n) & mask];
+            if (e == null) break;
+            if (e.chain[0] != p) continue;
+            if (e.shape == obj.shape && e.proto == p && e.key == key) {
+              Object value = next.slots[e.slot];
+              if (!(value instanceof PropertyAccessor || value instanceof BindingCell)) {
+                if (RuntimeRealm.COUNTERS) realm.cacheHits++;
+                return value;
+              }
+            }
+            break;
           }
         }
       }
@@ -959,6 +1014,12 @@ public final class PropertySites {
           : RuntimeRealm.DECLINED;
     }
 
+    // Whether objects of this shape keep it in their own fields, as deepMethod and sharedMethod
+    // need. Strings and arrays do not.
+    private static boolean plainRoot(Shape shape) {
+      return shape != Shape.STRINGS && shape.root != Shape.ARRAYS;
+    }
+
     // Whether a miss can add an entry.
     private boolean learns() {
       return evictions < CachePolicy.SITE_EVICTIONS;
@@ -976,6 +1037,7 @@ public final class PropertySites {
       entries = e;
       own = chain == null ? e : null;
       proto = e.proto != null ? e : null;
+      deep = chain != null && chain.length > 1 && slot >= 0 && plainRoot(shape) ? e : null;
       // A named read can find a method on the first prototype too, for example a method that the
       // code passes as a value. Then the method of a method read suits it.
       if (rope) return;
@@ -984,7 +1046,12 @@ public final class PropertySites {
         select(
             shape == Shape.STRINGS
                 ? Methods.STRING_METHOD
-                : shape.root == Shape.ARRAYS ? Methods.ARRAY_METHOD : Methods.METHOD);
+                : shape.root == Shape.ARRAYS
+                    ? Methods.ARRAY_METHOD
+                    : prototypes != null && plainRoot(shape)
+                        ? Methods.SHARED_METHOD
+                        : Methods.METHOD);
+      else if (deep != null) select(Methods.DEEP_METHOD);
     }
 
     void read(RuntimeRealm realm, Frame f) {

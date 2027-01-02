@@ -598,4 +598,105 @@ public class PropertySiteChecks {
                     """)))
         .isEqualTo("proto,getter,,frozen,w,frozen,add");
   }
+
+  // A method read whose holder is two prototypes up, as in DeltaBlue, a method read that finds
+  // the same key on many prototypes of one shape, as Class.create of Prototype makes in RayTrace,
+  // and a read of a method of Math do not use the general search after the site has learned them.
+  @ParameterizedTest
+  @EnumSource(ExecutionMode.class)
+  void siteMethodsAnswerDeepAndSharedMethods(ExecutionMode mode) {
+    var realm = realm(mode);
+    realm.run(
+        Engine.compile(
+            """
+            function Base() {}
+            Base.prototype.input = function () { return 1; };
+            function Middle() {}
+            Middle.prototype = new Base();
+            function Leaf() {}
+            Leaf.prototype = new Middle();
+            var deep = function (o) { return o.input(); };
+            var create = function () { return function () { this.initialize(); }; };
+            var classes = [];
+            for (var c = 0; c < 8; c++) {
+              var k = create();
+              k.prototype.initialize = new Function('this.v = ' + c + ';');
+              classes.push(k);
+            }
+            var root = function (x) { return Math.sqrt(x); };
+            var run = function () {
+              var t = 0, leaf = new Leaf();
+              for (var k = 0; k < 200; k++) {
+                t += deep(leaf) + new classes[k & 7]().v + root(4);
+              }
+              return t;
+            };
+            """));
+    var script = Engine.compile("run();");
+    double expected = 200 * 3 + 25 * 28;
+    for (int k = 0; k < 40; k++) assertThat(realm.run(script)).isEqualTo(expected);
+    long before = searches(realm);
+    assertThat(realm.run(script)).isEqualTo(expected);
+    if (mode != ExecutionMode.BASELINE) assertThat(searches(realm) - before).isZero();
+  }
+
+  // The sites above must see each change along the prototypes and on Math.
+  @ParameterizedTest
+  @EnumSource(ExecutionMode.class)
+  void deepAndSharedMethodsSeeChanges(ExecutionMode mode) {
+    var realm = realm(mode);
+    realm.run(
+        Engine.compile(
+            """
+            function Base() {}
+            Base.prototype.input = function () { return 'base'; };
+            function Middle() {}
+            Middle.prototype = new Base();
+            function Leaf() {}
+            Leaf.prototype = new Middle();
+            var deep = function (o) { return o.input(); };
+            var create = function () { return function () { this.initialize(); }; };
+            var classes = [];
+            for (var c = 0; c < 8; c++) {
+              var k = create();
+              k.prototype.initialize = new Function('this.v = ' + c + ';');
+              classes.push(k);
+            }
+            var make = function (k) { return new classes[k]().v; };
+            var root = function (x) { return Math.sqrt(x); };
+            var warm = function () {
+              for (var k = 0; k < 200; k++) { deep(new Leaf()); make(k & 7); root(4); }
+            };
+            """));
+    for (int k = 0; k < 40; k++) realm.run(Engine.compile("warm();"));
+    assertThat(
+            realm.run(
+                Engine.compile(
+                    """
+                    const results = [deep(new Leaf()), make(3), root(9)];
+                    Middle.prototype.input = function () { return 'middle'; };
+                    results.push(deep(new Leaf()));
+                    Leaf.prototype.input = function () { return 'leaf'; };
+                    results.push(deep(new Leaf()));
+                    delete Leaf.prototype.input;
+                    delete Middle.prototype.input;
+                    Object.defineProperty(Base.prototype, 'input', { get: () => () => 'getter' });
+                    results.push(deep(new Leaf()));
+                    const own = new Leaf();
+                    Object.defineProperty(own, 'input', { value: () => 'own' });
+                    results.push(deep(own));
+                    classes[3].prototype.initialize = function () { this.v = 'changed'; };
+                    results.push(make(3), make(4));
+                    Object.setPrototypeOf(classes[5].prototype, { initialize() { this.v = 'up'; } });
+                    delete classes[5].prototype.initialize;
+                    results.push(make(5));
+                    Math.sqrt = function () { return 'replaced'; };
+                    results.push(root(9));
+                    delete Math.sqrt;
+                    Object.prototype.sqrt = () => 'inherited';
+                    results.push(root(9));
+                    results.join();
+                    """)))
+        .isEqualTo("base,3,3,middle,leaf,getter,own,changed,4,up,replaced,inherited");
+  }
 }
