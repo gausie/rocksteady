@@ -2003,6 +2003,47 @@ public class Checks {
     assertThat(System.nanoTime() - start < 1_000_000_000L).isTrue();
   }
 
+  // Literal text that each match contains, at a bounded distance from its start, lets the search
+  // skip to the next place where the text is. The skipped positions cost no steps, so the budget
+  // is enough for a search of a long input. The results are those of a search at each position.
+  @Test
+  void requiredTextSearches() {
+    var realm = Realm.builder().stepCounting(StepCounting.EXACT).budget(100_000).build();
+    String text = "c".repeat(1 << 20);
+    realm.function("big", (context, args) -> text);
+    assertThat(
+            realm.run(
+                Engine.compile(
+                    """
+                const s = big(), out = [];
+                const show = m => m === null ? 'null' : m.join('/') + ':' + m.index;
+                out.push(show(/(^|[^\\\\])"ab\\((\\d+)\\)/.exec(s)), show(/\\s?;\\s?/.exec(s)));
+                out.push(show(/(^|[^\\\\])"ab\\((\\d+)\\)/.exec(s + 'x"ab(12)')));
+                out.push(show(/(^|[^\\\\])"ab\\((\\d+)\\)/.exec('"ab(3)')));
+                out.push(show(/\\s?;\\s?/.exec(s + ' ; ')), show(/c{2,3}?;/.exec(s + ';')));
+                out.join('|');
+                """)))
+        .isEqualTo("null|null|x\"ab(12)/x/12:1048576|\"ab(3)//3:0| ; :1048576|ccc;:1048573");
+    assertThat(
+            eval(
+                """
+                const show = m => m === null ? 'null' : m.join('/') + ':' + m.index;
+                const g = /.?ab/g, found = [];
+                let m;
+                while ((m = g.exec('xabab_ab')) !== null) found.push(show(m));
+                const sticky = /.ab/y;
+                sticky.lastIndex = 1;
+                JSON.stringify([found.join(), show(sticky.exec('xxab')),
+                  show(/(a|bc)*d/.exec('abcbcd')), show(/(\\w)\\1xy/.exec('aaxy')),
+                  show(/(?<=q)[\\u{1F600}]?z/u.exec('q\\u{1F600}z')), show(/(.)?z/u.exec('\\u{1F600}z')),
+                  show(/x(?=y)yz/.exec('xyyz xyz')), show(/.{0}ab/.exec('ab')),
+                  'a;b;;c'.split(/\\s?;\\s?/).join(), 'a;b'.replace(/\\s?;/g, '-')])
+                """))
+        .isEqualTo(
+            "[\"xab:0,ab:3,_ab:5\",\"xab:1\",\"abcbcd/bc:0\",\"aaxy/a:0\",\"\ud83d\ude00z:1\","
+                + "\"\ud83d\ude00z/\ud83d\ude00:0\",\"xyz:5\",\"ab:0\",\"a,b,,c\",\"a-b\"]");
+  }
+
   // Without the u flag, \A, \z and \Z are the letters A, z and Z, and a match consumes them.
   // \b looks only at word characters, so a combining mark after a letter makes a boundary.
   @Test

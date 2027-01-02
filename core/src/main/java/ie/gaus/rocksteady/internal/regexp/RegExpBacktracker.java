@@ -15,7 +15,8 @@ import java.util.regex.*;
 ///
 /// Steps: one for each start position that the search tries and one for each term that a sequence
 /// tries. Also one for each repetition, and the length of each back reference. The search skips
-/// start positions where the first character cannot match, and these cost no steps.
+/// start positions where the first character cannot match, or where the text that each match
+/// contains cannot be. These cost no steps.
 final class RegExpBacktracker {
   private final RuntimeRealm owner;
   private final String source;
@@ -32,6 +33,11 @@ final class RegExpBacktracker {
   // A literal that each match starts with, or a test for its first character.
   private final String prefix;
   private final CharClass first;
+  // Literal text that each match contains, or null. It starts from needleMin to needleMax
+  // characters after the start of the match. Thus find skips the positions before the next
+  // occurrence of the text less needleMax.
+  private final String needle;
+  private final int needleMin, needleMax;
 
   private record Result(String text, int[] offsets) implements MatchResult {
     public int start() {
@@ -80,6 +86,22 @@ final class RegExpBacktracker {
     prefix = head instanceof Literal lit ? lit.text : null;
     CharClass set = anchor != ANYWHERE || prefix != null ? null : tree.first();
     first = set == null ? null : set.prepare();
+    int[] offsets = new int[2];
+    needle = anchor != ANYWHERE || prefix != null ? null : tree.needle(offsets);
+    needleMin = offsets[0];
+    needleMax = offsets[1];
+  }
+
+  // A width of a term with no upper bound.
+  private static final int UNBOUNDED = Integer.MAX_VALUE;
+
+  private static int plus(int a, int b) {
+    return a == UNBOUNDED || b == UNBOUNDED || (long) a + b >= UNBOUNDED ? UNBOUNDED : a + b;
+  }
+
+  private static int times(int a, int b) {
+    if (a == 0 || b == 0) return 0;
+    return a == UNBOUNDED || b == UNBOUNDED || (long) a * b >= UNBOUNDED ? UNBOUNDED : a * b;
   }
 
   static final int ANYWHERE = 0, INPUT_START = 1, LINE_START = 2;
@@ -118,6 +140,11 @@ final class RegExpBacktracker {
         return -1;
       default:
         if (prefix != null) return input.indexOf(prefix, i);
+        if (needle != null) {
+          int at = input.indexOf(needle, i + needleMin);
+          if (at < 0) return -1;
+          i = Math.max(i, at - needleMax);
+        }
         if (first == null) return i;
         for (int n = input.length(); i < n; ) {
           int c = input.charAt(i);
@@ -416,6 +443,11 @@ final class RegExpBacktracker {
     CharClass first() {
       return null;
     }
+
+    // The fewest and the most UTF-16 units that a match of this term consumes.
+    abstract int min();
+
+    abstract int max();
   }
 
   private final class Disjunction extends Term {
@@ -443,6 +475,55 @@ final class RegExpBacktracker {
       while (i < terms.size() && (terms.get(i) instanceof Anchor || terms.get(i) instanceof Look))
         i++;
       return i;
+    }
+
+    // The longest run of literals in the one choice whose offset from the start of a match has an
+    // upper bound. The offsets go to offsets. Null if there is no such run.
+    String needle(int[] offsets) {
+      if (choices.size() != 1) return null;
+      String best = null;
+      int lo = 0, hi = 0;
+      List<Term> terms = choices.getFirst();
+      for (int i = 0; i < terms.size() && hi != UNBOUNDED; ) {
+        if (!(terms.get(i) instanceof Literal)) {
+          lo = plus(lo, terms.get(i).min());
+          hi = plus(hi, terms.get(i).max());
+          i++;
+          continue;
+        }
+        StringBuilder text = new StringBuilder();
+        for (; i < terms.size() && terms.get(i) instanceof Literal lit; i++) text.append(lit.text);
+        if (best == null || text.length() > best.length()) {
+          best = text.toString();
+          offsets[0] = lo;
+          offsets[1] = hi;
+        }
+        lo = plus(lo, text.length());
+        hi = plus(hi, text.length());
+      }
+      return best;
+    }
+
+    @Override
+    int min() {
+      int least = UNBOUNDED;
+      for (List<Term> terms : choices) {
+        int sum = 0;
+        for (Term term : terms) sum = plus(sum, term.min());
+        least = Math.min(least, sum);
+      }
+      return least;
+    }
+
+    @Override
+    int max() {
+      int most = 0;
+      for (List<Term> terms : choices) {
+        int sum = 0;
+        for (Term term : terms) sum = plus(sum, term.max());
+        most = Math.max(most, sum);
+      }
+      return most;
     }
 
     @Override
@@ -506,6 +587,17 @@ final class RegExpBacktracker {
       return new Char(set, dir, next);
     }
 
+    // With the u flag, one character can be a surrogate pair.
+    @Override
+    int min() {
+      return 1;
+    }
+
+    @Override
+    int max() {
+      return unicode ? 2 : 1;
+    }
+
     @Override
     CharClass first() {
       return set;
@@ -525,6 +617,16 @@ final class RegExpBacktracker {
     @Override
     Node compile(int dir, Node next) {
       return new Char(single, dir, next);
+    }
+
+    @Override
+    int min() {
+      return text.length();
+    }
+
+    @Override
+    int max() {
+      return text.length();
     }
 
     @Override
@@ -548,6 +650,16 @@ final class RegExpBacktracker {
     Node compile(int dir, Node next) {
       return new Assert(kind, fold, next);
     }
+
+    @Override
+    int min() {
+      return 0;
+    }
+
+    @Override
+    int max() {
+      return 0;
+    }
   }
 
   private final class Reference extends Term {
@@ -568,6 +680,16 @@ final class RegExpBacktracker {
               ? new int[] {number}
               : named.getOrDefault(name, List.of()).stream().mapToInt(i -> i).toArray();
       return new Back(numbers, fold, dir, next);
+    }
+
+    @Override
+    int min() {
+      return 0;
+    }
+
+    @Override
+    int max() {
+      return UNBOUNDED;
     }
   }
 
@@ -590,6 +712,16 @@ final class RegExpBacktracker {
     CharClass first() {
       return content.first();
     }
+
+    @Override
+    int min() {
+      return content.min();
+    }
+
+    @Override
+    int max() {
+      return content.max();
+    }
   }
 
   private final class Look extends Term {
@@ -608,6 +740,16 @@ final class RegExpBacktracker {
     @Override
     Node compile(int dir, Node next) {
       return new Around(content.compile(behind ? -1 : 1, new Accept()), negative, from, to, next);
+    }
+
+    @Override
+    int min() {
+      return 0;
+    }
+
+    @Override
+    int max() {
+      return 0;
     }
   }
 
@@ -640,6 +782,16 @@ final class RegExpBacktracker {
     @Override
     CharClass first() {
       return min > 0 ? body.first() : null;
+    }
+
+    @Override
+    int min() {
+      return times(min, body.min());
+    }
+
+    @Override
+    int max() {
+      return max == Integer.MAX_VALUE ? (body.max() == 0 ? 0 : UNBOUNDED) : times(max, body.max());
     }
   }
 
