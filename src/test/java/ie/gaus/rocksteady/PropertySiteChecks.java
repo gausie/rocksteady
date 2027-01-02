@@ -650,4 +650,33 @@ public class PropertySiteChecks {
                     """)))
         .isEqualTo("proto,getter,,second,frozen,function,dictionary,computed,new,,,t5");
   }
+
+  // DeltaBlue reads direction from constraints of one shape at a site that learned a rare shape
+  // last. The inline test must come back to the shape that the site reads again.
+  @ParameterizedTest
+  @EnumSource(ExecutionMode.class)
+  void sitesTestTheOwnEntryThatHits(ExecutionMode mode) {
+    var realm = realm(mode);
+    realm.run(
+        Engine.compile(
+            """
+            function Constraint() { this.v1 = 1; this.v2 = 2; this.direction = 3; }
+            var common = new Constraint();
+            var rare = { direction: 4 };
+            var direction = function (constraint) { return constraint.direction; };
+            var run = function (c, last) {
+              var t = 0;
+              for (var k = 0; k < 100; k++) t += direction(c);
+              return last ? t + direction(last) : t;
+            };
+            """));
+    var script = Engine.compile("run(common);");
+    for (int k = 0; k < 40; k++) assertThat(realm.run(script)).isEqualTo(300d);
+    assertThat(realm.run(Engine.compile("run(common, rare);"))).isEqualTo(304d);
+    assertThat(realm.run(script)).isEqualTo(300d);
+    long before = searches(realm);
+    assertThat(realm.run(script)).isEqualTo(300d);
+    if (mode != ExecutionMode.BASELINE) assertThat(searches(realm) - before).isZero();
+    assertThat(realm.run(Engine.compile("direction(rare) + direction(common);"))).isEqualTo(7d);
+  }
 }
