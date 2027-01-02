@@ -308,11 +308,19 @@ public final class PropertySites {
     private Entry entries;
     // The entries for adds by the shape of the first prototype, or null (see withPrototype).
     private Entry[] prototypes;
-    // The call site until the first entry selects a site method. A race can select a method
-    // twice. Each method is correct for all receivers, so that is harmless.
-    private MutableCallSite unlinked;
     // The misses of this site after it has all its entries, as in ReadSite.
     private int evictions;
+    // The call site, its site method and the number of changes of the method, as in ReadSite.
+    // The first entry selects the method, and each entry that the site learns after it can select
+    // a different method. A race can select a method twice. Each method is correct for all
+    // receivers, so that is harmless.
+    private MutableCallSite site;
+    private MethodHandle selected;
+    private int selections;
+    // The slot that the write entries of different shapes share, or -1. assignSlotted writes to
+    // that slot. Acorn writes type and end to syntax nodes of many shapes that all keep each key
+    // in the same slot.
+    private int slotted = -1;
     // The pc in the name of the site. The diagnostic mode finds the instruction from it.
     private final int pc;
 
@@ -324,17 +332,47 @@ public final class PropertySites {
     // learned an entry yet. False if it did nothing. C2 copies the method of a site into each
     // site. It compiles that method alone also, with the profile of all sites. Thus a site that
     // writes and a site that adds have different methods, and each method stays small enough to
-    // copy. The first entry that a site learns selects the method.
+    // copy. The entries that the site learns select the method.
     boolean assign(
         RuntimeRealm realm, Activation f, Object receiver, String key, Object value, int pc) {
-      boolean done = store(realm, f, receiver, key, value, pc, false);
-      MutableCallSite site = unlinked;
-      Entry e = entries;
-      if (site != null && e != null) {
-        unlinked = null;
-        site.setTarget((e.next == null ? Methods.SLOT : Methods.ADD).bindTo(this));
+      return store(realm, f, receiver, key, value, pc, false);
+    }
+
+    // Changes the site method for the entry that the site learned last, unless the site has
+    // changed it too often. The first entry of the site is the one that assignSlot and assignAdd
+    // test.
+    private void select(Entry learned) {
+      MutableCallSite s = site;
+      MethodHandle wanted =
+          learned.next != null ? Methods.ADD : slotted >= 0 ? Methods.SLOTTED : Methods.SLOT;
+      if (s == null
+          || selected == wanted
+          || selected != Methods.ASSIGN && selections >= CachePolicy.SITE_SELECTIONS) return;
+      if (selected != Methods.ASSIGN) selections++;
+      selected = wanted;
+      s.setTarget(wanted.bindTo(this));
+    }
+
+    // The site method for a write to an own slot that entries of different shapes share. The key
+    // in that slot of the shape proves the slot. Only the shapes of plain objects and literals
+    // have all their attributes in the flags.
+    boolean assignSlotted(
+        RuntimeRealm realm, Activation f, Object receiver, String key, Object value, int pc) {
+      int slot = slotted;
+      if (receiver instanceof JsObject obj
+          && obj.flags == null
+          && obj.shape instanceof Shape shape
+          && shape.root == Shape.ROOT
+          && shape.has(slot, key)
+          && !realm.exact) {
+        Object old = obj.slots[slot];
+        if (!(old instanceof PropertyAccessor) && !(old instanceof BindingCell)) {
+          if (RuntimeRealm.COUNTERS) realm.cacheHits++;
+          obj.setSlot(slot, value);
+          return true;
+        }
       }
-      return done;
+      return store(realm, f, receiver, key, value, pc, false);
     }
 
     // The site method for a write to an own slot. It tests only the first entry.
@@ -380,14 +418,15 @@ public final class PropertySites {
 
     // The call site of this site. It starts at assign.
     CallSite link() {
-      unlinked = new MutableCallSite(Methods.ASSIGN.bindTo(this));
-      return unlinked;
+      selected = Methods.ASSIGN;
+      site = new MutableCallSite(selected.bindTo(this));
+      return site;
     }
 
     // The site methods, found one time. Each link of a large program only binds them, which
     // keeps the start of the program fast.
     private static final class Methods {
-      static final MethodHandle ASSIGN, SLOT, ADD;
+      static final MethodHandle ASSIGN, SLOT, ADD, SLOTTED;
 
       static {
         var lookup = MethodHandles.lookup();
@@ -404,6 +443,7 @@ public final class PropertySites {
           ASSIGN = lookup.findVirtual(WriteSite.class, "assign", type);
           SLOT = lookup.findVirtual(WriteSite.class, "assignSlot", type);
           ADD = lookup.findVirtual(WriteSite.class, "assignAdd", type);
+          SLOTTED = lookup.findVirtual(WriteSite.class, "assignSlotted", type);
         } catch (ReflectiveOperationException e) {
           throw new ExceptionInInitializerError(e);
         }
@@ -434,6 +474,7 @@ public final class PropertySites {
         Object value,
         int pc,
         boolean framed) {
+      if (RuntimeRealm.COUNTERS && !framed) realm.writeSearches++;
       Entry e = null;
       if (receiver instanceof JsObject obj && obj.shape != null && obj.flags == null) {
         Shape shape = obj.shape;
@@ -502,8 +543,15 @@ public final class PropertySites {
       if (realm.probe != null) Probes.propertyMiss(realm, this, pc, true, shape, key);
       if (entries != null && entries.size() == CachePolicy.SITE_ENTRIES) evictions++;
       prototypes = withPrototype(prototypes, entries, e);
+      if (next == null && slotted < 0 && shape.root == Shape.ROOT)
+        for (Entry c = entries; c != null; c = c.rest)
+          if (c.next == null && c.slot == slot && c.shape != shape && c.names(key)) {
+            slotted = slot;
+            break;
+          }
       e = e.before(entries);
       entries = e;
+      select(e);
       return e;
     }
 

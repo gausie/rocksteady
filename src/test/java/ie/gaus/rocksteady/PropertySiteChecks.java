@@ -243,6 +243,10 @@ public class PropertySiteChecks {
     return realm.diagnostics().get("propertySiteSearches");
   }
 
+  private static long writeSearches(Realm realm) {
+    return realm.diagnostics().get("propertyWriteSearches");
+  }
+
   // The method of a site answers the reads of string and array receivers and the own methods of
   // an object without the general search, after the site has learned them.
   @ParameterizedTest
@@ -678,5 +682,54 @@ public class PropertySiteChecks {
     assertThat(realm.run(script)).isEqualTo(300d);
     if (mode != ExecutionMode.BASELINE) assertThat(searches(realm) - before).isZero();
     assertThat(realm.run(Engine.compile("direction(rare) + direction(common);"))).isEqualTo(7d);
+  }
+
+  // Acorn writes type and end to syntax nodes of many shapes that keep each key in the same slot.
+  // A site that writes to these nodes must not call the search, and it must still do the correct
+  // write for each other receiver. An object literal and a function keep some keys read-only.
+  @ParameterizedTest
+  @EnumSource(ExecutionMode.class)
+  void sitesWriteOneSlotOfManyShapes(ExecutionMode mode) {
+    var realm = realm(mode);
+    realm.run(
+        Engine.compile(
+            """
+            var make = [];
+            for (let k = 0; k < 8; k++)
+              make.push(new Function('this.type = 0; this.start = 0; this.q' + k + ' = 0;'));
+            var finish = function (node, type) { node.type = type; return node; };
+            var nodes = [];
+            for (let k = 0; k < 8; k++) nodes.push(new make[k]());
+            var run = function () {
+              let t = 0;
+              for (let n = 0; n < 20; n++)
+                for (let k = 0; k < 8; k++) t += finish(nodes[k], k).type;
+              return t;
+            };
+            """));
+    var script = Engine.compile("run();");
+    for (int k = 0; k < 40; k++) assertThat(realm.run(script)).isEqualTo(560d);
+    long before = writeSearches(realm);
+    assertThat(realm.run(script)).isEqualTo(560d);
+    if (mode != ExecutionMode.BASELINE) assertThat(writeSearches(realm) - before).isZero();
+    assertThat(
+            realm.run(
+                Engine.compile(
+                    """
+                    const f = function () {};
+                    f.type = 'function';
+                    const frozen = Object.freeze({ type: 'frozen' });
+                    const readOnly = Object.defineProperty({}, 'type', { value: 'fixed' });
+                    const setter = { set type(v) { this.seen = v; } };
+                    const deleted = { type: 'x', q: 1 };
+                    delete deleted.q;
+                    const computed = {};
+                    computed['ty' + 'pe'] = 'old';
+                    [finish(f, 'f').type, finish(frozen, 'f').type, finish(readOnly, 'f').type,
+                      finish(setter, 's').seen, finish(deleted, 'd').type,
+                      finish(computed, 'c').type, finish({}, 'e').type,
+                      finish({ kind: 1, type: 0 }, 'k').type, finish(nodes[2], 'n').type].join();
+                    """)))
+        .isEqualTo("f,frozen,fixed,s,d,c,e,k,n");
   }
 }
