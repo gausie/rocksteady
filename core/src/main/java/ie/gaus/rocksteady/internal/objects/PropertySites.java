@@ -630,10 +630,11 @@ public final class PropertySites {
       s.setTarget(wanted.bindTo(this));
     }
 
-    // The site methods, found one time. Each link of a large program only binds them.
+    // The site methods, found one time. Each link of a large program only binds them. SEARCH is
+    // find, for a site that sees ropes.
     private static final class Methods {
       static final MethodHandle NAMED, METHOD, STRING_METHOD, ARRAY_METHOD;
-      static final MethodHandle STRING_LENGTH, ARRAY_LENGTH;
+      static final MethodHandle STRING_LENGTH, ARRAY_LENGTH, SEARCH;
 
       static {
         var lookup = MethodHandles.lookup();
@@ -652,6 +653,7 @@ public final class PropertySites {
           ARRAY_METHOD = lookup.findVirtual(ReadSite.class, "arrayMethod", type);
           STRING_LENGTH = lookup.findVirtual(ReadSite.class, "stringLength", type);
           ARRAY_LENGTH = lookup.findVirtual(ReadSite.class, "arrayLength", type);
+          SEARCH = lookup.findVirtual(ReadSite.class, "find", type);
         } catch (ReflectiveOperationException e) {
           throw new ExceptionInInitializerError(e);
         }
@@ -838,6 +840,11 @@ public final class PropertySites {
     // because C2 copies a small method into each site that calls it.
     private Object find(RuntimeRealm realm, Activation f, Object receiver, String key, int pc) {
       if (RuntimeRealm.COUNTERS && pc >= 0) realm.siteSearches++;
+      // A rope fails the test of each site method. The receiver of a loop is often the same rope,
+      // and C2 then makes a copy of the loop for each result of such a test. PdfJS made a loop on
+      // a rope 4 times, which doubled its compile time. Thus the site calls the search at once.
+      boolean rope = receiver instanceof Rope;
+      if (rope && pc >= 0) select(Methods.SEARCH);
       Object hit;
       if (receiver instanceof JsObject obj && obj.shape != null) {
         hit = MISS;
@@ -885,7 +892,7 @@ public final class PropertySites {
         if (slot >= 0) {
           Object value = map.slots[slot];
           if (!plain(value)) return RuntimeRealm.DECLINED;
-          if (learns()) remember(realm, map.shape, key, slot, null);
+          if (learns()) remember(realm, map.shape, key, slot, null, false);
           return paid(realm, f, pc, value);
         }
         shape = map.shape;
@@ -941,7 +948,7 @@ public final class PropertySites {
         if (chain != null) slot = chain[hops - 1].index(key);
         break;
       }
-      if (chain != null) remember(realm, shape, key, slot, Arrays.copyOf(chain, hops));
+      if (chain != null) remember(realm, shape, key, slot, Arrays.copyOf(chain, hops), rope);
       return paid(realm, f, pc, found);
     }
 
@@ -957,7 +964,9 @@ public final class PropertySites {
       return evictions < CachePolicy.SITE_EVICTIONS;
     }
 
-    private void remember(RuntimeRealm realm, Shape shape, String key, int slot, Shape[] chain) {
+    // A rope keeps its site on the search, so it selects no method.
+    private void remember(
+        RuntimeRealm realm, Shape shape, String key, int slot, Shape[] chain, boolean rope) {
       realm.cacheMisses++;
       if (entries != null && entries.size() == CachePolicy.SITE_ENTRIES) evictions++;
       if (realm.probe != null) Probes.propertyMiss(realm, this, pc, false, shape, key);
@@ -969,6 +978,7 @@ public final class PropertySites {
       proto = e.proto != null ? e : null;
       // A named read can find a method on the first prototype too, for example a method that the
       // code passes as a value. Then the method of a method read suits it.
+      if (rope) return;
       if (chain == null) select(Methods.NAMED);
       else if (e.proto != null)
         select(

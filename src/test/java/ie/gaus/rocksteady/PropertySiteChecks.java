@@ -277,6 +277,33 @@ public class PropertySiteChecks {
     if (mode != ExecutionMode.BASELINE) assertThat(searches(realm) - before).isZero();
   }
 
+  // A long concatenation makes a rope. Each site method tests for its kind of receiver, and a rope
+  // fails each test. A site that sees a rope must call the search at once. Then C2 copies no test
+  // into a loop on the rope, which it can copy again for each result of the test.
+  @ParameterizedTest
+  @EnumSource(ExecutionMode.class)
+  void ropeSitesCallTheSearch(ExecutionMode mode) {
+    var realm = realm(mode);
+    realm.run(
+        Engine.compile(
+            """
+            var code = function (s) { return s.charCodeAt(1); };
+            var rope = 'a';
+            for (var i = 0; i < 80; i++) rope += 'b';
+            var warm = function () { for (var k = 0; k < 200; k++) code(rope); };
+            var run = function () {
+              var t = 0;
+              for (var k = 0; k < 100; k++) t += code('abc');
+              return t;
+            };
+            """));
+    for (int k = 0; k < 40; k++) realm.run(Engine.compile("warm();"));
+    var script = Engine.compile("run();");
+    long before = searches(realm);
+    assertThat(realm.run(script)).isEqualTo(100 * 98d);
+    if (mode != ExecutionMode.BASELINE) assertThat(searches(realm) - before).isEqualTo(100);
+  }
+
   // A site that has selected the method for strings, arrays or own methods must see each change
   // and each other kind of receiver.
   @ParameterizedTest
