@@ -699,4 +699,56 @@ public class PropertySiteChecks {
                     """)))
         .isEqualTo("base,3,3,middle,leaf,getter,own,changed,4,up,replaced,inherited");
   }
+
+  // Syntax trees have nodes of many shapes that all keep type in the first slot. A site that reads
+  // type from these nodes must not call the search, and it must still give the correct value for
+  // each other receiver. Realms share the sites of the same source, so the source of read is not
+  // the same as in the other checks.
+  @ParameterizedTest
+  @EnumSource(ExecutionMode.class)
+  void sitesReadOneSlotOfManyShapes(ExecutionMode mode) {
+    var realm = realm(mode);
+    realm.run(
+        Engine.compile(
+            """
+            var make = [];
+            for (let k = 0; k < 8; k++)
+              make.push(new Function('t', 'this.type = t; this.p' + k + ' = 0;'));
+            var read = function (node) { return node.type; };
+            var nodes = [];
+            for (let k = 0; k < 8; k++) nodes.push(new make[k]('t' + k));
+            var run = function () {
+              let t = 0;
+              for (let n = 0; n < 20; n++)
+                for (let k = 0; k < 8; k++) if (read(nodes[k]) !== undefined) t++;
+              return t;
+            };
+            """));
+    var script = Engine.compile("run();");
+    for (int k = 0; k < 40; k++) assertThat(realm.run(script)).isEqualTo(160d);
+    long before = searches(realm);
+    assertThat(realm.run(script)).isEqualTo(160d);
+    if (mode != ExecutionMode.BASELINE) assertThat(searches(realm) - before).isZero();
+    assertThat(
+            realm.run(
+                Engine.compile(
+                    """
+                    const P = function () {};
+                    P.prototype.type = 'proto';
+                    const f = function () {};
+                    f.type = 'function';
+                    const deleted = { type: 'x', q: 1 };
+                    delete deleted.q;
+                    deleted.type = 'dictionary';
+                    const computed = {};
+                    computed['ty' + 'pe'] = 'computed';
+                    const changed = new make[3]('old');
+                    changed.type = 'new';
+                    [read(new P()), read({ get type() { return 'getter'; } }), read({}),
+                      read({ kind: 1, type: 'second' }), read(Object.freeze({ type: 'frozen' })),
+                      read(f), read(deleted), read(computed), read(changed), read([]),
+                      read('s'), read(nodes[5])].join();
+                    """)))
+        .isEqualTo("proto,getter,,second,frozen,function,dictionary,computed,new,,,t5");
+  }
 }

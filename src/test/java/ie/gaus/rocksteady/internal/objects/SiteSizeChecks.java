@@ -44,7 +44,13 @@ final class SiteSizeChecks {
         .isLessThanOrEqualTo(CachePolicy.INLINE_BYTES);
     for (String method :
         new String[] {
-          "stringMethod", "arrayMethod", "stringLength", "arrayLength", "deepMethod", "sharedMethod"
+          "slotNamed",
+          "stringMethod",
+          "arrayMethod",
+          "stringLength",
+          "arrayLength",
+          "deepMethod",
+          "sharedMethod"
         })
       assertThat(size(nested("ReadSite"), method))
           .as(method)
