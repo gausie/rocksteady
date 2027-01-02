@@ -89,48 +89,49 @@ conformance suite. A test counts as a pass only if it passes in all the modes th
 
 | Workload | Rocksteady | Rhino | Nashorn |
 | --- | ---: | ---: | ---: |
-| Recursive calls (`fib(24)`) | 0.56 ms | 1.30 ms | 0.45 ms |
-| Recursive tree walk | 0.48 ms | 1.10 ms | 0.25 ms |
-| Arithmetic loop | 6.41 ms | 9.48 ms | 10.6 ms |
-| Small helper calls | 0.71 ms | 1.43 ms | 0.36 ms |
-| Object allocation | 0.15 ms | 4.42 ms | 0.60 ms |
-| String building | 0.64 ms | 1.03 ms | 0.90 ms |
-| JSON round trip | 0.68 ms | 0.87 ms | 0.93 ms |
-| Array sort | 2.08 ms | 2.45 ms | 1.74 ms |
-| Calls into Java | 1.33 ms | 1.39 ms | 369 ms |
-| `try`/`catch` in a loop | 4.80 ms | 12.6 ms | 1.23 ms |
-| Generators | 5.63 ms | 10.9 ms | n/a |
-| `async`/`await` chain | 1.91 ms | n/a | n/a |
-| Cold start | 493 ms | 561 ms | 1,302 ms |
+| Recursive calls (`fib(24)`) | 0.60 ms | 1.35 ms | 0.47 ms |
+| Recursive tree walk | 0.41 ms | 1.48 ms | 0.25 ms |
+| Arithmetic loop | 6.82 ms | 10.4 ms | 11.4 ms |
+| Small helper calls | 0.73 ms | 1.56 ms | 0.38 ms |
+| Object allocation | 0.15 ms | 5.71 ms | 0.44 ms |
+| String building | 0.55 ms | 1.16 ms | 0.93 ms |
+| JSON round trip | 0.70 ms | 0.93 ms | 1.01 ms |
+| Array sort | 2.10 ms | 2.56 ms | 1.79 ms |
+| Calls into Java | 0.92 ms | 0.90 ms | 417 ms |
+| `try`/`catch` in a loop | 4.70 ms | 11.1 ms | 1.55 ms |
+| Generators | 5.69 ms | 11.8 ms | n/a |
+| `async`/`await` chain | 2.05 ms | n/a | n/a |
+| Cold start | 532 ms | 608 ms | 1,351 ms |
 
 The table shows the median time for one run of each workload
 ([ES5](src/test/compare/workloads.js), [later syntax](src/test/compare/workloads-es2017.js)) after
 warmup. The other engines are Rhino 1.9.3 and Nashorn 15.7. Each engine ran in three new JVMs on
-the same VM as the large programs below. A lower time is better. "n/a" means that the engine
-cannot run that workload. To run the comparison again, use `./gradlew compareEngines`.
+each of the three VMs of the large programs below, and the table shows the median of the VMs. A
+lower time is better. "n/a" means that the engine cannot run that workload. To run the comparison
+again, use `./gradlew compareEngines`.
 
 ### Large programs
 
 | Program | Rocksteady | Rhino | Nashorn |
 | --- | ---: | ---: | ---: |
-| [Richards](https://github.com/chromium/octane/blob/570ad1ccfe86e3eecba0636c8f932ac08edec517/richards.js) | 1.00 ms | 1.64 ms | 0.33 ms |
-| [DeltaBlue](https://github.com/chromium/octane/blob/570ad1ccfe86e3eecba0636c8f932ac08edec517/deltablue.js) | 1.85 ms | 2.43 ms | 0.37 ms |
-| [RayTrace](https://github.com/chromium/octane/blob/570ad1ccfe86e3eecba0636c8f932ac08edec517/raytrace.js) | 17 ms | 25 ms | 2.34 ms |
-| [NavierStokes](https://github.com/chromium/octane/blob/570ad1ccfe86e3eecba0636c8f932ac08edec517/navier-stokes.js) | 20 ms | 57 ms | 27 ms |
-| [Crypto](https://github.com/chromium/octane/blob/570ad1ccfe86e3eecba0636c8f932ac08edec517/crypto.js) | 19 ms | 41 ms | 13 ms |
-| [Splay](https://github.com/chromium/octane/blob/570ad1ccfe86e3eecba0636c8f932ac08edec517/splay.js) | 0.58 ms | 0.83 ms | 0.31 ms |
-| [EarleyBoyer](https://github.com/chromium/octane/blob/570ad1ccfe86e3eecba0636c8f932ac08edec517/earley-boyer.js) | 31 ms | 45 ms | 26 ms |
-| [RegExp](https://github.com/chromium/octane/blob/570ad1ccfe86e3eecba0636c8f932ac08edec517/regexp.js) | 102 ms | 172 ms | 45 ms |
-| [Box2D](https://github.com/chromium/octane/blob/570ad1ccfe86e3eecba0636c8f932ac08edec517/box2d.js) | 199 ms | 492 ms | 78 ms |
-| [CodeLoad](https://github.com/chromium/octane/blob/570ad1ccfe86e3eecba0636c8f932ac08edec517/code-load.js) | 5.42 ms | 7.35 ms | 71 ms |
-| [Gameboy](https://github.com/chromium/octane/blob/570ad1ccfe86e3eecba0636c8f932ac08edec517/gbemu-part1.js) | 255 ms | 449 ms | 93 ms |
-| [PdfJS](https://github.com/chromium/octane/blob/570ad1ccfe86e3eecba0636c8f932ac08edec517/pdfjs.js) | 135 ms | 488 ms | 155 ms |
-| [Mandreel](https://github.com/chromium/octane/blob/570ad1ccfe86e3eecba0636c8f932ac08edec517/mandreel.js) | 2,562 ms | n/a | 735 ms |
-| [zlib](https://github.com/chromium/octane/blob/570ad1ccfe86e3eecba0636c8f932ac08edec517/zlib.js) | 26,381 ms | n/a | 9,935 ms |
-| [Typescript](https://github.com/chromium/octane/blob/570ad1ccfe86e3eecba0636c8f932ac08edec517/typescript.js) | 2,283 ms | 5,450 ms | 1,775 ms |
-| [Acorn](https://github.com/acornjs/acorn/tree/5.7.4) | 69 ms | 112 ms | 103 ms |
-| [Esprima](https://github.com/jquery/esprima/tree/4.0.1) | 112 ms | 148 ms | 42 ms |
-| [marked](https://github.com/markedjs/marked/tree/v0.8.2) | 86 ms | 157 ms | 301 ms |
+| [Richards](https://github.com/chromium/octane/blob/570ad1ccfe86e3eecba0636c8f932ac08edec517/richards.js) | 0.82 ms | 1.76 ms | 0.28 ms |
+| [DeltaBlue](https://github.com/chromium/octane/blob/570ad1ccfe86e3eecba0636c8f932ac08edec517/deltablue.js) | 1.68 ms | 3.15 ms | 0.42 ms |
+| [RayTrace](https://github.com/chromium/octane/blob/570ad1ccfe86e3eecba0636c8f932ac08edec517/raytrace.js) | 11 ms | 29 ms | 2.31 ms |
+| [NavierStokes](https://github.com/chromium/octane/blob/570ad1ccfe86e3eecba0636c8f932ac08edec517/navier-stokes.js) | 19 ms | 58 ms | 20 ms |
+| [Crypto](https://github.com/chromium/octane/blob/570ad1ccfe86e3eecba0636c8f932ac08edec517/crypto.js) | 21 ms | 59 ms | 15 ms |
+| [Splay](https://github.com/chromium/octane/blob/570ad1ccfe86e3eecba0636c8f932ac08edec517/splay.js) | 0.67 ms | 0.87 ms | 0.39 ms |
+| [EarleyBoyer](https://github.com/chromium/octane/blob/570ad1ccfe86e3eecba0636c8f932ac08edec517/earley-boyer.js) | 30 ms | 49 ms | 24 ms |
+| [RegExp](https://github.com/chromium/octane/blob/570ad1ccfe86e3eecba0636c8f932ac08edec517/regexp.js) | 115 ms | 180 ms | 44 ms |
+| [Box2D](https://github.com/chromium/octane/blob/570ad1ccfe86e3eecba0636c8f932ac08edec517/box2d.js) | 143 ms | 560 ms | 99 ms |
+| [CodeLoad](https://github.com/chromium/octane/blob/570ad1ccfe86e3eecba0636c8f932ac08edec517/code-load.js) | 5.99 ms | 8.10 ms | 79 ms |
+| [Gameboy](https://github.com/chromium/octane/blob/570ad1ccfe86e3eecba0636c8f932ac08edec517/gbemu-part1.js) | 312 ms | 510 ms | 99 ms |
+| [PdfJS](https://github.com/chromium/octane/blob/570ad1ccfe86e3eecba0636c8f932ac08edec517/pdfjs.js) | 124 ms | 527 ms | 195 ms |
+| [Mandreel](https://github.com/chromium/octane/blob/570ad1ccfe86e3eecba0636c8f932ac08edec517/mandreel.js) | 1,076 ms | n/a | 814 ms |
+| [zlib](https://github.com/chromium/octane/blob/570ad1ccfe86e3eecba0636c8f932ac08edec517/zlib.js) | 28,695 ms | n/a | 10,836 ms |
+| [Typescript](https://github.com/chromium/octane/blob/570ad1ccfe86e3eecba0636c8f932ac08edec517/typescript.js) | 1,706 ms | 5,859 ms | 2,030 ms |
+| [Acorn](https://github.com/acornjs/acorn/tree/5.7.4) | 62 ms | 131 ms | 132 ms |
+| [Esprima](https://github.com/jquery/esprima/tree/4.0.1) | 104 ms | 175 ms | 57 ms |
+| [marked](https://github.com/markedjs/marked/tree/v0.8.2) | 94 ms | 169 ms | 345 ms |
 
 The table shows the median time for one iteration of each program after warmup. The programs
 are the [Octane](https://github.com/chromium/octane) benchmarks,
@@ -138,8 +139,9 @@ are the [Octane](https://github.com/chromium/octane) benchmarks,
 [marked](https://github.com/markedjs/marked). Acorn and Esprima parse their own source, and marked
 renders the [CommonMark spec](https://github.com/commonmark/commonmark-spec/blob/0.30/spec.txt).
 Each link in the table goes to the version that the comparison uses. Each engine ran in three new
-JVMs on a Compute Engine `c4-standard-8` VM with Linux (four Intel Xeon Platinum 8581C cores, one
-thread for each core). A lower time is better.
+JVMs on each of three Compute Engine `c4-standard-8` VMs with Linux (four Intel Xeon Platinum 8581C
+cores, one thread for each core). The speed of these VMs changes, so the table shows the median of
+the three VMs. A lower time is better.
 
 "n/a" means that the engine cannot run that program.
 
